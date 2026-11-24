@@ -11,10 +11,10 @@ function stockClass(g:StockGroup){return g.ambiguous||g.diff?"s-returned":g.low?
 function Empty({onClear,kind="sipariş"}:{onClear?:()=>void;kind?:string}) {
   return <div className="empty"><Search size={25}/><h3>Gösterilecek {kind} yok</h3><p>Seçili dönemi veya filtreleri kontrol edin.</p>{onClear&&<button className="text-btn" onClick={onClear}>Filtreleri temizle</button>}</div>;
 }
-function SearchBox({q,setQ,placeholder}:{q:string;setQ:(s:string)=>void;placeholder:string}) {
+export function SearchBox({q,setQ,placeholder}:{q:string;setQ:(s:string)=>void;placeholder:string}) {
   return <label className="search-box"><Search size={17}/><input aria-label={placeholder} placeholder={placeholder} value={q} onChange={e=>setQ(e.target.value)}/></label>;
 }
-function Pagination({page,setPage,total,size=12}:{page:number;setPage:(n:number)=>void;total:number;size?:number}) {
+export function Pagination({page,setPage,total,size=12}:{page:number;setPage:(n:number)=>void;total:number;size?:number}) {
   const pages=Math.max(1,Math.ceil(total/size));
   if (!total) return null;
   return <div className="paging"><span>{countText(total)} kayıttan {Math.min(total,(page-1)*size+1)}–{Math.min(total,page*size)} gösteriliyor</span>
@@ -55,7 +55,7 @@ export function OrderDetail({o,close}:{o:Order;close:()=>void}) {
 function StockCell({items}:{items:Product[]}) {
   return items.length===1?<><strong>{items[0].quantity===null?"Belirtilmedi":countText(items[0].quantity)+" adet"}</strong><small>{amountText(items[0].price,items[0].currency,true)}</small></>:items.length>1?<span>{items.length} kayıt</span>:<span className="muted">—</span>;
 }
-export function Stock({groups,filter,setFilter,demo}:{groups:StockGroup[];filter:StockFilter;setFilter:(f:StockFilter)=>void;demo:boolean}) {
+export function Stock({groups,filter,setFilter,demo,onAnalyze}:{groups:StockGroup[];filter:StockFilter;setFilter:(f:StockFilter)=>void;demo:boolean;onAnalyze:(p:Product)=>void}) {
   const [q,setQ]=useState(""),[page,setPage]=useState(1),[detail,setDetail]=useState<StockGroup|null>(null);
   const filtered=groups.filter(g=>(filter==="all"||g[filter])&&normalized([g.sku,...g.entries.map(e=>e.name)].join(" ")).includes(normalized(q)));
   const current=Math.min(page,Math.max(1,Math.ceil(filtered.length/12)));
@@ -68,7 +68,7 @@ export function Stock({groups,filter,setFilter,demo}:{groups:StockGroup[];filter
     {channelIds.map(c=><td key={c} data-head={names[c]}><StockCell items={g.entries.filter(e=>e.channel===c)}/></td>)}<td data-head="Kontrol"><span className={"status-tag "+stockClass(g)}>{stockFlag(g)}</span></td></tr>)}</tbody></table></div>:<Empty kind="ürün" onClear={()=>{setQ("");setFilter("all");}}/>}
     <Pagination total={filtered.length} page={current} setPage={setPage}/><p className="table-note">Kanallar aynı ürün kodu (SKU) üzerinden eşleştirilir. Düşük stok eşiği kanal başına 5 adettir.</p>
     {detail&&<Dialog title={detail.name} onClose={()=>setDetail(null)}><div className="detail-banner"><span className="mono">{detail.sku||"Ürün kodu yok"}</span><span className={"status-tag "+stockClass(detail)}>{stockFlag(detail)}</span></div>
-      {detail.entries.map(p=><div className="stock-detail" key={p.channel+p.id}><ChannelName channel={p.channel}/><div><b>{p.quantity==null?"Stok belirtilmedi":p.quantity+" adet"}</b><small>{amountText(p.price,p.currency,true)}</small></div></div>)}
+      {detail.entries.map(p=><div className="stock-detail" key={p.channel+p.id}><ChannelName channel={p.channel}/><div><b>{p.quantity==null?"Stok belirtilmedi":p.quantity+" adet"}</b><small>{amountText(p.price,p.currency,true)}</small><button className="text-btn analyze-link" onClick={()=>onAnalyze(p)}>Kârlılığı hesapla</button></div></div>)}
       {detail.ambiguous&&<p className="table-note">Aynı kanalda bu kodu taşıyan birden fazla varyant var. Stok karşılaştırması için varyantların ayrı kodları olmalı.</p>}
       <div className="dialog-actions"><button className="btn primary" onClick={()=>setDetail(null)}>Tamam</button></div></Dialog>}</section>;
 }
