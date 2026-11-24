@@ -1,0 +1,56 @@
+export type Channel = "trendyol" | "shopify";
+export const names: Record<Channel, string> = { trendyol: "Trendyol", shopify: "Shopify" };
+export const channelIds: Channel[] = ["trendyol", "shopify"];
+export const states = {
+  new: "Yeni", preparing: "Hazırlanıyor", shipped: "Kargoda", fulfilled: "Karşılandı",
+  delivered: "Teslim edildi", cancelled: "İptal", returned: "İade", pending: "Onay bekliyor",
+  failed: "Teslim edilemedi", other: "Diğer",
+};
+export type Status = keyof typeof states;
+export type Order = {
+  id: string; number: string; channel: Channel; at: number; status: Status;
+  amount: number | null; currency: string; raw: string; title: string; sku: string;
+};
+export type Product = {
+  id: string; channel: Channel; name: string; sku: string; quantity: number | null;
+  price: number | null; currency: string;
+};
+export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean };
+export type Connected = Snapshot & {
+  channel: Channel; label: string; syncedAt: number; revision: string; error: string | null;
+};
+export type Credentials = { account: string; key: string; secret: string };
+export const day = 86_400_000;
+const istanbul = 3 * 3_600_000;
+export const startOfDay = (t: number) => Math.floor((t + istanbul) / day) * day - istanbul;
+export const since = (t: number, days: number) => startOfDay(t) - (days - 1) * day;
+export const dateTime = (t: number, opts: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", ...opts }).format(t);
+export const amountText = (n: number | null, code = "TRY", decimals = false) =>
+  n === null ? "—" : new Intl.NumberFormat("tr-TR", {
+    style: "currency", currency: code, minimumFractionDigits: decimals ? 2 : 0,
+    maximumFractionDigits: decimals ? 2 : 0,
+  }).format(n);
+export const countText = (n: number) => n.toLocaleString("tr-TR");
+export const counted = (o: Order) => !["cancelled","returned","pending"].includes(o.status);
+export const keyOf = (o: Order) => o.channel + "/" + o.number;
+export const countOrders = (orders: Order[]) => new Set(orders.map(keyOf)).size;
+
+export type StockGroup = { key: string; sku: string; name: string; entries: Product[]; diff: boolean; low: boolean; ambiguous: boolean };
+export function stockGroups(products: Product[]): StockGroup[] {
+  const groups = new Map<string, Product[]>();
+  for (const item of products) {
+    const key = item.sku ? "sku:" + item.sku : "id:" + item.channel + "/" + item.id;
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+  return [...groups].map(([key, entries]) => {
+    const distinct = new Set(entries.map(p => p.channel));
+    const ambiguous = distinct.size < entries.length;
+    const quantities = entries.map(p => p.quantity);
+    const diff = !ambiguous && distinct.size > 1 && quantities.every(q => q !== null) && new Set(quantities).size > 1;
+    return { key, sku: entries[0].sku, name: entries[0].name, entries, diff, ambiguous,
+      low: quantities.some(q => q !== null && q <= 5) };
+  }).sort((a, b) => Number(b.diff) - Number(a.diff) || Number(b.low) - Number(a.low) || a.name.localeCompare(b.name, "tr"));
+}

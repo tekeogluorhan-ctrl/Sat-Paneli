@@ -1,1 +1,37 @@
-# Sat-Paneli
+# Kanal Atlası
+
+Trendyol ve Shopify siparişlerini, ürünlerini ve stoklarını tek yerde izleyen e-ticaret paneli. Ürün kârlılığı ekranı, ürün kodu ve kanal bazında fiyat ve maliyet senaryolarını hesaplar. Örnek verilerle mağaza bağlamadan denenebilir.
+
+- [Mimari ve veri akışı](docs/MIMARI.md)
+- [Claude Code proje talimatları](CLAUDE.md)
+- [Claude Code için ilk iş](docs/ILK_GOREV.md)
+
+## Yerelde çalıştırma
+
+Node.js 22.13 veya üzeri ile Git kullanın. Kilitli bağımlılıkları kurun, kaynak kodu derleyin ve yerel veritabanını hazırlayın.
+
+```sh
+npm run install:ci
+npm run build
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_worthless_william_stryker.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_product_profitability.sql
+npm run dev
+```
+
+Her SQL dosyasını yerel veritabanına bir kez uygulayın. Sonraki şema değişikliklerinde `npm run db:generate -- --name <degisiklik>` ile üretilen yeni SQL ve Drizzle metaverisini birlikte gönderin.
+
+Geliştirme sunucusunun yazdığı yerel adresi açın. Normal yerel kurulumda `/signin-with-chatgpt?return_to=%2F%23karlilik` adresi örnek geliştirici oturumunu başlatır. Demo rapor ve elle kârlılık girişi mağaza anahtarına ihtiyaç duymaz. `CHANNEL_VAULT_KEY`, kanal kimlik bilgilerini AES-GCM ile saklamak için sunucu ortamına eklenen Base64 biçiminde 32 baytlık bir anahtardır.
+
+## Kontroller
+
+```sh
+npm test
+npx tsc --noEmit
+npm run build
+```
+
+## GitHub ve canlı yayın
+
+Her iş için GitHub Issue’da gereksinimi ve kabul ölçütünü yazın. Claude Code değişikliği bir dalda uygular ve inceleme için pull request açar. Sürüm gözden geçirildikten sonra seçilen commit, mevcut özel ChatGPT Sites paneline yayımlanabilir. GitHub’a push, tek başına canlı site sürümünü değiştirmez.
+
+Claude Code’un web arayüzünden GitHub bağlantısını açıp özel Kanal Atlası deposunu seçin. İlk oturumda [ilk iş metnini](docs/ILK_GOREV.md) kullanın. Bağlantı adımları [Anthropic belgelerinde](https://code.claude.com/docs/en/claude-code-on-the-web) yer alır.
