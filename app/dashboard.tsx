@@ -1,0 +1,84 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { LayoutGrid, ShoppingBag, Boxes, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { type Connected, type Order, type Channel, type Credentials, channelIds, names, dateTime, since, stockGroups } from "@/lib/commerce/model";
+import { demoData } from "@/lib/commerce/demo";
+import { Brand, Select, type View, type OrderFilter, type StockFilter } from "./panel-ui";
+import { Overview, Freshness } from "./overview";
+import { OrderDetail, Orders, Recent, Stock } from "./records";
+import { Channels, type Action } from "./channel-settings";
+
+type ChannelReply = { channels?: Connected[]; signedIn?: boolean; error?: string };
+const nav=[
+  {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
+  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
+] as const;
+const headings: Record<View,[string,string]> = {
+  ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
+  siparisler:["Siparişler","Tüm satış kanallarındaki siparişleri ve paket durumlarını inceleyin."],
+  urunler:["Ürünler ve stok","Aynı ürünün kanallardaki stok miktarlarını ve fiyatlarını karşılaştırın."],
+  kanallar:["Mağaza bağlantıları","Pazaryerinizi ve e-ticaret mağazanızı panele bağlayın."],
+};
+export default function Dashboard({initial,initialError,signedIn,initialTime}:{initial:Connected[];initialError:string;signedIn:boolean;initialTime:number}) {
+  const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
+  const [period,setPeriod]=useState(7),[chosenCode,setCode]=useState("TRY"),[filter,setFilter]=useState<OrderFilter>("all"),[stockFilter,setStockFilter]=useState<StockFilter>("all"),[channel,setChannel]=useState<Channel|"all">("all");
+  const [detail,setDetail]=useState<Order|null>(null),[initialProblem,setInitialProblem]=useState(initialError),[message,setMessage]=useState(""),[problem,setProblem]=useState("");
+  const [busy,setBusy]=useState<Channel|null>(null), lock=useRef(false);
+  const demo=!initialProblem&&connected.length===0;
+  useEffect(()=>{
+    const read=()=>{const v=window.location.hash.slice(1);setPage(nav.some(n=>n.id===v)?v as View:"ozet");setDetail(null);};
+    read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
+  },[]);
+  function go(v:View) {
+    if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==v)window.location.hash=v;window.scrollTo({top:0});}
+    setPage(v);setDetail(null);
+  }
+  function goOrders(f:OrderFilter="all",c?:Channel){setFilter(f);setChannel(c||"all");go("siparisler");}
+  function navGo(v:View){if(v==="siparisler")goOrders();else {if(v==="urunler")setStockFilter("all");go(v);}}
+  const data=useMemo(()=>demo?demoData(now):{orders:connected.flatMap(r=>r.orders),products:connected.flatMap(r=>r.products),partial:connected.some(r=>r.partial)},[demo,connected,now]);
+  const currencies=[...new Set([...data.orders.map(o=>o.currency),...data.products.map(p=>p.currency)])].sort();
+  const code=currencies.includes(chosenCode)?chosenCode:(currencies[0]||"TRY");
+  const rows=useMemo(()=>data.orders.filter(o=>o.at>=since(now,period)&&o.at<=now&&o.currency===code).sort((a,b)=>b.at-a.at),[data,now,period,code]);
+  const groups=useMemo(()=>stockGroups(data.products),[data]);
+  const activeIds=demo?channelIds:connected.map(r=>r.channel);
+  async function change(c:Channel,action:Action,values?:Credentials) {
+    if(lock.current)return false;
+    lock.current=true;setBusy(c);setProblem("");setMessage("");
+    try {
+      const current=connected.find(r=>r.channel===c);
+      const res=await fetch("/api/channels",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({channel:c,action,values,revision:current?.revision})});
+      const json=await res.json() as ChannelReply;
+      if(!res.ok||!Array.isArray(json.channels))throw new Error(json.error||"İşlem tamamlanamadı.");
+      setConnected(json.channels);setNow(Date.now());setInitialProblem("");setMessage(names[c]+(action==="connect"?" mağazası bağlandı.":action==="sync"?" verileri yenilendi.":" bağlantısı kaldırıldı."));return true;
+    } catch(e) {
+      const problem=e instanceof Error?e.message:"İşlem tamamlanamadı.";setProblem(problem);
+      try{const res=await fetch("/api/channels",{cache:"no-store"});if(res.ok){const json=await res.json() as ChannelReply;if(json.signedIn&&Array.isArray(json.channels))setConnected(json.channels);}}catch{}
+      return false;
+    } finally {lock.current=false;setBusy(null);}
+  }
+  const dated=page==="siparisler"||page==="ozet";
+  const loadFailed=!!initialProblem;
+  const freshness=connected.length?Math.min(...connected.map(r=>r.syncedAt)):0;
+  const hasError=connected.some(r=>r.error);
+  return <div className="shell"><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label="Kanal Atlası ana sayfa"><Brand/></a>
+    <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{nav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
+    <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{demo?"Örnek mağaza":"Mağazalarım"}</strong><small>{demo?"Demo çalışma alanı":connected.length+" bağlı kanal"}</small></div></div></div></aside>
+    <div className="workspace"><header className="topbar"><div className="crumb"><PanelLeft size={18}/><span>Çalışma alanı</span><ChevronRight size={13}/><strong>{nav.find(n=>n.id===page)?.label}</strong></div>
+      <div className={"mode "+(demo?"demo":"live")}>{demo?<FlaskConical size={15}/>:<Store size={15}/>} {demo?"Örnek veriler":loadFailed?"Veri bekleniyor":"Mağaza verileri"}</div></header>
+    <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
+      <h1>{headings[page][0]}</h1><p>{headings[page][1]}</p></div>{page!=="kanallar"&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
+    {initialProblem&&<div className="notice warning" role="alert"><CircleAlert size={18}/>{initialProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button></div>}
+    {(!loadFailed&&hasError&&page!=="kanallar")&&<div className="notice warning"><CircleAlert size={18}/>En az bir kanal yenilenemedi. Son başarılı aktarım gösteriliyor.<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button></div>}
+    {data.partial&&!loadFailed&&<div className="notice warning"><Info size={17}/>Aktarım sınırına ulaşıldı. Tablolar ve toplamlar yalnızca getirilen kayıtları kapsıyor.</div>}
+    {problem&&<div className="notice warning" role="status"><CircleAlert size={17}/>{problem}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setProblem("")}><X size={16}/></button></div>}
+    {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
+    {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
+      {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{demo?dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"}):freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"Aktarım bekleniyor"}</Freshness></div>}
+    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stock={groups} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}>
+      <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
+    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} onDetail={setDetail} demo={demo}/>}
+    {page==="urunler"&&!loadFailed&&<Stock groups={groups} filter={stockFilter} setFilter={setStockFilter} demo={demo}/>}
+    {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")}/>}
+    {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
+    </main></div>{detail&&<OrderDetail o={detail} close={()=>setDetail(null)}/>}</div>;
+}
