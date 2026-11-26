@@ -48,6 +48,12 @@ export function groupedCosts(records: ProfitRecord[]) {
   }
   return [...groups.values()];
 }
+export function filteredGroups(records:ProfitRecord[], currency:string, channel:string, filter:ProfitFilter, query:string) {
+  const entries=records.filter(r=>r.currency===currency&&(channel==="all"||r.channel===channel));
+  const term=query.trim().toLocaleLowerCase("tr");
+  return groupedCosts(entries).filter(g=>(filter==="all"||profitStatus(g.profit)===filter)&&
+    (!term||g.entries.some(r=>(r.name+" "+r.sku).toLocaleLowerCase("tr").includes(term))));
+}
 export function summarize(groups: ProfitGroup[]) {
   return groups.reduce((s,g)=>({units:s.units+g.units,sales:s.sales+g.sales,cost:s.cost+g.cost,profit:s.profit+g.profit}),{units:0,sales:0,cost:0,profit:0});
 }

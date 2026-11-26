@@ -2,14 +2,14 @@
 
 ## Kapsam
 
-Kanal Atlası satıcı için bir operasyon ve analiz panelidir. İlk sürümde Trendyol ve Shopify üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Mağaza bağlantısı olmayan oturumlar örnek katalog ve siparişlerle çalışır. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Gerçekleşen sipariş kârlılığı için ayrı veri modeli gerekir.
+Kanal Atlası satıcı için bir operasyon ve analiz panelidir. İlk sürümde Trendyol ve Shopify üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Mağaza bağlantısı olmayan oturumlar örnek katalog ve siparişlerle çalışır. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Yönetim raporu sipariş satırlarına tarihsel maliyet ve satıcı kargo giderini bağlar.
 
 ## Veri akışı
 
 ```mermaid
 flowchart TD
   UI["Panel ve raporlar"] --> C["Kanal API rotası"]
-  UI --> P["Kârlılık API rotası"]
+  UI --> P["Ürün kârlılığı ve yönetim raporu API rotaları"]
   C --> S["Kanal adaptörleri"]
   S --> TY["Trendyol"]
   S --> SH["Shopify"]
@@ -19,10 +19,10 @@ flowchart TD
 
 | Katman | Konum | Sorumluluk |
 | --- | --- | --- |
-| Panel | `app/dashboard.tsx`, `app/records.tsx`, `app/profit/` | Satış özeti, sipariş ve stok, ürün kârlılığı, kanal ayrıntıları ve CSV |
+| Panel | `app/dashboard.tsx`, `app/records.tsx`, `app/profit/`, `app/management/` | Satış özeti, sipariş ve stok, ürün kârlılığı, kanal ayrıntıları, CSV ve gerçekleşen sipariş kârlılığı |
 | Kârlılık hesabı | `lib/commerce/profit.ts` | Birim ve toplam maliyet, komisyon, marj, SKU ve para birimi bazında toplama |
 | Kanal adaptörleri | `lib/commerce/providers.ts` | Trendyol ve Shopify istekleri, yanıt doğrulama, kalemlerin ortak modele dönüştürülmesi |
-| Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma |
+| Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts`, `app/api/management/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma |
 | Veri ve yayın | `db/schema.ts`, `drizzle/`, `worker/index.ts` | Cloudflare D1 tabloları, SQL geçişleri, Vinext Worker giriş noktası |
 
 ## Verinin sahipliği ve güncellenmesi
@@ -46,8 +46,9 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 
 Örnek doğrulama. 1.000 TL satış, 600 TL alış, 60 TL kargo, 40 TL diğer maliyet ve %10 komisyon için birim maliyet 800 TL, birim kâr 200 TL ve marj %20 olur. 10 adet analiz edildiğinde toplam kâr 2.000 TL’dir.
 
-## Gerçekleşen ürün kârlılığı için önerilen sonraki adım
+## Gerçekleşen sipariş kârlılığı
 
-1. Sipariş paketlerini ve bütün ürün satırlarını sabit kanal kimlikleriyle sakla. İptal, iade, bölünmüş paket ve eksik SKU olaylarını ayrı işle.
-2. Alış maliyetine geçerlilik tarihi ekle. Gerçek komisyon, kargo ve iade giderini kanalın sağladığı satırlarla eşleştir. Maliyet bilgisi bulunamayan satırı raporda işaretle.
-3. Kullanıcı tarih aralığı seçtiğinde sipariş satırı, SKU ve kanal seviyesinde gerçekleşen kârı göster. Mevcut senaryo raporunun hesabını ve kayıt geçmişini koru.
+- Yönetim raporu her kanalın son başarılı aktarımındaki sipariş ve paket satırlarını Türkiye saati ve para birimine göre filtreler. Aktarım penceresi 14 gündür. Kısmi veya satır ayrıntıları içermeyen eski aktarımlar ekranda belirtilir.
+- `management_entries` mağaza, kanal ve para birimine göre dönemsel ve siparişe özel birim maliyetleri, paket veya satır kargosunu ve doğrulanmış net satış düzeltmelerini saklar. Maliyet ve satıcı giderleri KDV hariç girilir. Paket kargosu iade öncesi indirimli satış tutarına, o tutar yoksa gönderilen adetlere göre kuruş hassasiyetinde paylaştırılır.
+- Trendyol fatura sorgusu giden kargo tutarını sipariş numarası ve kargo paketinin kimliğiyle eşleştirir. Kargo gideri kullanıcı tarafından da doğrulanabilir. Shopify’da ürünle eşleştirilemeyen iade düzeltmeleri için net ürün satışı elle doğrulanabilir.
+- Kargo sonrası ürün kârı, net satıştan tarihsel ürün maliyetini ve satıcı kargosunu düşer. Kâr ve marj yalnız hesaplanabilen satırlardan oluşur. Müşteriden alınan kargo ve güncel katalog fiyatı ayrıntıda ayrı alanlardır.

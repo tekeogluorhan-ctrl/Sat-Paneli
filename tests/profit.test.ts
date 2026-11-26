@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupedCosts, groupMargin, measure, parseMinor, summarize, profitStatus, type ProfitRecord } from "../lib/commerce/profit";
+import { csvText } from "../lib/commerce/csv";
+import { filteredGroups, groupedCosts, groupMargin, measure, parseMinor, summarize, profitStatus, type ProfitRecord } from "../lib/commerce/profit";
 
 const trendyol: ProfitRecord = {
   id: "trendyol-cup", revision: "test", sku: "EV-207", name: "Kupa", currency: "TRY", channel: "trendyol",
@@ -32,4 +33,16 @@ test("parses Turkish decimals and preserves an explicitly entered zero", () => {
   assert.equal(parseMinor("", true), 0);
   assert.equal(parseMinor("1,2,3"), null);
   assert.equal(parseMinor("-20"), null);
+});
+
+test("exports only the selected currency, channel and profit status with Turkish decimals", () => {
+  const loss: ProfitRecord = { ...trendyol, id: "loss", name: "Çay fincanı", sku: "Ç-001", sale: 40001, units: 1 };
+  const groups = filteredGroups([
+    trendyol, loss, { ...loss, id: "other-currency", currency: "EUR" },
+    { ...loss, id: "other-channel", channel: "shopify" },
+  ], "TRY", "trendyol", "loss", "çay");
+  assert.equal(groups.length,1);
+  assert.equal(groups[0].entries[0].id,"loss");
+  const csv=csvText([["Ürün","Satış"],[groups[0].name,groups[0].sales/100],["=1+1",null]]);
+  assert.equal(csv,'\uFEFF"Ürün";"Satış"\r\n"Çay fincanı";400,01\r\n"\'=1+1";""');
 });

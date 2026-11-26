@@ -1,0 +1,36 @@
+.management-filters{padding:14px;display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.management-filters .field{margin:0}
+.management-filters .field input{min-height:39px;padding:6px 8px;max-width:155px}
+.management-totals{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+.management-caption{color:var(--muted);font-size:.875rem;padding:0 15px 13px}
+.management-ranks{padding:0 16px 14px;display:grid;gap:4px}
+.management-ranks button{display:grid;grid-template-columns:24px minmax(100px,1fr) minmax(57px,.32fr) minmax(80px,.4fr) minmax(80px,.4fr);text-align:left;gap:10px;align-items:center;border-radius:9px;border:1px solid var(--line);padding:9px}
+.management-ranks button:hover,.management-ranks button[aria-pressed=true]{background:#f2ebff}
+.management-ranks small{display:block;color:var(--muted);margin-top:3px}
+.rank-number{color:#8253c8;font-variant-numeric:tabular-nums}
+.management-table{min-width:810px}
+.management-table td{font-variant-numeric:tabular-nums}
+.management-table th,.management-table td{padding:9px}
+.management-order th{color:#492980;background:#f4eefb;font-weight:700}
+.management-subtotal{background:#faf8fd;color:#30224f}
+.management-table .management-product{padding:0;text-align:left}
+.management-catalog{padding:0;margin:8px 0;display:grid;gap:5px;list-style:none}
+.management-catalog li{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.management-catalog li small{margin:0;color:var(--muted)}
+.management-entry-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.management-invoice{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.management-invoice summary{cursor:pointer;font-weight:650}
+@media(max-width:700px){
+  .sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .management-table{min-width:0}
+  .management-table thead,.management-table .management-desktop-stock{display:none}
+  .management-table,.management-table tbody,.management-table tr{display:block}
+  .management-table .management-line{display:grid;grid-template-columns:1fr 1fr;padding:8px}
+  .management-line td:first-child{grid-column:1/-1}
+  .management-line td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:.78rem;margin-bottom:4px}
+  .management-subtotal{display:flex!important;flex-wrap:wrap}
+  .management-subtotal td:empty{display:none}
+  .management-ranks button{grid-template-columns:19px 1fr 68px;gap:6px;font-size:.87rem}
+  .management-ranks button>span:nth-last-child(2){grid-column:2}
+  .management-filters .search-box{min-width:calc(50% - 8px)}
+}
