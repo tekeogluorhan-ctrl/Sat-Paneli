@@ -1,6 +1,6 @@
 # Kanal Atlası
 
-Trendyol ve Shopify siparişlerini, ürünlerini ve stoklarını tek yerde izleyen e-ticaret paneli. Ürün kârlılığı ekranı, ürün kodu ve kanal bazında fiyat ve maliyet senaryolarını hesaplar. Örnek verilerle mağaza bağlamadan denenebilir.
+Trendyol ve Shopify siparişlerini, ürünlerini ve stoklarını tek yerde izleyen e-ticaret paneli. Ürün kârlılığı ekranı, ürün kodu ve kanal bazında fiyat ve maliyet senaryolarını hesaplar. Yönetim raporu gerçekleşen sipariş satırlarında net satış, tarihsel alış maliyeti, satıcı kargosu ve son katalog durumunu gösterir. Örnek verilerle mağaza bağlamadan denenebilir.
 
 - [Mimari ve veri akışı](docs/MIMARI.md)
 - [Claude Code proje talimatları](CLAUDE.md)
@@ -15,6 +15,7 @@ npm run install:ci
 npm run build
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_worthless_william_stryker.sql
 node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0001_product_profitability.sql
+node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0002_management_report.sql
 npm run dev
 ```
 
@@ -28,6 +29,7 @@ Geliştirme sunucusunun yazdığı yerel adresi açın. Normal yerel kurulumda `
 npm test
 npx tsc --noEmit
 npm run build
+npm run test:api
 ```
 
 ## GitHub ve canlı yayın

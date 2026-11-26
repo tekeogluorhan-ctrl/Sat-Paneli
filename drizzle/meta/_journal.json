@@ -15,6 +15,13 @@
       "when": 1795529486259,
       "tag": "0001_product_profitability",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795703948515,
+      "tag": "0002_management_report",
+      "breakpoints": true
     }
   ]
 }

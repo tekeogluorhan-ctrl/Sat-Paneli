@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./profit/profit.css";
+import "./management/management.css";
 export const metadata: Metadata = {
   title:"Kanal Atlası | E-ticaret paneli",
   description:"Trendyol ve Shopify mağazalarınızın siparişlerini, ürünlerini ve stoklarını tek panelde izleyin.",
