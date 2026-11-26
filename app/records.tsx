@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
 import { Search, Download, ChevronLeft, ChevronRight, Boxes, ShoppingBag } from "lucide-react";
-import { channelIds, names, amountText, countText, states, counted, dateTime, type Channel, type Order, type StockGroup, type Product } from "@/lib/commerce/model";
-import { ChannelName, StatusTag, Select, Dialog, saveCsv, type OrderFilter, type StockFilter } from "./panel-ui";
+import { channelIds, names, amountText, countText, states, dateTime, type Channel, type Order, type StockGroup, type Product } from "@/lib/commerce/model";
+import { orderPivot } from "@/lib/commerce/order-filters";
+import { ChannelName, StatusTag, Dialog, saveCsv, type OrderFilter, type StockFilter } from "./panel-ui";
 
 const stamp=(at:number)=> dateTime(at,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
 const normalized=(s:string)=>s.trim().toLocaleLowerCase("tr");
@@ -30,21 +31,40 @@ export function Recent({rows,onDetail,allOrders}:{rows:Order[];onDetail:(row:Ord
   return <section className="panel record-panel"><div className="section-heading"><div className="section-inline"><span className="section-icon"><ShoppingBag size={19}/></span><h2>Son siparişler</h2></div><button className="text-btn" onClick={allOrders}>Tüm siparişler</button></div>
   {rows.length?<OrderTable rows={rows.slice(0,5)} onDetail={onDetail}/>:<Empty/>}</section>;
 }
+function OrderFilterChoices<T extends string>({title,choices,selected,onChange}:{
+  title:string; choices:{value:T;label:string;count:number}[]; selected:T; onChange:(value:T)=>void;
+}) {
+  return <div className="order-filter-group" role="group" aria-label={title}>
+    <span className="order-filter-title" aria-hidden="true">{title}</span>
+    <div className="order-filter-choices">
+      {choices.map(({value,label,count})=><button className="order-filter-button" type="button" key={value}
+        aria-pressed={value===selected} onClick={()=>onChange(value)}>
+        {label}
+        <span className="order-filter-count">{countText(count)}<span className="sr-only"> kayıt</span></span>
+      </button>)}
+    </div>
+  </div>;
+}
 export function Orders({orders,filter,setFilter,channel,setChannel,onDetail,demo}:{orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:Channel|"all";setChannel:(v:Channel|"all")=>void;onDetail:(o:Order)=>void;demo:boolean}) {
   const [q,setQ]=useState(""), [page,setPage]=useState(1);
-  const sorted=orders.filter(o=>(channel==="all"||channel===o.channel) && (filter==="all"||(filter==="active"?counted(o):filter==="open"?["new","preparing"].includes(o.status):o.status===filter)) &&
-    normalized([o.number,o.title,o.sku,o.id].join(" ")).includes(normalized(q)));
-  const current=Math.min(page,Math.max(1,Math.ceil(sorted.length/12)));
+  const {rows,channels,statuses}=orderPivot(orders,q,channel,filter);
+  const current=Math.min(page,Math.max(1,Math.ceil(rows.length/12)));
   const download=()=>saveCsv((demo?"ornek-":"")+"siparisler", [["Kanal","Sipariş","Kayıt / paket","Tarih (Türkiye)","Durum","Tutar","Para birimi","İlk ürün","İlk ürün kodu"],
-    ...sorted.map(o=>[names[o.channel],o.number,o.id,dateTime(o.at,{dateStyle:"short",timeStyle:"short"}),states[o.status],o.amount,o.currency,o.title,o.sku])]);
+    ...rows.map(o=>[names[o.channel],o.number,o.id,dateTime(o.at,{dateStyle:"short",timeStyle:"short"}),states[o.status],o.amount,o.currency,o.title,o.sku])]);
   const clear=()=>{setQ("");setFilter("all");setChannel("all");setPage(1);};
   return <section className="panel record-panel"><div className="section-heading"><div className="section-inline"><span className="section-icon"><ShoppingBag size={19}/></span><h2>Sipariş kayıtları</h2></div>
-    <button className="btn subtle" disabled={!sorted.length} onClick={download}><Download size={16}/> CSV indir</button></div>
-    <div className="filters"><SearchBox q={q} setQ={s=>{setQ(s);setPage(1);}} placeholder="Sipariş no, ilk ürün veya ürün kodu ara"/>
-      <Select label="Satış kanalı" value={channel} onChange={v=>{setChannel(v as Channel|"all");setPage(1);}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select>
-      <Select label="Sipariş durumu" value={filter} onChange={v=>{setFilter(v as OrderFilter);setPage(1);}}><option value="all">Tüm durumlar</option><option value="active">Tutara dahil</option><option value="open">Hazırlanacak</option>{Object.entries(states).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select></div>
-    {sorted.length?<OrderTable rows={sorted.slice((current-1)*12,current*12)} onDetail={onDetail}/>:<Empty onClear={clear}/>}
-    <Pagination total={sorted.length} page={current} setPage={setPage}/><p className="table-note">Trendyol’da bölünen paketler ayrı satırda görünür. Özette sipariş adedi, her kanalın tekil sipariş numaralarıyla hesaplanır.</p></section>;
+    <button className="btn subtle" disabled={!rows.length} onClick={download}><Download size={16}/> CSV indir</button></div>
+    <div className="filters order-filters">
+      <div className="order-filter-search">
+        <SearchBox q={q} setQ={s=>{setQ(s);setPage(1);}} placeholder="Sipariş no, ilk ürün veya ürün kodu ara"/>
+        {(q||channel!=="all"||filter!=="all")&&rows.length>0&&<button className="text-btn" type="button" onClick={clear}>Temizle</button>}
+      </div>
+      <OrderFilterChoices title="Satış kanalı" choices={channels} selected={channel} onChange={v=>{setChannel(v);setPage(1);}}/>
+      <OrderFilterChoices title="Sipariş durumu" choices={statuses} selected={filter} onChange={v=>{setFilter(v);setPage(1);}}/>
+      <span className="sr-only" role="status">{countText(rows.length)} kayıt</span>
+    </div>
+    {rows.length?<OrderTable rows={rows.slice((current-1)*12,current*12)} onDetail={onDetail}/>:<Empty onClear={clear}/>}
+    <Pagination total={rows.length} page={current} setPage={setPage}/><p className="table-note">Trendyol’da bölünen paketler ayrı satırda görünür. Özette sipariş adedi, her kanalın tekil sipariş numaralarıyla hesaplanır.</p></section>;
 }
 export function OrderDetail({o,close}:{o:Order;close:()=>void}) {
   return <Dialog title={"Sipariş "+o.number} onClose={close}><div className="detail-banner"><ChannelName channel={o.channel}/><StatusTag status={o.status}/></div><dl className="details">
