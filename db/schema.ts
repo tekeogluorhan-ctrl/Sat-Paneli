@@ -29,3 +29,16 @@ export const productAnalyses = sqliteTable("product_analyses", {
   primaryKey({ columns: [table.owner, table.id] }),
   uniqueIndex("product_analyses_channel_sku").on(table.owner, table.channel, table.currency, table.sku),
 ]);
+
+export const managementEntries = sqliteTable("management_entries", {
+  owner: text("owner").notNull(),
+  channel: text("channel", {enum:["trendyol","shopify"]}).notNull(),
+  account: text("account").notNull(),
+  currency: text("currency").notNull(),
+  kind: text("kind", {enum:["cost","cost-line","freight","freight-line","sales-line"]}).notNull(),
+  key: text("entry_key").notNull(),
+  effective: integer("effective").notNull(),
+  amount: integer("amount_minor").notNull(),
+  source: text("source").notNull(),
+  revision: text("revision").notNull(),
+}, t=>[primaryKey({columns:[t.owner,t.channel,t.account,t.currency,t.kind,t.key,t.effective]})]);

@@ -4,10 +4,9 @@ import { ChevronDown, ChevronRight, CircleDollarSign, Coins, Download, FileChart
 import { ChannelName, Select, saveCsv } from "../panel-ui";
 import { Pagination, SearchBox } from "../records";
 import { countText } from "@/lib/commerce/model";
-import { analysisNames, groupMargin, groupedCosts, measure, money, percent, profitStatus, signClass, statusNames, summarize, type AnalysisChannel, type ProfitFilter, type ProfitGroup, type ProfitRecord } from "@/lib/commerce/profit";
+import { analysisNames, groupMargin, filteredGroups, measure, money, percent, profitStatus, signClass, statusNames, summarize, type AnalysisChannel, type ProfitFilter, type ProfitGroup, type ProfitRecord } from "@/lib/commerce/profit";
 
 type Props = {records:ProfitRecord[];example:boolean;currency:string;onCurrency:(c:string)=>void;onEdit:(entry:ProfitRecord)=>void;onAdd:()=>void};
-const normalize=(s:string)=>s.trim().toLocaleLowerCase("tr");
 const avg=(n:number,units:number)=>n/units/100;
 function reportCsv(groups:ProfitGroup[],example:boolean) {
   const header=["Ürün kodu","Ürün adı","Kanallar","Para birimi","Analiz adedi","Ort. satış fiyatı","Ort. alış fiyatı","Ort. kargo","Ort. diğer maliyet","Ort. komisyon","Ort. birim maliyet","Ort. birim kâr","Toplam satış","Toplam maliyet","Toplam kâr","Kâr marjı (%)","Sonuç"];
@@ -33,9 +32,7 @@ function ChannelDetails({group,onEdit}:{group:ProfitGroup;onEdit:(entry:ProfitRe
 export function ProfitReport({records,example,currency,onCurrency,onEdit,onAdd}:Props) {
   const [query,setQuery]=useState(""),[channel,setChannel]=useState("all"),[filter,setFilter]=useState<ProfitFilter>("all"),[sort,setSort]=useState("profit"),[page,setPage]=useState(1),[expanded,setExpanded]=useState("");
   const codes=[...new Set([currency,...records.map(r=>r.currency)])].sort();
-  const entries=records.filter(r=>r.currency===currency&&(channel==="all"||r.channel===channel));
-  const queryText=normalize(query);
-  const groups=groupedCosts(entries).filter(g=>(filter==="all"||profitStatus(g.profit)===filter)&&(!queryText||g.entries.some(r=>normalize(r.name+" "+r.sku).includes(queryText))));
+  const groups=filteredGroups(records,currency,channel,filter,query);
   groups.sort((a,b)=>{
     if(sort==="name")return a.name.localeCompare(b.name,"tr");
     if(sort==="loss")return a.profit-b.profit||a.sku.localeCompare(b.sku,"tr");

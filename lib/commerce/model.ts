@@ -1,3 +1,5 @@
+import type { SalesLine } from "./management";
+
 export type Channel = "trendyol" | "shopify";
 export const names: Record<Channel, string> = { trendyol: "Trendyol", shopify: "Shopify" };
 export const channelIds: Channel[] = ["trendyol", "shopify"];
@@ -9,13 +11,13 @@ export const states = {
 export type Status = keyof typeof states;
 export type Order = {
   id: string; number: string; channel: Channel; at: number; status: Status;
-  amount: number | null; currency: string; raw: string; title: string; sku: string;
+  amount: number | null; currency: string; raw: string; title: string; sku: string; lines?: SalesLine[]; parcel?: string; customerShipping?: number | null;
 };
 export type Product = {
-  id: string; channel: Channel; name: string; sku: string; quantity: number | null;
+  id: string; channel: Channel; name: string; sku: string; barcode?: string; quantity: number | null;
   price: number | null; currency: string;
 };
-export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean };
+export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean };
 export type Connected = Snapshot & {
   channel: Channel; label: string; syncedAt: number; revision: string; error: string | null;
 };
