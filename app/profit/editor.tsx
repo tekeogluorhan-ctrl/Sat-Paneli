@@ -2,13 +2,16 @@
 import { useState, type FormEvent } from "react";
 import { Calculator, Check, Trash2 } from "lucide-react";
 import { Dialog, Select } from "../panel-ui";
-import { channelIds, names, type Product } from "@/lib/commerce/model";
+import { channelIds, names, type Product, type Connected } from "@/lib/commerce/model";
 import { analysisNames, inputMinor, maxUnits, measure, money, parseMinor, percent, sameListing, type AnalysisChannel, type ProfitInputs, type ProfitRecord } from "@/lib/commerce/profit";
+
+import { categoryFor, selectCommissionRule, type CategoryMapping, type CommissionBasis, type CommissionRule } from "@/lib/commerce/commission";
 
 export type Editing = {id:string;original?:ProfitRecord;product?:Product;preset?:ProfitInputs;example:boolean};
 type Draft = {name:string;sku:string;channel:AnalysisChannel;currency:string;sale:string;purchase:string;shipping:string;extra:string;commissionBp:string;units:string};
 type Props = {
   edit:Editing;catalog:Product[];known:ProfitRecord[];signedIn:boolean;busy:boolean;error:string;
+  connections:Connected[];commissionSettings:{rules:CommissionRule[];mappings:CategoryMapping[]};
   onSave:(p:ProfitInputs)=>void;onDelete:()=>void;onClose:()=>void;onSwitch:(edit:Editing)=>void;
 };
 function makeDraft(edit:Editing):Draft {
@@ -25,8 +28,17 @@ function numbers(d:Draft) {
   if(!/^\d+$/.test(d.units)||!Number.isSafeInteger(units)||units<1||units>maxUnits) return null;
   return {sale,purchase,shipping,extra,commissionBp,units};
 }
-export function ProfitEditor({edit,catalog,known,signedIn,busy,error,onSave,onDelete,onClose,onSwitch}:Props) {
+export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections,commissionSettings,onSave,onDelete,onClose,onSwitch}:Props) {
   const [draft,setDraft]=useState(()=>makeDraft(edit)),[invalid,setInvalid]=useState(""),[confirmDelete,setConfirmDelete]=useState(false);
+  const [basis,setBasis]=useState<CommissionBasis|"">("");
+  const shop=connections.find(c=>c.channel===edit.product?.channel);
+  const account=shop?{channel:shop.channel,account:shop.label}:undefined;
+  const category=account?categoryFor(edit.product,account,commissionSettings.mappings):undefined;
+  const enteredSale=parseMinor(draft.sale);
+  const suggested=!edit.original&&!edit.example&&account&&category&&basis&&draft.channel===account.channel&&enteredSale!==null
+    ?selectCommissionRule(commissionSettings.rules,{...account,categoryId:category.id,currency:draft.currency,at:Date.now(),units:1,
+      net:basis==="net"?enteredSale:null,gross:basis==="gross"?enteredSale:null}):undefined;
+  const suggestedRate=suggested?Math.round(suggested.rateBp*10000/(10000+suggested.includedVatBp)):null;
   const base=numbers(draft);
   const calc=base?measure(base):null;
   const currencyOptions=[...new Set(["TRY","USD","EUR","GBP",draft.currency,...catalog.map(p=>p.currency),...known.map(p=>p.currency)])].sort();
@@ -75,6 +87,13 @@ export function ProfitEditor({edit,catalog,known,signedIn,busy,error,onSave,onDe
       <div className="cost-field-heading"><h3>Birim fiyat ve giderler</h3><p>Tutarları aynı KDV esasında girin. Diğer maliyete ambalaj veya işçilik ekleyebilirsiniz.</p></div>
       <div className="analysis-fields numbers-fields">{fields.map(([k,label,unit,required])=><label className="field" key={k}>{label}
         <span className="amount-input"><input inputMode={k==="units"?"numeric":"decimal"} value={draft[k]} required={required} maxLength={20} onChange={e=>set(k,e.target.value)} placeholder={required?"":"0"} aria-label={label}/><span>{unit}</span></span></label>)}</div>
+      {!edit.original&&!edit.example&&category&&commissionSettings.rules.length>0&&<div className="profit-note commission-suggestion">
+        <div><label className="field">Senaryo satış fiyatının KDV esası<select value={basis} onChange={e=>setBasis(e.target.value as CommissionBasis|"")}>
+          <option value="">KDV esasını seç</option><option value="net">KDV hariç</option><option value="gross">KDV dahil</option></select></label>
+          {basis&&suggestedRate===null&&<p>Bu fiyat ve kategori için eşleşen oran bulunamadı.</p>}
+          {suggestedRate!==null&&<button type="button" className="text-btn" onClick={()=>set("commissionBp",inputMinor(suggestedRate))}>
+            {category.name} · {percent(suggestedRate/100)} önerisini uygula</button>}</div>
+      </div>}
       <div className="live-calc" aria-live="polite"><div className="calc-caption"><Calculator size={16}/> Hesaplanan sonuç</div>
         <div className="calc-values"><div><small>Birim maliyet</small><b>{calc?money(calc.cost,draft.currency):"—"}</b></div><div><small>Birim kâr</small><b className={calc&&calc.profit<0?"loss-result":"gain-result"}>{calc?money(calc.profit,draft.currency):"—"}</b></div><div><small>Kâr marjı</small><b>{percent(calc?.margin??null)}</b></div><div><small>Toplam kâr</small><b>{calc&&base?money(calc.profit*base.units,draft.currency):"—"}</b></div></div>
       </div>

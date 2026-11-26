@@ -1,4 +1,4 @@
-import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const channels = sqliteTable("channels", {
   owner: text("owner").notNull(),
@@ -42,3 +42,48 @@ export const managementEntries = sqliteTable("management_entries", {
   source: text("source").notNull(),
   revision: text("revision").notNull(),
 }, t=>[primaryKey({columns:[t.owner,t.channel,t.account,t.currency,t.kind,t.key,t.effective]})]);
+
+export const commissionRules = sqliteTable("commission_rules", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  revision:text("revision").notNull(),
+  channel:text("channel",{enum:["trendyol","shopify"]}).notNull(),
+  account:text("account").notNull(),
+  categoryId:text("category_id").notNull(),
+  categoryName:text("category_name").notNull(),
+  currency:text("currency").notNull(),
+  from:integer("starts_at").notNull(),
+  until:integer("ends_at"),
+  minimum:integer("minimum_minor").notNull(),
+  maximum:integer("maximum_minor"),
+  basis:text("basis",{enum:["net","gross"]}).notNull(),
+  rateBp:integer("rate_bp").notNull(),
+  includedVatBp:integer("included_vat_bp").notNull(),
+  note:text("note").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  index("commission_rule_selection").on(t.owner,t.channel,t.account,t.categoryId,t.currency,t.from),
+]);
+
+export const commissionCategories = sqliteTable("commission_categories", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:["trendyol","shopify"]}).notNull(),
+  account:text("account").notNull(),
+  productId:text("product_id").notNull(),
+  categoryId:text("category_id").notNull(),
+  categoryName:text("category_name").notNull(),
+}, t=>[primaryKey({columns:[t.owner,t.channel,t.account,t.productId]})]);
+
+export const commissionFacts = sqliteTable("commission_facts", {
+  owner:text("owner").notNull(),
+  key:text("line_key").notNull(),
+  at:integer("order_at").notNull(),
+  ruleId:text("rule_id"),
+  amount:integer("verified_minor"),
+  snapshot:text("verified_snapshot"),
+  reference:text("reference"),
+  revision:text("revision"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.key]}),
+  index("commission_facts_period").on(t.owner,t.at),
+]);

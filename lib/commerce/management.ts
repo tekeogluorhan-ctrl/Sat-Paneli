@@ -1,7 +1,8 @@
-import { type Channel, type Order, type Product, day, startOfDay } from "./model";
+import { type Channel, type Order, type Product, type ProductCategory, day, startOfDay } from "./model";
 
 export type SalesLine = {
   id: string; name: string; sku: string; variant?: string; barcode?: string; currency?: string;
+  category?:ProductCategory; commissionGross?:number|null; commissionAdjusted?:boolean; commissionVersion?:string;
   ordered: number; units: number | null; sales: number | null; shippedValue: number | null;
 };
 export type EntryKind = "cost" | "cost-line" | "freight" | "freight-line" | "sales-line";
@@ -113,13 +114,13 @@ export function ranked(rows:ReportRow[], byProfit:boolean){
 export function managementDemo(now:number){
   const at=startOfDay(now)-day+12*3600000, account="Örnek mağaza";
   const lines:SalesLine[]=[
-    {id:"1",sku:"EV-207",name:"Seramik kupa",variant:"1",ordered:2,units:2,sales:60000,shippedValue:60000},
-    {id:"2",sku:"MT-132",name:"Servis tahtası",variant:"2",ordered:1,units:1,sales:40000,shippedValue:40000},
+    {id:"1",sku:"EV-207",name:"Seramik kupa",variant:"1",ordered:2,units:2,sales:60000,shippedValue:60000,category:{id:"demo-cups",name:"Kupa ve fincan"}},
+    {id:"2",sku:"MT-132",name:"Servis tahtası",variant:"2",ordered:1,units:1,sales:40000,shippedValue:40000,category:{id:"demo-boards",name:"Sunum ve servis"}},
   ];
   const shipments:Shipment[]=[{id:"pkg-1042",number:"A-1042",channel:"trendyol",account,at,status:"delivered",
     currency:"TRY", amount:1000,raw:"",title:lines[0].name,sku:lines[0].sku,lines}];
   const products:Product[]=lines.map((l,i)=>({id:l.variant!,sku:l.sku,name:l.name,channel:"trendyol",
-    currency:"TRY",quantity:i===0?18:7,price:i===0?329:449}));
+    currency:"TRY",category:l.category,quantity:i===0?18:7,price:i===0?329:449}));
   const base={account,channel:"trendyol" as const,currency:"TRY",source:"Örnek kayıt",revision:"example"};
   const entries:ReportEntry[]=[
     {...base,kind:"cost",key:lines[0].sku,effective:at-day,amount:18000},
