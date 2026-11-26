@@ -79,7 +79,62 @@ try {
   assert.equal((await report("alpha",{...lineFreight,key:"nonexistent"})).status,422);
   assert.deepEqual((await report("beta")).result,{entries:[]});
   assert.equal((await report("alpha")).result.entries.length,2);
-  console.log("PASS Worker and D1 API checks for scenario calculations and management report records");
+  const commissions=(user,payload,requestOrigin)=>api(user,payload,requestOrigin,"commissions");
+  const baseRule={action:"save",channel:"trendyol",account:"1234",categoryId:"cat",categoryName:"Mutfak",currency:"TRY",
+    from:Date.parse("2026-11-20T00:00:00+03:00"),until:null,minimum:100000,maximum:null,basis:"net",rateBp:1200,includedVatBp:0,note:""};
+  assert.equal((await commissions(null)).status,401);
+  assert.equal((await commissions("alpha",baseRule,"http://wrong.example")).status,403);
+  assert.equal((await commissions("beta",baseRule)).status,404);
+  const concurrent=await Promise.all([commissions("alpha",baseRule),commissions("alpha",baseRule)]);
+  assert.deepEqual(concurrent.map(c=>c.status).sort(),[201,409],JSON.stringify(concurrent));
+  assert.equal((await commissions("alpha",{...baseRule,minimum:0,maximum:100000,rateBp:1500})).status,201);
+  assert.equal((await commissions("alpha",{...baseRule,minimum:0,maximum:50000,basis:"gross"})).status,409);
+  assert.equal((await commissions("alpha",{...baseRule,currency:"EUR",rateBp:0})).status,201);
+  const settings=(await commissions("alpha")).result;
+  assert.equal(settings.rules.length,3);
+  assert.equal(settings.rules[0].owner,undefined);
+  assert.deepEqual((await commissions("beta")).result,{rules:[],mappings:[]});
+  const commissionProduct={id:"p-1",sku:"EV-207",name:"QA kupa",currency:"TRY",channel:"trendyol",price:1000,quantity:1};
+  const commissionLine={id:"line-1",sku:"EV-207",name:"QA kupa",variant:"p-1",ordered:1,units:1,sales:100000,shippedValue:100000};
+  const commissionOrder={id:"pkg-1042",number:"QA",at,currency:"TRY",channel:"trendyol",status:"delivered",lines:[commissionLine]};
+  const setOrder=order=>db.prepare("UPDATE channels SET snapshot=? WHERE owner=?")
+    .bind(JSON.stringify({orders:[order],products:[commissionProduct],partial:false}),"alpha").run();
+  await setOrder(commissionOrder);
+  const runReport=async()=>{
+    const reply=await commissions("alpha",{action:"report"});
+    assert.equal(reply.status,200,JSON.stringify(reply.result));
+    assert.equal(reply.result.results.length,1);
+    return reply.result.results[0];
+  };
+  assert.equal((await runReport()).amount,null);
+  assert.equal((await commissions("alpha",{action:"map",channel:"trendyol",account:"1234",productId:"p-1",categoryId:"cat",categoryName:"Mutfak"})).status,200);
+  const match=await runReport();
+  assert.equal(match.source,"rule");
+  assert.equal(match.amount,12000);
+  assert.equal((await runReport()).rule.id,match.rule.id);
+  const cutoff=Date.parse("2026-11-25T00:00:00+03:00");
+  const close={action:"close",id:match.rule.id,revision:match.rule.revision,until:cutoff};
+  assert.equal((await commissions("beta",close)).status,409);
+  assert.equal((await commissions("alpha",close)).status,200);
+  assert.equal((await commissions("alpha",close)).status,409);
+  assert.equal((await commissions("alpha",{...baseRule,from:cutoff,rateBp:800})).status,201);
+  assert.equal((await runReport()).amount,12000);
+  const verify={action:"verify",key:match.key,snapshot:match.snapshot,revision:null,amount:10000,reference:"QA-01"};
+  assert.equal((await commissions("beta",verify)).status,404);
+  assert.equal((await commissions("alpha",verify)).status,200);
+  assert.equal((await commissions("alpha",verify)).status,409);
+  const verified=await runReport();
+  assert.equal(verified.amount,10000);
+  assert.equal(verified.source,"verified");
+  await setOrder({...commissionOrder,status:"returned",lines:[{...commissionLine,units:0,sales:0}]});
+  const returned=await runReport();
+  assert.equal(returned.amount,null);
+  assert.equal(returned.rule.id,match.rule.id);
+  assert.equal((await commissions("alpha",{...verify,revision:verified.revision})).status,409);
+  assert.equal((await commissions("alpha",{...verify,revision:verified.revision,snapshot:returned.snapshot,amount:0})).status,200);
+  assert.equal((await runReport()).amount,0);
+  assert.equal((await db.prepare("SELECT count(*) AS count FROM commission_facts WHERE owner=?").bind("alpha").first()).count,1);
+  console.log("PASS Worker and D1 API checks for scenario, management and category commission records");
 } finally {
   await mf.dispose();
 }

@@ -52,3 +52,10 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - `management_entries` mağaza, kanal ve para birimine göre dönemsel ve siparişe özel birim maliyetleri, paket veya satır kargosunu ve doğrulanmış net satış düzeltmelerini saklar. Maliyet ve satıcı giderleri KDV hariç girilir. Paket kargosu iade öncesi indirimli satış tutarına, o tutar yoksa gönderilen adetlere göre kuruş hassasiyetinde paylaştırılır.
 - Trendyol fatura sorgusu giden kargo tutarını sipariş numarası ve kargo paketinin kimliğiyle eşleştirir. Kargo gideri kullanıcı tarafından da doğrulanabilir. Shopify’da ürünle eşleştirilemeyen iade düzeltmeleri için net ürün satışı elle doğrulanabilir.
 - Kargo sonrası ürün kârı, net satıştan tarihsel ürün maliyetini ve satıcı kargosunu düşer. Kâr ve marj yalnız hesaplanabilen satırlardan oluşur. Müşteriden alınan kargo ve güncel katalog fiyatı ayrıntıda ayrı alanlardır.
+
+## Mağaza ve kategori komisyonu
+
+- `commission_rules` mağaza, kategori, para birimi, geçerlilik ve birim fiyat kademesine göre değişmez oranları saklar. Bir dönem sona erdirilebilir. Dönem ve fiyat çakışması SQLite yazma işleminin içinde kontrol edilir. Alt sınırlar dahil, üst fiyat sınırı ve bitiş günü hariçtir.
+- Kategori sipariş satırından veya tekil katalog eşleşmesinden gelir. `commission_categories` kullanıcı tarafından doğrulanmış ürün eşlemesini tutar. Siparişin işlenme tarihi varsa o tarih, aksi durumda sipariş tarihi kullanılır.
+- `commission_facts` sipariş satırına ilk uygulanan oranı ve varsa KDV hariç doğrulanmış kesintiyi kaydeder. Orandan hesaplanan tutar ve hakedişten doğrulanan tutar raporda etiketlenir. Değişen satışlarda önceki doğrulama tekrar teyit ister. İade sonrası komisyon bilinmiyorsa komisyon sonrası kâr boş kalır.
+- Yönetim Raporu’nda kargo sonrası kâr ve komisyon sonrası kâr ayrı ölçülerdir. Ürün Kârlılığı senaryosu bakım oranını öneri olarak kullanabilir.

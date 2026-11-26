@@ -52,7 +52,7 @@ const quantity = z.number().int().nonnegative();
 const tyLine = z.object({
   lineId:id.optional(), productName:z.string().nullish(), stockCode:z.string().nullish(),
   barcode:id.nullish(), quantity:quantity.optional(), lineUnitPrice:optNumber, vatRate:optNumber, currencyCode:currency.optional(),
-  orderLineItemStatusName:z.string().nullish(),
+  orderLineItemStatusName:z.string().nullish(), productCategoryId:id.nullish(),
   discountDetails:z.array(z.object({lineItemPrice:optNumber})).optional(),
 });
 const tyClaim = z.object({
@@ -90,7 +90,9 @@ export function trendSalesLine(l:z.infer<typeof tyLine>, fallback:string, raw:st
     ?detail.reduce((total,d)=>total+d.lineItemPrice!,0):l.lineUnitPrice===null?null:l.lineUnitPrice*ordered;
   const net=(gross:number|null)=>gross===null||l.vatRate===null||l.vatRate<0||expected&&l.currencyCode&&l.currencyCode!==expected?null:minor(gross/(1+l.vatRate/100));
   const varies=detail?.length===ordered&&new Set(detail.map(d=>d.lineItemPrice)).size>1;
-  return {id:l.lineId??fallback,sku:short(l.stockCode),name:short(l.productName),barcode:l.barcode??undefined,currency:l.currencyCode,ordered:cancelled?0:ordered,units,
+  const category=l.productCategoryId?{id:l.productCategoryId,name:l.productCategoryId}:undefined;
+  return {category,commissionAdjusted:returned||Boolean(returns),
+    commissionGross:units&&units===ordered&&sum!==null&&sum>=0?minor(sum):null,id:l.lineId??fallback,sku:short(l.stockCode),name:short(l.productName),barcode:l.barcode??undefined,currency:l.currencyCode,ordered:cancelled?0:ordered,units,
     sales:units===0?0:units===null||sum===null||(units!==ordered&&varies)?null:net(sum*units/ordered),shippedValue:cancelled?0:net(sum)};
 }
 export async function importTrendFreight(credentials:Credentials,serial:string,orderNumber:string,parcel:string) {
@@ -113,7 +115,7 @@ const tyOrder = z.object({
   createdBy:z.string().nullish(),originPackageIds:z.array(id).nullish(),
 });
 const tyProduct = z.object({
-  title: z.string(), variants: z.array(z.object({
+  title: z.string(), categoryId:id.nullish(), categoryName:z.string().nullish(), variants: z.array(z.object({
     variantId: id.optional(), barcode: id.optional(), stockCode: z.string().nullish(),
     stock: z.object({quantity:optNumber}).nullish(), price: z.object({salePrice:optNumber}).nullish(),
     archived: z.boolean().optional(),
@@ -188,7 +190,8 @@ async function loadTrendyol(c: Credentials, now: number): Promise<Snapshot> {
         if (!identifier) throw invalidReply();
         if (products.size === limit && !products.has(identifier)) { partial = true; continue; }
         products.set(identifier,{ id:identifier,channel:"trendyol",name:short(row.title),sku:short(variant.stockCode),
-          quantity:variant.stock?.quantity ?? null,price:variant.price?.salePrice ?? null,currency:"TRY",barcode:variant.barcode });
+          quantity:variant.stock?.quantity ?? null,price:variant.price?.salePrice ?? null,currency:"TRY",barcode:variant.barcode,
+          category:row.categoryId?{id:row.categoryId,name:short(row.categoryName)||row.categoryId}:undefined });
       }
     }
     if (page+1 >= res.totalPages) break;
@@ -199,19 +202,20 @@ async function loadTrendyol(c: Credentials, now: number): Promise<Snapshot> {
 const shopMoneyFields="{shopMoney{amount currencyCode}}";
 const pageFields="pageInfo{hasNextPage endCursor}";
 const shopLineFields="id title sku quantity currentQuantity variant{id} originalTotalSet"+shopMoneyFields+
-  " discountAllocations{allocatedAmountSet"+shopMoneyFields+"} priceAfterAllDiscountsBeforeTaxesSet"+shopMoneyFields;
-const queryOrders = 'query Orders($cursor:String,$filter:String!) { orders(first:25,after:$cursor,sortKey:CREATED_AT,reverse:true,query:$filter) { nodes { id name createdAt cancelledAt test displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet { shopMoney { amount currencyCode } } currentShippingPriceSet { shopMoney { amount currencyCode } } lineItems(first:10) { nodes { '+shopLineFields+' } '+pageFields+' } } '+pageFields+' } }';
+  " taxLines{priceSet"+shopMoneyFields+"} discountAllocations{allocatedAmountSet"+shopMoneyFields+"} priceAfterAllDiscountsBeforeTaxesSet"+shopMoneyFields;
+const queryOrders = 'query Orders($cursor:String,$filter:String!) { orders(first:25,after:$cursor,sortKey:CREATED_AT,reverse:true,query:$filter) { nodes { id name createdAt processedAt updatedAt cancelledAt test displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet { shopMoney { amount currencyCode } } currentShippingPriceSet { shopMoney { amount currencyCode } } lineItems(first:10) { nodes { '+shopLineFields+' } '+pageFields+' } } '+pageFields+' } }';
 const queryLines='query OrderLines($id:ID!,$cursor:String){order(id:$id){lineItems(first:75,after:$cursor){nodes{'+shopLineFields+'} '+pageFields+'}}}';
 const queryRefundAdjustments="query OrderAdjustments($id:ID!){order(id:$id){refunds{orderAdjustments(first:1){nodes{id}}}}}";
-const queryProducts = 'query Products($cursor:String) { shop { currencyCode } productVariants(first:100,after:$cursor,query:"product_status:ACTIVE") { nodes { id displayName price inventoryQuantity inventoryItem { sku tracked } } pageInfo { hasNextPage endCursor } } }';
+const queryProducts = 'query Products($cursor:String) { shop { currencyCode } productVariants(first:100,after:$cursor,query:"product_status:ACTIVE") { nodes { id displayName price inventoryQuantity inventoryItem { sku tracked } product { category { id name } } } pageInfo { hasNextPage endCursor } } }';
 const pageInfo = z.object({hasNextPage:z.boolean(),endCursor:z.string().nullable()});
 const moneyBag=z.object({shopMoney:z.object({amount:optNumber,currencyCode:currency})});
 const shopLine=z.object({id:z.string(),title:z.string(),sku:z.string().nullish(),quantity,
   currentQuantity:quantity,variant:z.object({id:z.string()}).nullish(),originalTotalSet:moneyBag,
-  priceAfterAllDiscountsBeforeTaxesSet:moneyBag,discountAllocations:z.array(z.object({allocatedAmountSet:moneyBag}))});
+  priceAfterAllDiscountsBeforeTaxesSet:moneyBag,taxLines:z.array(z.object({priceSet:moneyBag})).optional(),discountAllocations:z.array(z.object({allocatedAmountSet:moneyBag}))});
 const shopLines=z.object({nodes:z.array(shopLine),pageInfo});
 const spOrder = z.object({
   id:z.string(), name:z.string(), createdAt:z.string().datetime({offset:true}), cancelledAt:z.string().nullable(),
+  processedAt:z.string().datetime({offset:true}).nullish(),updatedAt:z.string().datetime({offset:true}).optional(),
   test:z.boolean(), displayFinancialStatus:z.string().nullable(), displayFulfillmentStatus:z.string(),
   currentTotalPriceSet:moneyBag,currentShippingPriceSet:moneyBag,lineItems:shopLines,
 });
@@ -222,8 +226,12 @@ export function shopSalesLine(l:z.infer<typeof shopLine>, expected:string, statu
   const discounts=l.discountAllocations.map(d=>d.allocatedAmountSet.shopMoney);
   const shippedValue=original.currencyCode===expected&&original.amount!==null&&discounts.every(d=>d.currencyCode===expected&&d.amount!==null)
     ?minor(Math.max(0,original.amount-discounts.reduce((n,d)=>n+d.amount!,0))):null;
+  const sales=cancelled||returned?0:current.currencyCode===expected?minor(current.amount):null;
+  const taxes=l.taxLines?.map(t=>t.priceSet.shopMoney)??null;
+  const commissionGross=!cancelled&&!returned&&sales!==null&&units===ordered&&taxes?.every(t=>t.currencyCode===expected&&t.amount!==null)
+    ?minor(current.amount!+taxes.reduce((sum,t)=>sum+t.amount!,0)):null;
   return {id:l.id,name:short(l.title),sku:short(l.sku),variant:l.variant?.id,ordered,units,currency:current.currencyCode,
-    sales:cancelled||returned?0:current.currencyCode===expected?minor(current.amount):null,shippedValue:cancelled?0:shippedValue};
+    sales,shippedValue:cancelled?0:shippedValue,commissionGross,commissionAdjusted:returned||units<ordered};
 }
 export async function allShopLines(initial:z.infer<typeof shopLines>, next:(cursor:string)=>Promise<z.infer<typeof shopLines>>) {
   let page=initial;
@@ -240,6 +248,7 @@ export async function allShopLines(initial:z.infer<typeof shopLines>, next:(curs
 const spProduct = z.object({
   id:z.string(), displayName:z.string(), price:optNumber, inventoryQuantity:optNumber,
   inventoryItem:z.object({sku:z.string().nullish(),tracked:z.boolean()}),
+  product:z.object({category:z.object({id:z.string(),name:z.string()}).nullish()}).nullish(),
 });
 const statusShopify = (cancelled: boolean, financial: string | null, fulfillment: string): Status => {
   if (cancelled || financial === "VOIDED") return "cancelled";
@@ -291,11 +300,13 @@ async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
         const unassigned=await query(queryRefundAdjustments,{id:row.id}).then(reply=>
           z.object({order:z.object({refunds:z.array(z.object({orderAdjustments:z.object({nodes:z.array(z.object({id:z.string()}))})}))})})
             .parse(reply).order.refunds.some(refund=>refund.orderAdjustments.nodes.length>0)).catch(()=>true);
-        if(unassigned)lines=lines.map(l=>l.units===0?l:{...l,sales:null});
+        lines=lines.map(l=>unassigned&&l.units!==0
+          ?{...l,sales:null,commissionGross:null,commissionAdjusted:true,commissionVersion:row.updatedAt}
+          :l.commissionAdjusted?{...l,commissionVersion:row.updatedAt}:l);
       }
       const shipping=row.currentShippingPriceSet.shopMoney;
       orders.set(row.id,{id:row.id,number:short(row.name),channel:"shopify",at:Date.parse(row.createdAt),amount:money.amount,
-        currency:money.currencyCode,status,lines,customerShipping:shipping.currencyCode===money.currencyCode?shipping.amount:null,
+        currency:money.currencyCode,status,lines,commissionAt:row.processedAt?Date.parse(row.processedAt):undefined,customerShipping:shipping.currencyCode===money.currencyCode?shipping.amount:null,
         raw:[row.displayFinancialStatus,row.displayFulfillmentStatus].filter(Boolean).join(" / "),title:short(line?.title),sku:short(line?.sku)});
     }
     if (!connection.pageInfo.hasNextPage) break;
@@ -307,7 +318,7 @@ async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
   for (let page=0;page<4;page++) {
     const {shop,productVariants:connection} = z.object({shop:z.object({currencyCode:currency}),productVariants:z.object({ nodes:z.array(spProduct),pageInfo })}).parse(await query(queryProducts,{cursor}));
     for (const row of connection.nodes) products.set(row.id,{id:row.id,channel:"shopify",name:short(row.displayName),sku:short(row.inventoryItem.sku),
-      quantity:row.inventoryItem.tracked ? row.inventoryQuantity : null,price:row.price,currency:shop.currencyCode});
+      quantity:row.inventoryItem.tracked ? row.inventoryQuantity : null,price:row.price,currency:shop.currencyCode,category:row.product?.category??undefined});
     if (!connection.pageInfo.hasNextPage) break;
     if (!connection.pageInfo.endCursor || cursor === connection.pageInfo.endCursor) throw invalidReply();
     cursor=connection.pageInfo.endCursor;
