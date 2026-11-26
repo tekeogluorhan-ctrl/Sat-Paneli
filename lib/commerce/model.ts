@@ -10,12 +10,13 @@ export const states = {
 };
 export type Status = keyof typeof states;
 export type Order = {
-  id: string; number: string; channel: Channel; at: number; status: Status;
+  id: string; number: string; channel: Channel; at: number; status: Status; commissionAt?:number;
   amount: number | null; currency: string; raw: string; title: string; sku: string; lines?: SalesLine[]; parcel?: string; customerShipping?: number | null;
 };
+export type ProductCategory = {id:string; name:string};
 export type Product = {
   id: string; channel: Channel; name: string; sku: string; barcode?: string; quantity: number | null;
-  price: number | null; currency: string;
+  price: number | null; currency: string; category?:ProductCategory;
 };
 export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean };
 export type Connected = Snapshot & {

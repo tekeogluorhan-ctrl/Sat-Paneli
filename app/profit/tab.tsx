@@ -1,23 +1,32 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, CircleAlert, CircleCheck, FlaskConical, Info, Plus, X } from "lucide-react";
-import { type Product } from "@/lib/commerce/model";
+import { type Product, type Connected } from "@/lib/commerce/model";
 import { exampleAnalyses } from "@/lib/commerce/profit-demo";
 import { sameListing, type ProfitInputs, type ProfitRecord } from "@/lib/commerce/profit";
 import { ProfitEditor, type Editing } from "./editor";
 import { ProfitReport } from "./report";
+import { commissionRequest } from "../commissions/client";
+import { type CategoryMapping, type CommissionRule } from "@/lib/commerce/commission";
 
 export type AnalyzeRequest={product:Product;example:boolean};
 type Mode="mine"|"example";
 type ResponseData={records?:ProfitRecord[];record?:ProfitRecord;removed?:string;error?:string};
-type Props={liveCatalog:Product[];sampleCatalog:Product[];signedIn:boolean;request:AnalyzeRequest|null;clearRequest:()=>void};
+type Props={connections:Connected[];liveCatalog:Product[];sampleCatalog:Product[];signedIn:boolean;request:AnalyzeRequest|null;clearRequest:()=>void};
 
-export default function ProfitTab({liveCatalog,sampleCatalog,signedIn,request,clearRequest}:Props) {
+export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedIn,request,clearRequest}:Props) {
   const [records,setRecords]=useState<ProfitRecord[]>([]),[examples,setExamples]=useState<ProfitRecord[]>(exampleAnalyses);
   const [loading,setLoading]=useState(signedIn),[loadError,setLoadError]=useState(""),[picked,setPicked]=useState<Mode|null>(null);
   const [edit,setEdit]=useState<Editing|null>(null),[editError,setEditError]=useState(""),[message,setMessage]=useState("");
   const [busy,setBusy]=useState(false),lock=useRef(false),generation=useRef(0);
   const [chosenCurrency,setCurrency]=useState("TRY");
+  const [commissionSettings,setCommissionSettings]=useState<{rules:CommissionRule[];mappings:CategoryMapping[]}>({rules:[],mappings:[]});
+  useEffect(()=>{
+    if(!signedIn||!connections.length)return;
+    let active=true;
+    void commissionRequest().then(r=>{if(active)setCommissionSettings({rules:r.rules??[],mappings:r.mappings??[]});}).catch(()=>{});
+    return()=>{active=false;};
+  },[signedIn,connections]);
   const reload=useCallback(async()=>{
     if(!signedIn)return;
     const run=++generation.current;
@@ -82,7 +91,7 @@ export default function ProfitTab({liveCatalog,sampleCatalog,signedIn,request,cl
       <ProfitReport key={mode} records={list} currency={currency} onCurrency={setCurrency} example={showingExamples}
         onEdit={r=>open({id:r.id,original:r,example:showingExamples})} onAdd={add}/>}
     <div className="profit-note"><Info size={16}/><p>{showingExamples?"Örnek raporda temsili fiyat ve giderler kullanılır. ":""}Toplam kâr, girilen analiz adedi üzerinden hesaplanır. Komisyon birim satış fiyatına uygulanır.</p></div>
-    {edit&&<ProfitEditor key={edit.id} edit={edit} catalog={edit.example?sampleCatalog:liveCatalog} known={edit.example?examples:records}
+    {edit&&<ProfitEditor key={edit.id} edit={edit} connections={connections} commissionSettings={commissionSettings} catalog={edit.example?sampleCatalog:liveCatalog} known={edit.example?examples:records}
       signedIn={signedIn} busy={busy} error={editError} onSave={v=>void mutate(v)} onDelete={()=>void mutate(null)} onSwitch={open} onClose={close}/>}
   </div>;
 }

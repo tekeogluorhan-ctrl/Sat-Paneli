@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { type Connected, type Order, type Channel, type Credentials, channelIds, names, dateTime, since, stockGroups } from "@/lib/commerce/model";
 import { demoData } from "@/lib/commerce/demo";
 import { Brand, Select, type View, type OrderFilter, type StockFilter } from "./panel-ui";
@@ -8,12 +8,13 @@ import { Overview, Freshness } from "./overview";
 import { OrderDetail, Orders, Recent, Stock } from "./records";
 import { Channels, type Action } from "./channel-settings";
 import ManagementTab from "./management/tab";
+import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 
 type ChannelReply = { channels?: Connected[]; signedIn?: boolean; error?: string };
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
-  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Ürün kârlılığı",icon:Calculator}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
+  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Ürün kârlılığı",icon:Calculator}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
 ] as const;
 const headings: Record<View,[string,string]> = {
   ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
@@ -21,6 +22,7 @@ const headings: Record<View,[string,string]> = {
   urunler:["Ürünler ve stok","Aynı ürünün kanallardaki stok miktarlarını ve fiyatlarını karşılaştırın."],
   karlilik:["Ürün kârlılığı","Ürünlerin satış fiyatını, birim maliyetini ve kâr marjını karşılaştırın."],
   yonetim:["Yönetim raporu","En çok satan ürünleri, sipariş kârlılığını ve son katalog durumunu inceleyin."],
+  komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
   kanallar:["Mağaza bağlantıları","Pazaryerinizi ve e-ticaret mağazanızı panele bağlayın."],
 };
 export default function Dashboard({initial,initialError,signedIn,initialTime}:{initial:Connected[];initialError:string;signedIn:boolean;initialTime:number}) {
@@ -85,8 +87,9 @@ export default function Dashboard({initial,initialError,signedIn,initialTime}:{i
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} onDetail={setDetail} demo={demo}/>}
     {page==="urunler"&&!loadFailed&&<Stock groups={groups} filter={stockFilter} setFilter={setStockFilter} demo={demo} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
-    {page==="karlilik"&&<ProfitTab signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
+    {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={connected} now={now} demo={demo} signedIn={signedIn}/>}
+    {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{detail&&<OrderDetail o={detail} close={()=>setDetail(null)}/>}</div>;

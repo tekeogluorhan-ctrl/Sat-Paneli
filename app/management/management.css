@@ -8,7 +8,7 @@
 .management-ranks button:hover,.management-ranks button[aria-pressed=true]{background:#f2ebff}
 .management-ranks small{display:block;color:var(--muted);margin-top:3px}
 .rank-number{color:#8253c8;font-variant-numeric:tabular-nums}
-.management-table{min-width:810px}
+.management-table{min-width:930px}
 .management-table td{font-variant-numeric:tabular-nums}
 .management-table th,.management-table td{padding:9px}
 .management-order th{color:#492980;background:#f4eefb;font-weight:700}
