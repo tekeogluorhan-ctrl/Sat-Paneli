@@ -1,5 +1,6 @@
 "use client";
 import { csvText } from "@/lib/commerce/csv";
+import { siteName } from "@/lib/site-name";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ChevronDown, ShoppingBag, X } from "lucide-react";
 import { type Channel, type Status, names, states } from "@/lib/commerce/model";
@@ -8,7 +9,7 @@ export type View = "ozet" | "siparisler" | "urunler" | "kanallar" | "karlilik" |
 export type { OrderFilter } from "@/lib/commerce/order-filters";
 export type StockFilter = "all" | "diff" | "low";
 export function Brand() {
-  return <span className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span><span>Kanal<span className="brand-light">Atlası</span></span></span>;
+  return <span className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span><span className="brand-name">{siteName}</span></span>;
 }
 export function ChannelMark({channel,small=false}:{channel:Channel;small?:boolean}) {
   return <span className={"channel-mark "+channel+(small?" small":"")} aria-hidden="true">{channel==="trendyol" ? "ty" : <ShoppingBag size={small?16:23} strokeWidth={2.3}/>}</span>;

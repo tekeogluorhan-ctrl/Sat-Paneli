@@ -1,8 +1,8 @@
-# Kanal Atlası mimarisi
+# Ticaret Entegre Paneli mimarisi
 
 ## Kapsam
 
-Kanal Atlası satıcı için bir operasyon ve analiz panelidir. İlk sürümde Trendyol ve Shopify üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Mağaza bağlantısı olmayan oturumlar örnek katalog ve siparişlerle çalışır. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Yönetim raporu sipariş satırlarına tarihsel maliyet ve satıcı kargo giderini bağlar.
+Ticaret Entegre Paneli satıcı için bir operasyon ve analiz panelidir. İlk sürümde Trendyol ve Shopify üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Mağaza bağlantısı olmayan oturumlar örnek katalog ve siparişlerle çalışır. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Yönetim raporu sipariş satırlarına tarihsel maliyet ve satıcı kargo giderini bağlar.
 
 ## Veri akışı
 

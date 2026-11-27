@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { type Connected, type Order, type Channel, type Credentials, channelIds, names, dateTime, since, stockGroups } from "@/lib/commerce/model";
 import { demoData } from "@/lib/commerce/demo";
+import { siteName } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter, type StockFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { OrderDetail, Orders, Recent, Stock } from "./records";
@@ -69,7 +70,7 @@ export default function Dashboard({initial,initialError,signedIn,initialTime}:{i
   const loadFailed=!!initialProblem;
   const freshness=connected.length?Math.min(...connected.map(r=>r.syncedAt)):0;
   const hasError=connected.some(r=>r.error);
-  return <div className="shell"><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label="Kanal Atlası ana sayfa"><Brand/></a>
+  return <div className="shell"><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label={siteName+" ana sayfa"}><Brand/></a>
     <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{nav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
     <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{page==="karlilik"?"Çalışma alanım":demo?"Örnek mağaza":"Mağazalarım"}</strong><small>{page==="karlilik"?"Ürün analizleri":demo?"Demo çalışma alanı":connected.length+" bağlı kanal"}</small></div></div></div></aside>
     <div className="workspace"><header className="topbar"><div className="crumb"><PanelLeft size={18}/><span>Çalışma alanı</span><ChevronRight size={13}/><strong>{nav.find(n=>n.id===page)?.label}</strong></div>

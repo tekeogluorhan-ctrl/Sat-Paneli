@@ -1,4 +1,4 @@
-# Kanal Atlası geliştirme talimatları
+# Ticaret Entegre Paneli geliştirme talimatları
 
 - [Mimariyi](docs/MIMARI.md) ve çalışacağın GitHub Issue’nun kabul ölçütlerini oku. Yalnızca o işin kapsamındaki davranışı değiştir.
 - React ve TypeScript panelini mevcut bileşenlerle geliştir. Mağaza çağrılarını Worker tarafındaki adaptörlerde, hesaplamaları `lib/commerce/profit.ts` içinde tut.
