@@ -1,4 +1,4 @@
-# Kanal Atlası
+# Ticaret Entegre Paneli
 
 Trendyol ve Shopify siparişlerini, ürünlerini ve stoklarını tek yerde izleyen e-ticaret paneli. Ürün kârlılığı ekranı, ürün kodu ve kanal bazında fiyat ve maliyet senaryolarını hesaplar. Yönetim raporu gerçekleşen sipariş satırlarında net satış, tarihsel alış maliyeti, satıcı kargosu ve son katalog durumunu gösterir. Örnek verilerle mağaza bağlamadan denenebilir.
 
@@ -37,4 +37,4 @@ npm run test:api
 
 Her iş için GitHub Issue’da gereksinimi ve kabul ölçütünü yazın. Claude Code değişikliği bir dalda uygular ve inceleme için pull request açar. Sürüm gözden geçirildikten sonra seçilen commit, mevcut özel ChatGPT Sites paneline yayımlanabilir. GitHub’a push, tek başına canlı site sürümünü değiştirmez.
 
-Claude Code’un web arayüzünden GitHub bağlantısını açıp özel Kanal Atlası deposunu seçin. İlk oturumda [ilk iş metnini](docs/ILK_GOREV.md) kullanın. Bağlantı adımları [Anthropic belgelerinde](https://code.claude.com/docs/en/claude-code-on-the-web) yer alır.
+Claude Code’un web arayüzünden GitHub bağlantısını açıp özel Ticaret Entegre Paneli deposunu seçin. İlk oturumda [ilk iş metnini](docs/ILK_GOREV.md) kullanın. Bağlantı adımları [Anthropic belgelerinde](https://code.claude.com/docs/en/claude-code-on-the-web) yer alır.
