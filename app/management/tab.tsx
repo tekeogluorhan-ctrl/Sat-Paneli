@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ChartNoAxesCombined, ClipboardList, Package, ReceiptText } from "lucide-react";
+import { ChartNoAxesCombined, ClipboardList, Coins, Package, ReceiptText, ShoppingBag, SlidersHorizontal,
+  Truck, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { Pagination, SearchBox } from "../records";
 import { commissionRequest } from "../commissions/client";
@@ -118,6 +119,63 @@ function Catalog({products,updates}:{products:Product[];updates:Map<string,numbe
   </li>)}</ul>:<span className="muted">Katalogda eşleşme yok</span>;
 }
 
+function ProfitMetric({label,amount,margin,currency,note}:{
+  label:string; amount:number|null; margin:number|null; currency:string; note:string;
+}){
+  return <div className="management-profit-metric">
+    <span>{label}</span>
+    <strong data-loss={amount!==null&&amount<0}>{value(amount,currency)}</strong>
+    <small><b>{percent(margin)} marj</b>{note}</small>
+  </div>;
+}
+
+function ReportSummary({summary,commissionSummary,rows,currency,period,demo}:{
+  summary:ReturnType<typeof totals>; commissionSummary:ReturnType<typeof commissionTotals>;
+  rows:ReportRow[]; currency:string; period:string; demo:boolean;
+}){
+  const lineCount=rows.length;
+  const tiles=[
+    {label:"Net ürün satışı",icon:ShoppingBag,amount:rows.some(r=>r.line.sales!==null)?summary.sales:null,caption:countText(summary.units)+" net adet"},
+    {label:"Bilinen ürün maliyeti",icon:Package,amount:rows.some(r=>r.cost!==null)?summary.cost:null},
+    {label:"Bilinen satıcı kargosu",icon:Truck,amount:rows.some(r=>r.shipping!==null)?summary.shipping:null},
+    {label:"Bilinen komisyon",icon:ReceiptText,amount:commissionSummary.known?commissionSummary.commission:null,caption:countText(commissionSummary.known)+" satır"},
+  ];
+  return <section className="management-summary" aria-label="Kârlılık özeti">
+    <div className="management-hero">
+      <div className="management-hero-heading">
+        <h2>Kârlılık özeti</h2>
+        <p>{period} · {currency} · KDV hariç{demo?" · Örnek veri":""}</p>
+      </div>
+      <div className="management-profit-pair">
+        <ProfitMetric label="Komisyon sonrası kâr" amount={commissionSummary.complete?commissionSummary.profit:null}
+          margin={commissionSummary.margin} currency={currency} note={countText(commissionSummary.estimated)+" satır orandan hesaplandı"}/>
+        <ProfitMetric label="Kargo sonrası kâr" amount={summary.complete?summary.profit:null}
+          margin={summary.margin} currency={currency} note={countText(summary.complete)+" hesaplanan · "+countText(summary.missing)+" eksik satır"}/>
+      </div>
+      <div className="management-coverage">
+        <p><b>{countText(commissionSummary.complete)} / {countText(lineCount)} satır</b> için komisyon sonrası kâr hesaplandı.</p>
+        <progress value={commissionSummary.complete} max={Math.max(lineCount,1)} aria-label="Komisyon sonrası kârı hesaplanan satırlar"/>
+      </div>
+    </div>
+    <dl className="management-metrics">
+      {tiles.map(({label,icon:Icon,amount,caption})=><div className="management-metric" key={label}>
+        <dt><span aria-hidden="true"><Icon size={17}/></span>{label}</dt>
+        <dd>{value(amount,currency)}{caption&&<small>{caption}</small>}</dd>
+      </div>)}
+    </dl>
+  </section>;
+}
+
+function OrderProfit({net,margin,kargo,kargoMargin,currency}:{
+  net:number|null; margin:number|null; kargo:number|null; kargoMargin:number|null; currency:string;
+}){
+  return <>
+    <strong className={net===null?"":signClass(net)}>{value(net,currency)}</strong>
+    {margin!==null&&<span className="management-margin">{percent(margin)}</span>}
+    <small>Kargo sonrası {value(kargo,currency)}{kargo===null?" · Eksik veri":kargoMargin!==null?" · "+percent(kargoMargin):""}</small>
+  </>;
+}
+
 export default function ManagementTab({connections,now,demo,signedIn}:{connections:Connected[];now:number;demo:boolean;signedIn:boolean}){
   const [entries,setEntries]=useState<ReportEntry[]>([]),[problem,setProblem]=useState(""),[loading,setLoading]=useState(false),[attempt,setAttempt]=useState(0);
   const [start,setStart]=useState(istanbulDate(since(now,7))),[end,setEnd]=useState(istanbulDate(now));
@@ -180,10 +238,21 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
   }
   const orders=[...ordered],current=Math.min(page,Math.max(1,Math.ceil(orders.length/8)));
   const selectedName=filtered.find(r=>r.productKey===selected)?.line.name;
+  const largestUnits=Math.max(1,...chart.map(g=>g.total.units));
+  const defaultStart=istanbulDate(since(now,7)),defaultEnd=istanbulDate(now);
+  const hasFilters=start!==defaultStart||end!==defaultEnd||channel!=="all"||currency!==(codes.includes("TRY")?"TRY":codes[0]??"TRY")||
+    status!=="all"||!!term||!!orderNo||!!selected;
+  const period=validDates
+    ?dateTime(startAt,{day:"numeric",month:"short"})+" – "+dateTime(endAt-day,{day:"numeric",month:"short",year:"numeric"})
+    :"Tarih aralığı bekleniyor";
   const partial=connections.some(c=>c.partial||c.reportPartial||c.orders.some(o=>!o.lines?.length)||!!c.error);
   const coverage=connections.length?Math.max(...connections.map(c=>since(c.syncedAt,14))):since(now,14);
   const matches=(r:ReportRow)=>r.productKey.startsWith("sku:")?data.products.filter(p=>p.sku===r.productKey.slice(4)):r.product?[r.product]:[];
   function resetPage(){setPage(1);setSelected("");}
+  function pickPeriod(days:number){setStart(istanbulDate(since(now,days)));setEnd(defaultEnd);resetPage();}
+  function resetFilters(){
+    pickPeriod(7);setChannel("all");setCurrency("TRY");setStatus("all");setTerm("");setOrderNo("");
+  }
   async function save(input:ReportInput&{invoice?:string;vat?:number}){
     const r=await requestData({action:"save",...input});
     const saved=r.entry;
@@ -194,76 +263,129 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
   }
   const moneyLabel=(n:number)=>value(n,currency);
   return <div className="view-stack management-view">
+    <ReportSummary summary={summary} commissionSummary={commissionSummary} rows={visible} currency={currency} period={period} demo={demo}/>
     <section className="panel management-filters" aria-label="Yönetim raporu filtreleri">
-      <label className="field">Başlangıç<input type="date" value={start} onChange={e=>{setStart(e.target.value);resetPage();}}/></label>
-      <label className="field">Bitiş<input type="date" value={end} onChange={e=>{setEnd(e.target.value);resetPage();}}/></label>
-      <Select label="Rapor kanalı" value={channel} onChange={v=>{setChannel(v);resetPage();}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select>
-      <Select label="Rapor para birimi" value={currency} onChange={v=>{setCurrency(v);resetPage();}}>{(codes.length?codes:[currency]).map(c=><option key={c}>{c}</option>)}</Select>
-      <Select label="Kârlılık sonucu" value={status} onChange={v=>{setStatus(v);resetPage();}}><option value="all">Tüm sonuçlar</option><option value="profit">Kârlı / başabaş</option><option value="loss">Zararda</option><option value="missing">Eksik veri</option></Select>
-      <SearchBox q={term} setQ={v=>{setTerm(v);resetPage();}} placeholder="Ürün veya SKU ara"/>
-      <SearchBox q={orderNo} setQ={v=>{setOrderNo(v);resetPage();}} placeholder="Sipariş no ara"/>
+      <div className="management-filter-heading">
+        <h2><SlidersHorizontal size={17} aria-hidden="true"/> Filtreler</h2>
+        <div className="management-filter-actions">
+          <div className="management-segment" role="group" aria-label="Hazır tarih aralıkları">
+            {[7,14].map(days=><button type="button" key={days} aria-pressed={start===istanbulDate(since(now,days))&&end===defaultEnd}
+              onClick={()=>pickPeriod(days)}>Son {days} gün</button>)}
+          </div>
+          {hasFilters&&<button type="button" className="text-btn management-reset" onClick={resetFilters}>Sıfırla</button>}
+        </div>
+      </div>
+      <div className="management-filter-grid">
+        <label className="field">Başlangıç<input type="date" value={start} onChange={e=>{setStart(e.target.value);resetPage();}}/></label>
+        <label className="field">Bitiş<input type="date" value={end} onChange={e=>{setEnd(e.target.value);resetPage();}}/></label>
+        <div className="management-control"><span aria-hidden="true">Satış kanalı</span>
+          <Select label="Rapor kanalı" value={channel} onChange={v=>{setChannel(v);resetPage();}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select></div>
+        <div className="management-control"><span aria-hidden="true">Para birimi</span>
+          <Select label="Rapor para birimi" value={currency} onChange={v=>{setCurrency(v);resetPage();}}>{(codes.length?codes:[currency]).map(c=><option key={c}>{c}</option>)}</Select></div>
+        <div className="management-control management-result-filter"><span aria-hidden="true">Kârlılık sonucu</span>
+          <Select label="Kârlılık sonucu" value={status} onChange={v=>{setStatus(v);resetPage();}}><option value="all">Tüm sonuçlar</option><option value="profit">Kârlı / başabaş</option><option value="loss">Zararda</option><option value="missing">Eksik veri</option></Select></div>
+      </div>
+      <div className="management-searches">
+        <SearchBox q={term} setQ={v=>{setTerm(v);resetPage();}} placeholder="Ürün veya SKU ara"/>
+        <SearchBox q={orderNo} setQ={v=>{setOrderNo(v);resetPage();}} placeholder="Sipariş no ara"/>
+      </div>
     </section>
     {!validDates&&<p className="notice warning" role="alert">Başlangıç ve bitiş tarihlerini kontrol edin.</p>}
     {problem&&<p className="notice warning" role="alert">{problem} <button className="text-btn" onClick={()=>setAttempt(n=>n+1)}>Yenile</button></p>}
     {loading&&<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor…</p>}
     {changed&&<p className="notice success" role="status">{changed}</p>}
     {(partial||(!demo&&validDates&&startAt<coverage))&&<p className="notice warning">Aktarım kapsamı sınırlı. Tutarlar alınabilen sipariş satırlarını gösterir. Satır ayrıntıları için mağaza verilerini yenileyin.</p>}
-    {demo&&<p className="management-caption">Temsili sipariş verileri · KDV hariç</p>}
-    <div className="profit-totals management-totals">
-      <div className="profit-total hero"><span>Kargo sonrası kâr</span><strong>{summary.complete?moneyLabel(summary.profit):"—"}</strong><small>{summary.complete} hesaplanan · {summary.missing} eksik satır</small></div>
-      <div className="profit-total"><span>Net ürün satışı</span><strong>{visible.some(r=>r.line.sales!==null)?moneyLabel(summary.sales):"—"}</strong><small>{countText(summary.units)} net adet</small></div>
-      <div className="profit-total"><span>Bilinen ürün maliyeti</span><strong>{visible.some(r=>r.cost!==null)?moneyLabel(summary.cost):"—"}</strong><small>KDV hariç</small></div>
-      <div className="profit-total"><span>Bilinen satıcı kargosu</span><strong>{visible.some(r=>r.shipping!==null)?moneyLabel(summary.shipping):"—"}</strong><small>KDV hariç</small></div>
-      <div className="profit-total"><span>Kargo sonrası marj</span><strong>{percent(summary.margin)}</strong><small>Hesaplanabilen satışlara göre</small></div>
-      <div className="profit-total"><span>Bilinen komisyon</span><strong>{commissionSummary.known?moneyLabel(commissionSummary.commission):"—"}</strong><small>KDV hariç · {commissionSummary.known} satır</small></div>
-      <div className="profit-total hero"><span>Komisyon sonrası kâr</span><strong>{commissionSummary.complete?moneyLabel(commissionSummary.profit):"—"}</strong>
-        <small>{commissionSummary.complete} hesaplanan · {visible.length-commissionSummary.complete} eksik · {commissionSummary.estimated} orandan</small></div>
-      <div className="profit-total"><span>Komisyon sonrası marj</span><strong>{percent(commissionSummary.margin)}</strong><small>Hesaplanabilen satışlara göre</small></div>
-    </div>
     <section className="panel record-panel management-ranking">
-      <div className="section-heading"><div className="section-inline"><span className="section-icon"><ChartNoAxesCombined size={19}/></span><h2>En çok satılan ürünler</h2></div>
-        <Select value={sort} label="Ürün sıralaması" onChange={setSort}><option value="units">Net adede göre</option><option value="profit">Kâra göre</option></Select></div>
-      {chart.length?<div className="management-ranks">{chart.map((g,i)=><button key={g.key} aria-pressed={g.key===selected} onClick={()=>{setSelected(selected===g.key?"":g.key);setPage(1);}}>
-        <span className="rank-number">{i+1}</span><span className="rank-product"><b>{g.records[0].line.name||"Ürün adı eksik"}</b><small>{g.records[0].line.sku||"SKU eksik"}</small></span>
-        <strong>{countText(g.total.units)} adet</strong><span>{g.records.some(r=>r.line.sales!==null)?moneyLabel(g.total.sales):"—"}<small>Net satış</small></span>
-        <span className={signClass(g.total.profit)}>{g.total.complete?moneyLabel(g.total.profit):"—"}<small>Kargo sonrası kâr</small></span>
-      </button>)}</div>:<p className="management-caption">Bu filtrelerle listelenecek ürün bulunamadı.</p>}
+      <div className="section-heading">
+        <div className="section-inline"><span className="section-icon"><ChartNoAxesCombined size={19}/></span><h2>En çok satılan ürünler</h2></div>
+        <div className="management-segment" role="group" aria-label="Ürün sıralaması">
+          <button type="button" aria-pressed={sort==="units"} onClick={()=>setSort("units")}>Net adet</button>
+          <button type="button" aria-pressed={sort==="profit"} onClick={()=>setSort("profit")}>Kâr</button>
+        </div>
+      </div>
+      {chart.length?<ol className="management-ranks">{chart.map((g,i)=><li key={g.key}>
+        <button type="button" aria-pressed={g.key===selected} onClick={()=>{setSelected(selected===g.key?"":g.key);setPage(1);}}>
+          <span className="rank-number" aria-hidden="true">{i+1}</span>
+          <span className="rank-product"><b>{g.records[0].line.name||"Ürün adı eksik"}</b><small>{g.records[0].line.sku||"SKU eksik"}</small></span>
+          <span className="rank-units">
+            <strong>{countText(g.total.units)} adet</strong>
+            <span className="rank-track" aria-hidden="true"><span style={{width:100*g.total.units/largestUnits+"%"}}/></span>
+          </span>
+          <span className="rank-sale"><small>Net satış</small>{g.records.some(r=>r.line.sales!==null)?moneyLabel(g.total.sales):"—"}</span>
+          <span className="rank-profit"><small>Kargo sonrası kâr</small><strong className={signClass(g.total.profit)}>{g.total.complete?moneyLabel(g.total.profit):"—"}</strong></span>
+        </button>
+      </li>)}</ol>:<p className="management-caption">Bu filtrelerle listelenecek ürün bulunamadı.</p>}
     </section>
-    <section className="panel record-panel"><div className="section-heading"><div className="section-inline"><span className="section-icon"><ClipboardList size={19}/></span><h2>Sipariş bazında kârlılık</h2></div>
-      {selected&&<button className="btn subtle" onClick={()=>{setSelected("");setPage(1);}}>{selectedName||"Ürün filtresi"} · Temizle</button>}</div>
-      {orders.length?<><div className="profit-table-scroll"><table className="management-table"><thead><tr>
-        {["Sipariş / ürün","Net adet","Birim satış","Net satış","Birim maliyet","Ürün maliyeti","Kargo payı","Kargo sonrası kâr","Komisyon / sonrası kâr","Son stok / fiyat"].map(t=><th key={t}>{t}</th>)}
-      </tr></thead><tbody>{orders.slice((current-1)*8,current*8).map(([key,rows])=>{
+    <section className="panel record-panel management-orders">
+      <div className="section-heading">
+        <div className="section-inline"><span className="section-icon"><ClipboardList size={19}/></span>
+          <div><h2>Sipariş bazında kârlılık</h2><p className="management-orders-count">{countText(orders.length)} sipariş · {countText(visible.length)} ürün satırı</p></div>
+        </div>
+        {selected&&<button type="button" className="btn subtle management-selection" onClick={()=>{setSelected("");setPage(1);}}>{selectedName||"Ürün filtresi"} · Temizle</button>}
+      </div>
+      {orders.length?<><div className="management-table-scroll"><table className="management-table" aria-label="Sipariş kârlılığı" role="table"><thead><tr>
+        {["Ürün","Net satış","Ürün maliyeti","Kargo ve komisyon","Komisyon sonrası kâr","Son stok / fiyat"].map(t=><th scope="col" key={t}>{t}</th>)}
+      </tr></thead>{orders.slice((current-1)*8,current*8).map(([key,rows])=>{
         const s=rows[0].shipment,sub=totals(rows),complete=sub.missing===0;
         const subCommission=commissionTotals(rows.map(r=>({profit:r.profit,sales:r.line.sales,commission:commission(r)})));
-        return <Fragment key={key}><tr className="management-order"><th colSpan={10}>{s.number} · {names[s.channel]} · {dateTime(s.at,{day:"numeric",month:"short",year:"numeric"})}</th></tr>
+        const label=rows.length<(s.lines?.length??0)||selected||term||status!=="all"?"Gösterilen satırların toplamı":"Sipariş toplamı";
+        return <tbody className="management-order-group" key={key} role="rowgroup">
+          <tr className="management-order" role="row"><th scope="rowgroup" colSpan={6}><div>
+            <strong>{s.number}</strong><ChannelName channel={s.channel}/>
+            <time dateTime={new Date(s.at).toISOString()}>{dateTime(s.at,{day:"numeric",month:"short",year:"numeric"})}</time>
+          </div></th></tr>
           {rows.map(r=>{
-            const result=commission(r),profit=afterCommission(r,result);
-            return <tr className="management-line" key={lineKey(r.shipment.id,r.line.id)}>
-            <td><button className="text-btn management-product" onClick={()=>setDetail(r)}>{r.line.name||"Ürün adı eksik"}</button><small>{r.line.sku||"SKU eksik"}</small></td>
-            <td data-label="Net adet">{r.line.units===null?"—":countText(r.line.units)}</td>
-            <td data-label="Birim satış">{value(r.line.sales!==null&&r.line.units?r.line.sales/r.line.units:null,currency)}</td>
-            <td data-label="Net satış">{value(r.line.sales,currency)}</td><td data-label="Birim maliyet">{value(r.unitCost,currency)}</td>
-            <td data-label="Ürün maliyeti">{value(r.cost,currency)}</td><td data-label="Kargo payı">{value(r.shipping,currency)}</td>
-            <td data-label="Kargo sonrası kâr"><strong className={r.profit===null?"":signClass(r.profit)}>{value(r.profit,currency)}</strong><small>{r.profit===null?"Eksik veri":percent(r.line.sales&&r.line.sales>0?100*r.profit/r.line.sales:null)}</small></td>
-            <td data-label="Komisyon / sonrası kâr"><span>{value(result?.amount??null,currency)}</span><small>{commissionSource(result)}</small>
-              <b>{value(profit,currency)}</b><small>{profit===null||!r.line.sales?"":percent(100*profit/r.line.sales)}</small></td>
-            <td className="management-desktop-stock"><Catalog products={matches(r)} updates={updates}/></td>
-          </tr>})}
-          <tr className="management-subtotal"><td>{rows.length<(s.lines?.length??0)||selected||term||status!=="all"?"Gösterilen satırların toplamı":"Sipariş toplamı"}</td><td>{rows.every(r=>r.line.units!==null)?countText(sub.units):"—"}</td><td/> <td>{value(orderTotal(rows,r=>r.line.sales),currency)}</td><td/>
-            <td>{value(orderTotal(rows,r=>r.cost),currency)}</td><td>{value(orderTotal(rows,r=>r.shipping),currency)}</td><td><b>{value(complete?sub.profit:null,currency)}</b><small>{complete?percent(sub.margin):"Eksik veri"}</small></td>
-            <td>{value(subCommission.known===rows.length?subCommission.commission:null,currency)}<br/>
-              <b>{value(subCommission.complete===rows.length?subCommission.profit:null,currency)}</b>
-              <small>{subCommission.complete===rows.length?percent(subCommission.margin):"Eksik veri"}</small></td><td/></tr>
-        </Fragment>;
-      })}</tbody></table></div><Pagination total={orders.length} page={current} setPage={setPage} size={8}/></>:<div className="empty"><h3>Sipariş satırı bulunamadı</h3><p>Tarih ve filtreleri kontrol edin.</p></div>}
+            const result=commission(r),profit=afterCommission(r,result),sales=r.line.sales;
+            const saleUnit=sales!==null&&r.line.units?sales/r.line.units:null;
+            return <tr className="management-line" role="row" key={lineKey(r.shipment.id,r.line.id)}>
+              <td className="management-identity" role="cell"><button type="button" className="text-btn management-product" onClick={()=>setDetail(r)}>{r.line.name||"Ürün adı eksik"}</button><small>{r.line.sku||"SKU eksik"}</small></td>
+              <td data-label="Net satış" role="cell"><strong>{value(sales,currency)}</strong>
+                <small>{r.line.units===null?"Adet bilinmiyor":countText(r.line.units)+" net adet"} · {value(saleUnit,currency)} / birim</small></td>
+              <td data-label="Ürün maliyeti" role="cell"><strong>{value(r.cost,currency)}</strong><small>{value(r.unitCost,currency)} / birim</small></td>
+              <td className="management-expenses" data-label="Kargo ve komisyon" role="cell">
+                <span><span>Kargo</span> <b>{value(r.shipping,currency)}</b></span>
+                <span><span>Komisyon</span> <b>{value(result?.amount??null,currency)}</b></span>
+                <small>{commissionSource(result)}</small>
+              </td>
+              <td className="management-net-profit" data-label="Komisyon sonrası kâr" role="cell">
+                <OrderProfit net={profit} margin={profit!==null&&sales!==null&&sales>0?100*profit/sales:null}
+                  kargo={r.profit} kargoMargin={r.profit!==null&&sales!==null&&sales>0?100*r.profit/sales:null} currency={currency}/>
+              </td>
+              <td className="management-desktop-stock" role="cell"><Catalog products={matches(r)} updates={updates}/></td>
+            </tr>;
+          })}
+          <tr className="management-subtotal" role="row">
+            <td className="management-identity" role="cell"><strong>{label}</strong></td>
+            <td data-label="Net satış" role="cell"><strong>{value(orderTotal(rows,r=>r.line.sales),currency)}</strong>
+              <small>{rows.every(r=>r.line.units!==null)?countText(sub.units)+" net adet":"Adet bilinmiyor"}</small></td>
+            <td data-label="Ürün maliyeti" role="cell"><strong>{value(orderTotal(rows,r=>r.cost),currency)}</strong></td>
+            <td className="management-expenses" data-label="Kargo ve komisyon" role="cell">
+              <span><span>Kargo</span> <b>{value(orderTotal(rows,r=>r.shipping),currency)}</b></span>
+              <span><span>Komisyon</span> <b>{value(subCommission.known===rows.length?subCommission.commission:null,currency)}</b></span>
+            </td>
+            <td className="management-net-profit" data-label="Komisyon sonrası kâr" role="cell">
+              <OrderProfit net={subCommission.complete===rows.length?subCommission.profit:null}
+                margin={subCommission.complete===rows.length?subCommission.margin:null} kargo={complete?sub.profit:null}
+                kargoMargin={complete?sub.margin:null} currency={currency}/>
+            </td>
+            <td className="management-desktop-stock" role="cell"/>
+          </tr>
+        </tbody>;
+      })}</table></div><Pagination total={orders.length} page={current} setPage={setPage} size={8}/></>:<div className="empty"><h3>Sipariş satırı bulunamadı</h3><p>Tarih ve filtreleri kontrol edin.</p></div>}
     </section>
     {detail&&!editor&&!verifying&&(()=>{
       const row=allRows.find(r=>r.shipment.channel===detail.shipment.channel&&r.shipment.account===detail.shipment.account&&r.shipment.id===detail.shipment.id&&r.line.id===detail.line.id)??detail;
       const s=row.shipment,result=commission(row);
-      return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)}>
+      const profit=afterCommission(row,result);
+      return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)} className="management-detail">
         <p className="dialog-help">{s.number} · {names[s.channel]} · {row.line.sku||"SKU eksik"}</p>
-        <h3><Package size={16}/> Son katalog kaydı</h3><Catalog products={matches(row)} updates={updates}/>
+        <div className="management-detail-top">
+          <div><Wallet size={17} aria-hidden="true"/><span>Net satış</span><strong>{value(row.line.sales,s.currency)}</strong></div>
+          <div><Coins size={17} aria-hidden="true"/><span>Komisyon sonrası kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
+        </div>
+        <section className="management-detail-catalog">
+          <h3><Package size={16} aria-hidden="true"/> Son katalog kaydı</h3><Catalog products={matches(row)} updates={updates}/>
+        </section>
         <dl className="details">
           <dt>Maliyet kaynağı</dt><dd>{row.costEntry?row.costEntry.source+" · "+(row.costEntry.kind==="cost-line"?"Sipariş satırı":istanbulDate(row.costEntry.effective)):"Maliyet eksik"}</dd>
           <dt>Veri durumu</dt><dd>{[row.line.sales===null?"Satış eksik":"",row.line.units===null?"Net adet eksik":"",row.cost===null?"Maliyet eksik":"",row.shipping===null?"Kargo eksik":""].filter(Boolean).join(" · ")||"Hesaplandı"}</dd>
@@ -273,7 +395,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
           {result?.basisAmount!==undefined&&<><dt>Komisyon matrahı</dt><dd>{value(result.basisAmount,s.currency)}</dd></>}
           {result?.reason&&<><dt>Komisyon durumu</dt><dd>{result.reason}</dd></>}
           {result?.verifiedNote&&<><dt>Kesinti referansı</dt><dd>{result.verifiedNote}</dd></>}
-          <dt>Komisyon sonrası kâr</dt><dd>{value(afterCommission(row,result),s.currency)}</dd>
+          <dt>Ürün maliyeti</dt><dd>{value(row.cost,s.currency)}</dd>
           <dt>Satıcı kargo payı</dt><dd>{value(row.shipping,s.currency)}</dd>
           <dt>Müşteriden alınan kargo</dt><dd>{amountText(s.customerShipping??null,s.currency,true)}</dd>
           <dt>Gönderi / paket</dt><dd>{s.id}</dd>
