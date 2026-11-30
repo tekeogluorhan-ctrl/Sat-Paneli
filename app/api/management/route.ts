@@ -1,4 +1,7 @@
-import { channelIds } from "@/lib/commerce/model";
+import { channelIds, storeKey } from "@/lib/commerce/model";
+import { calculateOrderProfits } from "@/lib/commerce/order-profit";
+import { readCommissionReport } from "@/lib/commerce/commission-store";
+import { listChannels } from "@/lib/commerce/storage";
 import { and, eq, getTableColumns } from "drizzle-orm";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
@@ -15,6 +18,7 @@ const respond=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Ca
 const selector=z.object({channel:z.enum(channelIds),account:z.string().min(1).max(255),
   currency:z.string().regex(/^[A-Z]{3}$/),key:z.string().min(1).max(400)});
 const command=z.discriminatedUnion("action",[
+  z.object({action:z.literal("order-profits")}).strict(),
   selector.extend({action:z.literal("save"),kind:z.enum(["cost","cost-line","freight","freight-line","sales-line"]),
     effective:z.number().int().nonnegative(),amount:z.number().int().nonnegative().max(999_999_999),
     revision:z.string().uuid().optional(),invoice:z.string().regex(/^[A-Za-z0-9-]{1,50}$/).optional(),
@@ -45,6 +49,18 @@ export async function POST(request:Request){
   }catch{return respond({error:"Tutar veya rapor alanları geçersiz."},400);}
   try{
     const db=getDb(),owner=user.userId;
+    if(input.action==="order-profits"){
+      const stores=await listChannels(owner);
+      const shipments=stores.flatMap(store=>store.orders.map(order=>({...order,account:store.label})));
+      const revisions=Object.fromEntries(stores.map(store=>[storeKey(store.channel,store.label),store.revision]));
+      if(!shipments.length)return respond({profits:{},revisions});
+      const [entries,commissions]=await Promise.all([
+        db.select(publicColumns).from(table).where(eq(table.owner,owner)),
+        readCommissionReport(owner,stores),
+      ]);
+      const profits=calculateOrderProfits(shipments,stores.flatMap(store=>store.products),entries,commissions);
+      return respond({profits,revisions});
+    }
     const connection=await db.select({secret:channels.secret,snapshot:channels.snapshot}).from(channels)
       .where(and(eq(channels.owner,owner),eq(channels.channel,input.channel),eq(channels.label,input.account))).get();
     if(!connection)return respond({error:"Bağlı mağaza bulunamadı."},404);
