@@ -1,36 +1,539 @@
-.management-filters{padding:14px;display:flex;align-items:end;flex-wrap:wrap;gap:8px}
-.management-filters .field{margin:0}
-.management-filters .field input{min-height:39px;padding:6px 8px;max-width:155px}
-.management-totals{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
-.management-caption{color:var(--muted);font-size:.875rem;padding:0 15px 13px}
-.management-ranks{padding:0 16px 14px;display:grid;gap:4px}
-.management-ranks button{display:grid;grid-template-columns:24px minmax(100px,1fr) minmax(57px,.32fr) minmax(80px,.4fr) minmax(80px,.4fr);text-align:left;gap:10px;align-items:center;border-radius:9px;border:1px solid var(--line);padding:9px}
-.management-ranks button:hover,.management-ranks button[aria-pressed=true]{background:#f2ebff}
-.management-ranks small{display:block;color:var(--muted);margin-top:3px}
-.rank-number{color:#8253c8;font-variant-numeric:tabular-nums}
-.management-table{min-width:930px}
-.management-table td{font-variant-numeric:tabular-nums}
-.management-table th,.management-table td{padding:9px}
-.management-order th{color:#492980;background:#f4eefb;font-weight:700}
-.management-subtotal{background:#faf8fd;color:#30224f}
-.management-table .management-product{padding:0;text-align:left}
-.management-catalog{padding:0;margin:8px 0;display:grid;gap:5px;list-style:none}
-.management-catalog li{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
-.management-catalog li small{margin:0;color:var(--muted)}
-.management-entry-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
-.management-invoice{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
-.management-invoice summary{cursor:pointer;font-weight:650}
-@media(max-width:700px){
-  .sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
-  .management-table{min-width:0}
-  .management-table thead,.management-table .management-desktop-stock{display:none}
-  .management-table,.management-table tbody,.management-table tr{display:block}
-  .management-table .management-line{display:grid;grid-template-columns:1fr 1fr;padding:8px}
-  .management-line td:first-child{grid-column:1/-1}
-  .management-line td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:.78rem;margin-bottom:4px}
-  .management-subtotal{display:flex!important;flex-wrap:wrap}
-  .management-subtotal td:empty{display:none}
-  .management-ranks button{grid-template-columns:19px 1fr 68px;gap:6px;font-size:.87rem}
-  .management-ranks button>span:nth-last-child(2){grid-column:2}
-  .management-filters .search-box{min-width:calc(50% - 8px)}
+.management-view {
+  --report-ink:#27213b;
+  --report-muted:#625b75;
+  --report-border:#e7e3ef;
+  --report-accent:#5238b1;
+  --report-tint:#f4f0fc;
+  min-width:0;
+  gap:20px;
+}
+
+.management-summary {
+  display:grid;
+  gap:12px;
+}
+
+.management-hero {
+  display:grid;
+  gap:19px;
+  padding:clamp(18px,2.6vw,32px);
+  color:#fff;
+  background:radial-gradient(ellipse at 102% 0%,#483284 0%,transparent 65%),#251b43;
+  border:1px solid #392951;
+  border-radius:18px;
+  box-shadow:0 12px 24px #271b4318;
+}
+
+.management-hero-heading {
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:5px 16px;
+  flex-wrap:wrap;
+}
+
+.management-hero-heading h2 {
+  font-size:1.16rem;
+  letter-spacing:-.025em;
+}
+
+.management-hero-heading p,
+.management-profit-metric small,
+.management-coverage p {
+  color:#e2d9f3;
+  font-size:.875rem;
+}
+
+.management-profit-pair {
+  display:grid;
+  grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);
+  gap:18px;
+}
+
+.management-profit-metric {
+  display:grid;
+  align-content:start;
+  gap:6px;
+  min-width:0;
+}
+
+.management-profit-metric + .management-profit-metric {
+  border-left:1px solid #e5d9fc41;
+  padding-left:24px;
+}
+
+.management-profit-metric > span {
+  color:#eee6ff;
+  font-size:.94rem;
+  font-weight:630;
+}
+
+.management-profit-metric > strong {
+  color:#e3fbbd;
+  font-size:clamp(1.82rem,3.9vw,3.35rem);
+  font-variant-numeric:tabular-nums;
+  line-height:1.05;
+  letter-spacing:-.055em;
+  overflow-wrap:anywhere;
+}
+
+.management-profit-metric + .management-profit-metric > strong {
+  color:#fff;
+  font-size:clamp(1.65rem,3.35vw,2.95rem);
+}
+
+.management-profit-metric > strong[data-loss=true] {
+  color:#ffbdce;
+}
+
+.management-profit-metric small {
+  display:flex;
+  align-items:center;
+  gap:6px 9px;
+  flex-wrap:wrap;
+}
+
+.management-profit-metric small b {
+  width:fit-content;
+  padding:4px 8px;
+  color:#f0e8ff;
+  background:#ffffff17;
+  border:1px solid #ffffff29;
+  border-radius:6px;
+  white-space:nowrap;
+}
+
+.management-coverage {
+  display:grid;
+  grid-template-columns:minmax(0,auto) minmax(95px,200px);
+  align-items:center;
+  justify-content:space-between;
+  gap:8px 14px;
+  padding-top:14px;
+  border-top:1px solid #e5d9fc41;
+}
+
+.management-coverage b {color:#fff}
+.management-coverage progress {
+  width:100%;
+  height:6px;
+  appearance:none;
+  border:0;
+  border-radius:6px;
+  overflow:hidden;
+  color:#ccef9a;
+  background:#ffffff26;
+}
+.management-coverage progress::-webkit-progress-bar {background:#ffffff26}
+.management-coverage progress::-webkit-progress-value {background:#ccef9a}
+.management-coverage progress::-moz-progress-bar {background:#ccef9a}
+
+.management-metrics {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:10px;
+  margin:0;
+}
+
+.management-metric {
+  display:grid;
+  gap:11px;
+  padding:14px;
+  border:1px solid var(--report-border);
+  border-radius:13px;
+  background:var(--surface);
+}
+
+.management-metric dt {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  color:var(--report-muted);
+  font-size:.875rem;
+  font-weight:630;
+  line-height:1.3;
+}
+
+.management-metric dt span {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:32px;
+  height:32px;
+  color:var(--report-accent);
+  background:var(--report-tint);
+  border-radius:8px;
+}
+
+.management-metric dd {
+  margin:0;
+  color:var(--report-ink);
+  font-size:clamp(1.27rem,2.55vw,1.82rem);
+  font-weight:720;
+  font-variant-numeric:tabular-nums;
+  line-height:1.12;
+  letter-spacing:-.04em;
+  overflow-wrap:anywhere;
+}
+
+.management-metric small {
+  display:block;
+  margin-top:6px;
+  color:var(--report-muted);
+  font-size:.8125rem;
+  font-weight:520;
+  letter-spacing:normal;
+}
+
+.management-filters {
+  display:grid;
+  gap:13px;
+  padding:15px 18px 17px;
+}
+
+.management-filter-heading,
+.management-filter-actions {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:7px 10px;
+}
+
+.management-filter-heading h2 {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  font-size:1.02rem;
+  letter-spacing:-.02em;
+}
+
+.management-filter-heading h2 svg {color:var(--report-accent)}
+.management-reset {min-height:44px;padding:0 4px}
+
+.management-segment {
+  display:inline-flex;
+  align-items:center;
+  padding:3px;
+  gap:2px;
+  min-width:0;
+  border:1px solid #e4dff0;
+  border-radius:10px;
+  background:#f4f1f9;
+}
+
+.management-segment button {
+  min-height:40px;
+  border:1px solid transparent;
+  border-radius:7px;
+  padding:4px 9px;
+  color:#625972;
+  font-size:.875rem;
+  font-weight:650;
+}
+
+.management-segment button:hover {color:var(--report-accent)}
+.management-segment button[aria-pressed=true] {
+  color:var(--report-accent);
+  background:var(--surface);
+  border-color:#e4dff0;
+  box-shadow:0 1px 3px #22163813;
+}
+
+.management-filter-grid,
+.management-searches {
+  display:grid;
+  gap:10px;
+}
+
+.management-filter-grid {grid-template-columns:1fr 1fr 1.05fr .7fr 1.15fr}
+.management-searches {grid-template-columns:repeat(2,minmax(0,1fr))}
+
+.management-filters .field,
+.management-control {
+  display:grid;
+  gap:5px;
+  margin:0;
+  min-width:0;
+  color:var(--report-muted);
+  font-size:.875rem;
+  font-weight:600;
+}
+
+.management-filters .field input,
+.management-filters .select,
+.management-filters .select select,
+.management-searches .search-box {
+  min-width:0;
+  width:100%;
+}
+
+.management-filters .field input,
+.management-filters .select select,
+.management-searches .search-box input {
+  min-height:44px;
+  font-size:.875rem;
+}
+
+.management-filters .field input {padding:6px 8px}
+.management-filters .select select {padding-left:8px}
+.management-searches .search-box {margin:0}
+
+.management-caption {
+  color:var(--report-muted);
+  font-size:.875rem;
+  padding:4px 18px 20px;
+}
+
+.management-ranking .section-heading,
+.management-orders .section-heading {
+  align-items:center;
+  flex-wrap:wrap;
+}
+
+.management-ranks {
+  display:grid;
+  gap:6px;
+  padding:0 17px 17px;
+  margin:0;
+  list-style:none;
+}
+
+.management-ranks button {
+  width:100%;
+  display:grid;
+  grid-template-columns:32px minmax(0,1.45fr) minmax(76px,1fr) minmax(90px,.8fr) minmax(120px,.9fr);
+  align-items:center;
+  gap:8px 12px;
+  padding:10px 12px;
+  text-align:left;
+  border:1px solid var(--report-border);
+  border-radius:11px;
+  background:#fcfbff;
+  font-size:.875rem;
+}
+
+.management-ranks button:hover,
+.management-ranks button[aria-pressed=true] {background:var(--report-tint)}
+.management-ranks button[aria-pressed=true] {border-color:#836bd1}
+.management-ranks b,
+.management-ranks strong {font-weight:690}
+.management-ranks small {
+  display:block;
+  color:var(--report-muted);
+  font-size:.8125rem;
+}
+
+.rank-product small {margin-top:3px}
+.rank-sale,.rank-profit {text-align:right}
+.rank-number {
+  display:grid;
+  place-items:center;
+  width:28px;
+  height:28px;
+  color:var(--report-accent);
+  background:#ede6fb;
+  border-radius:7px;
+  font-weight:690;
+  font-variant-numeric:tabular-nums;
+}
+.rank-units {min-width:0}
+.rank-track {
+  display:block;
+  width:100%;
+  height:5px;
+  margin-top:5px;
+  border-radius:5px;
+  background:#eae4f7;
+  overflow:hidden;
+}
+.rank-track > span {
+  display:block;
+  height:100%;
+  border-radius:5px;
+  background:#7356c6;
+}
+
+.management-orders-count {
+  margin-top:3px;
+  color:var(--report-muted);
+  font-size:.875rem;
+}
+
+.management-selection {min-height:44px;white-space:normal}
+
+.management-table-scroll {max-width:100%;overflow-x:auto}
+.management-table {min-width:780px;font-size:.875rem}
+.management-table th,
+.management-table td {
+  padding:11px 12px;
+  vertical-align:top;
+}
+.management-table td:first-child,
+.management-table th:first-child {padding-left:18px}
+.management-table td:last-child,
+.management-table th:last-child {padding-right:18px}
+.management-table thead th {
+  color:#5f5873;
+  background:#faf9fc;
+  font-size:.8125rem;
+}
+.management-table td {
+  font-variant-numeric:tabular-nums;
+  line-height:1.4;
+}
+.management-table td small {
+  font-size:.8125rem;
+  line-height:1.35;
+}
+.management-order th {
+  color:var(--report-ink);
+  background:#eeebf7;
+}
+.management-order th > div {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 12px;
+}
+.management-order strong {font-size:1rem}
+.management-order time {
+  margin-inline-start:auto;
+  color:var(--report-muted);
+  font-size:.875rem;
+  font-weight:500;
+}
+.management-line:hover {background:#fcfbfe}
+.management-subtotal {background:#f6f3fc;color:var(--report-ink)}
+.management-table .management-product {
+  padding:0;
+  text-align:left;
+  font-size:1rem;
+  line-height:1.3;
+  overflow-wrap:anywhere;
+}
+.management-expenses > span {display:flex;justify-content:space-between;gap:6px}
+.management-expenses > span > span {color:var(--report-muted)}
+.management-expenses > span b {white-space:nowrap}
+.management-net-profit > strong {font-size:1.02rem}
+.management-margin {
+  display:inline-block;
+  width:fit-content;
+  margin:0 0 0 5px;
+  padding:1px 5px;
+  color:#543c8d;
+  background:#eee7fc;
+  border-radius:5px;
+  font-size:.8125rem;
+  font-weight:620;
+}
+
+.management-catalog {
+  padding:0;
+  margin:0;
+  display:grid;
+  gap:6px;
+  list-style:none;
+}
+.management-catalog li {display:flex;gap:5px 7px;flex-wrap:wrap;align-items:center}
+.management-catalog li small {margin:0;color:var(--muted)}
+
+.management-detail {width:min(550px,calc(100% - 24px))}
+.management-detail-top {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  margin-bottom:14px;
+}
+.management-detail-top > div {
+  display:grid;
+  align-content:start;
+  gap:4px;
+  padding:10px 12px;
+  border-radius:10px;
+  background:#f3effb;
+}
+.management-detail-top svg {color:#5439ad}
+.management-detail-top span {color:#605773;font-size:.875rem}
+.management-detail-top strong {font-size:1.25rem;overflow-wrap:anywhere}
+.management-detail-catalog {
+  padding:12px;
+  border:1px solid #e7e2f2;
+  border-radius:10px;
+}
+.management-detail-catalog h3 {display:flex;align-items:center;gap:7px;margin-bottom:7px}
+.management-entry-actions {display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.management-invoice {border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.management-invoice summary {cursor:pointer;font-weight:650}
+
+@media(max-width:850px) {
+  .management-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .management-filter-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
+@media(max-width:700px) {
+  .sidebar nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .management-view {gap:14px}
+  .management-hero {gap:14px}
+  .management-profit-pair {gap:10px}
+  .management-profit-metric + .management-profit-metric {padding-left:11px}
+  .management-coverage {grid-template-columns:minmax(0,1fr);padding-top:11px}
+  .management-metric {padding:11px}
+  .management-filters {padding:12px}
+  .management-filter-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .management-result-filter {grid-column:1/-1}
+  .management-searches {grid-template-columns:1fr}
+  .management-ranks {padding:0 11px 13px}
+  .management-ranks button {
+    grid-template-columns:25px minmax(0,1fr) minmax(78px,1fr) minmax(94px,1fr);
+    gap:8px;
+    padding:9px;
+  }
+  .rank-number {width:25px;height:25px;grid-column:1;grid-row:1}
+  .rank-product {grid-column:2/-1}
+  .rank-units {grid-column:2}
+  .rank-sale,.rank-profit {text-align:left}
+  .management-table {min-width:0}
+  .management-table thead,.management-table .management-desktop-stock {display:none}
+  .management-table,.management-table tbody,.management-table .management-order,.management-table .management-order th {display:block}
+  .management-table-scroll {padding:0 10px 8px}
+  .management-order-group {
+    margin-bottom:10px;
+    border:1px solid var(--report-border);
+    border-radius:11px;
+    overflow:hidden;
+  }
+  .management-order th:first-child {padding:9px 10px;border:0}
+  .management-order time {font-size:.8125rem}
+  .management-line,.management-subtotal {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:9px 10px;
+    padding:10px;
+  }
+  .management-table .management-line {border-bottom:1px solid var(--report-border)}
+  .management-table .management-line > td,
+  .management-table .management-subtotal > td {padding:0;border:0}
+  .management-identity {grid-column:1/-1}
+  .management-table td[data-label]::before {
+    content:attr(data-label);
+    display:block;
+    margin-bottom:3px;
+    color:var(--report-muted);
+    font-size:.8125rem;
+    font-weight:600;
+  }
+  .management-table .management-product {min-height:38px}
+  .management-net-profit {
+    grid-column:1/-1;
+    padding-top:7px!important;
+    border-top:1px solid var(--report-border)!important;
+  }
+}
+
+@media(max-width:380px) {
+  .management-profit-metric > strong {font-size:1.55rem}
+  .management-profit-metric + .management-profit-metric > strong {font-size:1.4rem}
+  .management-ranks button {grid-template-columns:23px minmax(0,1fr) minmax(80px,1fr)}
+  .rank-profit {grid-column:2/-1}
 }
