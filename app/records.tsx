@@ -5,7 +5,7 @@ import { names, recordKey, storeKey, amountText, countText, states, dateTime, ty
 import { orderPivot } from "@/lib/commerce/order-filters";
 import { exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
 import { money } from "@/lib/commerce/profit";
-import { ChannelName, StatusTag, Dialog, saveCsv, type OrderFilter } from "./panel-ui";
+import { ChannelMark, ChannelName, StatusTag, Dialog, saveCsv, type OrderFilter } from "./panel-ui";
 
 const stamp=(at:number)=> dateTime(at,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
 function Empty({onClear,kind="sipariş"}:{onClear?:()=>void;kind?:string}) {
@@ -46,13 +46,14 @@ export function Recent({rows,onDetail,allOrders}:{rows:Order[];onDetail:(row:Ord
   {rows.length?<OrderTable rows={rows.slice(0,5)} onDetail={onDetail}/>:<Empty/>}</section>;
 }
 function OrderFilterChoices<T extends string>({title,choices,selected,onChange}:{
-  title:string; choices:{value:T;label:string;count:number}[]; selected:T; onChange:(value:T)=>void;
+  title:string; choices:{value:T;label:string;count:number;channel?:Channel}[]; selected:T; onChange:(value:T)=>void;
 }) {
   return <div className="order-filter-group" role="group" aria-label={title}>
     <span className="order-filter-title" aria-hidden="true">{title}</span>
     <div className="order-filter-choices">
-      {choices.map(({value,label,count})=><button className="order-filter-button" type="button" key={value}
+      {choices.map(({value,label,count,channel})=><button className="order-filter-button" type="button" key={value}
         aria-pressed={value===selected} onClick={()=>onChange(value)}>
+        {channel&&<ChannelMark channel={channel} small/>}
         {label}
         <span className="order-filter-count">{countText(count)}<span className="sr-only"> kayıt</span></span>
       </button>)}
@@ -100,7 +101,7 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
   const platforms=demo?undefined:connections.map(c=>c.channel);
   const {rows,channels,statuses}=orderPivot(scoped,q,channel,filter,platforms);
   const stores=[{value:"all",label:"Tüm mağazalar",count:orderPivot(orders,q,channel,filter).rows.length},
-    ...available.map(c=>({value:storeKey(c.channel,c.label),label:names[c.channel]+" · "+c.label,
+    ...available.map(c=>({value:storeKey(c.channel,c.label),label:names[c.channel]+" · "+c.label,channel:c.channel,
       count:orderPivot(orders.filter(o=>o.channel===c.channel&&o.account===c.label),q,channel,filter).rows.length}))];
   const current=Math.min(page,Math.max(1,Math.ceil(rows.length/12)));
   const download=()=>saveCsv((demo?"ornek-":"")+"siparisler", [["Kanal","Mağaza","Sipariş","Kayıt / paket","Tarih (Türkiye)","Durum","Tutar","Para birimi","İlk ürün","İlk ürün kodu","Net kâr"],
@@ -116,7 +117,7 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
         <SearchBox q={q} setQ={s=>{setQ(s);setPage(1);}} placeholder="Sipariş no, ilk ürün veya ürün kodu ara"/>
         {(q||channel!=="all"||account!=="all"||filter!=="all")&&rows.length>0&&<button className="text-btn" type="button" onClick={clear}>Temizle</button>}
       </div>
-      <OrderFilterChoices title="Satış kanalı" choices={channels} selected={channel} onChange={v=>{setChannel(v);setStore("all");setPage(1);}}/>
+      <OrderFilterChoices title="Satış kanalı" choices={channels.map(choice=>({...choice,channel:choice.value==="all"?undefined:choice.value}))} selected={channel} onChange={v=>{setChannel(v);setStore("all");setPage(1);}}/>
       {available.length>1&&<OrderFilterChoices title="Mağaza" choices={stores} selected={account} onChange={v=>{setStore(v);setPage(1);}}/>}
       <OrderFilterChoices title="Sipariş durumu" choices={statuses} selected={filter} onChange={v=>{setFilter(v);setPage(1);}}/>
       <span className="sr-only" role="status">{countText(rows.length)} kayıt</span>

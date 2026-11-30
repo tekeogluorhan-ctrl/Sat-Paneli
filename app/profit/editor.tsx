@@ -81,7 +81,7 @@ export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections
       {edit.product?.price!=null&&!edit.original&&<p className="catalog-note">Katalogdaki son satış fiyatı forma alındı. Analiz için değiştirebilirsiniz.</p>}
       <div className="analysis-fields identity-fields"><label className="field">Ürün adı<input required maxLength={180} value={draft.name} onChange={e=>set("name",e.target.value)} placeholder="Örn. Seramik kupa"/></label>
         <label className="field">Ürün kodu (SKU)<input required maxLength={150} value={draft.sku} onChange={e=>set("sku",e.target.value)} placeholder="Örn. EV-207"/></label>
-        <div className="field"><span>Satış kanalı</span><Select label="Analiz satış kanalı" value={draft.channel} onChange={v=>{setDraft(d=>({...d,channel:v as AnalysisChannel,account:""}));setInvalid("");}}>{Object.entries(analysisNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select></div>
+        <div className="field"><span>Satış kanalı</span><Select label="Analiz satış kanalı" value={draft.channel} channel={draft.channel==="manual"?undefined:draft.channel} onChange={v=>{setDraft(d=>({...d,channel:v as AnalysisChannel,account:""}));setInvalid("");}}>{Object.entries(analysisNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select></div>
         {draft.channel!=="manual"&&(draft.account||connections.some(c=>c.channel===draft.channel))&&
           <div className="field"><span>Mağaza</span><Select label="Analiz mağazası" value={draft.account} onChange={v=>set("account",v)}>
             <option value="">Mağaza seçilmedi</option>
