@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { siteName } from "@/lib/site-name";
 import "./globals.css";
+import "./inventory.css";
 import "./profit/profit.css";
 import "./management/management.css";
 import "./commissions/commissions.css";
