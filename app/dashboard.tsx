@@ -1,13 +1,13 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X } from "lucide-react";
-import { type Connected, type Order, type Channel, type Credentials, channelIds, names, dateTime, since, stockGroups } from "@/lib/commerce/model";
+import { type Connected, type Order, type Channel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
 import { demoData } from "@/lib/commerce/demo";
 import { siteName } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter, type StockFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { OrderDetail, Orders, Recent, Stock } from "./records";
-import { Channels, type Action } from "./channel-settings";
+import { Channels, type ConnectionAction } from "./channel-settings";
 import ManagementTab from "./management/tab";
 import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
@@ -30,7 +30,7 @@ export default function Dashboard({initial,initialError,signedIn,initialTime}:{i
   const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
   const [period,setPeriod]=useState(7),[chosenCode,setCode]=useState("TRY"),[filter,setFilter]=useState<OrderFilter>("all"),[stockFilter,setStockFilter]=useState<StockFilter>("all"),[channel,setChannel]=useState<Channel|"all">("all");
   const [detail,setDetail]=useState<Order|null>(null),[initialProblem,setInitialProblem]=useState(initialError),[message,setMessage]=useState(""),[problem,setProblem]=useState("");
-  const [busy,setBusy]=useState<Channel|null>(null), lock=useRef(false);
+  const [busy,setBusy]=useState<string|null>(null), lock=useRef(false);
   const [analysisRequest,setAnalysisRequest]=useState<AnalyzeRequest|null>(null);
   const clearAnalysisRequest=useCallback(()=>setAnalysisRequest(null),[]);
   const demo=!initialProblem&&connected.length===0;
@@ -50,16 +50,18 @@ export default function Dashboard({initial,initialError,signedIn,initialTime}:{i
   const code=currencies.includes(chosenCode)?chosenCode:(currencies[0]||"TRY");
   const rows=useMemo(()=>data.orders.filter(o=>o.at>=since(now,period)&&o.at<=now&&o.currency===code).sort((a,b)=>b.at-a.at),[data,now,period,code]);
   const groups=useMemo(()=>stockGroups(data.products),[data]);
-  const activeIds=demo?channelIds:connected.map(r=>r.channel);
-  async function change(c:Channel,action:Action,values?:Credentials) {
+  const activeIds=[...new Set(demo?data.orders.map(o=>o.channel):connected.map(r=>r.channel))];
+  async function change(change:ConnectionAction) {
+    const {channel:c,action}=change;
+    const payload=change.action==="connect"?change:{channel:c,action,account:change.label,revision:change.revision};
+    const account=change.action==="connect"?undefined:change.label;
     if(lock.current)return false;
-    lock.current=true;setBusy(c);setProblem("");setMessage("");
+    lock.current=true;setBusy(storeKey(c,account));setProblem("");setMessage("");
     try {
-      const current=connected.find(r=>r.channel===c);
-      const res=await fetch("/api/channels",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({channel:c,action,values,revision:current?.revision})});
+      const res=await fetch("/api/channels",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
       const json=await res.json() as ChannelReply;
       if(!res.ok||!Array.isArray(json.channels))throw new Error(json.error||"İşlem tamamlanamadı.");
-      setConnected(json.channels);setNow(Date.now());setInitialProblem("");setMessage(names[c]+(action==="connect"?" mağazası bağlandı.":action==="sync"?" verileri yenilendi.":" bağlantısı kaldırıldı."));return true;
+      setConnected(json.channels);setNow(Date.now());setInitialProblem("");setMessage(names[c]+(account?" · "+account:"")+(action==="connect"?" mağazası bağlandı.":action==="sync"?" verileri yenilendi.":" bağlantısı kaldırıldı."));return true;
     } catch(e) {
       const problem=e instanceof Error?e.message:"İşlem tamamlanamadı.";setProblem(problem);
       try{const res=await fetch("/api/channels",{cache:"no-store"});if(res.ok){const json=await res.json() as ChannelReply;if(json.signedIn&&Array.isArray(json.channels))setConnected(json.channels);}}catch{}
@@ -72,13 +74,13 @@ export default function Dashboard({initial,initialError,signedIn,initialTime}:{i
   const hasError=connected.some(r=>r.error);
   return <div className="shell"><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label={siteName+" ana sayfa"}><Brand/></a>
     <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{nav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
-    <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{page==="karlilik"?"Çalışma alanım":demo?"Örnek mağaza":"Mağazalarım"}</strong><small>{page==="karlilik"?"Ürün analizleri":demo?"Demo çalışma alanı":connected.length+" bağlı kanal"}</small></div></div></div></aside>
+    <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{page==="karlilik"?"Çalışma alanım":demo?"Örnek mağaza":"Mağazalarım"}</strong><small>{page==="karlilik"?"Ürün analizleri":demo?"Demo çalışma alanı":connected.length+" bağlı mağaza"}</small></div></div></div></aside>
     <div className="workspace"><header className="topbar"><div className="crumb"><PanelLeft size={18}/><span>Çalışma alanı</span><ChevronRight size={13}/><strong>{nav.find(n=>n.id===page)?.label}</strong></div>
       <div className={"mode "+(page==="karlilik"?"analysis-mode":demo?"demo":"live")}>{page==="karlilik"?<Calculator size={15}/>:demo?<FlaskConical size={15}/>:<Store size={15}/>} {page==="karlilik"?"Ürün analizi":demo?"Örnek veriler":loadFailed?"Veri bekleniyor":"Mağaza verileri"}</div></header>
     <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
       <h1>{headings[page][0]}</h1><p>{headings[page][1]}</p></div>{page!=="kanallar"&&page!=="karlilik"&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
     {initialProblem&&<div className="notice warning" role="alert"><CircleAlert size={18}/>{initialProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button></div>}
-    {(!loadFailed&&hasError&&page!=="kanallar")&&<div className="notice warning"><CircleAlert size={18}/>En az bir kanal yenilenemedi. Son başarılı aktarım gösteriliyor.<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button></div>}
+    {(!loadFailed&&hasError&&page!=="kanallar")&&<div className="notice warning"><CircleAlert size={18}/>En az bir mağaza yenilenemedi. Son başarılı aktarım gösteriliyor.<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button></div>}
     {data.partial&&!loadFailed&&page!=="karlilik"&&<div className="notice warning"><Info size={17}/>Aktarım sınırına ulaşıldı. Tablolar ve toplamlar yalnızca getirilen kayıtları kapsıyor.</div>}
     {problem&&<div className="notice warning" role="status"><CircleAlert size={17}/>{problem}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setProblem("")}><X size={16}/></button></div>}
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
@@ -86,7 +88,7 @@ export default function Dashboard({initial,initialError,signedIn,initialTime}:{i
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{demo?dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"}):freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"Aktarım bekleniyor"}</Freshness></div>}
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stock={groups} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
-    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} onDetail={setDetail} demo={demo}/>}
+    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} onDetail={setDetail} demo={demo} connections={connected}/>}
     {page==="urunler"&&!loadFailed&&<Stock groups={groups} filter={stockFilter} setFilter={setStockFilter} demo={demo} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={connected} now={now} demo={demo} signedIn={signedIn}/>}

@@ -1,11 +1,10 @@
 import { z } from "zod";
+import { invalidReply, PanelError, providerJson } from "./provider-http";
+import { loadHepsiburada, loadN11 } from "./marketplaces";
+export { PanelError } from "./provider-http";
 import { minor, type SalesLine } from "./management";
 import { type Channel, type Credentials, type Order, type Product, type Snapshot, type Status, since } from "./model";
 
-export class PanelError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
-}
-const invalidReply = () => new PanelError("Kanalın yanıtı okunamadı. Son başarılı aktarım korunuyor.", 502);
 const limit = 400;
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const id = z.union([z.string().min(1), z.number()]).transform(String);
@@ -29,6 +28,17 @@ export function validateCredentials(channel: Channel, input: unknown): Credentia
     if (!/^\d{1,18}$/.test(data.account) || /[^\x21-\x7E]/.test(data.key + data.secret) || data.key.includes(":")) {
       throw new PanelError("Sayısal satıcı ID’sini ve Trendyol API bilgilerini kontrol edin.");
     }
+  } else if (channel === "hepsiburada") {
+    if (!/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.account) ||
+        !/^[!-~]+$/.test(data.secret) || !/^[ -~]{1,150}$/.test(data.key)) {
+      throw new PanelError("Hepsiburada satıcı ID, servis anahtarı ve entegratör adını kontrol edin.");
+    }
+    data.account=data.account.toLowerCase();
+  } else if (channel === "n11") {
+    if (!/^\d{1,18}$/.test(data.account) || !/^[!-~]+$/.test(data.key+data.secret)) {
+      throw new PanelError("n11 sayısal satıcı ID, AppKey ve AppSecret bilgilerini kontrol edin.");
+    }
+    data.account=data.account.replace(/^0+(?=\d)/,"");
   } else {
     const host = data.account.toLowerCase().replace(/^https:\/\//, "").replace(/\/$/, "");
     const slug = host.replace(/\.myshopify\.com$/, "");
@@ -38,15 +48,6 @@ export function validateCredentials(channel: Channel, input: unknown): Credentia
     data.account = slug + ".myshopify.com";
   }
   return data;
-}
-async function providerJson(url: string | URL, options: RequestInit): Promise<unknown> {
-  let response: Response;
-  try { response = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(18000) }); }
-  catch { throw new PanelError("Mağaza servisine ulaşılamadı. Biraz sonra tekrar deneyin.",502); }
-  if ([400,401,403].includes(response.status)) throw new PanelError("Mağaza erişimi reddetti. Hesap bilgilerini, kurulumu ve okuma izinlerini kontrol edin.",422);
-  if (response.status === 429) throw new PanelError("Mağazanın istek sınırına ulaşıldı. Biraz sonra tekrar deneyin.",429);
-  if (!response.ok) throw new PanelError("Mağaza servisi yanıt veremedi (HTTP " + response.status + ").",502);
-  try { return await response.json(); } catch { throw invalidReply(); }
 }
 const quantity = z.number().int().nonnegative();
 const tyLine = z.object({
@@ -328,6 +329,13 @@ async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
 }
 export async function loadChannel(channel: Channel, credentials: Credentials, now = Date.now()): Promise<Snapshot> {
   const c = validateCredentials(channel,credentials);
-  try { return channel === "trendyol" ? await loadTrendyol(c,now) : await loadShopify(c,now); }
+  try {
+    switch(channel) {
+      case "trendyol": return await loadTrendyol(c,now);
+      case "shopify": return await loadShopify(c,now);
+      case "hepsiburada": return await loadHepsiburada(c,now);
+      case "n11": return await loadN11(c,now);
+    }
+  }
   catch (e) { if (e instanceof PanelError) throw e; throw invalidReply(); }
 }

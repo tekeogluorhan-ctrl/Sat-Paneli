@@ -15,7 +15,14 @@ const mf = new Miniflare({
 });
 try {
   const db = await mf.getD1Database("DB");
+  const legacyStoreRevision=crypto.randomUUID(),legacyAnalysisId=crypto.randomUUID();
   for (const name of (await readdir("drizzle")).filter(name => name.endsWith(".sql")).sort()) {
+    if(name.startsWith("0004_")){
+      await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?)")
+        .bind("legacy","shopify","example.myshopify.com","opaque-fixture",JSON.stringify({orders:[],products:[],partial:false}),1,legacyStoreRevision).run();
+      await db.prepare("INSERT INTO product_analyses (owner,id,revision,sku,name,channel,currency,sale_minor,purchase_minor,shipping_minor,extra_minor,commission_bp,units) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind("legacy",legacyAnalysisId,crypto.randomUUID(),"X","Ürün","shopify","TRY",1000,100,0,0,0,2).run();
+    }
     const commands = (await readFile("drizzle/" + name,"utf8")).split("--> statement-breakpoint").map(s=>s.trim()).filter(Boolean);
     await db.batch(commands.map(sql=>db.prepare(sql)));
   }
@@ -134,7 +141,40 @@ try {
   assert.equal((await commissions("alpha",{...verify,revision:verified.revision,snapshot:returned.snapshot,amount:0})).status,200);
   assert.equal((await runReport()).amount,0);
   assert.equal((await db.prepare("SELECT count(*) AS count FROM commission_facts WHERE owner=?").bind("alpha").first()).count,1);
-  console.log("PASS Worker and D1 API checks for scenario, management and category commission records");
+  const links=(user,payload)=>api(user,payload,origin,"channels");
+  const previous=(await links("legacy")).result.channels[0];
+  assert.equal(previous.revision,legacyStoreRevision);
+  assert.equal(previous.label,"example.myshopify.com");
+  assert.equal(previous.secret,undefined);
+  const legacyAnalysis=(await api("legacy")).result.records[0];
+  assert.equal(legacyAnalysis.id,legacyAnalysisId);
+  assert.equal(legacyAnalysis.account,undefined);
+  assert.equal(legacyAnalysis.purchase,100);
+
+  const otherRevision=crypto.randomUUID();
+  await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?)")
+    .bind("alpha","trendyol","5678","opaque-fixture",JSON.stringify({orders:[commissionOrder],products:[commissionProduct],partial:false}),at,otherRevision).run();
+  const stores=(await links("alpha")).result.channels;
+  assert.deepEqual(stores.map(c=>[c.label,c.orders[0].account,c.products[0].account]),[["1234","1234","1234"],["5678","5678","5678"]]);
+  assert.deepEqual((await links("beta")).result.channels,[]);
+  const otherCost={...cost,account:"5678",amount:22000};
+  assert.equal((await report("alpha",otherCost)).status,200);
+  assert.equal((await commissions("alpha",{...baseRule,account:"5678"})).status,201);
+
+  for(const account of ["1234","5678"]){
+    const reply=await api("alpha",{...create,id:crypto.randomUUID(),entry:{...catalog,sku:"EV-207",account,currency:"TRY"}});
+    assert.equal(reply.status,200,JSON.stringify(reply.result));
+    assert.equal(reply.result.record.account,account);
+  }
+  const unauthorized=await api("beta",{...create,id:crypto.randomUUID(),entry:{...catalog,account:"5678"}});
+  assert.equal(unauthorized.status,422);
+  const unlink={action:"disconnect",channel:"trendyol",account:"5678",revision:otherRevision};
+  assert.equal((await links("beta",unlink)).status,409);
+  assert.equal((await links("alpha",{...unlink,account:"1234"})).status,409);
+  const disconnected=await links("alpha",unlink);
+  assert.equal(disconnected.status,200);
+  assert.deepEqual(disconnected.result.channels.map(c=>c.label),["1234"]);
+  console.log("PASS Worker and D1 API checks for multi-store connections, migration, profitability and category commissions");
 } finally {
   await mf.dispose();
 }

@@ -8,7 +8,7 @@ import { Pagination, SearchBox } from "../records";
 import { commissionRequest } from "../commissions/client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, sampleCommissionRules, selectCommissionRule,
   type CommissionResult } from "@/lib/commerce/commission";
-import { amountText, channelIds, countText, dateTime, day, names, since, type Connected, type Product } from "@/lib/commerce/model";
+import { amountText, channelIds, countText, dateTime, day, names, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
 import { dateFloor, istanbulDate, lineKey, managementDemo, ranked, reportKey, reportRows, totals,
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
@@ -112,10 +112,10 @@ function VerifyCommission({result,onClose,onSaved}:{result:CommissionResult;onCl
 }
 
 function Catalog({products,updates}:{products:Product[];updates:Map<string,number>}){
-  return products.length?<ul className="management-catalog">{products.map(p=><li key={p.channel+p.id}>
-    <ChannelName channel={p.channel}/><strong>{p.quantity===null?"Stok bilinmiyor":countText(p.quantity)+" adet"}</strong>
+  return products.length?<ul className="management-catalog">{products.map(p=><li key={recordKey(p)}>
+    <span><ChannelName channel={p.channel}/>{p.account&&<small className="store-identity">{p.account}</small>}</span><strong>{p.quantity===null?"Stok bilinmiyor":countText(p.quantity)+" adet"}</strong>
     <span>{amountText(p.price,p.currency,true)}</span>
-    {updates.has(p.channel)&&<small>{dateTime(updates.get(p.channel)!,{dateStyle:"short",timeStyle:"short"})}</small>}
+    {updates.has(storeKey(p.channel,p.account))&&<small>{dateTime(updates.get(storeKey(p.channel,p.account))!,{dateStyle:"short",timeStyle:"short"})}</small>}
   </li>)}</ul>:<span className="muted">Katalogda eşleşme yok</span>;
 }
 
@@ -179,7 +179,7 @@ function OrderProfit({net,margin,kargo,kargoMargin,currency}:{
 export default function ManagementTab({connections,now,demo,signedIn}:{connections:Connected[];now:number;demo:boolean;signedIn:boolean}){
   const [entries,setEntries]=useState<ReportEntry[]>([]),[problem,setProblem]=useState(""),[loading,setLoading]=useState(false),[attempt,setAttempt]=useState(0);
   const [start,setStart]=useState(istanbulDate(since(now,7))),[end,setEnd]=useState(istanbulDate(now));
-  const [channel,setChannel]=useState("all"),[chosen,setCurrency]=useState("TRY"),[status,setStatus]=useState("all");
+  const [channel,setChannel]=useState("all"),[store,setStore]=useState("all"),[chosen,setCurrency]=useState("TRY"),[status,setStatus]=useState("all");
   const [term,setTerm]=useState(""),[orderNo,setOrderNo]=useState(""),[sort,setSort]=useState("units");
   const [selected,setSelected]=useState(""),[page,setPage]=useState(1);
   const [detail,setDetail]=useState<ReportRow|null>(null),[editor,setEditor]=useState<Draft|null>(null);
@@ -207,7 +207,9 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
     shipments:connections.flatMap(c=>c.orders.map(o=>({...o,account:c.label}))),
     products:connections.flatMap(c=>c.products),entries,
   },[demo,connections,entries,now]);
-  const updates=new Map(connections.map(c=>[c.channel,c.syncedAt]));
+  const updates=new Map(connections.map(c=>[storeKey(c.channel,c.label),c.syncedAt]));
+  const shops=connections.filter(c=>channel==="all"||c.channel===channel);
+  const account=shops.some(c=>storeKey(c.channel,c.label)===store)?store:"all";
   const codes=[...new Set(data.shipments.map(s=>s.currency))].sort();
   const currency=codes.includes(chosen)?chosen:codes[0]??"TRY";
   const allRows=useMemo(()=>reportRows(data.shipments,data.products,data.entries),[data]);
@@ -225,7 +227,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
   const startAt=dateFloor(start),endAt=dateFloor(end)+day;
   const validDates=Number.isFinite(startAt)&&Number.isFinite(endAt)&&startAt<endAt;
   const filtered=allRows.filter(r=>validDates&&r.shipment.at>=startAt&&r.shipment.at<endAt&&
-    (channel==="all"||r.shipment.channel===channel)&&r.shipment.currency===currency&&
+    (channel==="all"||r.shipment.channel===channel)&&(account==="all"||storeKey(r.shipment.channel,r.shipment.account)===account)&&r.shipment.currency===currency&&
     simplify(r.line.name+" "+r.line.sku).includes(simplify(term))&&simplify(r.shipment.number).includes(simplify(orderNo))&&
     (status==="all"||(status==="missing"?r.profit===null:r.profit!==null&&(status==="loss"?r.profit<0:r.profit>=0))));
   const chart=ranked(filtered,sort==="profit").filter(g=>g.total.units>0||sort==="profit").slice(0,10);
@@ -240,7 +242,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
   const selectedName=filtered.find(r=>r.productKey===selected)?.line.name;
   const largestUnits=Math.max(1,...chart.map(g=>g.total.units));
   const defaultStart=istanbulDate(since(now,7)),defaultEnd=istanbulDate(now);
-  const hasFilters=start!==defaultStart||end!==defaultEnd||channel!=="all"||currency!==(codes.includes("TRY")?"TRY":codes[0]??"TRY")||
+  const hasFilters=start!==defaultStart||end!==defaultEnd||channel!=="all"||account!=="all"||currency!==(codes.includes("TRY")?"TRY":codes[0]??"TRY")||
     status!=="all"||!!term||!!orderNo||!!selected;
   const period=validDates
     ?dateTime(startAt,{day:"numeric",month:"short"})+" – "+dateTime(endAt-day,{day:"numeric",month:"short",year:"numeric"})
@@ -251,7 +253,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
   function resetPage(){setPage(1);setSelected("");}
   function pickPeriod(days:number){setStart(istanbulDate(since(now,days)));setEnd(defaultEnd);resetPage();}
   function resetFilters(){
-    pickPeriod(7);setChannel("all");setCurrency("TRY");setStatus("all");setTerm("");setOrderNo("");
+    pickPeriod(7);setChannel("all");setStore("all");setCurrency("TRY");setStatus("all");setTerm("");setOrderNo("");
   }
   async function save(input:ReportInput&{invoice?:string;vat?:number}){
     const r=await requestData({action:"save",...input});
@@ -279,7 +281,11 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
         <label className="field">Başlangıç<input type="date" value={start} onChange={e=>{setStart(e.target.value);resetPage();}}/></label>
         <label className="field">Bitiş<input type="date" value={end} onChange={e=>{setEnd(e.target.value);resetPage();}}/></label>
         <div className="management-control"><span aria-hidden="true">Satış kanalı</span>
-          <Select label="Rapor kanalı" value={channel} onChange={v=>{setChannel(v);resetPage();}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select></div>
+          <Select label="Rapor kanalı" value={channel} onChange={v=>{setChannel(v);setStore("all");resetPage();}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select></div>
+        {shops.length>1&&<div className="management-control"><span aria-hidden="true">Mağaza</span>
+          <Select label="Rapor mağazası" value={account} onChange={v=>{setStore(v);resetPage();}}><option value="all">Tüm mağazalar</option>
+            {shops.map(c=><option key={storeKey(c.channel,c.label)} value={storeKey(c.channel,c.label)}>{names[c.channel]} · {c.label}</option>)}
+          </Select></div>}
         <div className="management-control"><span aria-hidden="true">Para birimi</span>
           <Select label="Rapor para birimi" value={currency} onChange={v=>{setCurrency(v);resetPage();}}>{(codes.length?codes:[currency]).map(c=><option key={c}>{c}</option>)}</Select></div>
         <div className="management-control management-result-filter"><span aria-hidden="true">Kârlılık sonucu</span>
@@ -292,6 +298,8 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
     </section>
     {!validDates&&<p className="notice warning" role="alert">Başlangıç ve bitiş tarihlerini kontrol edin.</p>}
     {problem&&<p className="notice warning" role="alert">{problem} <button className="text-btn" onClick={()=>setAttempt(n=>n+1)}>Yenile</button></p>}
+    {!demo&&connections.some(c=>(c.channel==="hepsiburada"||c.channel==="n11")&&c.reportPartial)&&
+      <p className="notice warning">Hepsiburada ve n11 gönderilerinde iade sonrası net satış doğrulanamadığında kâr alanı boş kalır.</p>}
     {loading&&<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor…</p>}
     {changed&&<p className="notice success" role="status">{changed}</p>}
     {(partial||(!demo&&validDates&&startAt<coverage))&&<p className="notice warning">Aktarım kapsamı sınırlı. Tutarlar alınabilen sipariş satırlarını gösterir. Satır ayrıntıları için mağaza verilerini yenileyin.</p>}
@@ -331,7 +339,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
         const label=rows.length<(s.lines?.length??0)||selected||term||status!=="all"?"Gösterilen satırların toplamı":"Sipariş toplamı";
         return <tbody className="management-order-group" key={key} role="rowgroup">
           <tr className="management-order" role="row"><th scope="rowgroup" colSpan={6}><div>
-            <strong>{s.number}</strong><ChannelName channel={s.channel}/>
+            <strong>{s.number}</strong><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small>
             <time dateTime={new Date(s.at).toISOString()}>{dateTime(s.at,{day:"numeric",month:"short",year:"numeric"})}</time>
           </div></th></tr>
           {rows.map(r=>{
@@ -378,7 +386,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
       const s=row.shipment,result=commission(row);
       const profit=afterCommission(row,result);
       return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)} className="management-detail">
-        <p className="dialog-help">{s.number} · {names[s.channel]} · {row.line.sku||"SKU eksik"}</p>
+        <p className="dialog-help">{s.number} · {names[s.channel]} · {s.account} · {row.line.sku||"SKU eksik"}</p>
         <div className="management-detail-top">
           <div><Wallet size={17} aria-hidden="true"/><span>Net satış</span><strong>{value(row.line.sales,s.currency)}</strong></div>
           <div><Coins size={17} aria-hidden="true"/><span>Komisyon sonrası kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>

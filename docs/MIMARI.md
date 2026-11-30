@@ -2,7 +2,7 @@
 
 ## Kapsam
 
-Ticaret Entegre Paneli satıcı için bir operasyon ve analiz panelidir. İlk sürümde Trendyol ve Shopify üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Mağaza bağlantısı olmayan oturumlar örnek katalog ve siparişlerle çalışır. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Yönetim raporu sipariş satırlarına tarihsel maliyet ve satıcı kargo giderini bağlar.
+Ticaret Entegre Paneli satıcı için bir operasyon ve analiz panelidir. Trendyol, Shopify, Hepsiburada ve n11 üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Mağaza bağlantısı olmayan oturumlar örnek katalog ve siparişlerle çalışır. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Yönetim raporu sipariş satırlarına tarihsel maliyet ve satıcı kargo giderini bağlar.
 
 ## Veri akışı
 
@@ -13,6 +13,8 @@ flowchart TD
   C --> S["Kanal adaptörleri"]
   S --> TY["Trendyol"]
   S --> SH["Shopify"]
+  S --> HB["Hepsiburada"]
+  S --> N["n11"]
   C --> D[("D1")]
   P --> D
 ```
@@ -21,15 +23,16 @@ flowchart TD
 | --- | --- | --- |
 | Panel | `app/dashboard.tsx`, `app/records.tsx`, `app/profit/`, `app/management/` | Satış özeti, sipariş ve stok, ürün kârlılığı, kanal ayrıntıları, CSV ve gerçekleşen sipariş kârlılığı |
 | Kârlılık hesabı | `lib/commerce/profit.ts` | Birim ve toplam maliyet, komisyon, marj, SKU ve para birimi bazında toplama |
-| Kanal adaptörleri | `lib/commerce/providers.ts` | Trendyol ve Shopify istekleri, yanıt doğrulama, kalemlerin ortak modele dönüştürülmesi |
+| Kanal adaptörleri | `lib/commerce/providers.ts` | Trendyol, Shopify, Hepsiburada ve n11 istekleri, yanıt doğrulama, kalemlerin ortak modele dönüştürülmesi |
 | Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts`, `app/api/management/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma |
 | Veri ve yayın | `db/schema.ts`, `drizzle/`, `worker/index.ts` | Cloudflare D1 tabloları, SQL geçişleri, Vinext Worker giriş noktası |
 
 ## Verinin sahipliği ve güncellenmesi
 
-- `channels` bir kullanıcı ve kanal için son başarılı ürün ve sipariş aktarımını, bağlantı durumunu ve şifreli kanal erişim bilgisini tutar. Yenileme hatasında son başarılı aktarım gösterilir. Her kanal için sipariş ve varyant aktarımı 400 kayıtla sınırlıdır. Son 14 gün dahildir.
-- `product_analyses` kullanıcıya ait senaryoları tutar. Kullanıcı, kanal, para birimi ve SKU birleşimi başına bir kayıt vardır. Aynı SKU farklı kanallarda ayrı fiyat ve maliyetle hesaplanabilir. Katalogdan seçim, son alınan satış fiyatını başlatır. Alış, kargo, diğer maliyet, komisyon ve analiz adedi elle girilir.
+- `channels` bir kullanıcı, kanal ve mağaza için son başarılı ürün ve sipariş aktarımını, bağlantı durumunu ve şifreli kanal erişim bilgisini tutar. Yenileme hatasında son başarılı aktarım gösterilir. Her mağaza için sipariş ve varyant aktarımı en fazla 400 kayıtla sınırlıdır. Hepsiburada, paket başlıklarından tekil sipariş detaylarını çağrı bütçesi içinde tamamlar. Aktarım sınırı aşıldığında panel kapsam uyarısı gösterir. Son 14 gün dahildir.
+- `product_analyses` kullanıcıya ait senaryoları tutar. Kullanıcı, kanal, mağaza, para birimi ve SKU birleşimi başına bir kayıt vardır. Aynı SKU farklı mağazalarda ayrı fiyat ve maliyetle hesaplanabilir. Önceki analizler mağaza seçilmeden açılabilir. Katalogdan seçim, son alınan satış fiyatını başlatır. Alış, kargo, diğer maliyet, komisyon ve analiz adedi elle girilir.
 - Kullanıcı anahtarı ChatGPT Sites’ın doğruladığı oturum kimliğinden alınır. Özel kayıt okumaları ve değişiklikleri bu kimliğe göre filtrelenir. Revizyon bilgisi eşzamanlı düzenlemelerde ezilmeyi engeller. Mağaza erişim anahtarı yalnızca sunucu tarafında çözülür.
+- Bağlantılarda Trendyol satıcı ID’si, Shopify mağaza adresi, Hepsiburada Merchant ID veya n11 seller ID kullanılır. Aynı mağaza tekrar eklenemez. Her mağaza ayrı yenilenir.
 - Örnek veri, yerel D1 ve canlı D1 farklı kaynaklardır. Depoya kaynak kodu, temsili test verisi ve şema taşınır. Anahtarları çalışma ortamının secret ayarlarında saklayın.
 
 ## Ürün kârlılığı hesabı
@@ -51,6 +54,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - Yönetim raporu her kanalın son başarılı aktarımındaki sipariş ve paket satırlarını Türkiye saati ve para birimine göre filtreler. Aktarım penceresi 14 gündür. Kısmi veya satır ayrıntıları içermeyen eski aktarımlar ekranda belirtilir.
 - `management_entries` mağaza, kanal ve para birimine göre dönemsel ve siparişe özel birim maliyetleri, paket veya satır kargosunu ve doğrulanmış net satış düzeltmelerini saklar. Maliyet ve satıcı giderleri KDV hariç girilir. Paket kargosu iade öncesi indirimli satış tutarına, o tutar yoksa gönderilen adetlere göre kuruş hassasiyetinde paylaştırılır.
 - Trendyol fatura sorgusu giden kargo tutarını sipariş numarası ve kargo paketinin kimliğiyle eşleştirir. Kargo gideri kullanıcı tarafından da doğrulanabilir. Shopify’da ürünle eşleştirilemeyen iade düzeltmeleri için net ürün satışı elle doğrulanabilir.
+- Hepsiburada ve n11’de iade sonucu doğrulanmamış gönderiler için net adet ve net satış boş kalabilir. Satıcı kargo gideri doğrulanmış tutar olarak girilir.
 - Kargo sonrası ürün kârı, net satıştan tarihsel ürün maliyetini ve satıcı kargosunu düşer. Kâr ve marj yalnız hesaplanabilen satırlardan oluşur. Müşteriden alınan kargo ve güncel katalog fiyatı ayrıntıda ayrı alanlardır.
 
 ## Mağaza ve kategori komisyonu

@@ -1,6 +1,7 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { connect, listChannels, updateChannel } from "@/lib/commerce/storage";
 import { PanelError } from "@/lib/commerce/providers";
+import { channelIds } from "@/lib/commerce/model";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,8 @@ export async function GET() {
   if (!user) return json({signedIn:false,channels:[]});
   try { return json({signedIn:true,channels:await listChannels(user.userId)}); } catch(e) {return failure(e);}
 }
-const bodySchema = z.object({action:z.enum(["connect","sync","disconnect"]),channel:z.enum(["trendyol","shopify"]),values:z.unknown().optional(),revision:z.string().uuid().optional()});
+const bodySchema = z.object({action:z.enum(["connect","sync","disconnect"]),channel:z.enum(channelIds),values:z.unknown().optional(),
+  revision:z.string().uuid().optional(),account:z.string().min(1).max(255).optional()});
 export async function POST(request: Request) {
   const user=await getChatGPTUser();
   if (!user) return json({error:"Mağaza bağlamak için panelde oturum açın."},401);
@@ -26,7 +28,7 @@ export async function POST(request: Request) {
   } catch { return json({error:"Bağlantı formu geçersiz."},400); }
   try {
     if (input.action==="connect") await connect(user.userId,input.channel,input.values);
-    else if (input.revision) await updateChannel(user.userId,input.channel,input.revision,input.action==="disconnect");
+    else if (input.revision) await updateChannel(user.userId,input.channel,input.revision,input.action==="disconnect",input.account);
     else return json({error:"Paneli yenileyip tekrar deneyin."},409);
     return json({signedIn:true,channels:await listChannels(user.userId)});
   } catch(e) {return failure(e);}
