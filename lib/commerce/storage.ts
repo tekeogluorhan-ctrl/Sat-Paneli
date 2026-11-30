@@ -6,19 +6,25 @@ import { type Channel, type Connected, type Snapshot } from "./model";
 import { loadChannel, PanelError, validateCredentials } from "./providers";
 import { seal, unseal } from "./vault";
 
-const owned = (owner: string, channel: Channel) => and(eq(channels.owner, owner),eq(channels.channel, channel));
+const owned = (owner: string, channel: Channel, label?: string) =>
+  and(eq(channels.owner,owner),eq(channels.channel,channel),label===undefined?undefined:eq(channels.label,label));
 const changed = () => new PanelError("Bu bağlantı başka bir işlemde değişti. Paneli yenileyip tekrar deneyin.",409);
 export async function listChannels(owner: string): Promise<Connected[]> {
   const rows = await getDb().select({
     channel:channels.channel,label:channels.label,syncedAt:channels.syncedAt,revision:channels.revision,error:channels.error,snapshot:channels.snapshot,
-  }).from(channels).where(eq(channels.owner, owner));
-  return rows.map(({snapshot,channel,...rest}) => ({ ...rest,channel:channel as Channel,...JSON.parse(snapshot) as Snapshot }));
+  }).from(channels).where(eq(channels.owner, owner)).orderBy(channels.channel,channels.label);
+  return rows.map(({snapshot,channel,...rest}) => {
+    const data=JSON.parse(snapshot) as Snapshot;
+    return {...data,...rest,channel:channel as Channel,
+      orders:data.orders.map(o=>({...o,account:rest.label})),
+      products:data.products.map(p=>({...p,account:rest.label}))};
+  });
 }
 export async function connect(owner: string, channel: Channel, values: unknown) {
   const db=getDb();
   const c = validateCredentials(channel, values);
-  const exists = await db.select({revision:channels.revision}).from(channels).where(owned(owner,channel)).get();
-  if (exists) throw new PanelError("Bu kanal zaten bağlı. Güncel kayıtları almak için verileri yenileyin.",409);
+  const exists = await db.select({revision:channels.revision}).from(channels).where(owned(owner,channel,c.account)).get();
+  if (exists) throw new PanelError("Bu mağaza zaten bağlı. Güncel kayıtları almak için verileri yenileyin.",409);
   const secret = await seal(c,env.CHANNEL_VAULT_KEY,owner,channel);
   const snapshot = await loadChannel(channel,c);
   const revision = crypto.randomUUID();
@@ -26,17 +32,21 @@ export async function connect(owner: string, channel: Channel, values: unknown) 
     revision,syncedAt:Date.now()}).onConflictDoNothing().returning({revision:channels.revision}).get();
   if (!result) throw changed();
 }
-export async function updateChannel(owner: string, channel: Channel, revision: string, remove: boolean) {
-  const db=getDb(), condition=and(owned(owner,channel),eq(channels.revision,revision));
+export async function updateChannel(owner: string, channel: Channel, revision: string, remove: boolean, account?: string) {
+  const db=getDb(), condition=and(owned(owner,channel,account),eq(channels.revision,revision));
   if (remove) {
     const result = await db.delete(channels).where(condition).returning({id:channels.revision}).get();
     if (!result) throw changed();
     return;
   }
-  const row = await db.select({secret:channels.secret}).from(channels).where(condition).get();
+  const row = await db.select({secret:channels.secret,label:channels.label}).from(channels).where(condition).get();
   if (!row) throw changed();
   let snapshot: Snapshot;
-  try { snapshot = await loadChannel(channel,await unseal(row.secret,env.CHANNEL_VAULT_KEY,owner,channel)); }
+  try {
+    const credentials=await unseal(row.secret,env.CHANNEL_VAULT_KEY,owner,channel);
+    if(credentials.account!==row.label)throw new PanelError("Mağaza kimliği doğrulanamadı.",422);
+    snapshot=await loadChannel(channel,credentials);
+  }
   catch (err) {
     const message = err instanceof PanelError ? err.message : "Aktarım tamamlanamadı.";
     await db.update(channels).set({error:message}).where(condition);

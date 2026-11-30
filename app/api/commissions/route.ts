@@ -1,3 +1,4 @@
+import { channelIds } from "@/lib/commerce/model";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { commissionKey, commissionSnapshot } from "@/lib/commerce/commission";
 import { closeCommissionRule, commissionSettings, readCommissionReport, saveCategoryMapping,
@@ -10,7 +11,7 @@ import { z } from "zod";
 export const dynamic="force-dynamic";
 const respond=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
 const fail=(error:string,status:number)=>respond({error},status);
-const shop=z.object({channel:z.enum(["trendyol","shopify"]),account:z.string().min(1).max(255)});
+const shop=z.object({channel:z.enum(channelIds),account:z.string().min(1).max(255)});
 const category=z.object({categoryId:z.string().trim().min(1).max(220),categoryName:z.string().trim().min(1).max(150)});
 const amount=z.number().int().min(0).max(maxMoney);
 const date=z.number().int().min(0).max(Date.UTC(9999,11,31)).refine(n=>n===startOfDay(n));

@@ -16,16 +16,16 @@ function matchesStatus(order:Order, status:OrderFilter) {
   return order.status===status;
 }
 
-export function orderPivot(orders:Order[], query:string, channel:ChannelFilter, status:OrderFilter) {
+export function orderPivot(orders:Order[], query:string, channel:ChannelFilter, status:OrderFilter, platforms:readonly Channel[]=orders.map(o=>o.channel)) {
   const term=query.trim().toLocaleLowerCase("tr");
   const searched=term ? orders.filter(order=>
-    [order.number,order.title,order.sku,order.id].join(" ").toLocaleLowerCase("tr").includes(term)
+    [order.number,order.title,order.sku,order.id,order.account].join(" ").toLocaleLowerCase("tr").includes(term)
   ) : orders;
   const channelScope=searched.filter(order=>matchesStatus(order,status));
   const statusScope=searched.filter(order=>channel==="all" || order.channel===channel);
   const channels: Choice<ChannelFilter>[] = [
     {value:"all",label:"Tüm kanallar",count:channelScope.length},
-    ...channelIds.map(value=>({value,label:names[value],count:channelScope.filter(order=>order.channel===value).length})),
+    ...channelIds.filter(value=>value===channel||platforms.includes(value)).map(value=>({value,label:names[value],count:channelScope.filter(order=>order.channel===value).length})),
   ];
   const statuses: Choice<OrderFilter>[] = statusOptions
     .map(([value,label])=>({value,label,count:statusScope.filter(order=>matchesStatus(order,value)).length}))

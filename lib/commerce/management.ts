@@ -1,4 +1,4 @@
-import { type Channel, type Order, type Product, type ProductCategory, day, startOfDay } from "./model";
+import { type Channel, type Order, type Product, type ProductCategory, day, startOfDay, storeKey } from "./model";
 
 export type SalesLine = {
   id: string; name: string; sku: string; variant?: string; barcode?: string; currency?: string;
@@ -47,9 +47,22 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
     values.push(e);inputs.set(key,values);
   }
   for(const values of inputs.values())values.sort((a,b)=>b.effective-a.effective);
+  const catalog=new Map<string,Product[]>(), matchesBySku=new Map<string,Map<string,number>>();
+  for(const p of products){
+    const shop=storeKey(p.channel,p.account);
+    const items=catalog.get(shop)??[];
+    items.push(p);catalog.set(shop,items);
+    if(!p.sku)continue;
+    const matches=matchesBySku.get(p.sku)??new Map<string,number>();
+    matches.set(shop,(matches.get(shop)??0)+1);matchesBySku.set(p.sku,matches);
+  }
+  const ambiguousSkus=new Set([...matchesBySku].filter(([,counts])=>[...counts.values()].some(n=>n>1)).map(([sku])=>sku));
   const rows:ReportRow[]=[];
   for(const s of shipments) {
     if (s.status==="pending") continue;
+    const shop=storeKey(s.channel,s.account);
+    // Catalog entries without account belong to legacy in-memory examples only.
+    const channelProducts=(catalog.get(shop)??catalog.get(storeKey(s.channel))??[]).filter(p=>p.currency===s.currency);
     const lines=s.lines;
     if(!lines?.length)continue;
     const freight=inputs.get(entryKey({...s,kind:"freight",key:s.id}))?.[0];
@@ -72,7 +85,6 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
       const rowKey=lineKey(s.id,original.id);
       const manualSale=inputs.get(entryKey({...s,kind:"sales-line",key:rowKey}))?.[0];
       const l=manualSale&&original.sales===null?{...original,sales:manualSale.amount}:original;
-      const channelProducts=products.filter(p=>p.channel===s.channel);
       const exact=channelProducts.filter(p=>(l.variant&&p.id===l.variant)||(l.barcode&&p.barcode===l.barcode));
       const matches=exact.length?exact:channelProducts.filter(p=>l.sku&&p.sku===l.sku);
       const product=matches.length===1?matches[0]:undefined;
@@ -85,9 +97,8 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
       const shipping=direct[i]??common[i];
       if(s.status==="cancelled"&&shipping===null)continue;
       const profit=l.sales===null||cost===null||shipping===null?null:l.sales-cost-shipping;
-      const uniqueAcrossChannels=key&&matches.length<=1&&products.every(p=>!p.sku||p.sku!==key||
-        products.filter(x=>x.channel===p.channel&&x.sku===key).length===1);
-      const productKey=uniqueAcrossChannels?"sku:"+key:s.channel+":"+(product?.id||l.variant||l.barcode||lineKey(s.id,l.id));
+      const unambiguous=key&&matches.length<=1&&!ambiguousSkus.has(key);
+      const productKey=unambiguous?"sku:"+key:JSON.stringify([shop,product?.id||l.variant||l.barcode||lineKey(s.id,l.id)]);
       rows.push({shipment:s,line:l,product,productKey,costEntry,unitCost,cost,shipping,profit});
     }
   }

@@ -1,3 +1,4 @@
+import { channelIds } from "@/lib/commerce/model";
 import { and, eq, getTableColumns } from "drizzle-orm";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
@@ -11,7 +12,7 @@ import { lineKey, minor } from "@/lib/commerce/management";
 
 export const dynamic="force-dynamic";
 const respond=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
-const selector=z.object({channel:z.enum(["trendyol","shopify"]),account:z.string().min(1).max(255),
+const selector=z.object({channel:z.enum(channelIds),account:z.string().min(1).max(255),
   currency:z.string().regex(/^[A-Z]{3}$/),key:z.string().min(1).max(400)});
 const command=z.discriminatedUnion("action",[
   selector.extend({action:z.literal("save"),kind:z.enum(["cost","cost-line","freight","freight-line","sales-line"]),

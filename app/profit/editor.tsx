@@ -2,13 +2,13 @@
 import { useState, type FormEvent } from "react";
 import { Calculator, Check, Trash2 } from "lucide-react";
 import { Dialog, Select } from "../panel-ui";
-import { channelIds, names, type Product, type Connected } from "@/lib/commerce/model";
+import { channelIds, names, recordKey, type Product, type Connected } from "@/lib/commerce/model";
 import { analysisNames, inputMinor, maxUnits, measure, money, parseMinor, percent, sameListing, type AnalysisChannel, type ProfitInputs, type ProfitRecord } from "@/lib/commerce/profit";
 
 import { categoryFor, selectCommissionRule, type CategoryMapping, type CommissionBasis, type CommissionRule } from "@/lib/commerce/commission";
 
 export type Editing = {id:string;original?:ProfitRecord;product?:Product;preset?:ProfitInputs;example:boolean};
-type Draft = {name:string;sku:string;channel:AnalysisChannel;currency:string;sale:string;purchase:string;shipping:string;extra:string;commissionBp:string;units:string};
+type Draft = {name:string;sku:string;channel:AnalysisChannel;account:string;currency:string;sale:string;purchase:string;shipping:string;extra:string;commissionBp:string;units:string};
 type Props = {
   edit:Editing;catalog:Product[];known:ProfitRecord[];signedIn:boolean;busy:boolean;error:string;
   connections:Connected[];commissionSettings:{rules:CommissionRule[];mappings:CategoryMapping[]};
@@ -17,7 +17,7 @@ type Props = {
 function makeDraft(edit:Editing):Draft {
   const row=edit.original??edit.preset, p=edit.product;
   return { name:row?.name??p?.name??"",sku:row?.sku??p?.sku??"",channel:row?.channel??p?.channel??"manual",
-    currency:row?.currency??p?.currency??"TRY",sale:row?inputMinor(row.sale):p?.price!=null?inputMinor(Math.round(p.price*100)):"",
+    account:row?.account??p?.account??"",currency:row?.currency??p?.currency??"TRY",sale:row?inputMinor(row.sale):p?.price!=null?inputMinor(Math.round(p.price*100)):"",
     purchase:row?inputMinor(row.purchase):"",shipping:row?inputMinor(row.shipping):"",extra:row?inputMinor(row.extra):"",
     commissionBp:row?inputMinor(row.commissionBp):"",units:row?String(row.units):"1" };
 }
@@ -31,7 +31,7 @@ function numbers(d:Draft) {
 export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections,commissionSettings,onSave,onDelete,onClose,onSwitch}:Props) {
   const [draft,setDraft]=useState(()=>makeDraft(edit)),[invalid,setInvalid]=useState(""),[confirmDelete,setConfirmDelete]=useState(false);
   const [basis,setBasis]=useState<CommissionBasis|"">("");
-  const shop=connections.find(c=>c.channel===edit.product?.channel);
+  const shop=connections.find(c=>c.channel===draft.channel&&c.label===draft.account&&c.label===edit.product?.account);
   const account=shop?{channel:shop.channel,account:shop.label}:undefined;
   const category=account?categoryFor(edit.product,account,commissionSettings.mappings):undefined;
   const enteredSale=parseMinor(draft.sale);
@@ -54,14 +54,14 @@ export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections
   }
   function prepare():ProfitInputs|null {
     if(!base||!draft.name.trim()||!draft.sku.trim())return null;
-    return {name:draft.name.trim(),sku:draft.sku.trim(),channel:draft.channel,currency:draft.currency,...base};
+    return {name:draft.name.trim(),sku:draft.sku.trim(),channel:draft.channel,account:draft.account||undefined,currency:draft.currency,...base};
   }
   function save(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if(!draft.name.trim()||!draft.sku.trim()){setInvalid("Ürün adını ve kodunu girin.");return;}
     const values=prepare();
     if(!values){setInvalid("Fiyatları kontrol edin. Komisyon %0–100 arasında, adet 1–100.000 arasında bir tam sayı olmalı. Tutarlar en fazla iki ondalık içerir.");return;}
-    if(known.some(r=>r.id!==edit.id&&sameListing(r,values))){setInvalid("Bu kanal, para birimi ve ürün kodu için bir analiz var. Rapordaki mevcut kaydı açın.");return;}
+    if(known.some(r=>r.id!==edit.id&&sameListing(r,values))){setInvalid("Bu mağaza, para birimi ve ürün kodu için bir analiz var. Rapordaki mevcut kaydı açın.");return;}
     onSave(values);
   }
   const fields: [keyof Draft,string,string,boolean][]=[
@@ -69,19 +69,25 @@ export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections
     ["shipping","Birim kargo bedeli",draft.currency,false],["extra","Diğer birim maliyet",draft.currency,false],
     ["commissionBp","Kanal komisyonu","%",false],["units","Analiz adedi","adet",true],
   ];
-  const selectedIndex=catalog.findIndex(p=>p.id===edit.product?.id&&p.channel===edit.product.channel);
+  const selectedIndex=catalog.findIndex(p=>edit.product&&recordKey(p)===recordKey(edit.product));
   const preset=edit.example&&signedIn?prepare():null;
   return <Dialog title={edit.original?"Ürün analizini düzenle":"Ürün analizi ekle"} onClose={onClose} freeze={busy} className="analysis-dialog">
     <form onSubmit={save} className="analysis-form">
       {edit.example&&<p className="sample-line">Örnek analiz · Bu sayfadan ayrılınca örnek değerler geri gelir.</p>}
       {!edit.original&&catalog.length>0&&<label className="field catalog-field">Katalogdan ürün seç
         <select value={selectedIndex>=0?String(selectedIndex):""} onChange={e=>selectProduct(e.target.value)}>
-          <option value="">Elle gir</option>{channelIds.map(c=><optgroup key={c} label={names[c]}>{catalog.map((p,i)=>p.channel===c&&<option key={p.id} value={String(i)}>{p.sku?p.sku+" · ":""}{p.name}</option>)}</optgroup>)}
+          <option value="">Elle gir</option>{channelIds.map(c=><optgroup key={c} label={names[c]}>{catalog.map((p,i)=>p.channel===c&&<option key={recordKey(p)} value={String(i)}>{p.sku?p.sku+" · ":""}{p.name}{p.account?" · "+p.account:""}</option>)}</optgroup>)}
         </select></label>}
       {edit.product?.price!=null&&!edit.original&&<p className="catalog-note">Katalogdaki son satış fiyatı forma alındı. Analiz için değiştirebilirsiniz.</p>}
       <div className="analysis-fields identity-fields"><label className="field">Ürün adı<input required maxLength={180} value={draft.name} onChange={e=>set("name",e.target.value)} placeholder="Örn. Seramik kupa"/></label>
         <label className="field">Ürün kodu (SKU)<input required maxLength={150} value={draft.sku} onChange={e=>set("sku",e.target.value)} placeholder="Örn. EV-207"/></label>
-        <div className="field"><span>Satış kanalı</span><Select label="Analiz satış kanalı" value={draft.channel} onChange={v=>set("channel",v)}>{Object.entries(analysisNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select></div>
+        <div className="field"><span>Satış kanalı</span><Select label="Analiz satış kanalı" value={draft.channel} onChange={v=>{setDraft(d=>({...d,channel:v as AnalysisChannel,account:""}));setInvalid("");}}>{Object.entries(analysisNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select></div>
+        {draft.channel!=="manual"&&(draft.account||connections.some(c=>c.channel===draft.channel))&&
+          <div className="field"><span>Mağaza</span><Select label="Analiz mağazası" value={draft.account} onChange={v=>set("account",v)}>
+            <option value="">Mağaza seçilmedi</option>
+            {[...new Set([...connections.filter(c=>c.channel===draft.channel).map(c=>c.label),...(draft.account?[draft.account]:[])])].map(label=>
+              <option key={label} value={label}>{label}</option>)}
+          </Select></div>}
         <div className="field"><span>Para birimi</span><Select label="Analiz para birimi" value={draft.currency} onChange={v=>set("currency",v)}>{currencyOptions.map(c=><option key={c}>{c}</option>)}</Select></div>
       </div>
       <div className="cost-field-heading"><h3>Birim fiyat ve giderler</h3><p>Tutarları aynı KDV esasında girin. Diğer maliyete ambalaj veya işçilik ekleyebilirsiniz.</p></div>

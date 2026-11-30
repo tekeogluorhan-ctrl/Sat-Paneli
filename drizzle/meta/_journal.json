@@ -29,6 +29,13 @@
       "when": 1795717029089,
       "tag": "0003_category_commissions",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796061083548,
+      "tag": "0004_swift_emma_frost",
+      "breakpoints": true
     }
   ]
 }
