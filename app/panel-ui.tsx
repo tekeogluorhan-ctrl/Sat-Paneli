@@ -7,7 +7,6 @@ import { type Channel, type Status, names, states } from "@/lib/commerce/model";
 
 export type View = "ozet" | "siparisler" | "urunler" | "kanallar" | "karlilik" | "yonetim" | "komisyonlar";
 export type { OrderFilter } from "@/lib/commerce/order-filters";
-export type StockFilter = "all" | "diff" | "low";
 export function Brand() {
   return <span className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span><span className="brand-name">{siteName}</span></span>;
 }

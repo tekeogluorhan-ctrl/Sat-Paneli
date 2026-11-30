@@ -21,7 +21,7 @@ flowchart TD
 
 | Katman | Konum | Sorumluluk |
 | --- | --- | --- |
-| Panel | `app/dashboard.tsx`, `app/records.tsx`, `app/profit/`, `app/management/` | Satış özeti, sipariş ve stok, ürün kârlılığı, kanal ayrıntıları, CSV ve gerçekleşen sipariş kârlılığı |
+| Panel | `app/dashboard.tsx`, `app/records.tsx`, `app/inventory.tsx`, `app/profit/`, `app/management/` | Satış özeti, sipariş ve stok, ürün kârlılığı, kanal ayrıntıları, CSV ve gerçekleşen sipariş kârlılığı |
 | Kârlılık hesabı | `lib/commerce/profit.ts` | Birim ve toplam maliyet, komisyon, marj, SKU ve para birimi bazında toplama |
 | Kanal adaptörleri | `lib/commerce/providers.ts` | Trendyol, Shopify, Hepsiburada ve n11 istekleri, yanıt doğrulama, kalemlerin ortak modele dönüştürülmesi |
 | Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts`, `app/api/management/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma |
@@ -30,6 +30,7 @@ flowchart TD
 ## Verinin sahipliği ve güncellenmesi
 
 - `channels` bir kullanıcı, kanal ve mağaza için son başarılı ürün ve sipariş aktarımını, bağlantı durumunu ve şifreli kanal erişim bilgisini tutar. Yenileme hatasında son başarılı aktarım gösterilir. Her mağaza için sipariş ve varyant aktarımı en fazla 400 kayıtla sınırlıdır. Hepsiburada, paket başlıklarından tekil sipariş detaylarını çağrı bütçesi içinde tamamlar. Aktarım sınırı aşıldığında panel kapsam uyarısı gösterir. Son 14 gün dahildir.
+- Envanter görünümü, her bağlantının son başarılı ürün aktarımını kendi mağazası altında gösterir. Birleşik görünüm aynı SKU’ları gruplar. Stok ve fiyatlar her mağazanın satırında kalır.
 - `product_analyses` kullanıcıya ait senaryoları tutar. Kullanıcı, kanal, mağaza, para birimi ve SKU birleşimi başına bir kayıt vardır. Aynı SKU farklı mağazalarda ayrı fiyat ve maliyetle hesaplanabilir. Önceki analizler mağaza seçilmeden açılabilir. Katalogdan seçim, son alınan satış fiyatını başlatır. Alış, kargo, diğer maliyet, komisyon ve analiz adedi elle girilir.
 - Kullanıcı anahtarı ChatGPT Sites’ın doğruladığı oturum kimliğinden alınır. Özel kayıt okumaları ve değişiklikleri bu kimliğe göre filtrelenir. Revizyon bilgisi eşzamanlı düzenlemelerde ezilmeyi engeller. Mağaza erişim anahtarı yalnızca sunucu tarafında çözülür.
 - Bağlantılarda Trendyol satıcı ID’si, Shopify mağaza adresi, Hepsiburada Merchant ID veya n11 seller ID kullanılır. Aynı mağaza tekrar eklenemez. Her mağaza ayrı yenilenir.
