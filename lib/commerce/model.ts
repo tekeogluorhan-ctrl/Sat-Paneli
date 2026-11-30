@@ -1,8 +1,8 @@
 import type { SalesLine } from "./management";
 
-export type Channel = "trendyol" | "shopify";
-export const names: Record<Channel, string> = { trendyol: "Trendyol", shopify: "Shopify" };
-export const channelIds: Channel[] = ["trendyol", "shopify"];
+export const channelIds = ["trendyol", "shopify", "hepsiburada", "n11"] as const;
+export type Channel = typeof channelIds[number];
+export const names: Record<Channel, string> = { trendyol: "Trendyol", shopify: "Shopify", hepsiburada: "Hepsiburada", n11: "n11" };
 export const states = {
   new: "Yeni", preparing: "Hazırlanıyor", shipped: "Kargoda", fulfilled: "Karşılandı",
   delivered: "Teslim edildi", cancelled: "İptal", returned: "İade", pending: "Onay bekliyor",
@@ -10,12 +10,12 @@ export const states = {
 };
 export type Status = keyof typeof states;
 export type Order = {
-  id: string; number: string; channel: Channel; at: number; status: Status; commissionAt?:number;
+  id: string; number: string; channel: Channel; account?: string; at: number; status: Status; commissionAt?:number;
   amount: number | null; currency: string; raw: string; title: string; sku: string; lines?: SalesLine[]; parcel?: string; customerShipping?: number | null;
 };
 export type ProductCategory = {id:string; name:string};
 export type Product = {
-  id: string; channel: Channel; name: string; sku: string; barcode?: string; quantity: number | null;
+  id: string; channel: Channel; account?: string; name: string; sku: string; barcode?: string; quantity: number | null;
   price: number | null; currency: string; category?:ProductCategory;
 };
 export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean };
@@ -36,20 +36,22 @@ export const amountText = (n: number | null, code = "TRY", decimals = false) =>
   }).format(n);
 export const countText = (n: number) => n.toLocaleString("tr-TR");
 export const counted = (o: Order) => !["cancelled","returned","pending"].includes(o.status);
-export const keyOf = (o: Order) => o.channel + "/" + o.number;
+export const storeKey = (channel: Channel, account?: string) => JSON.stringify([channel, account ?? ""]);
+export const recordKey = (r: Order | Product) => JSON.stringify([r.channel, r.account ?? "", r.id]);
+export const keyOf = (o: Order) => JSON.stringify([o.channel, o.account ?? "", o.number]);
 export const countOrders = (orders: Order[]) => new Set(orders.map(keyOf)).size;
 
 export type StockGroup = { key: string; sku: string; name: string; entries: Product[]; diff: boolean; low: boolean; ambiguous: boolean };
 export function stockGroups(products: Product[]): StockGroup[] {
   const groups = new Map<string, Product[]>();
   for (const item of products) {
-    const key = item.sku ? "sku:" + item.sku : "id:" + item.channel + "/" + item.id;
+    const key = item.sku ? "sku:" + item.sku : "id:" + recordKey(item);
     const group = groups.get(key) ?? [];
     group.push(item);
     groups.set(key, group);
   }
   return [...groups].map(([key, entries]) => {
-    const distinct = new Set(entries.map(p => p.channel));
+    const distinct = new Set(entries.map(p => storeKey(p.channel, p.account)));
     const ambiguous = distinct.size < entries.length;
     const quantities = entries.map(p => p.quantity);
     const diff = !ambiguous && distinct.size > 1 && quantities.every(q => q !== null) && new Set(quantities).size > 1;

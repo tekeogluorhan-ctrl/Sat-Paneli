@@ -1,4 +1,5 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { channelIds } from "../lib/commerce/model";
 
 export const channels = sqliteTable("channels", {
   owner: text("owner").notNull(),
@@ -9,7 +10,7 @@ export const channels = sqliteTable("channels", {
   syncedAt: integer("synced_at").notNull(),
   revision: text("revision").notNull(),
   error: text("error"),
-}, (table) => [primaryKey({ columns: [table.owner, table.channel] })]);
+}, (table) => [primaryKey({ columns: [table.owner, table.channel, table.label] })]);
 
 export const productAnalyses = sqliteTable("product_analyses", {
   owner: text("owner").notNull(),
@@ -17,7 +18,8 @@ export const productAnalyses = sqliteTable("product_analyses", {
   revision: text("revision").notNull(),
   sku: text("sku").notNull(),
   name: text("name").notNull(),
-  channel: text("channel", { enum: ["manual", "trendyol", "shopify"] }).notNull(),
+  channel: text("channel", { enum: ["manual", ...channelIds] }).notNull(),
+  account: text("account").notNull().default(""),
   currency: text("currency").notNull(),
   sale: integer("sale_minor").notNull(),
   purchase: integer("purchase_minor").notNull(),
@@ -27,12 +29,12 @@ export const productAnalyses = sqliteTable("product_analyses", {
   units: integer("units").notNull(),
 }, table => [
   primaryKey({ columns: [table.owner, table.id] }),
-  uniqueIndex("product_analyses_channel_sku").on(table.owner, table.channel, table.currency, table.sku),
+  uniqueIndex("product_analyses_store_sku").on(table.owner, table.channel, table.account, table.currency, table.sku),
 ]);
 
 export const managementEntries = sqliteTable("management_entries", {
   owner: text("owner").notNull(),
-  channel: text("channel", {enum:["trendyol","shopify"]}).notNull(),
+  channel: text("channel", {enum:channelIds}).notNull(),
   account: text("account").notNull(),
   currency: text("currency").notNull(),
   kind: text("kind", {enum:["cost","cost-line","freight","freight-line","sales-line"]}).notNull(),
@@ -47,7 +49,7 @@ export const commissionRules = sqliteTable("commission_rules", {
   owner:text("owner").notNull(),
   id:text("id").notNull(),
   revision:text("revision").notNull(),
-  channel:text("channel",{enum:["trendyol","shopify"]}).notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
   account:text("account").notNull(),
   categoryId:text("category_id").notNull(),
   categoryName:text("category_name").notNull(),
@@ -67,7 +69,7 @@ export const commissionRules = sqliteTable("commission_rules", {
 
 export const commissionCategories = sqliteTable("commission_categories", {
   owner:text("owner").notNull(),
-  channel:text("channel",{enum:["trendyol","shopify"]}).notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
   account:text("account").notNull(),
   productId:text("product_id").notNull(),
   categoryId:text("category_id").notNull(),

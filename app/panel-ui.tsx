@@ -12,7 +12,7 @@ export function Brand() {
   return <span className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span><span className="brand-name">{siteName}</span></span>;
 }
 export function ChannelMark({channel,small=false}:{channel:Channel;small?:boolean}) {
-  return <span className={"channel-mark "+channel+(small?" small":"")} aria-hidden="true">{channel==="trendyol" ? "ty" : <ShoppingBag size={small?16:23} strokeWidth={2.3}/>}</span>;
+  return <span className={"channel-mark "+channel+(small?" small":"")} aria-hidden="true">{channel==="shopify" ? <ShoppingBag size={small?16:23} strokeWidth={2.3}/> : {trendyol:"ty",hepsiburada:"hb",n11:"n11"}[channel]}</span>;
 }
 export function ChannelName({channel}:{channel:Channel}) {
   return <span className="channel-name"><ChannelMark channel={channel} small/>{names[channel]}</span>;
