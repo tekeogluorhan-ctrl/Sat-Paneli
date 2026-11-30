@@ -2,11 +2,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { type Connected, type Order, type Channel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
+import type { StockFilter } from "@/lib/commerce/inventory";
 import { demoData } from "@/lib/commerce/demo";
 import { siteName } from "@/lib/site-name";
-import { Brand, Select, type View, type OrderFilter, type StockFilter } from "./panel-ui";
+import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
-import { OrderDetail, Orders, Recent, Stock } from "./records";
+import { OrderDetail, Orders, Recent } from "./records";
+import { Inventory } from "./inventory";
 import { Channels, type ConnectionAction } from "./channel-settings";
 import ManagementTab from "./management/tab";
 import CommissionsTab from "./commissions/tab";
@@ -20,7 +22,7 @@ const nav=[
 const headings: Record<View,[string,string]> = {
   ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
   siparisler:["Siparişler","Tüm satış kanallarındaki siparişleri ve paket durumlarını inceleyin."],
-  urunler:["Ürünler ve stok","Aynı ürünün kanallardaki stok miktarlarını ve fiyatlarını karşılaştırın."],
+  urunler:["Ürünler ve stok","Mağazalarınızın ürünlerini, stoklarını ve satış fiyatlarını izleyin."],
   karlilik:["Ürün kârlılığı","Ürünlerin satış fiyatını, birim maliyetini ve kâr marjını karşılaştırın."],
   yonetim:["Yönetim raporu","En çok satan ürünleri, sipariş kârlılığını ve son katalog durumunu inceleyin."],
   komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
@@ -89,7 +91,8 @@ export default function Dashboard({initial,initialError,signedIn,initialTime}:{i
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stock={groups} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} onDetail={setDetail} demo={demo} connections={connected}/>}
-    {page==="urunler"&&!loadFailed&&<Stock groups={groups} filter={stockFilter} setFilter={setStockFilter} demo={demo} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
+    {page==="urunler"&&!loadFailed&&<Inventory connections={connected} example={exampleCatalog} filter={stockFilter} setFilter={setStockFilter} busy={busy}
+      onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={connected} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
