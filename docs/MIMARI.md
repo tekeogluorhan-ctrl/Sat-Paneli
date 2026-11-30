@@ -52,6 +52,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 
 ## Gerçekleşen sipariş kârlılığı
 
+- Siparişler tablosunda net kâr paket bazında gösterilir. İptal sıfırdır. Tam iadede doğrulanan satıcı kargosu zarar olarak yazılır. Eksik satış, maliyet, kargo veya komisyon bulunan siparişlerde sonuç bekler.
 - Yönetim raporu her kanalın son başarılı aktarımındaki sipariş ve paket satırlarını Türkiye saati ve para birimine göre filtreler. Aktarım penceresi 14 gündür. Kısmi veya satır ayrıntıları içermeyen eski aktarımlar ekranda belirtilir.
 - `management_entries` mağaza, kanal ve para birimine göre dönemsel ve siparişe özel birim maliyetleri, paket veya satır kargosunu ve doğrulanmış net satış düzeltmelerini saklar. Maliyet ve satıcı giderleri KDV hariç girilir. Paket kargosu iade öncesi indirimli satış tutarına, o tutar yoksa gönderilen adetlere göre kuruş hassasiyetinde paylaştırılır.
 - Trendyol fatura sorgusu giden kargo tutarını sipariş numarası ve kargo paketinin kimliğiyle eşleştirir. Kargo gideri kullanıcı tarafından da doğrulanabilir. Shopify’da ürünle eşleştirilemeyen iade düzeltmeleri için net ürün satışı elle doğrulanabilir.
