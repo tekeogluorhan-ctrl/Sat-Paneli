@@ -1,0 +1,90 @@
+import { commissionKey, type CommissionResult } from "./commission";
+import { reportRows, type ReportEntry, type ReportRow, type Shipment } from "./management";
+import type { Order, Product } from "./model";
+import { measure } from "./profit";
+
+export type OrderProfit = {
+  amount: number | null;
+  source: "net" | "rate" | "cancelled" | "returned" | "pending";
+};
+export type OrderProfitReport = {
+  profits: Record<string, OrderProfit>;
+  revisions: Record<string, string>;
+};
+
+export const orderProfitKey = (order: Pick<Order, "channel" | "account" | "currency" | "id">) =>
+  JSON.stringify([order.channel, order.account ?? "", order.currency, order.id]);
+
+export function initialOrderProfit(order: Order): OrderProfit {
+  if (order.status === "cancelled") return {amount:0, source:"cancelled"};
+  if (order.status === "pending") return {amount:null, source:"pending"};
+
+  const lines = order.lines ?? [];
+  const fullyRefunded = lines.some(line => line.ordered > 0) && lines.every(line =>
+    line.units === 0 && line.sales === 0 && (line.currency === undefined || line.currency === order.currency));
+  return {amount:null, source:order.status === "returned" || fullyRefunded ? "returned" : "net"};
+}
+
+export function calculateOrderProfits(
+  shipments: Shipment[],
+  products: Product[],
+  entries: ReportEntry[],
+  commissions: CommissionResult[],
+): Record<string, OrderProfit> {
+  const reportByOrder = new Map<string, ReportRow[]>();
+  const active = shipments.filter(order => order.status !== "cancelled" && order.status !== "pending");
+  for (const row of reportRows(active, products, entries)) {
+    const key = orderProfitKey(row.shipment);
+    const rows = reportByOrder.get(key) ?? [];
+    rows.push(row);
+    reportByOrder.set(key, rows);
+  }
+
+  const byLine = new Map(commissions.map(commission => [commission.key, commission]));
+  const packageFreight = new Map(entries
+    .filter(entry => entry.kind === "freight" && entry.effective === 0)
+    .map(entry => [orderProfitKey({...entry,id:entry.key}), entry.amount]));
+
+  return Object.fromEntries(shipments.map((order):[string,OrderProfit] => {
+    const key = orderProfitKey(order);
+    const initial = initialOrderProfit(order);
+    const rows = reportByOrder.get(key) ?? [];
+
+    if (initial.source === "returned") {
+      // A package-level fee can still be known for an old shipment without line details.
+      const hasLines = !!order.lines?.length;
+      const shipping = !hasLines ? packageFreight.get(key) : rows.length === order.lines?.length
+        && rows.every(row => row.shipping !== null)
+        ? rows.reduce((total,row) => total + (row.shipping ?? 0),0)
+        : undefined;
+      return [key, shipping !== undefined && Number.isSafeInteger(shipping) && shipping >= 0
+        ? {amount:shipping === 0 ? 0 : -shipping, source:"returned"}
+        : initial];
+    }
+
+    if (initial.source !== "net" || !rows.length || rows.length !== order.lines?.length) return [key, initial];
+    let profit = 0;
+    let estimated = false;
+    for (const row of rows) {
+      const line = row.line;
+      if (row.profit === null || line.currency && line.currency !== order.currency) return [key, initial];
+      const commission = byLine.get(commissionKey(order,line));
+      const cancelledLine = line.ordered === 0 && line.units === 0 && line.sales === 0 && !line.commissionAdjusted;
+      const amount = commission?.amount ?? (cancelledLine ? 0 : null);
+      if (amount === null) return [key, initial];
+      profit += row.profit - amount;
+      estimated ||= commission?.source === "rule";
+    }
+    return [key, Number.isSafeInteger(profit) ? {amount:profit, source:estimated ? "rate" : "net"} : initial];
+  }));
+}
+
+export function exampleOrderProfit(order: Order): OrderProfit {
+  const initial = initialOrderProfit(order);
+  const shipping = 5500;
+  if (initial.source === "returned") return {amount:-shipping, source:"returned"};
+  if (initial.source !== "net" || order.amount === null) return initial;
+  const sale = Math.round(order.amount * 100 / 1.2);
+  const {profit} = measure({sale, purchase:Math.round(sale * .55), shipping, extra:0, commissionBp:1200});
+  return {amount:profit, source:"rate"};
+}
