@@ -5,7 +5,7 @@ title: ""
 labels: []
 ---
 
-<!-- Hazır olduğunda `claude-hazir` etiketini ekleyin. Etiketsiz issue taslaktır. -->
+<!-- Bu issue, görev özeti Orhan'a sunulup "Tamam" onayı alındıktan sonra açılır. Açılınca `claude-hazir` etiketini ekleyin. Etiketsiz issue taslaktır. -->
 
 ## Amaç
 

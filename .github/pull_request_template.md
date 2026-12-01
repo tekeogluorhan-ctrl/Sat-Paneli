@@ -48,4 +48,5 @@ Closes #
 - [ ] Kapsam dışına taşan değişiklik yok
 - [ ] Anahtar veya kişisel veri eklenmemiş
 - [ ] Eski migration dosyalarına dokunulmamış
-- [ ] Orhan onayı alındı → birleştir → ChatGPT Sites'a yayımla → issue'ya `canlida` ekle
+- [ ] Orhan onayı alındı → **Squash and merge** (issue birleştirmede kapanır; squash mesajında oturum bağlantısı kalmasın)
+- [ ] ChatGPT Sites'a yayımlandı ve canlı doğrulama başarılı → issue'da `inceleme-bekliyor` yerine `canlida`

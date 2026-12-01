@@ -33,3 +33,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: İşler issue ile yürür. ChatGPT mimar, inceleyen ve yayıncıdır; Claude geliştiricidir. Claude'un limiti bitince ChatGPT yedek geliştirici olur, yazdığı PR'lar `chatgpt-yazdi` etiketi alır ve Claude döndüğünde gözden geçirilir. `main`'e doğrudan commit atılmaz.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Yok
+
+## 2026-12-01 · Issue yok · PR #15 inceleme düzeltmeleri · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 4 satır yorumu ve genel yorum düzeltildi. Görev özeti issue açılmadan önce Orhan'a sunuluyor, "Tamam" onayından sonra issue açılıp `claude-hazir` ekleniyor. `docs/IS_AKISI.md`'ye "Durum geçişleri" tablosu eklendi. Birleştirme yöntemi Squash and merge oldu. Akış şeması, issue'nun birleştirmede kapandığını ve `canlida`'nın yalnızca başarılı yayın ve canlı doğrulamadan sonra verildiğini gösteriyor. `docs/CHATGPT_TALIMATLARI.md` PR'a özgü son satırdan arındırıldı.
+- Mimari kararlar / yeni kurallar: Her durum geçişinde önce eski etiket kaldırılır, sonra yenisi eklenir; issue'da tek durum etiketi bulunur. Cevaplanan `soru-var`, soruyu soran geliştiricinin kuyruğuna döner: Claude için `claude-hazir`, ChatGPT için `chatgpt-calisiyor`. Claude'un iş alma sırası artık `degisiklik-istendi` ve ardından `claude-hazir`. `degisiklik-istendi` düzeltmeye başlanınca `claude-calisiyor` olur. Birleştirmeden sonra kapalı issue, `canlida` gelene kadar `inceleme-bekliyor` taşır. Oturum bağlantısı PR açıklamasına, commit mesajına ve squash mesajına yazılmaz.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu akış için ayrı bir görev issue'su yok, PR bağlantısız. Önceki commit mesajlarında oturum bağlantısı satırı var; squash mesajı yazılırken bu satırlar çıkarılmalı.
