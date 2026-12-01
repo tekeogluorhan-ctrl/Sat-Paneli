@@ -1,15 +1,15 @@
 import Dashboard from "./dashboard";
 import { getChatGPTUser } from "./chatgpt-auth";
 import { listChannels } from "@/lib/commerce/storage";
-import type { Connected } from "@/lib/commerce/model";
+import { readDirectPanel } from "@/lib/commerce/direct-store";
+import { emptyDirectPanel } from "@/lib/commerce/direct-sale";
 export const dynamic = "force-dynamic";
 export default async function Home() {
   const user=await getChatGPTUser();
-  let channels: Connected[] = [];
-  let loadError = "";
-  if (user) {
-    try { channels=await listChannels(user.userId); }
-    catch { loadError="Kayıtlı mağazalar yüklenemedi. Paneli yenileyip tekrar deneyin."; }
-  }
-  return <Dashboard initial={channels} initialError={loadError} signedIn={!!user} initialTime={Date.now()} />;
+  const [channels,direct]=user?await Promise.allSettled([listChannels(user.userId),readDirectPanel(user.userId)]):[];
+  return <Dashboard initial={channels?.status==="fulfilled"?channels.value:[]}
+    initialError={channels?.status==="rejected"?"Kayıtlı mağazalar yüklenemedi. Paneli yenileyip tekrar deneyin.":""}
+    initialDirect={direct?.status==="fulfilled"?direct.value:emptyDirectPanel}
+    initialDirectError={direct?.status==="rejected"?"Doğrudan satış kayıtları yüklenemedi.":""}
+    signedIn={!!user} initialTime={Date.now()} />;
 }

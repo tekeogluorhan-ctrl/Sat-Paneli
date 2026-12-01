@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
-import { lineKey, managementDemo, type Shipment } from "../lib/commerce/management";
-import { calculateOrderProfits, initialOrderProfit, orderProfitKey } from "../lib/commerce/order-profit";
+import { lineKey, managementDemo, reportRows, type Shipment } from "../lib/commerce/management";
+import { calculateOrderProfits, directOrderProfit, initialOrderProfit, orderProfitKey } from "../lib/commerce/order-profit";
+import { netDirectSale } from "../lib/commerce/direct-sale";
 
 const demo = managementDemo(Date.parse("2026-11-26T15:00:00+03:00"));
 const [order] = demo.shipments;
@@ -67,4 +68,15 @@ test("only fully refunded packages are treated as shipping losses",()=>{
   const mixed = {...order,lines:[{...cup,ordered:0,units:0,sales:0,shippedValue:0},board]};
   const result = calculateOrderProfits([mixed],demo.products,demo.entries,verified(mixed,1000).slice(1));
   assert.deepEqual(result[orderProfitKey(mixed)],{amount:4000,source:"net"});
+});
+
+test("uses the direct sale's recorded cost, zero seller freight and zero marketplace commission",()=>{
+  const directLine={...cup,units:2,sales:netDirectSale(24000,2000),unitCost:5000};
+  const direct:Shipment={...order,channel:"manual",account:"İşletme stoğu",lines:[directLine],
+    stockSource:{channel:"trendyol",account:order.account}};
+  const [row]=reportRows([direct],demo.products,demo.entries);
+  assert.equal(row.product?.id,cup.variant);
+  assert.deepEqual([row.cost,row.shipping,row.profit],[10000,0,10000]);
+  assert.deepEqual(directOrderProfit(direct),{amount:10000,source:"net"});
+  assert.equal(directOrderProfit({...direct,lines:[{...directLine,sales:null}]}).amount,null);
 });

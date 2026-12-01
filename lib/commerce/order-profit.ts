@@ -70,13 +70,17 @@ export function calculateOrderProfits(
       if (row.profit === null || line.currency && line.currency !== order.currency) return [key, initial];
       const commission = byLine.get(commissionKey(order,line));
       const cancelledLine = line.ordered === 0 && line.units === 0 && line.sales === 0 && !line.commissionAdjusted;
-      const amount = commission?.amount ?? (cancelledLine ? 0 : null);
+      const amount = order.channel==="manual" ? 0 : commission?.amount ?? (cancelledLine ? 0 : null);
       if (amount === null) return [key, initial];
       profit += row.profit - amount;
       estimated ||= commission?.source === "rule";
     }
     return [key, Number.isSafeInteger(profit) ? {amount:profit, source:estimated ? "rate" : "net"} : initial];
   }));
+}
+
+export function directOrderProfit(order: Order): OrderProfit {
+  return calculateOrderProfits([{...order,account:order.account??""}],[],[],[])[orderProfitKey(order)];
 }
 
 export function exampleOrderProfit(order: Order): OrderProfit {

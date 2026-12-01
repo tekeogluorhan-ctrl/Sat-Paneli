@@ -1,4 +1,4 @@
-import type { Channel, Product, ProductCategory } from "./model";
+import type { Channel, Product, ProductCategory, StockSource } from "./model";
 import type { SalesLine, Shipment } from "./management";
 
 export type Shop = {channel:Channel; account:string};
@@ -11,12 +11,12 @@ export type CommissionRule = Shop & {
 };
 export type CategoryMapping = Shop & {productId:string; categoryId:string; categoryName:string};
 export type CommissionResult = {
-  key:string; amount:number|null; source:"rule"|"verified"|"missing";
+  key:string; amount:number|null; source:"rule"|"verified"|"missing"|"direct";
   reason?:string; rule?:CommissionRule; basisAmount?:number; verifiedNote?:string; revision?:string;
   snapshot:string;
 };
 export const basisNames:Record<CommissionBasis,string>={net:"KDV hariç",gross:"KDV dahil"};
-export const sameShop=(a:Shop,b:Shop)=>a.channel===b.channel&&a.account===b.account;
+export const sameShop=(a:StockSource,b:StockSource)=>a.channel===b.channel&&a.account===b.account;
 export const commissionKey=(s:Shipment,l:SalesLine)=>JSON.stringify([s.channel,s.account,s.currency,s.id,l.id]);
 export const commissionSnapshot=(s:Shipment,l:SalesLine)=>JSON.stringify([
   l.ordered,l.units,l.sales,l.commissionGross??null,hasRefund(s,l),l.commissionVersion??null,
@@ -28,7 +28,7 @@ export function hasRefund(s:Shipment,l:SalesLine){
 export function commissionEligible(s:Shipment,l:SalesLine){
   return s.status!=="pending"&&s.status!=="cancelled"&&(l.currency===undefined||l.currency===s.currency);
 }
-export function categoryFor(product:Product|undefined,shop:Shop,mappings:CategoryMapping[]):ProductCategory|undefined {
+export function categoryFor(product:Product|undefined,shop:StockSource,mappings:CategoryMapping[]):ProductCategory|undefined {
   if(!product)return;
   const mapping=mappings.find(m=>sameShop(m,shop)&&m.productId===product.id);
   return mapping?{id:mapping.categoryId,name:mapping.categoryName}:product.category;
@@ -39,7 +39,7 @@ export function commissionProduct(s:Shipment,l:SalesLine,products:Product[]){
   const matches=exact.length?exact:byChannel.filter(p=>l.sku&&p.sku===l.sku);
   return matches.length===1?matches[0]:undefined;
 }
-type Selection = Shop & {currency:string; categoryId:string; at:number; units:number; net:number|null; gross:number|null};
+type Selection = StockSource & {currency:string; categoryId:string; at:number; units:number; net:number|null; gross:number|null};
 export function selectCommissionRule(rules:CommissionRule[],sale:Selection){
   if(sale.units<=0)return undefined;
   return rules.find(rule=>{
@@ -56,6 +56,7 @@ export function commissionAmount(base:number,rateBp:number,includedVatBp:number)
 }
 export function commissionReview(s:Shipment,l:SalesLine,rule:CommissionRule|undefined,category:ProductCategory|undefined):CommissionResult {
   const common={key:commissionKey(s,l),rule,snapshot:commissionSnapshot(s,l)};
+  if(s.channel==="manual")return {...common,amount:0,source:"direct"};
   if(hasRefund(s,l))return {...common,amount:null,source:"missing",reason:"İade sonrası kesinti teyit bekliyor"};
   if(!category&&!rule)return {...common,amount:null,source:"missing",reason:"Kategori eksik"};
   if(!rule)return {...common,amount:null,source:"missing",reason:"Uygun oran veya matrah eksik"};

@@ -8,7 +8,8 @@ import { Pagination, SearchBox } from "../records";
 import { commissionRequest } from "../commissions/client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, sampleCommissionRules, selectCommissionRule,
   type CommissionResult } from "@/lib/commerce/commission";
-import { amountText, channelIds, countText, dateTime, day, names, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
+import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
+import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { dateFloor, istanbulDate, lineKey, managementDemo, ranked, reportKey, reportRows, totals,
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
@@ -80,7 +81,7 @@ function EntryEditor({draft,entries,onClose,save}:{draft:Draft;entries:ReportEnt
 }
 
 const commissionSource = (result:CommissionResult|undefined) => result?.source==="verified"?"Doğrulanmış kesinti":
-  result?.source==="rule"?"Orandan hesaplandı":"Komisyon eksik";
+  result?.source==="rule"?"Orandan hesaplandı":result?.source==="direct"?"Elden satış":"Komisyon eksik";
 const afterCommission=(row:ReportRow,result:CommissionResult|undefined)=>
   row.profit===null||result?.amount==null?null:row.profit-result.amount;
 
@@ -176,7 +177,7 @@ function OrderProfit({net,margin,kargo,kargoMargin,currency}:{
   </>;
 }
 
-export default function ManagementTab({connections,now,demo,signedIn}:{connections:Connected[];now:number;demo:boolean;signedIn:boolean}){
+export default function ManagementTab({connections,direct,now,demo,signedIn}:{connections:Connected[];direct:DirectPanel;now:number;demo:boolean;signedIn:boolean}){
   const [entries,setEntries]=useState<ReportEntry[]>([]),[problem,setProblem]=useState(""),[loading,setLoading]=useState(false),[attempt,setAttempt]=useState(0);
   const [start,setStart]=useState(istanbulDate(since(now,7))),[end,setEnd]=useState(istanbulDate(now));
   const [channel,setChannel]=useState("all"),[store,setStore]=useState("all"),[chosen,setCurrency]=useState("TRY"),[status,setStatus]=useState("all");
@@ -187,7 +188,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
   const [commissionResults,setCommissionResults]=useState<CommissionResult[]>([]);
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
   useEffect(()=>{
-    if(!signedIn||demo)return;
+    if(!signedIn||demo||!connections.length)return;
     let active=true;
     setLoading(true);setProblem("");
     void Promise.allSettled([requestData(),commissionRequest({action:"report"})]).then(([report,commissions])=>{
@@ -204,11 +205,13 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
     return()=>{active=false;};
   },[signedIn,demo,attempt,connections]);
   const data=useMemo(()=>demo?managementDemo(now):{
-    shipments:connections.flatMap(c=>c.orders.map(o=>({...o,account:c.label}))),
-    products:connections.flatMap(c=>c.products),entries,
-  },[demo,connections,entries,now]);
+    shipments:[...connections.flatMap(c=>c.orders.map(o=>({...o,account:c.label}))),...direct.orders],
+    products:[...connections.flatMap(c=>c.products),...direct.products],entries,
+  },[demo,connections,direct.orders,direct.products,entries,now]);
   const updates=new Map(connections.map(c=>[storeKey(c.channel,c.label),c.syncedAt]));
-  const shops=connections.filter(c=>channel==="all"||c.channel===channel);
+  const directAccounts=[...new Set(direct.orders.map(order=>order.account))];
+  const shops=[...connections,...directAccounts.map(label=>({channel:"manual" as const,label}))]
+    .filter(c=>channel==="all"||c.channel===channel);
   const account=shops.some(c=>storeKey(c.channel,c.label)===store)?store:"all";
   const codes=[...new Set(data.shipments.map(s=>s.currency))].sort();
   const currency=codes.includes(chosen)?chosen:codes[0]??"TRY";
@@ -223,7 +226,8 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
       return [result.key,result];
     }));
   },[allRows,commissionResults,demo]);
-  const commission=(r:ReportRow)=>commissionByLine.get(commissionKey(r.shipment,r.line));
+  const commission=(r:ReportRow)=>r.shipment.channel==="manual"?commissionReview(r.shipment,r.line,undefined,undefined):
+    commissionByLine.get(commissionKey(r.shipment,r.line));
   const startAt=dateFloor(start),endAt=dateFloor(end)+day;
   const validDates=Number.isFinite(startAt)&&Number.isFinite(endAt)&&startAt<endAt;
   const filtered=allRows.filter(r=>validDates&&r.shipment.at>=startAt&&r.shipment.at<endAt&&
@@ -281,10 +285,10 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
         <label className="field">Başlangıç<input type="date" value={start} onChange={e=>{setStart(e.target.value);resetPage();}}/></label>
         <label className="field">Bitiş<input type="date" value={end} onChange={e=>{setEnd(e.target.value);resetPage();}}/></label>
         <div className="management-control"><span aria-hidden="true">Satış kanalı</span>
-          <Select label="Rapor kanalı" value={channel} channel={channelIds.find(id=>id===channel)} onChange={v=>{setChannel(v);setStore("all");resetPage();}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select></div>
+          <Select label="Rapor kanalı" value={channel} channel={salesChannelIds.find(id=>id===channel)} onChange={v=>{setChannel(v);setStore("all");resetPage();}}><option value="all">Tüm kanallar</option>{salesChannelIds.map(c=><option value={c} key={c}>{salesNames[c]}</option>)}</Select></div>
         {shops.length>1&&<div className="management-control"><span aria-hidden="true">Mağaza</span>
           <Select label="Rapor mağazası" value={account} channel={shops.find(shop=>storeKey(shop.channel,shop.label)===account)?.channel} onChange={v=>{setStore(v);resetPage();}}><option value="all">Tüm mağazalar</option>
-            {shops.map(c=><option key={storeKey(c.channel,c.label)} value={storeKey(c.channel,c.label)}>{names[c.channel]} · {c.label}</option>)}
+            {shops.map(c=><option key={storeKey(c.channel,c.label)} value={storeKey(c.channel,c.label)}>{salesNames[c.channel]} · {c.label}</option>)}
           </Select></div>}
         <div className="management-control"><span aria-hidden="true">Para birimi</span>
           <Select label="Rapor para birimi" value={currency} onChange={v=>{setCurrency(v);resetPage();}}>{(codes.length?codes:[currency]).map(c=><option key={c}>{c}</option>)}</Select></div>
@@ -302,7 +306,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
       <p className="notice warning">Hepsiburada ve n11 gönderilerinde iade sonrası net satış doğrulanamadığında kâr alanı boş kalır.</p>}
     {loading&&<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor…</p>}
     {changed&&<p className="notice success" role="status">{changed}</p>}
-    {(partial||(!demo&&validDates&&startAt<coverage))&&<p className="notice warning">Aktarım kapsamı sınırlı. Tutarlar alınabilen sipariş satırlarını gösterir. Satır ayrıntıları için mağaza verilerini yenileyin.</p>}
+    {channel!=="manual"&&connections.length>0&&(partial||(!demo&&validDates&&startAt<coverage))&&<p className="notice warning">Aktarım kapsamı sınırlı. Tutarlar alınabilen sipariş satırlarını gösterir. Satır ayrıntıları için mağaza verilerini yenileyin.</p>}
     <section className="panel record-panel management-ranking">
       <div className="section-heading">
         <div className="section-inline"><span className="section-icon"><ChartNoAxesCombined size={19}/></span><h2>En çok satılan ürünler</h2></div>
@@ -395,7 +399,8 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
           <h3><Package size={16} aria-hidden="true"/> Son katalog kaydı</h3><Catalog products={matches(row)} updates={updates}/>
         </section>
         <dl className="details">
-          <dt>Maliyet kaynağı</dt><dd>{row.costEntry?row.costEntry.source+" · "+(row.costEntry.kind==="cost-line"?"Sipariş satırı":istanbulDate(row.costEntry.effective)):"Maliyet eksik"}</dd>
+          <dt>Maliyet kaynağı</dt><dd>{row.costEntry?row.costEntry.source+" · "+(row.costEntry.kind==="cost-line"?"Sipariş satırı":istanbulDate(row.costEntry.effective)):
+            s.channel==="manual"&&row.unitCost!==null?"Satış kaydındaki birim maliyet":"Maliyet eksik"}</dd>
           <dt>Veri durumu</dt><dd>{[row.line.sales===null?"Satış eksik":"",row.line.units===null?"Net adet eksik":"",row.cost===null?"Maliyet eksik":"",row.shipping===null?"Kargo eksik":""].filter(Boolean).join(" · ")||"Hesaplandı"}</dd>
           <dt>Komisyon</dt><dd>{value(result?.amount??null,s.currency)} · {commissionSource(result)}</dd>
           {result?.rule&&<><dt>Uygulanan kategori ve oran</dt><dd>{result.rule.categoryName} · {percent(result.rule.rateBp/100)} · {basisNames[result.rule.basis]}</dd>
@@ -406,9 +411,9 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
           <dt>Ürün maliyeti</dt><dd>{value(row.cost,s.currency)}</dd>
           <dt>Satıcı kargo payı</dt><dd>{value(row.shipping,s.currency)}</dd>
           <dt>Müşteriden alınan kargo</dt><dd>{amountText(s.customerShipping??null,s.currency,true)}</dd>
-          <dt>Gönderi / paket</dt><dd>{s.id}</dd>
+          {s.channel!=="manual"&&<><dt>Gönderi / paket</dt><dd>{s.id}</dd></>}
         </dl>
-        {!demo&&signedIn&&<div className="management-entry-actions">
+        {!demo&&signedIn&&s.channel!=="manual"&&<div className="management-entry-actions">
           <button className="btn subtle" disabled={!row.line.sku&&!row.product?.sku} onClick={()=>setEditor({row,kind:"cost"})}>Dönemsel maliyet</button>
           <button className="btn subtle" onClick={()=>setEditor({row,kind:"cost-line"})}>Satır maliyeti</button>
           {row.line.sales===null&&row.line.units!==null&&<button className="btn subtle" onClick={()=>setEditor({row,kind:"sales-line"})}>Net satış gir</button>}

@@ -3,6 +3,10 @@ import type { SalesLine } from "./management";
 export const channelIds = ["trendyol", "shopify", "hepsiburada", "n11"] as const;
 export type Channel = typeof channelIds[number];
 export const names: Record<Channel, string> = { trendyol: "Trendyol", shopify: "Shopify", hepsiburada: "Hepsiburada", n11: "n11" };
+export const salesChannelIds = [...channelIds, "manual"] as const;
+export type SalesChannel = typeof salesChannelIds[number];
+export const salesNames: Record<SalesChannel, string> = {...names, manual:"Doğrudan satış"};
+export type StockSource = {channel: SalesChannel; account: string};
 export const states = {
   new: "Yeni", preparing: "Hazırlanıyor", shipped: "Kargoda", fulfilled: "Karşılandı",
   delivered: "Teslim edildi", cancelled: "İptal", returned: "İade", pending: "Onay bekliyor",
@@ -10,12 +14,13 @@ export const states = {
 };
 export type Status = keyof typeof states;
 export type Order = {
-  id: string; number: string; channel: Channel; account?: string; at: number; status: Status; commissionAt?:number;
+  id: string; number: string; channel: SalesChannel; account?: string; at: number; status: Status; commissionAt?:number;
   amount: number | null; currency: string; raw: string; title: string; sku: string; lines?: SalesLine[]; parcel?: string; customerShipping?: number | null;
+  stockSource?: StockSource;
 };
 export type ProductCategory = {id:string; name:string};
 export type Product = {
-  id: string; channel: Channel; account?: string; name: string; sku: string; barcode?: string; quantity: number | null;
+  id: string; channel: SalesChannel; account?: string; name: string; sku: string; barcode?: string; quantity: number | null;
   price: number | null; currency: string; category?:ProductCategory;
 };
 export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean };
@@ -36,8 +41,8 @@ export const amountText = (n: number | null, code = "TRY", decimals = false) =>
   }).format(n);
 export const countText = (n: number) => n.toLocaleString("tr-TR");
 export const counted = (o: Order) => !["cancelled","returned","pending"].includes(o.status);
-export const storeKey = (channel: Channel, account?: string) => JSON.stringify([channel, account ?? ""]);
-export const recordKey = (r: Order | Product) => JSON.stringify([r.channel, r.account ?? "", r.id]);
+export const storeKey = (channel: SalesChannel, account?: string) => JSON.stringify([channel, account ?? ""]);
+export const recordKey = (r: Pick<Order,"channel"|"account"|"id">) => JSON.stringify([r.channel, r.account ?? "", r.id]);
 export const keyOf = (o: Order) => JSON.stringify([o.channel, o.account ?? "", o.number]);
 export const countOrders = (orders: Order[]) => new Set(orders.map(keyOf)).size;
 
