@@ -185,14 +185,19 @@ function StockDialog({product,close,save}:{product?:DirectProduct;close:()=>void
   </Dialog>;
 }
 
-export default function DirectSales({panel,connections,now,signedIn,save,viewReceipt}:{
-  panel:DirectPanel;connections:Connected[];now:number;signedIn:boolean;save:Save;viewReceipt:(order:Order)=>void;
+export default function DirectSales({panel,connections,now,signedIn,signInUrl,save,viewReceipt}:{
+  panel:DirectPanel;connections:Connected[];now:number;signedIn:boolean;signInUrl:string;
+  save:Save;viewReceipt:(order:Order)=>void;
 }) {
   const [editing,setEditing]=useState<string|null>(null),[query,setQuery]=useState(""),[page,setPage]=useState(1);
   const matches=panel.products.filter(product=>match(product,query));
   const size=6, current=Math.min(page,Math.max(1,Math.ceil(matches.length/size)));
   const edited=panel.products.find(product=>product.id===editing);
-  if(!signedIn)return <div className="notice warning"><Store size={18}/> Ürün ve elden satış kaydetmek için panelde oturum açın.</div>;
+  if(!signedIn)return <div className="notice warning direct-sign-in">
+    <Store size={18} aria-hidden="true"/>
+    <span>Ürün ve elden satış kaydetmek için panelin bağlı olduğu ChatGPT hesabınla giriş yap.</span>
+    <a className="btn primary" href={signInUrl} target="_top">ChatGPT ile giriş yap</a>
+  </div>;
   return <div className="direct-grid">
     <SaleForm panel={panel} connections={connections} today={istanbulDate(now)} save={save} viewReceipt={viewReceipt}/>
     <section className="panel direct-panel direct-stock" aria-labelledby="direct-stock-title">
