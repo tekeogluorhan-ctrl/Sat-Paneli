@@ -8,11 +8,12 @@ export const maxDirectStock = 1_000_000_000;
 
 export type DirectProduct = Product & {
   channel:"manual"; account:string; quantity:number; revision:string; unitCost:number|null;
+  countedAt:number|null; shortage:number;
 };
 export type DirectSaleLineInput = {
   productId:string; units:number; price:number; vatBp:number|null; unitCost:number|null;
 };
-export type DirectSaleLine = DirectSaleLineInput & Pick<Product,"name"|"sku"|"barcode">;
+export type DirectSaleLine = DirectSaleLineInput & Pick<Product,"name"|"sku"|"barcode"> & {physicalProductId?:string};
 export type DirectSaleInput = {
   id:string; source:StockSource; currency:string; date:string; lines:DirectSaleLineInput[];
 };
@@ -22,19 +23,21 @@ export type DirectProductInput = {
 export type DirectCommand =
   | (DirectSaleInput & {action:"sell"})
   | (DirectProductInput & {action:"add-product"})
-  | {action:"add-stock"; id:string; revision:string; units:number};
+  | {action:"add-stock"; id:string; revision:string; units:number}
+  | {action:"count-stock"; id:string; revision:string; balance:number; quantity:number};
 
-export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>};
-export const emptyDirectPanel:DirectPanel = {products:[],orders:[],deductions:{}};
+export type StoreStock = {quantity:number|null; linked:boolean};
+export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>};
+export const emptyDirectPanel:DirectPanel = {products:[],orders:[],deductions:{},storeStock:{}};
 export const stockSourceName = (source:StockSource) =>
-  source.channel==="manual"?directAccount:salesNames[source.channel]+" · "+source.account;
+  source.channel==="manual"?"Fiziki envanter":salesNames[source.channel]+" · "+source.account;
 
-export function applyStockDeductions(connections:Connected[], deductions:Record<string,number>):Connected[] {
+export function applySharedStock(connections:Connected[], stock:DirectPanel["storeStock"]):Connected[] {
   return connections.map(connection=>({
     ...connection,
     products:connection.products.map(product=>{
-      const sold=deductions[recordKey(product)]??0;
-      return !sold||product.quantity===null?product:{...product,quantity:Math.max(0,product.quantity-sold)};
+      const item=stock[recordKey(product)];
+      return {...product,reportedQuantity:product.quantity,quantity:item?.quantity??null,physicalLinked:item?.linked??false};
     }),
   }));
 }

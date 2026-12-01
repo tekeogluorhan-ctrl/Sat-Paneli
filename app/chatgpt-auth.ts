@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
@@ -20,9 +21,16 @@ const CALLBACK_PATH = "/callback";
 
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   const requestHeaders = await headers();
-  const userId = requestHeaders.get(USER_ID_HEADER);
-  const email = requestHeaders.get(USER_EMAIL_HEADER);
-  if (!userId || !email) return null;
+  const email = requestHeaders.get(USER_EMAIL_HEADER)?.trim();
+  if (!email) return null;
+
+  // Use one account ID for the configured owner across Sites identity header variants.
+  const ownerEmail = env.PANEL_OWNER_EMAIL?.trim().toLowerCase();
+  const ownerAccountId = env.PANEL_OWNER_ACCOUNT_ID?.trim();
+  const userId = ownerAccountId && email.toLowerCase() === ownerEmail
+    ? ownerAccountId
+    : requestHeaders.get(USER_ID_HEADER);
+  if (!userId) return null;
 
   const encodedFullName = requestHeaders.get(USER_FULL_NAME_HEADER);
   const fullName =

@@ -1,7 +1,8 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link2, Plus, RefreshCw, Unplug, ExternalLink, ShieldCheck, Clock3 } from "lucide-react";
 import { type Channel, type Connected, type Credentials, channelIds, names, dateTime, storeKey } from "@/lib/commerce/model";
+import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 import { ChannelMark, ChannelName, Dialog } from "./panel-ui";
 
 type Store = Pick<Connected,"channel"|"label"|"revision">;
@@ -18,7 +19,7 @@ const providers={
   shopify:{
     doc:"https://shopify.dev/docs/apps/build/authentication-authorization/client-credentials-grant",
     account:"Mağaza adresi", placeholder:"magazaniz.myshopify.com", mode:"url", key:"Client ID", secret:"Client secret",
-    help:"Kendi Shopify kuruluşunuzdaki mağazaya kurulu uygulamanın bilgilerini girin. Uygulamada read_orders, read_products ve read_inventory izinleri açık olmalı.",
+    help:"Kendi Shopify kuruluşunuzdaki mağazaya kurulu uygulamanın bilgilerini girin. Sipariş ve katalog için read_orders, read_products ve read_inventory, stok eşitlemesi için write_inventory izni gerekir.",
   },
   hepsiburada:{
     doc:"https://developers.hepsiburada.com/tr/companies/hepsiburada?guide=entegratore-servis-anahtari-eklemegoruntuleme&product=api-authentication&view=guide",
@@ -33,11 +34,39 @@ const providers={
   },
 } as const;
 
-export function Channels({connected,busy,act,signedIn,formError,clearError}:{
+export function Channels({connected,busy,act,signedIn,formError,clearError,reloadStock}:{
   connected:Connected[];busy:string|null;act:ChangeChannel;signedIn:boolean;formError:string;clearError:()=>void;
+  reloadStock:()=>Promise<void>;
 }) {
   const [form,setForm]=useState<Channel|null>(null),[remove,setRemove]=useState<Store|null>(null);
+  const [stockStatus,setStockStatus]=useState<StockSyncStatus|null>(null);
+  const [stockBusy,setStockBusy]=useState(false),[stockError,setStockError]=useState("");
+  useEffect(()=>{
+    if(!signedIn||stockBusy)return;
+    const controller=new AbortController();
+    async function update(){
+      try{
+        const reply=await fetch("/api/stock-sync",{cache:"no-store",signal:controller.signal});
+        if(reply.ok)setStockStatus(await reply.json() as StockSyncStatus);
+      }catch{/* The next status check can recover a failed request. */}
+    }
+    void update();
+    const timer=window.setInterval(update,20_000);
+    return ()=>{controller.abort();window.clearInterval(timer);};
+  },[signedIn,stockBusy]);
   const provider=form?providers[form]:null;
+  const latest=stockStatus?.finishedAt;
+  async function syncStock(){
+    setStockBusy(true);setStockError("");
+    try{
+      const reply=await fetch("/api/stock-sync",{method:"POST"});
+      const data=await reply.json() as StockSyncStatus & {error?:string};
+      if(!reply.ok)throw new Error(data.error??"Eşitleme başlatılamadı.");
+      setStockStatus(data);
+      await reloadStock();
+    }catch(error){setStockError(error instanceof Error?error.message:"Eşitleme başlatılamadı.");}
+    finally{setStockBusy(false);}
+  }
   function close() {setForm(null);setRemove(null);clearError();}
   async function submit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -46,21 +75,32 @@ export function Channels({connected,busy,act,signedIn,formError,clearError}:{
     const values={account:String(data.get("account")||""),key:String(data.get("key")||""),secret:String(data.get("secret")||"")};
     if(await act({channel:form,action:"connect",values}))close();
   }
-  return <><div className="connection-grid">{channelIds.map(channel=>{
+  return <><div className="connection-info stock-sync-info">
+      <ShieldCheck size={21}/><div className="stock-sync-copy"><b>Fiziki stok eşitlemesi</b>
+        <p>Aynı SKU’ya bağlı ilanlar fiziki adede eşitlenir. Mağaza sonucu her bağlantının altında görünür.</p>
+        {latest&&<p>Son çalışma {dateTime(latest,{dateStyle:"short",timeStyle:"short"})}</p>}
+        {stockError&&<p className="inline-error" role="alert">{stockError}</p>}
+      </div>
+      {signedIn&&connected.length>0&&<button className="btn subtle" disabled={!!busy||stockBusy||stockStatus?.running} onClick={()=>void syncStock()}>
+        <RefreshCw size={15} className={stockBusy||stockStatus?.running?"spin":""}/>
+        {stockBusy||stockStatus?.running?"Eşitleniyor…":"Stokları eşitle"}</button>}
+    </div><div className="connection-grid">{channelIds.map(channel=>{
     const records=connected.filter(r=>r.channel===channel);
     return <section key={channel} className="panel connection">
       <div className="connection-top"><h2 className="channel-heading"><ChannelMark channel={channel} small/>{names[channel]}</h2><span className={"status-tag "+(records.length?"s-delivered":"s-other")}>
         {records.length?records.length+" bağlı mağaza":"Bağlantı bekliyor"}
       </span></div>
-      <p>Siparişleri, güncel stokları ve satış fiyatlarını aktarın.</p>
+      <p>Siparişleri aktarın ve bağlı ilanları fiziki stokla eşitleyin.</p>
       {records.length>0&&<ul className="connection-list">{records.map(({label,revision,syncedAt,orders,products,error})=>{
         const store={channel,label,revision},working=busy===storeKey(channel,label);
+        const sync=stockStatus?.stores.find(item=>item.account===label&&item.channel===channel);
         return <li key={label} className="connection-store">
           <div className="connection-data"><b>{label}</b>
             <span><Clock3 size={14}/>{dateTime(syncedAt,{dateStyle:"short",timeStyle:"short"})}</span>
             <span>{orders.length} sipariş kaydı · {products.length} ürün kaydı</span>
           </div>
           {error&&<p className="inline-error" role="status">{error}</p>}
+          {sync&&<p className={sync.state==="error"?"inline-error":"connection-stock-note"}>{sync.detail}</p>}
           <div className="connection-actions">
             <button className="btn subtle" disabled={!!busy} onClick={()=>void act({...store,action:"sync"})}
               aria-label={names[channel]+" "+label+" verilerini yenile"}><RefreshCw size={15} className={working?"spin":""}/>{working?"İşleniyor…":"Verileri yenile"}</button>
@@ -73,9 +113,6 @@ export function Channels({connected,busy,act,signedIn,formError,clearError}:{
         onClick={()=>{clearError();setForm(channel);}} disabled={!!busy}><Plus size={17}/> Bağlantı ekle</button>
     </section>;
   })}</div>
-    <div className="connection-info"><ShieldCheck size={21}/><div><b>Mağaza bazında veri aktarımı</b>
-      <p>Aynı platforma birden fazla mağaza ekleyebilirsiniz. Her mağazanın siparişleri ve kataloğu ayrı aktarılır. Yenilemek için mağaza kartındaki “Verileri yenile” düğmesini kullanın.</p>
-    </div></div>
     {form&&provider&&<Dialog title={names[form]+" mağazasını bağla"} channel={form} freeze={!!busy} onClose={close}><form onSubmit={submit}>
       <p className="dialog-help">{provider.help}</p>
       <label className="field">{provider.account}<input autoFocus dir="ltr" name="account" autoComplete="off" required maxLength={255} inputMode={provider.mode} placeholder={provider.placeholder}/></label>

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inventoryCsvRows, inventoryPivot, inventoryRows, inventoryStores } from "../lib/commerce/inventory";
+import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals } from "../lib/commerce/inventory";
 import { recordKey, storeKey, type Connected, type Product } from "../lib/commerce/model";
-import { applyStockDeductions, directStock } from "../lib/commerce/direct-sale";
+import { applySharedStock, directStock } from "../lib/commerce/direct-sale";
 
 function item(account:string, fields:Partial<Product>={}):Product {
   return {id:"1",channel:"trendyol",account,name:"İnce fincan",sku:"INC-01",barcode:"868123",
@@ -57,14 +57,48 @@ test("search and stock pivots distinguish zero, low and unavailable quantities",
   assert.deepEqual(inventoryCsvRows(inventoryPivot(combined,"","out").rows).at(-1)?.slice(5),[0,0,"TRY","Tükenen"]);
 });
 
-test("deducts from the selected shop only and includes physical inventory without demo rows",()=>{
+test("displays bounded stock alongside the provider quantity and hides demo rows",()=>{
   const first=item("1001"),second=item("1002"),local={...first,...directStock,quantity:11};
   const raw=[connection("1001",[first]),connection("1002",[second])];
-  const stocked=applyStockDeductions(raw,{[recordKey(first)]:3});
+  const stocked=applySharedStock(raw,{
+    [recordKey(first)]:{quantity:1,linked:true},
+    [recordKey(second)]:{quantity:4,linked:true},
+  });
   assert.equal(stocked[0].products[0].quantity,1);
   assert.equal(stocked[1].products[0].quantity,4);
   assert.equal(first.quantity,4);
+  assert.equal(stocked[0].products[0].reportedQuantity,4);
+  assert.equal(applySharedStock(raw,{})[0].products[0].physicalLinked,false);
   const stores=inventoryStores(stocked,[item("demo")],[local]);
   assert.deepEqual(stores.map(store=>store.products[0].quantity),[1,4,11]);
+  assert.equal(inventoryRows(stores)[0].diff,true);
+  assert.equal(inventoryRows(inventoryStores(applySharedStock(raw,{
+    [recordKey(first)]:{quantity:4,linked:true},
+    [recordKey(second)]:{quantity:4,linked:true},
+  }),[],[local]))[0].diff,false);
   assert.deepEqual(inventoryStores([], [item("demo")], [local]).flatMap(store=>store.products),[local]);
+});
+
+test("total stock follows filtered materials and keeps physical and reported store quantities separate",()=>{
+  const first=item("1001",{quantity:2,reportedQuantity:9,physicalLinked:true});
+  const other=item("1001",{id:"2",sku:"K-01",name:"Kapak",quantity:5,reportedQuantity:null});
+  const empty=item("1002",{quantity:2,reportedQuantity:0,physicalLinked:true});
+  const physical={...first,...directStock,name:"Fincan",reportedQuantity:undefined};
+  const rows=inventoryRows(inventoryStores([
+    connection("1001",[first,other]),connection("1002",[empty]),
+  ],[],[physical]));
+
+  const firstStore=storeKey("trendyol","1001"),secondStore=storeKey("trendyol","1002");
+  const totals=inventoryTotals(rows,inventoryQuantity);
+  assert.deepEqual(rows.map(row=>row.name),["Fincan","Kapak"]);
+  assert.deepEqual(totals.get(storeKey(directStock.channel,directStock.account)),{quantity:2,known:1,unknown:0});
+  assert.deepEqual(totals.get(firstStore),{quantity:9,known:1,unknown:1});
+  assert.deepEqual(totals.get(secondStore),{quantity:0,known:1,unknown:0});
+
+  const out=inventoryPivot(rows,"","out",inventoryQuantity).rows;
+  assert.deepEqual(out.map(row=>row.sku),["INC-01"]);
+  assert.deepEqual(inventoryTotals(out,inventoryQuantity).get(firstStore),{quantity:9,known:1,unknown:0});
+  const unknown=inventoryPivot(rows,"Kapak","unknown",inventoryQuantity).rows;
+  assert.deepEqual(inventoryTotals(unknown,inventoryQuantity).get(firstStore),{quantity:0,known:0,unknown:1});
+  assert.equal(inventoryCsvRows(out,inventoryQuantity)[1][5],9);
 });

@@ -276,7 +276,7 @@
 }
 
 .management-filters .field input {padding:6px 8px}
-.management-filters .select select {padding-left:8px}
+.management-filters .select:not(.select-with-channel) select {padding-left:8px}
 .management-searches .search-box {margin:0}
 
 .management-caption {

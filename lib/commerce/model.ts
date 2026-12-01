@@ -22,8 +22,9 @@ export type ProductCategory = {id:string; name:string};
 export type Product = {
   id: string; channel: SalesChannel; account?: string; name: string; sku: string; barcode?: string; quantity: number | null;
   price: number | null; currency: string; category?:ProductCategory;
+  reportedQuantity?:number|null; physicalLinked?:boolean;
 };
-export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean };
+export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean; stockOrdersPartial?:boolean };
 export type Connected = Snapshot & {
   channel: Channel; label: string; syncedAt: number; revision: string; error: string | null;
 };
@@ -59,7 +60,10 @@ export function stockGroups(products: Product[]): StockGroup[] {
     const distinct = new Set(entries.map(p => storeKey(p.channel, p.account)));
     const ambiguous = distinct.size < entries.length;
     const quantities = entries.map(p => p.quantity);
-    const diff = !ambiguous && distinct.size > 1 && quantities.every(q => q !== null) && new Set(quantities).size > 1;
+    const shared = entries.some(p=>p.channel==="manual") && entries.some(p=>p.physicalLinked);
+    const diff = !ambiguous && (shared
+      ? entries.some(p=>p.physicalLinked && p.reportedQuantity != null && p.reportedQuantity!==p.quantity)
+      : distinct.size > 1 && quantities.every(q => q !== null) && new Set(quantities).size > 1);
     return { key, sku: entries[0].sku, name: entries[0].name, entries, diff, ambiguous,
       low: quantities.some(q => q !== null && q <= 5) };
   }).sort((a, b) => Number(b.diff) - Number(a.diff) || Number(b.low) - Number(a.low) || a.name.localeCompare(b.name, "tr"));
