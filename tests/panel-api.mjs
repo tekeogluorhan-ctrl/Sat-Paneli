@@ -13,7 +13,7 @@ const mf = new Miniflare({
   modulesRoot:root,
   compatibilityDate: "2026-05-15",
   compatibilityFlags: ["nodejs_compat"],
-  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64")},
+  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",PANEL_STOCK_JOB_TOKEN:"test-stock-job",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64")},
   outboundService: async request=>{
     const url=new URL(request.url);
     const account=url.pathname.match(/\/sellers\/(\d+)\//)?.[1];
@@ -390,6 +390,14 @@ try {
   const mcpStatus=await mcp("tools/call",{name:"marketplace_stock_status"},ownerHeaders);
   assert.equal(mcpStatus.isError,false);
   assert(Number.isFinite(JSON.parse(mcpStatus.content[0].text).finishedAt));
+  const jobFetch=(method,token)=>mf.dispatchFetch(origin+"/api/stock-sync",{
+    method,headers:{"X-Panel-Stock-Job-Token":token},
+  });
+  assert.equal((await jobFetch("POST","invalid-cred")).status,401);
+  assert.equal((await jobFetch("POST","test-stock-job")).status,200);
+  const checked=await jobFetch("GET","test-stock-job");
+  assert.equal(checked.status,200);
+  assert(Number.isFinite((await checked.json()).finishedAt));
   console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback and authorized job access");
 } finally {
   await mf.dispose();
