@@ -102,3 +102,29 @@ test("total stock follows filtered materials and keeps physical and reported sto
   assert.deepEqual(inventoryTotals(unknown,inventoryQuantity).get(firstStore),{quantity:0,known:0,unknown:1});
   assert.equal(inventoryCsvRows(out,inventoryQuantity)[1][5],9);
 });
+
+test("#16: aynı SKU tek satırda; fiziki ve mağaza dip toplamları filtreye uyan tüm satırları kapsar",()=>{
+  const store=(channel:"trendyol"|"shopify",account:string,id:string,sku:string,reported:number)=>
+    item(account,{channel,id,sku,name:sku,quantity:reported,reportedQuantity:reported,physicalLinked:true});
+  const physical=(sku:string,quantity:number)=>({...item("x",{id:sku,sku,name:sku,quantity}),...directStock,reportedQuantity:undefined});
+  const shop=(channel:"trendyol"|"shopify",label:string,products:Product[]):Connected=>({...connection(label,products),channel});
+  const stores=inventoryStores([
+    shop("trendyol","T1",[store("trendyol","T1","t1","DENEME-01",5),store("trendyol","T1","t2","DENEME-02",6)]),
+    shop("shopify","S1",[store("shopify","S1","s1","DENEME-01",5),store("shopify","S1","s2","DENEME-02",8)]),
+  ],[],[physical("DENEME-01",5),physical("DENEME-02",7)]);
+  const rows=inventoryRows(stores);
+  assert.deepEqual(rows.map(row=>[row.sku,row.entries.length]),[["DENEME-01",3],["DENEME-02",3]]);
+
+  const keys=[storeKey(directStock.channel,directStock.account),storeKey("trendyol","T1"),storeKey("shopify","S1")];
+  const totals=inventoryTotals(rows,inventoryQuantity);
+  assert.deepEqual(keys.map(key=>totals.get(key)?.quantity),[12,11,13]);
+
+  const second=inventoryPivot(rows,"DENEME-02","all",inventoryQuantity).rows;
+  assert.deepEqual(keys.map(key=>inventoryTotals(second,inventoryQuantity).get(key)?.quantity),[7,6,8]);
+
+  // Ekran dip toplamı sayfalamadan önce filtrelenmiş tüm satırlardan hesaplar; ilk sayfa kesiti tüm toplamı değiştirmez.
+  const many=[...rows,...Array.from({length:30},(_,i)=>({...rows[1],key:"ek-"+i}))];
+  const all=inventoryTotals(many,inventoryQuantity), firstPage=inventoryTotals(many.slice(0,12),inventoryQuantity);
+  assert.equal(all.get(keys[0])?.quantity,5+7*31);
+  assert.notEqual(firstPage.get(keys[0])?.quantity,all.get(keys[0])?.quantity);
+});
