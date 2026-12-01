@@ -52,7 +52,7 @@ test("reconciles the demonstration, and leaves rows out of the post-commission m
 test("uses unique channel product identities for category fallback",()=>{
   const product=commissionProduct(shipment,line,demo.products);
   assert.equal(product?.id,"1");
-  const mapping={channel:shipment.channel,account:shipment.account,productId:"1",categoryId:"verified",categoryName:"Doğrulanmış"};
+  const mapping={channel:rule.channel,account:shipment.account,productId:"1",categoryId:"verified",categoryName:"Doğrulanmış"};
   assert.equal(categoryFor(product,shipment,[mapping])?.id,"verified");
   assert.equal(categoryFor(product,{...shipment,account:"other"},[mapping])?.id,line.category?.id);
   assert.equal(commissionProduct(shipment,{...line,variant:undefined},[demo.products[0],{...demo.products[0],id:"other"}]),undefined);

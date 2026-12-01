@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { Calculator, Check, Trash2 } from "lucide-react";
 import { Dialog, Select } from "../panel-ui";
-import { channelIds, names, recordKey, type Product, type Connected } from "@/lib/commerce/model";
+import { salesChannelIds, salesNames, recordKey, type Product, type Connected } from "@/lib/commerce/model";
 import { analysisNames, inputMinor, maxUnits, measure, money, parseMinor, percent, sameListing, type AnalysisChannel, type ProfitInputs, type ProfitRecord } from "@/lib/commerce/profit";
 
 import { categoryFor, selectCommissionRule, type CategoryMapping, type CommissionBasis, type CommissionRule } from "@/lib/commerce/commission";
@@ -17,7 +17,7 @@ type Props = {
 function makeDraft(edit:Editing):Draft {
   const row=edit.original??edit.preset, p=edit.product;
   return { name:row?.name??p?.name??"",sku:row?.sku??p?.sku??"",channel:row?.channel??p?.channel??"manual",
-    account:row?.account??p?.account??"",currency:row?.currency??p?.currency??"TRY",sale:row?inputMinor(row.sale):p?.price!=null?inputMinor(Math.round(p.price*100)):"",
+    account:row?.account??(p?.channel==="manual"?"":p?.account??""),currency:row?.currency??p?.currency??"TRY",sale:row?inputMinor(row.sale):p?.price!=null?inputMinor(Math.round(p.price*100)):"",
     purchase:row?inputMinor(row.purchase):"",shipping:row?inputMinor(row.shipping):"",extra:row?inputMinor(row.extra):"",
     commissionBp:row?inputMinor(row.commissionBp):"",units:row?String(row.units):"1" };
 }
@@ -76,7 +76,7 @@ export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections
       {edit.example&&<p className="sample-line">Örnek analiz · Bu sayfadan ayrılınca örnek değerler geri gelir.</p>}
       {!edit.original&&catalog.length>0&&<label className="field catalog-field">Katalogdan ürün seç
         <select value={selectedIndex>=0?String(selectedIndex):""} onChange={e=>selectProduct(e.target.value)}>
-          <option value="">Elle gir</option>{channelIds.map(c=><optgroup key={c} label={names[c]}>{catalog.map((p,i)=>p.channel===c&&<option key={recordKey(p)} value={String(i)}>{p.sku?p.sku+" · ":""}{p.name}{p.account?" · "+p.account:""}</option>)}</optgroup>)}
+          <option value="">Elle gir</option>{salesChannelIds.filter(c=>catalog.some(p=>p.channel===c)).map(c=><optgroup key={c} label={salesNames[c]}>{catalog.map((p,i)=>p.channel===c&&<option key={recordKey(p)} value={String(i)}>{p.sku?p.sku+" · ":""}{p.name}{p.account?" · "+p.account:""}</option>)}</optgroup>)}
         </select></label>}
       {edit.product?.price!=null&&!edit.original&&<p className="catalog-note">Katalogdaki son satış fiyatı forma alındı. Analiz için değiştirebilirsiniz.</p>}
       <div className="analysis-fields identity-fields"><label className="field">Ürün adı<input required maxLength={180} value={draft.name} onChange={e=>set("name",e.target.value)} placeholder="Örn. Seramik kupa"/></label>

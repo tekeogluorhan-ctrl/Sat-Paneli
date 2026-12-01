@@ -3,32 +3,32 @@ import { channelLogos } from "@/lib/commerce/channel-logos";
 import { csvText } from "@/lib/commerce/csv";
 import { siteName } from "@/lib/site-name";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, X } from "lucide-react";
-import { type Channel, type Status, names, states } from "@/lib/commerce/model";
+import { ChevronDown, Store, X } from "lucide-react";
+import { type Channel, type SalesChannel, type Status, salesNames, states } from "@/lib/commerce/model";
 
-export type View = "ozet" | "siparisler" | "urunler" | "kanallar" | "karlilik" | "yonetim" | "komisyonlar";
+export type View = "ozet" | "siparisler" | "dogrudan-satis" | "urunler" | "kanallar" | "karlilik" | "yonetim" | "komisyonlar";
 export type { OrderFilter } from "@/lib/commerce/order-filters";
 export function Brand() {
   return <span className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span><span className="brand-name">{siteName}</span></span>;
 }
 const channelInitials: Record<Channel,string> = {trendyol:"TY",shopify:"S",hepsiburada:"HB",n11:"n11"};
 
-export function ChannelMark({channel,small=false}:{channel:Channel;small?:boolean}) {
+export function ChannelMark({channel,small=false}:{channel:SalesChannel;small?:boolean}) {
   const [unavailable,setUnavailable]=useState<Channel|null>(null);
   return <span className={"channel-mark "+channel+(small?" small":"")} aria-hidden="true">
-    {unavailable===channel ? channelInitials[channel] :
+    {channel==="manual" ? <Store size={small?13:18}/> : unavailable===channel ? channelInitials[channel] :
       <img src={channelLogos[channel]} alt="" width={small?25:36} height={small?25:36}
         referrerPolicy="no-referrer" decoding="async" onError={()=>setUnavailable(channel)}/>}
   </span>;
 }
-export function ChannelName({channel}:{channel:Channel}) {
-  return <span className="channel-name"><ChannelMark channel={channel} small/>{names[channel]}</span>;
+export function ChannelName({channel}:{channel:SalesChannel}) {
+  return <span className="channel-name"><ChannelMark channel={channel} small/>{salesNames[channel]}</span>;
 }
 export function StatusTag({status}:{status:Status}) {
   return <span className={"status-tag s-"+status}>{states[status]}</span>;
 }
 export function Select({value,onChange,label,children,channel}:{
-  value:string;onChange:(v:string)=>void;label:string;children:ReactNode;channel?:Channel;
+  value:string;onChange:(v:string)=>void;label:string;children:ReactNode;channel?:SalesChannel;
 }) {
   return <label className={channel?"select select-with-channel":"select"}>
     <span className="sr-only">{label}</span>

@@ -6,7 +6,7 @@ import {
   inventoryCsvRows, inventoryPivot, inventoryRows, inventoryStores, stockFilterLabels, stockState, stockStateLabels,
   type InventoryRow, type InventoryStore, type StockFilter,
 } from "@/lib/commerce/inventory";
-import { amountText, countText, dateTime, names, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
+import { amountText, countText, dateTime, salesNames, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
 import { ChannelMark, ChannelName, Dialog, saveCsv } from "./panel-ui";
 import { Pagination, SearchBox } from "./records";
 
@@ -28,10 +28,10 @@ function InventoryScope({stores, selected, onSelect}:{
     </button>
     <div className="inventory-stores">
       {stores.map(store => <button className="inventory-scope-button" type="button" key={store.key}
-        title={store.account ? names[store.channel]+" · "+store.account : undefined}
+        title={store.account ? salesNames[store.channel]+" · "+store.account : undefined}
         aria-pressed={store.key===selected} onClick={()=>onSelect(store.key)}>
         <ChannelMark channel={store.channel}/>
-        <span className="inventory-store-label"><b>{names[store.channel]}</b>
+        <span className="inventory-store-label"><b>{salesNames[store.channel]}</b>
           <small>{store.account ?? "Örnek mağaza"}</small></span>
       </button>)}
     </div>
@@ -115,15 +115,15 @@ function InventoryDetail({row,stores,onClose,onAnalyze}:{
   </Dialog>;
 }
 
-export function Inventory({connections, example, filter, setFilter, busy, onSync, onAnalyze}:{
-  connections:Connected[];example:Product[];filter:StockFilter;setFilter:(filter:StockFilter)=>void;
+export function Inventory({connections, example, direct, demo, filter, setFilter, busy, onSync, onAnalyze}:{
+  connections:Connected[];example:Product[];direct:Product[];demo:boolean;filter:StockFilter;setFilter:(filter:StockFilter)=>void;
   busy:string|null;onSync:(connection:Connected)=>void;onAnalyze:(product:Product)=>void;
 }) {
   const [scope,setScope]=useState("all");
   const [query,setQuery]=useState("");
   const [page,setPage]=useState(1);
   const [detailKey,setDetailKey]=useState<string|null>(null);
-  const stores=useMemo(()=>inventoryStores(connections,example),[connections,example]);
+  const stores=useMemo(()=>inventoryStores(connections,example,direct),[connections,example,direct]);
   const selected=stores.find(store=>store.key===scope);
   const source=useMemo(()=>inventoryRows(stores,selected),[stores,selected]);
   const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter),[source,query,filter]);
@@ -131,9 +131,9 @@ export function Inventory({connections, example, filter, setFilter, busy, onSync
   const detail=detailKey ? source.find(row=>row.key===detailKey) : undefined;
   const connection=selected?.connection;
   const working=!!selected&&busy===selected.key;
-  const title=selected ? names[selected.channel]+" envanteri" : "Birleşik envanter";
+  const title=selected ? salesNames[selected.channel]+" envanteri" : "Birleşik envanter";
   const activeFilters=!!query.trim()||filter!=="all";
-  const download=()=>saveCsv((connections.length?"":"ornek-")+(selected?"magaza-envanteri":"tum-envanter"),inventoryCsvRows(rows));
+  const download=()=>saveCsv((demo?"ornek-":"")+(selected?"magaza-envanteri":"tum-envanter"),inventoryCsvRows(rows));
 
   function selectScope(key:string) {
     setScope(key);

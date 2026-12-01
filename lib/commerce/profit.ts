@@ -1,7 +1,7 @@
-import { amountText, names, type Channel } from "./model";
+import { amountText, salesNames, type SalesChannel } from "./model";
 
-export type AnalysisChannel = Channel | "manual";
-export const analysisNames: Record<AnalysisChannel,string> = { ...names, manual: "Doğrudan satış" };
+export type AnalysisChannel = SalesChannel;
+export const analysisNames = salesNames;
 export type ProfitInputs = {
   sku: string; name: string; channel: AnalysisChannel; account?:string; currency: string;
   sale: number; purchase: number; shipping: number; extra: number; commissionBp: number; units: number;
@@ -11,7 +11,7 @@ export type ProfitFilter = "all" | "profit" | "loss" | "even";
 export const maxMoney = 999_999_999;
 export const maxUnits = 100_000;
 export const sameListing = (a: Pick<ProfitInputs,"sku"|"currency"|"channel"|"account">, b:Pick<ProfitInputs,"sku"|"currency"|"channel"|"account">) =>
-  a.channel===b.channel && (a.account??"")===(b.account??"") && a.currency===b.currency && a.sku===b.sku;
+  a.channel===b.channel && (a.channel==="manual"||(a.account??"")===(b.account??"")) && a.currency===b.currency && a.sku===b.sku;
 
 export function measure(p: Pick<ProfitInputs,"sale"|"purchase"|"shipping"|"extra"|"commissionBp">) {
   const commission = Math.round(p.sale * p.commissionBp / 10_000);

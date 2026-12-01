@@ -1,4 +1,4 @@
-import { names, recordKey, stockGroups, storeKey, type Channel, type Connected, type Product, type StockGroup } from "./model";
+import { salesNames, recordKey, stockGroups, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
 
 export const stockFilterLabels = {
   all: "Tüm ürünler",
@@ -23,28 +23,26 @@ export function stockState(quantity: number | null): StockState {
   return quantity <= 5 ? "low" : "available";
 }
 
-export type InventoryStore = {key: string; channel: Channel; account?: string; products: Product[]; connection?: Connected};
+export type InventoryStore = {key: string; channel: SalesChannel; account?: string; products: Product[]; connection?: Connected};
 export type InventoryRow = Pick<StockGroup, "key" | "name" | "sku" | "entries" | "diff" | "ambiguous">;
 
-export function inventoryStores(connections: Connected[], example: Product[]): InventoryStore[] {
-  if (connections.length) {
-    return connections.map(connection => ({
+export function inventoryStores(connections: Connected[], example: Product[], direct: Product[] = []): InventoryStore[] {
+  const connected:InventoryStore[]=connections.map(connection => ({
       key:storeKey(connection.channel,connection.label),
       channel:connection.channel,
       account:connection.label,
       products:connection.products,
       connection,
-    }));
-  }
+  }));
   const stores = new Map<string, InventoryStore>();
-  for (const product of example) {
+  for (const product of connections.length||direct.length?direct:example) {
     const {channel,account} = product;
     const key = storeKey(channel,account);
     const store = stores.get(key) ?? {key,channel,account,products:[]};
     store.products.push(product);
     stores.set(key,store);
   }
-  return [...stores.values()];
+  return [...connected,...stores.values()];
 }
 
 export function inventoryRows(stores: InventoryStore[], selected?: InventoryStore): InventoryRow[] {
@@ -82,7 +80,7 @@ export function inventoryPivot(rows: InventoryRow[], query: string, filter: Stoc
 export function inventoryCsvRows(rows: InventoryRow[]) {
   return [["Ürün kodu","Ürün","Barkod","Kanal","Mağaza","Stok","Satış fiyatı","Para birimi","Stok durumu"],
     ...rows.flatMap(row => row.entries.map(product => [
-      product.sku,product.name,product.barcode ?? "",names[product.channel],product.account ?? "",
+      product.sku,product.name,product.barcode ?? "",salesNames[product.channel],product.account ?? "",
       product.quantity,product.price,product.currency,stockStateLabels[stockState(product.quantity)],
     ]))];
 }
