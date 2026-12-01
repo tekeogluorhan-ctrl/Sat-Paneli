@@ -33,8 +33,9 @@ const headings: Record<View,[string,string]> = {
   komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
   kanallar:["Mağaza bağlantıları","Pazaryerinizi ve e-ticaret mağazanızı panele bağlayın."],
 };
-export default function Dashboard({initial,initialError,initialDirect,initialDirectError,signedIn,initialTime}:{
-  initial:Connected[];initialError:string;initialDirect:DirectPanel;initialDirectError:string;signedIn:boolean;initialTime:number;
+export default function Dashboard({initial,initialError,initialDirect,initialDirectError,directSignInUrl,signedIn,initialTime}:{
+  initial:Connected[];initialError:string;initialDirect:DirectPanel;initialDirectError:string;
+  directSignInUrl:string;signedIn:boolean;initialTime:number;
 }) {
   const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
   const [direct,setDirect]=useState(initialDirect),[directProblem,setDirectProblem]=useState(initialDirectError);
@@ -133,7 +134,8 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stock={groups} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected}/>}
-    {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn} save={saveDirect} viewReceipt={setDetail}/>}
+    {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
+      signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&!loadFailed&&<Inventory connections={stocked} example={demo?exampleCatalog:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}

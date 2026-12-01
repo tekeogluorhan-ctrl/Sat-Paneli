@@ -5,6 +5,8 @@
   align-items: start;
 }
 .direct-panel { padding: 20px; min-width: 0; }
+.direct-sign-in { flex-wrap: wrap; }
+.direct-sign-in span { flex: 1 1 230px; }
 .direct-panel h2 { font-size: 1.13rem; }
 .direct-stock-heading, .direct-total, .direct-stock-list li,
 .direct-receipt-lines li {
