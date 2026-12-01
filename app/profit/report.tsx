@@ -3,7 +3,7 @@ import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight, CircleDollarSign, Coins, Download, FileChartColumn, Pencil, Plus, Search } from "lucide-react";
 import { ChannelName, Select, saveCsv } from "../panel-ui";
 import { Pagination, SearchBox } from "../records";
-import { countText } from "@/lib/commerce/model";
+import { channelIds, countText } from "@/lib/commerce/model";
 import { analysisNames, groupMargin, filteredGroups, measure, money, percent, profitStatus, signClass, statusNames, summarize, type AnalysisChannel, type ProfitFilter, type ProfitGroup, type ProfitRecord } from "@/lib/commerce/profit";
 
 type Props = {records:ProfitRecord[];example:boolean;currency:string;onCurrency:(c:string)=>void;onEdit:(entry:ProfitRecord)=>void;onAdd:()=>void};
@@ -51,7 +51,7 @@ export function ProfitReport({records,example,currency,onCurrency,onEdit,onAdd}:
   </div><section className="panel record-panel profit-panel"><div className="section-heading"><div className="section-inline"><span className="section-icon"><FileChartColumn size={19}/></span><h2>Ürün bazında kârlılık raporu</h2></div>
     <button className="btn subtle" disabled={!groups.length} onClick={()=>reportCsv(groups,example)}><Download size={16}/> CSV indir</button></div>
     {records.length>0&&<div className="filters profit-filters"><SearchBox q={query} setQ={v=>{setQuery(v);markPage();}} placeholder="Ürün adı veya SKU ara"/>
-      <Select label="Rapor satış kanalı" value={channel} onChange={v=>{setChannel(v);markPage();}}><option value="all">Tüm kanallar</option>{Object.entries(analysisNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select>
+      <Select label="Rapor satış kanalı" value={channel} channel={channelIds.find(id=>id===channel)} onChange={v=>{setChannel(v);markPage();}}><option value="all">Tüm kanallar</option>{Object.entries(analysisNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select>
       <Select label="Kârlılık durumu" value={filter} onChange={v=>{setFilter(v as ProfitFilter);markPage();}}>{Object.entries(statusNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</Select>
       <Select label="Rapor para birimi" value={currency} onChange={v=>{onCurrency(v);markPage();}}>{codes.map(c=><option key={c}>{c}</option>)}</Select>
       <Select label="Rapor sıralaması" value={sort} onChange={v=>{setSort(v);markPage();}}><option value="profit">En yüksek kâr</option><option value="loss">En düşük kâr</option><option value="margin">En yüksek marj</option><option value="name">Ürün adına göre</option></Select></div>}
@@ -59,7 +59,7 @@ export function ProfitReport({records,example,currency,onCurrency,onEdit,onAdd}:
       <tbody>{groups.slice((current-1)*10,current*10).map(g=>{
         const open=expanded===g.key, label=statusNames[profitStatus(g.profit)];
         return <Fragment key={g.key}><tr className={"profit-row "+(open?"row-open":"")}><td className="identity-cell"><button className="expand-product" aria-expanded={open} onClick={()=>setExpanded(open?"":g.key)} aria-label={g.sku+" "+g.name+" kanal ayrıntıları"}>{open?<ChevronDown size={16}/>:<ChevronRight size={16}/>}
-          <span><b>{g.name}</b><small><span className="mono">{g.sku}</span> · {g.entries.length===1?analysisNames[g.entries[0].channel]:g.entries.length+" analiz"}</small></span></button></td>
+          <span><b>{g.name}</b><small><span className="mono">{g.sku}</span> · {g.entries.length===1?<ChannelLabel channel={g.entries[0].channel}/>:g.entries.length+" analiz"}</small></span></button></td>
           <td data-label="Adet" className="num">{countText(g.units)}</td><td data-label="Ort. satış" className="num">{money(g.sales/g.units,currency)}</td>
           <td data-label="Birim maliyet" className="num">{money(g.cost/g.units,currency)}</td><td data-label="Birim kâr" className={"num "+signClass(g.profit)}>{money(g.profit/g.units,currency)}</td>
           <td data-label="Marj" className="num"><span className={"margin-pill "+signClass(g.profit)}>{percent(groupMargin(g))}</span></td>

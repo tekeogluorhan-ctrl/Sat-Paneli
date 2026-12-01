@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { Link2, Plus, RefreshCw, Unplug, ExternalLink, ShieldCheck, Clock3 } from "lucide-react";
 import { type Channel, type Connected, type Credentials, channelIds, names, dateTime, storeKey } from "@/lib/commerce/model";
-import { ChannelMark, Dialog } from "./panel-ui";
+import { ChannelMark, ChannelName, Dialog } from "./panel-ui";
 
 type Store = Pick<Connected,"channel"|"label"|"revision">;
 export type ConnectionAction = {action:"connect";channel:Channel;values:Credentials} |
@@ -49,10 +49,9 @@ export function Channels({connected,busy,act,signedIn,formError,clearError}:{
   return <><div className="connection-grid">{channelIds.map(channel=>{
     const records=connected.filter(r=>r.channel===channel);
     return <section key={channel} className="panel connection">
-      <div className="connection-top"><ChannelMark channel={channel}/><span className={"status-tag "+(records.length?"s-delivered":"s-other")}>
+      <div className="connection-top"><h2 className="channel-heading"><ChannelMark channel={channel} small/>{names[channel]}</h2><span className={"status-tag "+(records.length?"s-delivered":"s-other")}>
         {records.length?records.length+" bağlı mağaza":"Bağlantı bekliyor"}
       </span></div>
-      <h2>{names[channel]}</h2>
       <p>Siparişleri, güncel stokları ve satış fiyatlarını aktarın.</p>
       {records.length>0&&<ul className="connection-list">{records.map(({label,revision,syncedAt,orders,products,error})=>{
         const store={channel,label,revision},working=busy===storeKey(channel,label);
@@ -77,7 +76,7 @@ export function Channels({connected,busy,act,signedIn,formError,clearError}:{
     <div className="connection-info"><ShieldCheck size={21}/><div><b>Mağaza bazında veri aktarımı</b>
       <p>Aynı platforma birden fazla mağaza ekleyebilirsiniz. Her mağazanın siparişleri ve kataloğu ayrı aktarılır. Yenilemek için mağaza kartındaki “Verileri yenile” düğmesini kullanın.</p>
     </div></div>
-    {form&&provider&&<Dialog title={names[form]+" mağazasını bağla"} freeze={!!busy} onClose={close}><form onSubmit={submit}>
+    {form&&provider&&<Dialog title={names[form]+" mağazasını bağla"} channel={form} freeze={!!busy} onClose={close}><form onSubmit={submit}>
       <p className="dialog-help">{provider.help}</p>
       <label className="field">{provider.account}<input autoFocus dir="ltr" name="account" autoComplete="off" required maxLength={255} inputMode={provider.mode} placeholder={provider.placeholder}/></label>
       <label className="field">{provider.key}<input type={form==="hepsiburada"?"text":"password"} dir="ltr" name="key" autoComplete="off" required maxLength={512}/></label>
@@ -89,7 +88,7 @@ export function Channels({connected,busy,act,signedIn,formError,clearError}:{
           <a className="btn primary" href="/signin-with-chatgpt?return_to=%2F%23kanallar" target="_top">Bağlamak için oturum aç</a>}
       </div></form></Dialog>}
     {remove&&<Dialog title="Mağaza bağlantısını kaldır" onClose={close} freeze={!!busy}>
-      <p className="dialog-help">{names[remove.channel]} · {remove.label} mağazasının kayıtlı erişim bilgileri ve son aktarımı silinecek.</p>
+      <p className="dialog-help"><ChannelName channel={remove.channel}/> · {remove.label} mağazasının kayıtlı erişim bilgileri ve son aktarımı silinecek.</p>
       {formError&&<p className="inline-error" role="alert">{formError}</p>}
       <div className="dialog-actions"><button className="btn subtle" disabled={!!busy} onClick={close}>Vazgeç</button>
         <button className="btn danger" disabled={!!busy} onClick={async()=>{if(await act({...remove,action:"disconnect"}))close();}}>Bağlantıyı kaldır</button>

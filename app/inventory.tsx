@@ -152,7 +152,7 @@ export function Inventory({connections, example, filter, setFilter, busy, onSync
     <section className="panel inventory-panel" aria-labelledby="inventory-title">
       <div className="inventory-header">
         <div className="inventory-heading">
-          <h2 id="inventory-title">{title}</h2>
+          <h2 id="inventory-title" className={selected?"channel-heading":undefined}>{selected&&<ChannelMark channel={selected.channel} small/>}{title}</h2>
           {selected?.account&&<span className="inventory-account">{selected.account}</span>}
           {connection&&<p className="inventory-synced">
             <Clock3 size={14} aria-hidden="true"/> Son aktarım {dateTime(connection.syncedAt,{dateStyle:"short",timeStyle:"short"})}

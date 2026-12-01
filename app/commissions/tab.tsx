@@ -1,11 +1,11 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { CalendarClock, CopyPlus, Link2, Percent, Plus } from "lucide-react";
-import { Dialog, Select } from "../panel-ui";
+import { ChannelName, Dialog, Select } from "../panel-ui";
 import { Pagination, SearchBox } from "../records";
 import { basisNames, categoryFor, sampleCommissionRules, sameShop, type CategoryMapping, type CommissionRule } from "@/lib/commerce/commission";
 import { dateFloor, istanbulDate } from "@/lib/commerce/management";
-import { names, type Connected, type ProductCategory } from "@/lib/commerce/model";
+import { names, type Channel, type Connected, type ProductCategory } from "@/lib/commerce/model";
 import { inputMinor, money, parseMinor, percent } from "@/lib/commerce/profit";
 import { commissionRequest } from "./client";
 
@@ -24,7 +24,9 @@ const groupCategories=(c:Connected,rules:CommissionRule[],mappings:CategoryMappi
 };
 const field=(data:FormData,name:string)=>String(data.get(name)??"").trim();
 
-function EditDialog({title,onClose,onSave,children}:{title:string;onClose:()=>void;onSave:(d:FormData)=>Promise<void>;children:ReactNode}){
+function EditDialog({title,onClose,onSave,children,channel}:{
+  title:string;onClose:()=>void;onSave:(d:FormData)=>Promise<void>;children:ReactNode;channel?:Channel;
+}){
   const [busy,setBusy]=useState(false),[problem,setProblem]=useState("");
   const lock=useRef(false);
   async function submit(e:FormEvent<HTMLFormElement>){
@@ -35,7 +37,7 @@ function EditDialog({title,onClose,onSave,children}:{title:string;onClose:()=>vo
     catch(e){setProblem(e instanceof Error?e.message:"Kayıt tamamlanamadı.");}
     finally{lock.current=false;setBusy(false);}
   }
-  return <Dialog title={title} onClose={onClose} freeze={busy} className="commission-dialog"><form onSubmit={submit}>
+  return <Dialog title={title} channel={channel} onClose={onClose} freeze={busy} className="commission-dialog"><form onSubmit={submit}>
     {children}{problem&&<p className="inline-error" role="alert">{problem}</p>}
     <div className="dialog-actions"><button className="btn subtle" type="button" onClick={onClose} disabled={busy}>Vazgeç</button>
     <button className="btn primary" disabled={busy}>{busy?"Kaydediliyor…":"Kaydet"}</button></div>
@@ -71,8 +73,8 @@ export default function CommissionsTab({connections,now,signedIn}:{connections:C
   },[example,signedIn]);
   useEffect(()=>{void reload();},[reload]);
   const items=example?sampleCommissionRules():rules;
-  const shops=new Map(items.map(r=>[JSON.stringify([r.channel,r.account]),names[r.channel]+" · "+r.account]));
-  for(const c of connections)shops.set(shopId(c),title(c));
+  const shops=new Map(items.map(r=>[JSON.stringify([r.channel,r.account]),{label:names[r.channel]+" · "+r.account,channel:r.channel}]));
+  for(const c of connections)shops.set(shopId(c),{label:title(c),channel:c.channel});
   const state=(r:CommissionRule)=>r.from>now?"future":r.until!==null&&r.until<=now?"past":"current";
   const labels={future:"Planlı",past:"Sona erdi",current:"Yürürlükte"};
   const term=query.trim().toLocaleLowerCase("tr");
@@ -102,8 +104,8 @@ export default function CommissionsTab({connections,now,signedIn}:{connections:C
       </div>}</div>
       {example&&<p className="table-note">Temsili oranlar. Kendi oranlarını kaydetmek için mağazanı bağla.</p>}
       <div className="filters">
-        <Select label="Komisyon mağazası" value={shopFilter} onChange={v=>{setShopFilter(v);setPage(1);}}><option value="all">Tüm mağazalar</option>
-          {[...shops].map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select>
+        <Select label="Komisyon mağazası" value={shopFilter} channel={shops.get(shopFilter)?.channel} onChange={v=>{setShopFilter(v);setPage(1);}}><option value="all">Tüm mağazalar</option>
+          {[...shops].map(([key,{label}])=><option key={key} value={key}>{label}</option>)}</Select>
         <Select label="Geçerlilik durumu" value={period} onChange={v=>{setPeriod(v);setPage(1);}}><option value="all">Tüm dönemler</option>
           {Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select>
         <SearchBox q={query} setQ={v=>{setQuery(v);setPage(1);}} placeholder="Kategori adı veya kodu ara"/>
@@ -111,7 +113,7 @@ export default function CommissionsTab({connections,now,signedIn}:{connections:C
       {listed.length?<div className="profit-table-scroll"><table className="commission-table">
         <thead><tr>{["Mağaza / kategori","Birim fiyat aralığı","Oran / matrah","Geçerlilik","İşlemler"].map(label=><th key={label}>{label}</th>)}</tr></thead>
         <tbody>{listed.slice((currentPage-1)*10,currentPage*10).map(r=><tr key={r.id}>
-          <td><strong>{r.categoryName}</strong><small>{names[r.channel]} · {r.account}</small><small>{r.categoryId}</small></td>
+          <td><strong>{r.categoryName}</strong><small><ChannelName channel={r.channel}/></small><small className="store-identity">{r.account} · {r.categoryId}</small></td>
           <td data-label="Birim fiyat">{r.minimum===0&&r.maximum===null?"Tüm fiyatlar":
             r.maximum===null?money(r.minimum,r.currency)+" ve üzeri":money(r.minimum,r.currency)+" – "+money(r.maximum,r.currency)}<small>{r.currency}</small></td>
           <td data-label="Oran / matrah"><b>{percent(r.rateBp/100)}</b><small>{basisNames[r.basis]}</small>{r.note&&<small>{r.note}</small>}</td>
@@ -126,15 +128,15 @@ export default function CommissionsTab({connections,now,signedIn}:{connections:C
       <Pagination total={listed.length} page={currentPage} setPage={setPage} size={10}/>
       <p className="table-note">Fiyat aralığının alt sınırı dahildir. Üst sınır ve dönem bitiş günü hariçtir.</p>
     </section>
-    {editing?.kind==="close"&&rule&&<EditDialog title="Geçerlilik bitişini ata" onClose={()=>setEditing(null)} onSave={async data=>{
+    {editing?.kind==="close"&&rule&&<EditDialog title="Geçerlilik bitişini ata" channel={rule.channel} onClose={()=>setEditing(null)} onSave={async data=>{
       const until=dateFloor(field(data,"until"));
       if(!Number.isFinite(until)||until<=rule.from)throw new Error("Bitiş günü başlangıçtan sonra olmalı.");
       await save({action:"close",id:rule.id,revision:rule.revision,until},"Geçerlilik bitişi kaydedildi.");
-    }}><p className="dialog-help">{rule.categoryName} · {names[rule.channel]} · {rule.account}</p>
+    }}><p className="dialog-help">{rule.categoryName} · <ChannelName channel={rule.channel}/> · {rule.account}</p>
       <label className="field">Bitiş günü (hariç)<input name="until" type="date" required defaultValue={rule.until?istanbulDate(rule.until):today}/></label>
       <p className="dialog-help">Yeni dönem aynı gün başlayabilir. Siparişlere daha önce uygulanmış oranlar korunur.</p>
     </EditDialog>}
-    {editing&&editing.kind!=="close"&&<EditDialog title={editing.kind==="map"?"Ürünü kategoriye bağla":rule?"Yeni dönem oranı":"Kategori oranı ekle"}
+    {editing&&editing.kind!=="close"&&<EditDialog title={editing.kind==="map"?"Ürünü kategoriye bağla":rule?"Yeni dönem oranı":"Kategori oranı ekle"} channel={selected?.channel}
       onClose={()=>setEditing(null)} onSave={async data=>{
       if(!selected)throw new Error("Mağaza seç.");
       const categoryId=field(data,"categoryId"),categoryName=field(data,"categoryName");

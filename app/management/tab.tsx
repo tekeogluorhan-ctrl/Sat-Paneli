@@ -52,7 +52,7 @@ function EntryEditor({draft,entries,onClose,save}:{draft:Draft;entries:ReportEnt
   const title={cost:"Dönemsel birim maliyet","cost-line":"Siparişe özel birim maliyet",
     freight:"Gönderi kargo gideri","freight-line":"Ürün satırı kargo gideri","sales-line":"Doğrulanmış net ürün satışı"}[kind];
   return <Dialog title={title} onClose={onClose} freeze={busy}><form onSubmit={submit}>
-    <p className="dialog-help">{kind==="cost"?key:s.number+" · "+s.id} · {names[s.channel]} · KDV hariç {s.currency}</p>
+    <p className="dialog-help">{kind==="cost"?key:s.number+" · "+s.id} · <ChannelName channel={s.channel}/> · KDV hariç {s.currency}</p>
     {kind==="cost"&&<label className="field">Geçerlilik başlangıcı<input type="date" required value={date} onChange={e=>{
       const next=e.target.value;setDate(next);const item=list.find(r=>r.effective===dateFloor(next));setAmount(item?inputMinor(item.amount):"");
     }}/></label>}
@@ -281,9 +281,9 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
         <label className="field">Başlangıç<input type="date" value={start} onChange={e=>{setStart(e.target.value);resetPage();}}/></label>
         <label className="field">Bitiş<input type="date" value={end} onChange={e=>{setEnd(e.target.value);resetPage();}}/></label>
         <div className="management-control"><span aria-hidden="true">Satış kanalı</span>
-          <Select label="Rapor kanalı" value={channel} onChange={v=>{setChannel(v);setStore("all");resetPage();}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select></div>
+          <Select label="Rapor kanalı" value={channel} channel={channelIds.find(id=>id===channel)} onChange={v=>{setChannel(v);setStore("all");resetPage();}}><option value="all">Tüm kanallar</option>{channelIds.map(c=><option value={c} key={c}>{names[c]}</option>)}</Select></div>
         {shops.length>1&&<div className="management-control"><span aria-hidden="true">Mağaza</span>
-          <Select label="Rapor mağazası" value={account} onChange={v=>{setStore(v);resetPage();}}><option value="all">Tüm mağazalar</option>
+          <Select label="Rapor mağazası" value={account} channel={shops.find(shop=>storeKey(shop.channel,shop.label)===account)?.channel} onChange={v=>{setStore(v);resetPage();}}><option value="all">Tüm mağazalar</option>
             {shops.map(c=><option key={storeKey(c.channel,c.label)} value={storeKey(c.channel,c.label)}>{names[c.channel]} · {c.label}</option>)}
           </Select></div>}
         <div className="management-control"><span aria-hidden="true">Para birimi</span>
@@ -386,7 +386,7 @@ export default function ManagementTab({connections,now,demo,signedIn}:{connectio
       const s=row.shipment,result=commission(row);
       const profit=afterCommission(row,result);
       return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)} className="management-detail">
-        <p className="dialog-help">{s.number} · {names[s.channel]} · {s.account} · {row.line.sku||"SKU eksik"}</p>
+        <p className="dialog-help">{s.number} · <ChannelName channel={s.channel}/> · {s.account} · {row.line.sku||"SKU eksik"}</p>
         <div className="management-detail-top">
           <div><Wallet size={17} aria-hidden="true"/><span>Net satış</span><strong>{value(row.line.sales,s.currency)}</strong></div>
           <div><Coins size={17} aria-hidden="true"/><span>Komisyon sonrası kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
