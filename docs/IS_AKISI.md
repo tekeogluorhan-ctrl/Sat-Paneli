@@ -17,15 +17,17 @@ flowchart LR
   G0 -->|"Orhan: Tamam"| G1["ChatGPT: issue açar, claude-hazir"]
   G0 -->|"Orhan: değiştir"| G0
   G1 --> C1["Claude: dal + kod + test"]
-  G1 -->|"Claude limiti bitti"| X1["ChatGPT: yedek kodlama"]
-  C1 -->|"limit bitti, devir"| X1
+  G1 -->|"Claude limiti bitti"| D["Orhan: açık devralma onayı"]
+  C1 -->|"limit bitti, iş yarım"| D
+  D -->|"devam et / bunu sen kodla"| X1["ChatGPT: yedek kodlama, chatgpt-calisiyor"]
+  X1 -->|"Orhan: Claude'a devret"| G1
   C1 -->|"PR, inceleme-bekliyor"| G2["ChatGPT: inceleme"]
   X1 -->|"PR, chatgpt-yazdi"| G2
   G2 -->|degisiklik-istendi| C1
   G2 -->|"Orhan onayı"| M["ChatGPT: Squash and merge, issue kapanır"]
   M --> L["ChatGPT Sites: yayın + canlı doğrulama"]
   L -->|başarılı| K["Issue: canlida"]
-  L -->|hata| B["Geri al + yeni bug issue"]
+  L -->|hata| B["Geri al, inceleme-bekliyor kaldırılır, yeni bug görevi"]
   K -.->|chatgpt-yazdi| R["Claude: sonradan gözden geçirme"]
 ```
 
@@ -46,8 +48,8 @@ Bir issue'da aynı anda **yalnızca bir** durum etiketi bulunur. Her geçişte g
 | --- | --- | --- | --- |
 | (yok) | `claude-hazir` | ChatGPT | Orhan görev özetine "Tamam" dedi, issue açıldı. |
 | `claude-hazir` | `claude-calisiyor` | Claude | Claude işe başladı. |
-| `claude-hazir` | `chatgpt-calisiyor` | ChatGPT | Orhan yedek geliştirici modunu başlattı. |
-| `claude-calisiyor` | `chatgpt-calisiyor` | ChatGPT | Claude'un limiti bitti; devir notu yazıldı. |
+| `claude-hazir` | `chatgpt-calisiyor` | ChatGPT | **Yalnızca Orhan açık devralma onayı verdiğinde** ("Claude'un limiti bitti, devam et" veya "bunu sen kodla"). |
+| `claude-calisiyor` | `chatgpt-calisiyor` | ChatGPT | Claude'un limiti bitti **ve Orhan açık devralma onayı verdi**; devir notu yazıldı. Limitin bitmesi tek başına devralmayı başlatmaz. |
 | `chatgpt-calisiyor` | `claude-hazir` | ChatGPT | Orhan "Claude'a devret" dedi; devir notu yazıldı. |
 | `claude-calisiyor` veya `chatgpt-calisiyor` | `soru-var` | Soruyu soran geliştirici | Belirsizlik var; soru issue'ya yazıldı. |
 | `soru-var` | `claude-hazir` | ChatGPT | Cevap yazıldı; soruyu Claude sormuştu. |
@@ -56,6 +58,7 @@ Bir issue'da aynı anda **yalnızca bir** durum etiketi bulunur. Her geçişte g
 | `inceleme-bekliyor` | `degisiklik-istendi` | ChatGPT | İncelemede düzeltme gerekti. |
 | `degisiklik-istendi` | `claude-calisiyor` | Claude | Claude düzeltmeye başladı. |
 | `inceleme-bekliyor` | `canlida` | ChatGPT | Squash and merge yapıldı (issue kapandı), yayın ve canlı doğrulama başarılı. |
+| `inceleme-bekliyor` | (yok) | ChatGPT | Squash and merge yapıldı (issue kapandı) ama **yayın veya canlı doğrulama başarısız**; yayın geri alındı, sonuç yoruma yazıldı. Kapalı issue durum etiketsiz kalır; düzeltme yeni bir bug göreviyle yapılır. |
 
 Bu tablodaki geçişler dışında durum etiketi değiştirilmez. Bir issue'da iki durum etiketi görülürse ilk fark eden fazlasını kaldırır ve issue'ya not düşer.
 
