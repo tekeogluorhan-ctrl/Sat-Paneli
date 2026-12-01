@@ -5,6 +5,7 @@ Trendyol ve Shopify siparişlerini, ürünlerini ve stoklarını tek yerde izley
 - [Mimari ve veri akışı](docs/MIMARI.md)
 - [Claude Code proje talimatları](CLAUDE.md)
 - [Claude Code için ilk iş](docs/ILK_GOREV.md)
+- [ChatGPT ve Claude iş akışı](docs/IS_AKISI.md)
 
 ## Yerelde çalıştırma
 
@@ -35,6 +36,6 @@ npm run test:api
 
 ## GitHub ve canlı yayın
 
-Her iş için GitHub Issue’da gereksinimi ve kabul ölçütünü yazın. Claude Code değişikliği bir dalda uygular ve inceleme için pull request açar. Sürüm gözden geçirildikten sonra seçilen commit, mevcut özel ChatGPT Sites paneline yayımlanabilir. GitHub’a push, tek başına canlı site sürümünü değiştirmez.
+İşler [ChatGPT ve Claude iş akışıyla](docs/IS_AKISI.md) yürür. ChatGPT mimariyi tasarlar ve [görev şablonuyla](.github/ISSUE_TEMPLATE/gorev.md) issue açar, hazır olunca `claude-hazir` etiketini ekler. Claude değişikliği bir dalda uygular ve inceleme için pull request açar. ChatGPT inceler, birleştirir ve yayımlar. ChatGPT'nin proje talimatı [burada](docs/CHATGPT_TALIMATLARI.md). Sürüm gözden geçirildikten sonra seçilen commit, mevcut özel ChatGPT Sites paneline yayımlanabilir. GitHub’a push, tek başına canlı site sürümünü değiştirmez.
 
 Claude Code’un web arayüzünden GitHub bağlantısını açıp özel Ticaret Entegre Paneli deposunu seçin. İlk oturumda [ilk iş metnini](docs/ILK_GOREV.md) kullanın. Bağlantı adımları [Anthropic belgelerinde](https://code.claude.com/docs/en/claude-code-on-the-web) yer alır.
