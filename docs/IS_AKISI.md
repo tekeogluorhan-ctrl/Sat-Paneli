@@ -1,0 +1,165 @@
+# ChatGPT ve Claude iş akışı
+
+Bu depoda üç taraf çalışır. Her işin tek kaydı GitHub Issue'dur. Konuşmalar, kararlar ve inceleme notları issue ile PR üzerinde, yapılan işlerin özeti [geliştirme günlüğünde](GELISTIRME_GUNLUGU.md) tutulur.
+
+| Rol | Kim | Ne yapar |
+| --- | --- | --- |
+| İstek sahibi | Orhan | ChatGPT'ye ne istediğini söyler; görev özetini, birleştirmeyi ve canlıya almayı onaylar. |
+| Mimar ve gözden geçiren | ChatGPT | Mimariyi tasarlar, onaydan sonra issue'yu açar, PR'ı inceler, birleştirir ve canlıya alır. |
+| Geliştirici | Claude | `claude-hazir` etiketli issue'yu alır, dalda uygular, PR açar, inceleme notlarını düzeltir. |
+| Yedek geliştirici | ChatGPT | Claude'un limiti bittiğinde veya Orhan "bunu sen yap" dediğinde kodlamayı devralır. |
+
+## Akış
+
+```mermaid
+flowchart LR
+  O["Orhan: istek"] --> G0["ChatGPT: mimari + görev özeti"]
+  G0 -->|"Orhan: Tamam"| G1["ChatGPT: issue açar, claude-hazir"]
+  G0 -->|"Orhan: değiştir"| G0
+  G1 --> C1["Claude: dal + kod + test"]
+  G1 -->|"Claude limiti bitti"| D["Orhan: açık devralma onayı"]
+  C1 -->|"limit bitti, iş yarım"| D
+  D -->|"devam et / bunu sen kodla"| X1["ChatGPT: yedek kodlama, chatgpt-calisiyor"]
+  X1 -->|"Orhan: Claude'a devret"| G1
+  C1 -->|"PR, inceleme-bekliyor"| G2["ChatGPT: inceleme"]
+  X1 -->|"PR, chatgpt-yazdi"| G2
+  G2 -->|degisiklik-istendi| C1
+  G2 -->|"Orhan onayı"| M["ChatGPT: Squash and merge, issue kapanır"]
+  M --> L["ChatGPT Sites: yayın + canlı doğrulama"]
+  L -->|başarılı| K["Issue: canlida"]
+  L -->|hata| B["Geri al, inceleme-bekliyor kaldırılır, yeni bug görevi"]
+  K -.->|chatgpt-yazdi| R["Claude: sonradan gözden geçirme"]
+```
+
+1. **İstek.** Orhan isteği ChatGPT'ye anlatır.
+2. **Mimari ve görev özeti.** ChatGPT mimariyi tasarlar ve [görev şablonundaki](../.github/ISSUE_TEMPLATE/gorev.md) bölümlere göre kısa bir görev özeti hazırlar: amaç, kapsam, kapsam dışı, mimari kararlar, etkilenen dosyalar, veri ve şema değişikliği, kabul ölçütleri, test senaryoları, canlı doğrulama. Özeti issue açmadan **önce Orhan'a sunar**.
+3. **Onay ve issue.** Orhan "Tamam" derse ChatGPT issue'yu şablonla açar ve `claude-hazir` etiketini ekler. Orhan değişiklik isterse ChatGPT özeti düzeltip tekrar sunar. Onaysız issue açılmaz; etiketsiz issue taslak sayılır, Claude ona dokunmaz.
+4. **Uygulama.** Claude issue'yu alır: `claude-hazir` etiketini kaldırıp `claude-calisiyor` ekler ve issue'ya başladığını yazar. `issue-<numara>-<kisa-ad>` dalında çalışır, [CLAUDE.md](../CLAUDE.md) kurallarına uyar. İlk anlamlı commit'ten sonra **taslak (draft) PR** açar ve her adımdan sonra dalı push'lar. Taslak PR'daki "Durum" listesi neyin bittiğini, neyin kaldığını gösterir; limit ortada biterse iş kaybolmaz.
+5. **PR.** Claude [PR şablonunu](../.github/pull_request_template.md) doldurur: `Closes #<numara>`, kabul ölçütlerinin tek tek durumu, `npm test`, `npx tsc --noEmit`, `npm run build` sonuçları ve [geliştirme günlüğüne](GELISTIRME_GUNLUGU.md) bir girdi. PR'ı incelemeye hazır yapar; issue'dan `claude-calisiyor` etiketini kaldırıp `inceleme-bekliyor` ekler. Claude birleştirmez ve yayımlamaz.
+6. **İnceleme.** ChatGPT PR'ı issue'daki kabul ölçütlerine göre inceler. Düzeltme gerekiyorsa PR'a yorum yazar; issue'dan `inceleme-bekliyor` etiketini kaldırıp `degisiklik-istendi` ekler. Claude düzeltmeye başlarken `degisiklik-istendi` yerine `claude-calisiyor` koyar, aynı dalda düzeltir, yorumları yanıtlar ve bitince `claude-calisiyor` yerine `inceleme-bekliyor` koyar.
+7. **Birleştirme.** PR uygunsa ChatGPT Orhan'a özet sunar ve onay ister. Orhan onay verdikten sonra ChatGPT PR'ı **Squash and merge** ile `main`'e birleştirir. PR'daki `Closes #<numara>` satırı issue'yu birleştirme anında kapatır; issue bu sırada `inceleme-bekliyor` etiketini taşımaya devam eder.
+8. **Yayın ve `canlida`.** ChatGPT birleşen commit'i ChatGPT Sites paneline yayımlar ve issue'daki "Canlı doğrulama" adımlarını yapar. Yayın ve doğrulama **başarılı olursa** kapalı issue'dan `inceleme-bekliyor` etiketini kaldırıp `canlida` ekler ve sonucu issue'ya yorum olarak yazar. Başarısız olursa "Canlıda sorun çıkarsa" bölümü uygulanır; `canlida` verilmez. GitHub'a push tek başına canlı sürümü değiştirmez.
+
+## Durum geçişleri
+
+Bir issue'da aynı anda **yalnızca bir** durum etiketi bulunur. Her geçişte geçişi yapan kişi **önce eski etiketi kaldırır, sonra yenisini ekler**; ikisi aynı anda görünmez. Böylece issue hiçbir zaman iki iş kuyruğunda birden yer almaz.
+
+| Eski etiket | Yeni etiket | Kim | Ne zaman |
+| --- | --- | --- | --- |
+| (yok) | `claude-hazir` | ChatGPT | Orhan görev özetine "Tamam" dedi, issue açıldı. |
+| `claude-hazir` | `claude-calisiyor` | Claude | Claude işe başladı. |
+| `claude-hazir` | `chatgpt-calisiyor` | ChatGPT | **Yalnızca Orhan açık devralma onayı verdiğinde** ("Claude'un limiti bitti, devam et" veya "bunu sen kodla"). |
+| `claude-calisiyor` | `chatgpt-calisiyor` | ChatGPT | Claude'un limiti bitti **ve Orhan açık devralma onayı verdi**; devir notu yazıldı. Limitin bitmesi tek başına devralmayı başlatmaz. |
+| `chatgpt-calisiyor` | `claude-hazir` | ChatGPT | Orhan "Claude'a devret" dedi; devir notu yazıldı. |
+| `claude-calisiyor` veya `chatgpt-calisiyor` | `soru-var` | Soruyu soran geliştirici | Belirsizlik var; soru issue'ya yazıldı. |
+| `soru-var` | `claude-hazir` | ChatGPT | Cevap yazıldı; soruyu Claude sormuştu. |
+| `soru-var` | `chatgpt-calisiyor` | ChatGPT | Cevap yazıldı; soruyu ChatGPT (yedek geliştirici) sormuştu. |
+| `claude-calisiyor` veya `chatgpt-calisiyor` | `inceleme-bekliyor` | Kodu yazan | PR incelemeye hazır. |
+| `inceleme-bekliyor` | `degisiklik-istendi` | ChatGPT | İncelemede düzeltme gerekti. |
+| `degisiklik-istendi` | `claude-calisiyor` | Claude | Claude düzeltmeye başladı. |
+| `inceleme-bekliyor` | `canlida` | ChatGPT | Squash and merge yapıldı (issue kapandı), yayın ve canlı doğrulama başarılı. |
+| `inceleme-bekliyor` | (yok) | ChatGPT | Squash and merge yapıldı (issue kapandı) ama **yayın veya canlı doğrulama başarısız**; yayın geri alındı, sonuç yoruma yazıldı. Kapalı issue durum etiketsiz kalır; düzeltme yeni bir bug göreviyle yapılır. |
+
+Bu tablodaki geçişler dışında durum etiketi değiştirilmez. Bir issue'da iki durum etiketi görülürse ilk fark eden fazlasını kaldırır ve issue'ya not düşer.
+
+## Claude işi nasıl alır
+
+Claude kendiliğinden çalışmaz; bir oturum açılınca işe başlar. Orhan, Claude Code'da (web veya telefon) bu depoyu seçip şunu yazar:
+
+> Sıradaki görevi al.
+
+Claude bu cümleyle şu sırayı izler:
+
+0. **Durum senkronu (her oturumda).** [Geliştirme günlüğünün](GELISTIRME_GUNLUGU.md) son girdilerini ve `main`'deki son commit'leri okur. `chatgpt-yazdi` etiketli birleşmiş PR'ları gözden geçirir (aşağıda "Claude geri döndüğünde"). Böylece ChatGPT'nin yaptığı her şeyden haberdar olur.
+1. `degisiklik-istendi` etiketli açık issue varsa PR yorumlarını düzeltir.
+2. Yoksa `claude-hazir` etiketli en küçük numaralı açık issue'yu alır. Cevabı gelmiş sorular ve Claude'a geri devredilen işler de bu etiketle döner. Issue'nun dalı veya taslak PR'ı zaten varsa sıfırdan başlamaz; devir notunu ve sorunun cevabını okuyup oradan devam eder.
+3. Hiçbiri yoksa "Hazır görev yok" der ve değişiklik yapmaz.
+
+`chatgpt-calisiyor` ve `soru-var` etiketli issue'lara dokunmaz. Belirli bir iş için "#18 numaralı görevi al" da yazılabilir. İstenirse Claude'da bu kontrolü belli saatlerde yapan zamanlanmış bir görev kurulabilir.
+
+## ChatGPT yedek geliştirici modu
+
+Claude'un kullanım limiti bittiğinde geliştirme durmaz. Bu modu yalnızca Orhan başlatır: "Claude'un limiti bitti, devam et" veya "bunu sen kodla" der. ChatGPT kendi kararıyla kodlamaya geçmez.
+
+**Devralma**
+
+- Issue `claude-hazir` ise: ChatGPT `claude-hazir` etiketini kaldırıp `chatgpt-calisiyor` ekler ve `issue-<numara>-<kisa-ad>` dalını açar.
+- Issue `claude-calisiyor` ise (Claude yarıda kaldıysa): ChatGPT Claude'un dalını ve taslak PR'ındaki "Durum" listesini okur, issue'ya devir notu yazar ("ChatGPT devraldı; biten: …, kalan: …"), `claude-calisiyor` etiketini kaldırıp `chatgpt-calisiyor` ekler ve **aynı dalda** devam eder.
+
+**Kodlama**
+
+- Kodu Codex ile veya GitHub'a yazabilen başka bir yolla yazar. Codex depodaki [AGENTS.md](../AGENTS.md) dosyasını okur; kurallar Claude'unkiyle aynıdır.
+- `npm test`, `npx tsc --noEmit` ve `npm run build` çalıştırır. Çalıştıramadıysa PR'da "Test edilmedi" diye açıkça yazar.
+- PR şablonunda "Yazan" alanına `ChatGPT` yazar, [geliştirme günlüğüne](GELISTIRME_GUNLUGU.md) girdi ekler, PR'a `chatgpt-yazdi` etiketini koyar ve issue'dan `chatgpt-calisiyor` etiketini kaldırıp `inceleme-bekliyor` ekler.
+
+**İnceleme ve yayın**
+
+- Kodu yazan ChatGPT olduğu için kendi incelemesini PR şablonundaki listeyle yapar ve Orhan'a riskleri açıkça söyler. Testler çalıştırılmadıysa bunu Orhan'ın onayından önce belirtir.
+- Orhan onaylarsa normal akıştaki gibi Squash and merge yapar, yayımlar ve doğrulama başarılıysa `canlida` verir. `chatgpt-yazdi` etiketi PR'da kalır.
+
+**Claude'a geri devir**
+
+Claude'un limiti döndüğünde iş yarımsa Orhan ChatGPT'ye "Claude'a devret" der. ChatGPT o ana kadarki işi dala push'lar, issue'ya devir notu yazar, `chatgpt-calisiyor` etiketini kaldırıp `claude-hazir` ekler. Claude aynı daldan devam eder.
+
+## Claude geri döndüğünde
+
+Claude her oturumun başında (adım 0) ChatGPT'nin yaptıklarını öğrenir:
+
+1. [Geliştirme günlüğünde](GELISTIRME_GUNLUGU.md) kendi son girdisinden sonraki girdileri okur.
+2. `chatgpt-yazdi` etiketli birleşmiş PR'ların değişikliklerini `CLAUDE.md` kurallarına ve issue'nun kabul ölçütlerine göre gözden geçirir, testleri `main` üzerinde çalıştırır.
+3. Sorun yoksa PR'a "Claude gözden geçirdi, sorun yok" yorumu yazar ve `chatgpt-yazdi` etiketini kaldırır.
+4. Sorun varsa PR'a bulguyu yazar ve `bug` etiketli, durum etiketi **olmayan** bir issue açar. ChatGPT bu issue'yu inceler, mimari kararı ekler ve görev özetini Orhan'a sunar; "Tamam" gelince `claude-hazir` ekler. Claude sonra `chatgpt-yazdi` etiketini kaldırır.
+5. Bu gözden geçirmenin özetini Orhan'a tek paragrafla bildirir, sonra sıradaki göreve geçer.
+
+## Etiketler
+
+**Durum etiketleri.** Bir issue'da aynı anda bunlardan yalnızca biri bulunur; geçişler yukarıdaki tabloya göre yapılır.
+
+| Etiket | Kim koyar | Anlamı |
+| --- | --- | --- |
+| `claude-hazir` | ChatGPT | Orhan onayladı, issue tamam, Claude alabilir. |
+| `claude-calisiyor` | Claude | Claude bu issue üzerinde çalışıyor. |
+| `chatgpt-calisiyor` | ChatGPT | Yedek geliştirici modunda ChatGPT kodluyor; Claude dokunmaz. |
+| `inceleme-bekliyor` | Kodu yazan | PR açık, inceleme ve Orhan onayı bekleniyor. Birleştirmeden sonra `canlida` gelene kadar kapalı issue'da kalır. |
+| `degisiklik-istendi` | ChatGPT | PR'da düzeltme gerekiyor, Claude devralır. |
+| `soru-var` | Soruyu soran geliştirici | Belirsizlik var; soru issue'da yazılı, cevap gelene kadar iş durur. |
+| `canlida` | ChatGPT | Birleştirildi, yayımlandı ve canlıda doğrulandı. |
+
+**İşaret etiketi.** Durum etiketiyle birlikte durabilir.
+
+| Etiket | Kim koyar | Kim kaldırır | Anlamı |
+| --- | --- | --- | --- |
+| `chatgpt-yazdi` | ChatGPT | Claude | Kodu ChatGPT yazdı; Claude henüz gözden geçirmedi. |
+
+## Geliştirme günlüğü
+
+[GELISTIRME_GUNLUGU.md](GELISTIRME_GUNLUGU.md), kim yazarsa yazsın her PR'da bir girdi alır: tarih, issue, PR, yazan, ne değişti, yeni mimari kararlar ve dikkat edilecekler. Girdiler dosyanın sonuna eklenir. Bu dosya Claude ile ChatGPT'nin ortak hafızasıdır; ikisi de oturuma başlarken son girdileri okur.
+
+## Belirsizlik
+
+Claude veya ChatGPT kabul ölçütünde çelişki, eksik bilgi veya kapsam dışına taşan bir ihtiyaç görürse tahminle ilerlemez. Sorusunu issue'ya yazar; kendi çalışma etiketini (`claude-calisiyor` veya `chatgpt-calisiyor`) kaldırıp `soru-var` ekler. ChatGPT cevabı issue'ya yazar (karar Orhan'a aitse ona sorar), `soru-var` etiketini kaldırır ve soruyu Claude sorduysa `claude-hazir`, ChatGPT sorduysa `chatgpt-calisiyor` ekler.
+
+## ChatGPT GitHub'a yazamazsa
+
+ChatGPT'nin GitHub bağlantısı bazı oturumlarda yalnızca okuma yapabilir. O durumda sıra değişmez, yalnızca GitHub'daki tıklamaları Orhan yapar:
+
+- **Issue:** ChatGPT önce görev özetini Orhan'a sunar. Orhan "Tamam" dedikten sonra ChatGPT başlığı ve şablona göre doldurulmuş gövdeyi kopyalanabilir bir blok olarak verir. Orhan GitHub'da "New issue → Görev (ChatGPT → Claude)" ile açar, gövdeyi yapıştırır ve `claude-hazir` etiketini ekler.
+- **İnceleme:** ChatGPT inceleme notlarını dosya ve satır belirterek verir. Orhan notları PR'a yorum olarak ekler, issue'dan `inceleme-bekliyor` etiketini kaldırıp `degisiklik-istendi` ekler.
+- **Yedek kodlama:** ChatGPT, Orhan'ın Codex'e yapıştıracağı görev metnini verir (depo, issue numarası, dal adı, `AGENTS.md`'ye uy, PR aç, `chatgpt-yazdi` etiketi).
+- **Birleştirme:** Orhan onayını verdiği PR'ı GitHub'da **Squash and merge** ile birleştirir; issue bu anda kapanır. Yayını ve canlı doğrulamayı ChatGPT Sites panelinden ChatGPT yapar; başarılıysa Orhan veya ChatGPT `inceleme-bekliyor` yerine `canlida` koyar.
+
+## Canlıda sorun çıkarsa
+
+ChatGPT yayında veya canlı doğrulamada hata görürse yayını önceki sürüme geri alır ve eski issue'ya `canlida` vermez. Kapalı issue'dan `inceleme-bekliyor` etiketini kaldırır, sonucu yorum olarak yazar ve `bug` etiketli yeni bir görev açar (önce görev özeti Orhan'a sunulur, "Tamam" gelince `claude-hazir`). Yeni issue eski issue'ya bağlantı verir. Kapanmış issue yeniden açılmaz.
+
+## Kurallar
+
+- `main` dalına doğrudan commit atılmaz; her değişiklik bir PR'dan geçer ve Orhan'ın onayından sonra **Squash and merge** ile birleştirilir.
+- Squash commit mesajında oturum bağlantısı veya oturum bilgisi bırakılmaz.
+- Bir PR tek bir issue'yu kapatır. Büyük işler ChatGPT tarafından küçük issue'lara bölünür.
+- Aynı issue'da aynı anda yalnızca bir geliştirici çalışır; devir her zaman issue'ya yazılan devir notuyla yapılır.
+- Claude birleştirmez ve yayımlamaz. ChatGPT, Orhan onaylamadan issue açmaz, birleştirmez ve yayımlamaz.
+
+## Güvenlik
+
+Mağaza anahtarları, `CHANNEL_VAULT_KEY`, oturum bilgileri ve oturum bağlantıları issue'ya, PR'a, yoruma, günlüğe veya loga yazılmaz. Canlı mağaza ya da yayın erişimi isteyen doğrulamalar PR'da ayrıca belirtilir ve ChatGPT tarafından yayından önce yapılır.
