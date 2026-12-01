@@ -3,9 +3,11 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronRight, Clock3, Download, GitCompareArrows, Layers, PackageX, RefreshCw, Search } from "lucide-react";
 import {
-  inventoryCsvRows, inventoryPivot, inventoryRows, inventoryStores, stockFilterLabels, stockState, stockStateLabels,
+  inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals,
+  stockFilterLabels, stockState, stockStateLabels,
   type InventoryRow, type InventoryStore, type StockFilter,
 } from "@/lib/commerce/inventory";
+import { directStock } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, salesNames, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
 import { ChannelMark, ChannelName, Dialog, saveCsv } from "./panel-ui";
 import { Pagination, SearchBox } from "./records";
@@ -57,19 +59,42 @@ function ListingStore({product, showVariant=false}:{product:Product; showVariant
   </div>;
 }
 
-function InventoryTable({rows, combined, onDetail}:{
-  rows:InventoryRow[]; combined:boolean; onDetail:(key:string)=>void;
+function StoreQuantities({products}:{products:Product[]}) {
+  if (!products.length) return <>
+    <span aria-hidden="true">—</span><span className="sr-only">Kayıt yok</span>
+  </>;
+  return products.map(product => {
+    const quantity = inventoryQuantity(product);
+    return <div key={recordKey(product)} className={"inventory-quantity inventory-"+stockState(quantity)}>
+      <b>{quantity===null?"—":countText(quantity)}</b>
+      {quantity===null&&<small>Stok belirtilmedi</small>}
+      {products.length>1&&<small>{product.barcode||product.name}</small>}
+    </div>;
+  });
+}
+
+function InventoryTable({rows, columns, totals, combined, filtered, onDetail}:{
+  rows:InventoryRow[]; columns:InventoryStore[]; totals:ReturnType<typeof inventoryTotals>;
+  combined:boolean; filtered:boolean; onDetail:(key:string)=>void;
 }) {
-  return <table className={"inventory-table"+(combined?" inventory-combined":"")} role="table" aria-label="Envanter kayıtları">
+  const table = <table className={"inventory-table"+(combined?" inventory-matrix":"")} role="table" aria-label="Envanter kayıtları">
     <thead role="rowgroup"><tr role="row">
-      <th scope="col" role="columnheader">Ürün / SKU</th>
-      {combined&&<th scope="col" role="columnheader">Mağaza</th>}
-      <th scope="col" role="columnheader">Stok</th>
-      <th scope="col" role="columnheader">Satış fiyatı</th>
+      <th scope="col" role="columnheader">Malzeme / SKU</th>
+      {combined ? columns.map(store => <th key={store.key} scope="col" role="columnheader"
+        className="inventory-column" data-physical={store.channel==="manual"||undefined}>
+        {store.channel==="manual" ? <span className="channel-name"><ChannelMark channel="manual" small/>Fiziki stok</span> : <>
+          <ChannelName channel={store.channel}/>
+          {store.account&&<small>{store.account}</small>}
+        </>}
+      </th>) : <>
+        <th scope="col" role="columnheader">Stok</th>
+        <th scope="col" role="columnheader">Satış fiyatı</th>
+      </>}
     </tr></thead>
-    {rows.map(row => <tbody role="rowgroup" key={row.key}>
-      {row.entries.map((product,index) => <tr role="row" key={recordKey(product)}>
-        {index===0&&<th className="inventory-product" scope="rowgroup" role="rowheader" rowSpan={row.entries.length}>
+    <tbody role="rowgroup">{rows.map(row => {
+      const product = row.entries[0];
+      return <tr key={row.key} role="row">
+        <th className="inventory-product" scope="row" role="rowheader">
           <button type="button" className="product-link" onClick={()=>onDetail(row.key)}>
             {row.name}<ChevronRight size={15} aria-hidden="true"/>
           </button>
@@ -80,16 +105,34 @@ function InventoryTable({rows, combined, onDetail}:{
             {row.diff&&<span className="status-tag s-shipped">Stok farkı</span>}
             {row.ambiguous&&<span className="status-tag s-returned">SKU tekrarı</span>}
           </div>
-        </th>}
-        {combined&&<td className="inventory-shop" role="cell"><ListingStore product={product} showVariant={row.ambiguous}/></td>}
-        <td className="inventory-stock" role="cell"><StockQuantity product={product}/></td>
-        <td className="inventory-price" role="cell">
-          <b>{amountText(product.price,product.currency,true)}</b>
-          <small>{product.price===null?"Fiyat belirtilmedi":product.currency}</small>
-        </td>
-      </tr>)}
-    </tbody>)}
+        </th>
+        {combined ? columns.map(store => <td key={store.key} className="inventory-stock" role="cell"
+          data-physical={store.channel==="manual"||undefined}>
+          <StoreQuantities products={row.entries.filter(item=>storeKey(item.channel,item.account)===store.key)}/>
+        </td>) : <>
+          <td className="inventory-stock" role="cell"><StockQuantity product={product}/></td>
+          <td className="inventory-price" role="cell">
+            <b>{amountText(product.price,product.currency,true)}</b>
+            <small>{product.price===null?"Fiyat belirtilmedi":product.currency}</small>
+          </td>
+        </>}
+      </tr>;
+    })}</tbody>
+    <tfoot role="rowgroup"><tr role="row">
+      <th scope="row" role="rowheader">{filtered?"Filtre toplamı":"Dip toplam"}</th>
+      {columns.map(store => {
+        const total = totals.get(store.key);
+        return <td key={store.key} className="inventory-stock" role="cell"
+          data-physical={store.channel==="manual"||undefined}>
+          <b>{total&&total.known===0?"—":countText(total?.quantity??0)+" adet"}</b>
+          {!!total?.unknown&&<small>{countText(total.unknown)} ilanın stoku belirsiz</small>}
+        </td>;
+      })}
+      {!combined&&<td role="cell"/>}
+    </tr></tfoot>
   </table>;
+  return combined ? <div className="inventory-matrix-scroll" role="region"
+    aria-label="Mağaza stok karşılaştırması" tabIndex={0}>{table}</div> : table;
 }
 
 function InventoryDetail({row,stores,onClose,onAnalyze}:{
@@ -128,15 +171,19 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
   const [detailKey,setDetailKey]=useState<string|null>(null);
   const stores=useMemo(()=>inventoryStores(connections,example,direct),[connections,example,direct]);
   const selected=stores.find(store=>store.key===scope);
+  const physical=stores.find(store=>store.channel==="manual")??{...directStock,key:storeKey(directStock.channel,directStock.account),products:[]};
+  const columns=selected?[selected]:[physical,...stores.filter(store=>store.channel!=="manual")];
+  const quantityOf=selected?undefined:inventoryQuantity;
   const source=useMemo(()=>inventoryRows(stores,selected),[stores,selected]);
-  const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter),[source,query,filter]);
+  const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter,quantityOf),[source,query,filter,quantityOf]);
+  const totals=useMemo(()=>inventoryTotals(rows,quantityOf),[rows,quantityOf]);
   const current=Math.min(page,Math.max(1,Math.ceil(rows.length/pageSize)));
   const detail=detailKey ? source.find(row=>row.key===detailKey) : undefined;
   const connection=selected?.connection;
   const working=!!selected&&busy===selected.key;
   const title=selected ? selected.channel==="manual"?"Fiziki ürünler":salesNames[selected.channel]+" envanteri" : "Birleşik envanter";
   const activeFilters=!!query.trim()||filter!=="all";
-  const download=()=>saveCsv((demo?"ornek-":"")+(selected?"magaza-envanteri":"tum-envanter"),inventoryCsvRows(rows));
+  const download=()=>saveCsv((demo?"ornek-":"")+(selected?"magaza-envanteri":"tum-envanter"),inventoryCsvRows(rows,quantityOf));
 
   function selectScope(key:string) {
     setScope(key);
@@ -190,14 +237,15 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
       </div>
       <span className="sr-only" role="status">{countText(rows.length)} envanter kaydı</span>
       {rows.length
-        ? <InventoryTable rows={rows.slice((current-1)*pageSize,current*pageSize)} combined={!selected} onDetail={setDetailKey}/>
+        ? <InventoryTable rows={rows.slice((current-1)*pageSize,current*pageSize)} columns={columns} totals={totals}
+            combined={!selected} filtered={activeFilters} onDetail={setDetailKey}/>
         : <div className="empty inventory-empty"><Search size={25} aria-hidden="true"/>
           <h3>{activeFilters?"Eşleşen ürün bulunamadı":"Envanterde ürün yok"}</h3>
           <p>{activeFilters?"Aramayı veya stok filtresini değiştirin.":"Mağazanın son aktarımında ürün kaydı bulunmuyor."}</p>
         </div>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
       {!selected&&rows.length>0&&<p className="inventory-note">
-        {demo?"Aynı SKU’lar birlikte gösterilir. Stok ve fiyatlar mağaza bazındadır.":"Aynı SKU’ya bağlı her ilanın hedefi güncel fiziki adettir. Mağaza bildirimi son okunan adedi gösterir."}
+        {demo?"Mağaza sütunları örnek stok adetlerini gösterir.":"Mağaza sütunları son aktarımda okunan ilan adetlerini gösterir."}
       </p>}
     </section>
     {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze}/>}

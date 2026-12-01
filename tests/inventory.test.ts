@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inventoryCsvRows, inventoryPivot, inventoryRows, inventoryStores } from "../lib/commerce/inventory";
+import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals } from "../lib/commerce/inventory";
 import { recordKey, storeKey, type Connected, type Product } from "../lib/commerce/model";
 import { applySharedStock, directStock } from "../lib/commerce/direct-sale";
 
@@ -77,4 +77,28 @@ test("displays bounded stock alongside the provider quantity and hides demo rows
     [recordKey(second)]:{quantity:4,linked:true},
   }),[],[local]))[0].diff,false);
   assert.deepEqual(inventoryStores([], [item("demo")], [local]).flatMap(store=>store.products),[local]);
+});
+
+test("total stock follows filtered materials and keeps physical and reported store quantities separate",()=>{
+  const first=item("1001",{quantity:2,reportedQuantity:9,physicalLinked:true});
+  const other=item("1001",{id:"2",sku:"K-01",name:"Kapak",quantity:5,reportedQuantity:null});
+  const empty=item("1002",{quantity:2,reportedQuantity:0,physicalLinked:true});
+  const physical={...first,...directStock,name:"Fincan",reportedQuantity:undefined};
+  const rows=inventoryRows(inventoryStores([
+    connection("1001",[first,other]),connection("1002",[empty]),
+  ],[],[physical]));
+
+  const firstStore=storeKey("trendyol","1001"),secondStore=storeKey("trendyol","1002");
+  const totals=inventoryTotals(rows,inventoryQuantity);
+  assert.deepEqual(rows.map(row=>row.name),["Fincan","Kapak"]);
+  assert.deepEqual(totals.get(storeKey(directStock.channel,directStock.account)),{quantity:2,known:1,unknown:0});
+  assert.deepEqual(totals.get(firstStore),{quantity:9,known:1,unknown:1});
+  assert.deepEqual(totals.get(secondStore),{quantity:0,known:1,unknown:0});
+
+  const out=inventoryPivot(rows,"","out",inventoryQuantity).rows;
+  assert.deepEqual(out.map(row=>row.sku),["INC-01"]);
+  assert.deepEqual(inventoryTotals(out,inventoryQuantity).get(firstStore),{quantity:9,known:1,unknown:0});
+  const unknown=inventoryPivot(rows,"Kapak","unknown",inventoryQuantity).rows;
+  assert.deepEqual(inventoryTotals(unknown,inventoryQuantity).get(firstStore),{quantity:0,known:0,unknown:1});
+  assert.equal(inventoryCsvRows(out,inventoryQuantity)[1][5],9);
 });
