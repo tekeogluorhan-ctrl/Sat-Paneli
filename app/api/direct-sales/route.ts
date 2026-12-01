@@ -5,6 +5,7 @@ import { maxDirectLines, maxDirectStock } from "@/lib/commerce/direct-sale";
 import { salesChannelIds } from "@/lib/commerce/model";
 import { maxMoney, maxUnits } from "@/lib/commerce/profit";
 import { PanelError } from "@/lib/commerce/provider-http";
+import { triggerStockSync } from "@/lib/commerce/stock-sync";
 
 export const dynamic="force-dynamic";
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{
@@ -55,6 +56,7 @@ export async function POST(request:Request) {
     else if(input.action==="add-stock")await addDirectStock(owner,input.id,input.revision,input.units);
     else if(input.action==="count-stock")await countPhysicalStock(owner,input.id,input.revision,input.balance,input.quantity);
     else await addDirectProduct(owner,input);
+    triggerStockSync(owner);
     return json({panel:await readDirectPanel(owner),saleId});
   }catch(e){
     if(e instanceof PanelError)return json({error:e.message},e.status);

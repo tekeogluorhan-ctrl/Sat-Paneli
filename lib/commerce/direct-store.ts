@@ -156,8 +156,10 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
     WHERE NOT EXISTS (
       SELECT 1 FROM json_each(${payload}) AS item
       LEFT JOIN stock ON stock.id=json_extract(item.value,'$.productId')
-      WHERE stock.quantity IS NULL OR stock.physical_id<>json_extract(item.value,'$.physicalProductId')
-        OR stock.quantity<json_extract(item.value,'$.units')
+      GROUP BY json_extract(item.value,'$.physicalProductId')
+      HAVING COUNT(stock.quantity)<>COUNT(*) OR
+        MAX(stock.physical_id IS NOT json_extract(item.value,'$.physicalProductId'))=1 OR
+        MIN(stock.quantity)<SUM(json_extract(item.value,'$.units'))
     )
     ON CONFLICT(owner,id) DO NOTHING
     RETURNING id

@@ -1,6 +1,7 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { channelIds, salesChannelIds } from "../lib/commerce/model";
 import type { DirectSaleLine } from "../lib/commerce/direct-sale";
+import type { StockBatch, StockSyncState } from "../lib/commerce/stock-sync-model";
 
 export const channels = sqliteTable("channels", {
   owner: text("owner").notNull(),
@@ -132,3 +133,22 @@ export const shopStockSales = sqliteTable("shop_stock_sales", {
   primaryKey({columns:[t.owner,t.channel,t.account,t.orderNumber,t.productId]}),
   index("shop_stock_sales_product").on(t.owner,t.productId),
 ]);
+
+export const stockSyncRuns = sqliteTable("stock_sync_runs", {
+  owner:text("owner").primaryKey(),
+  lease:text("lease"),
+  leaseUntil:integer("lease_until").notNull(),
+  startedAt:integer("started_at").notNull(),
+  finishedAt:integer("finished_at"),
+});
+
+export const stockSyncStores = sqliteTable("stock_sync_stores", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  state:text("state").$type<StockSyncState>().notNull(),
+  detail:text("detail").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+  retryAt:integer("retry_at").notNull(),
+  batch:text("batch",{mode:"json"}).$type<StockBatch>(),
+}, t=>[primaryKey({columns:[t.owner,t.channel,t.account]})]);

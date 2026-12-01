@@ -88,7 +88,7 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
           </select></label>
           <label className="field">Satış tarihi<input type="date" value={date} max={today} required onChange={e=>setDate(e.target.value)}/></label>
         </div>
-        {shop.source.channel!=="manual"&&<p className="direct-help">Satış bu mağazanın panel stoğundan ve fiziki envanterden düşer.</p>}
+        {shop.source.channel!=="manual"&&<p className="direct-help">Satış fiziki stoğu düşürür. Bağlı ilanlar kalan adede eşitlenir.</p>}
         {available.length===0&&drafts.every(row=>!row.productId)?<div className="direct-empty">
           <Boxes size={23} aria-hidden="true"/><strong>Satılabilir ürün yok</strong>
           <p>{shop.source.channel==="manual"?"Fiziki envantere ürün veya adet ekleyin.":"Mağaza SKU’larını fiziki envantere ekleyin ve mağaza stoğunu kontrol edin."}</p>
@@ -195,20 +195,20 @@ export function PhysicalInventory({products,connections,save}:{products:DirectPr
   const [query,setQuery]=useState(""),[page,setPage]=useState(1);
   const matches=products.filter(product=>match(product,query));
   const size=6, current=Math.min(page,Math.max(1,Math.ceil(matches.length/size)));
-  const assigned=new Map<string,number>();
+  const listings=new Map<string,number>();
   for(const {products:catalog} of connections)for(const item of catalog) {
-    if(item.physicalLinked)assigned.set(item.sku,(assigned.get(item.sku)??0)+(item.quantity??0));
+    if(item.physicalLinked)listings.set(item.sku,(listings.get(item.sku)??0)+1);
   }
   return <section className="panel direct-panel direct-stock" aria-labelledby="direct-stock-title">
     <div className="direct-stock-heading">
       <div className="section-inline"><span className="section-icon"><Boxes size={19}/></span><h2 id="direct-stock-title">Fiziki envanter</h2></div>
       <button className="btn subtle" type="button" onClick={()=>setEditing({counting:false})}><Plus size={16}/> Ürün ekle</button>
     </div>
-    <p className="direct-help">Mağazalardaki ürünleri aynı SKU ile bağlayın. Mağaza yenilendiğinde yeni siparişler fiziki adetten düşer.</p>
+    <p className="direct-help">Mağaza SKU’sunu fiziki envanterde kullanın. Doğrudan satışlar ve mağaza siparişleri bu adedi düşürür.</p>
     {products.length>=5&&<SearchBox q={query} setQ={value=>{setQuery(value);setPage(1);}} placeholder="Fiziki envanterde ara"/>}
     {matches.length?<ul className="direct-stock-list">{matches.slice((current-1)*size,current*size).map(product=><li key={product.id}>
       <div><strong>{product.name}</strong><small>{product.sku} · {amountText(product.price,product.currency,true)}</small>
-        <small>{countText(assigned.get(product.sku)??0)} adet mağazalarda</small>
+        <small>{countText(listings.get(product.sku)??0)} bağlı ilan</small>
         {product.shortage>0&&<small className="negative-amount">{countText(product.shortage)} adet stok açığı</small>}
         {product.countedAt===null&&<small>Mağaza düşümü için fiziki sayımı kaydedin.</small>}
       </div>

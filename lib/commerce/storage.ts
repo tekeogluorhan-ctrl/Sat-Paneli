@@ -10,6 +10,19 @@ import { seal, unseal } from "./vault";
 const owned = (owner: string, channel: Channel, label?: string) =>
   and(eq(channels.owner,owner),eq(channels.channel,channel),label===undefined?undefined:eq(channels.label,label));
 const changed = () => new PanelError("Bu bağlantı başka bir işlemde değişti. Paneli yenileyip tekrar deneyin.",409);
+
+async function channelCredentials(owner:string, channel:Channel, shop:{secret:string;label:string}) {
+  const credentials=await unseal(shop.secret,env.CHANNEL_VAULT_KEY,owner,channel);
+  if(credentials.account!==shop.label)throw new PanelError("Mağaza kimliği doğrulanamadı.",422);
+  return validateCredentials(channel,credentials);
+}
+
+export async function stockWriteCredentials(owner:string, channel:Channel, account:string, revision:string) {
+  const row=await getDb().select({secret:channels.secret,label:channels.label}).from(channels)
+    .where(and(owned(owner,channel,account),eq(channels.revision,revision))).get();
+  if(!row)throw changed();
+  return channelCredentials(owner,channel,row);
+}
 export async function listChannels(owner: string): Promise<Connected[]> {
   const rows = await getDb().select({
     channel:channels.channel,label:channels.label,syncedAt:channels.syncedAt,revision:channels.revision,error:channels.error,snapshot:channels.snapshot,
@@ -47,8 +60,7 @@ export async function updateChannel(owner: string, channel: Channel, revision: s
   if (!row) throw changed();
   let snapshot: Snapshot;
   try {
-    const credentials=await unseal(row.secret,env.CHANNEL_VAULT_KEY,owner,channel);
-    if(credentials.account!==row.label)throw new PanelError("Mağaza kimliği doğrulanamadı.",422);
+    const credentials=await channelCredentials(owner,channel,row);
     snapshot=await loadChannel(channel,credentials);
   }
   catch (err) {
@@ -63,4 +75,5 @@ export async function updateChannel(owner: string, channel: Channel, revision: s
     bookShopSales(db,owner,channel,row.label,nextRevision,snapshot),
   ]);
   if (!saved.length) throw changed();
+  return nextRevision;
 }

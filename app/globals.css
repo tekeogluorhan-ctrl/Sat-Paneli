@@ -245,6 +245,9 @@ td small{display:block;font-size:.77rem;color:var(--muted);margin-top:3px}
 .connection-info svg,.notice svg{flex:none}
 .connection-info b{font-size:.94rem}
 .connection-info p{font-size:.88rem;margin-top:3px;color:#625f74}
+.stock-sync-info{margin:0 0 15px;flex-wrap:wrap}
+.stock-sync-copy{flex:1 1 210px;min-width:0}
+.connection-stock-note{font-size:.8rem;color:#625f74}
 .notice{padding:12px 14px;border-radius:9px;margin-bottom:12px;font-size:.89rem;line-height:1.4}
 .notice.warning{background:#fcf1da;color:#79551e}.notice.success{background:#e9f3e4;color:#386634}
 .notice-close{margin-left:auto;display:grid;place-items:center;color:inherit}

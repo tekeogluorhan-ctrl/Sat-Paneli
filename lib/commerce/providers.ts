@@ -62,7 +62,7 @@ const tyClaim = z.object({
     id, orderLineItemId:id, claimItemStatus:z.object({name:z.string()}),
   }))})),
 });
-const trendHeaders=(c:Credentials)=>({Accept:"application/json",Authorization:"Basic "+btoa(c.key+":"+c.secret),"User-Agent":c.account+" - SelfIntegration"});
+export const trendHeaders=(c:Credentials)=>({Accept:"application/json",Authorization:"Basic "+btoa(c.key+":"+c.secret),"User-Agent":c.account+" - SelfIntegration"});
 const trendApi="https://apigw.trendyol.com/integration/";
 type AcceptedClaims=Map<string,Set<string>>;
 async function trendReturns(account:string, headers:HeadersInit, start:number, end:number):Promise<{claims:AcceptedClaims;complete:boolean}> {
@@ -94,6 +94,7 @@ export function trendSalesLine(l:z.infer<typeof tyLine>, fallback:string, raw:st
   const category=l.productCategoryId?{id:l.productCategoryId,name:l.productCategoryId}:undefined;
   return {category,commissionAdjusted:returned||Boolean(returns),
     commissionGross:units&&units===ordered&&sum!==null&&sum>=0?minor(sum):null,id:l.lineId??fallback,sku:short(l.stockCode),name:short(l.productName),barcode:l.barcode??undefined,currency:l.currencyCode,ordered:cancelled?0:ordered,units,
+    stockUnits:cancelled||returned?0:l.quantity??null,
     sales:units===0?0:units===null||sum===null||(units!==ordered&&varies)?null:net(sum*units/ordered),shippedValue:cancelled?0:net(sum)};
 }
 export async function importTrendFreight(credentials:Credentials,serial:string,orderNumber:string,parcel:string) {
@@ -180,6 +181,7 @@ async function loadTrendyol(c: Credentials, now: number): Promise<Snapshot> {
       title:short(line?.productName),sku:short(line?.stockCode),parcel:row.cargoTrackingNumber??undefined,
       lines:row.lines?.map((l,i)=>trendSalesLine(l,"line-"+i,raw,lineReturns(l.lineId),row.currencyCode))});
   }
+  const stockOrdersPartial=partial;
   for (let page = 0; page < 4; page++) {
     const url = new URL(base + "product/sellers/" + c.account + "/products/approved");
     url.searchParams.set("page",String(page)); url.searchParams.set("size","100");
@@ -198,7 +200,7 @@ async function loadTrendyol(c: Credentials, now: number): Promise<Snapshot> {
     if (page+1 >= res.totalPages) break;
     if (page === 3 || products.size === limit) { partial=true; break; }
   }
-  return { orders:[...orders.values()],products:[...products.values()],partial,reportPartial };
+  return { orders:[...orders.values()],products:[...products.values()],partial,reportPartial,stockOrdersPartial };
 }
 const shopMoneyFields="{shopMoney{amount currencyCode}}";
 const pageFields="pageInfo{hasNextPage endCursor}";
@@ -259,13 +261,13 @@ const statusShopify = (cancelled: boolean, financial: string | null, fulfillment
     UNFULFILLED:"new", ON_HOLD:"pending", SCHEDULED:"preparing", OPEN:"new" };
   return map[fulfillment] || "other";
 };
-async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
+export async function shopifyGraphQL(c: Credentials) {
   const base = "https://" + c.account;
   const token = z.object({access_token:z.string().min(1)}).parse(await providerJson(base+"/admin/oauth/access_token",{
     method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
     body:new URLSearchParams({grant_type:"client_credentials",client_id:c.key,client_secret:c.secret}).toString(),
   })).access_token;
-  async function query(document: string, variables: Record<string,unknown>) {
+  return async function query(document: string, variables: Record<string,unknown>) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = z.object({data:z.unknown(),errors:z.array(z.object({extensions:z.object({code:z.string().optional()}).optional()})).optional()})
         .parse(await providerJson(base+"/admin/api/2026-10/graphql.json", {
@@ -276,11 +278,14 @@ async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
       const codes = res.errors.map(e => e.extensions?.code);
       if (codes.includes("THROTTLED") && attempt === 0) { await pause(3500); continue; }
       if (codes.includes("THROTTLED")) throw new PanelError("Shopify istek sınırına ulaşıldı. Biraz sonra tekrar deneyin.",429);
-      if (codes.includes("ACCESS_DENIED")) throw new PanelError("Shopify okuma izni eksik. Uygulamanın sipariş, ürün ve envanter izinlerini kontrol edin.",422);
+      if (codes.includes("ACCESS_DENIED")) throw new PanelError("Shopify API izni eksik. Uygulamanın sipariş, ürün ve stok izinlerini kontrol edin.",422);
       throw invalidReply();
     }
     throw invalidReply();
   }
+}
+async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
+  const query=await shopifyGraphQL(c);
   const orders = new Map<string,Order>(), products = new Map<string,Product>();
   const filter = "created_at:>='" + new Date(since(now,14)).toISOString() + "'";
   let cursor: string | null = null, partial=false, reportPartial=false;
@@ -315,6 +320,7 @@ async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
     cursor=connection.pageInfo.endCursor;
     if (page===15) partial=true;
   }
+  const stockOrdersPartial=partial;
   cursor=null;
   for (let page=0;page<4;page++) {
     const {shop,productVariants:connection} = z.object({shop:z.object({currencyCode:currency}),productVariants:z.object({ nodes:z.array(spProduct),pageInfo })}).parse(await query(queryProducts,{cursor}));
@@ -325,7 +331,7 @@ async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
     cursor=connection.pageInfo.endCursor;
     if (page===3) partial=true;
   }
-  return {orders:[...orders.values()],products:[...products.values()],partial,reportPartial};
+  return {orders:[...orders.values()],products:[...products.values()],partial,reportPartial,stockOrdersPartial};
 }
 export async function loadChannel(channel: Channel, credentials: Credentials, now = Date.now()): Promise<Snapshot> {
   const c = validateCredentials(channel,credentials);

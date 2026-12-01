@@ -197,7 +197,7 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
         </div>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
       {!selected&&rows.length>0&&<p className="inventory-note">
-        {demo?"Aynı SKU’lar birlikte gösterilir. Stok ve fiyatlar mağaza bazındadır.":"Ürün bazında toplam mağaza stoğu, fiziki envanterdeki adedi aşamaz."}
+        {demo?"Aynı SKU’lar birlikte gösterilir. Stok ve fiyatlar mağaza bazındadır.":"Aynı SKU’ya bağlı her ilanın hedefi güncel fiziki adettir. Mağaza bildirimi son okunan adedi gösterir."}
       </p>}
     </section>
     {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze}/>}

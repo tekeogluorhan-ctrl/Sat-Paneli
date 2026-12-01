@@ -89,7 +89,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       return false;
     } finally {lock.current=false;setBusy(null);}
   }
-  async function reloadStock() {
+  const reloadStock=useCallback(async()=>{
     const [panel,stores]=await Promise.allSettled([
       fetch("/api/direct-sales",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<DirectReply>:null),
       fetch("/api/channels",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<ChannelReply>:null),
@@ -98,7 +98,14 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     if(stores.status==="fulfilled"&&stores.value?.signedIn&&Array.isArray(stores.value.channels)){
       setConnected(stores.value.channels);setInitialProblem("");
     }
-  }
+  },[]);
+  useEffect(()=>{
+    if(!signedIn||!["dogrudan-satis","urunler","kanallar"].includes(page))return;
+    const timer=window.setInterval(()=>{
+      if(!lock.current&&document.visibilityState==="visible")void reloadStock();
+    },30_000);
+    return ()=>window.clearInterval(timer);
+  },[signedIn,page,reloadStock]);
   async function saveDirect(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");
     lock.current=true;
@@ -148,7 +155,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
-    {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")}/>}
+    {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")} reloadStock={reloadStock}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{detail&&<OrderDetail o={detail} close={()=>setDetail(null)}/>}</div>;
 }

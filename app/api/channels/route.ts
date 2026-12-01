@@ -3,6 +3,7 @@ import { connect, listChannels, updateChannel } from "@/lib/commerce/storage";
 import { readDirectPanel } from "@/lib/commerce/direct-store";
 import { PanelError } from "@/lib/commerce/providers";
 import { channelIds } from "@/lib/commerce/model";
+import { triggerStockSync } from "@/lib/commerce/stock-sync";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
     if (input.action==="connect") await connect(user.userId,input.channel,input.values);
     else if (input.revision) await updateChannel(user.userId,input.channel,input.revision,input.action==="disconnect",input.account);
     else return json({error:"Paneli yenileyip tekrar deneyin."},409);
+    triggerStockSync(user.userId);
     const [channels,panel]=await Promise.all([listChannels(user.userId),readDirectPanel(user.userId)]);
     return json({signedIn:true,channels,panel});
   } catch(e) {return failure(e);}

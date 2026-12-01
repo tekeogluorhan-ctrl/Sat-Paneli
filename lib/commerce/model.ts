@@ -24,7 +24,7 @@ export type Product = {
   price: number | null; currency: string; category?:ProductCategory;
   reportedQuantity?:number|null; physicalLinked?:boolean;
 };
-export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean };
+export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean; stockOrdersPartial?:boolean };
 export type Connected = Snapshot & {
   channel: Channel; label: string; syncedAt: number; revision: string; error: string | null;
 };
