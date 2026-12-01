@@ -38,4 +38,4 @@ npm run test:api
 
 İşler [ChatGPT ve Claude iş akışıyla](docs/IS_AKISI.md) yürür. ChatGPT mimariyi tasarlar ve [görev şablonuyla](.github/ISSUE_TEMPLATE/gorev.md) issue açar, hazır olunca `claude-hazir` etiketini ekler. Claude değişikliği bir dalda uygular ve inceleme için pull request açar. ChatGPT inceler, birleştirir ve yayımlar. ChatGPT'nin proje talimatı [burada](docs/CHATGPT_TALIMATLARI.md). Sürüm gözden geçirildikten sonra seçilen commit, mevcut özel ChatGPT Sites paneline yayımlanabilir. GitHub’a push, tek başına canlı site sürümünü değiştirmez.
 
-Claude Code’un web arayüzünden GitHub bağlantısını açıp özel Ticaret Entegre Paneli deposunu seçin. İlk oturumda [ilk iş metnini](docs/ILK_GOREV.md) kullanın. Bağlantı adımları [Anthropic belgelerinde](https://code.claude.com/docs/en/claude-code-on-the-web) yer alır.
+Claude Code’un web arayüzünden GitHub bağlantısını açıp Ticaret Entegre Paneli deposunu seçin ve "Sıradaki görevi al" yazın. [İlk iş metni](docs/ILK_GOREV.md) tamamlanmıştır, örnek olarak duruyor. Bağlantı adımları [Anthropic belgelerinde](https://code.claude.com/docs/en/claude-code-on-the-web) yer alır.
