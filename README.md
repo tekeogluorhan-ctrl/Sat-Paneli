@@ -6,6 +6,8 @@ Trendyol ve Shopify siparişlerini, ürünlerini ve stoklarını tek yerde izley
 - [Claude Code proje talimatları](CLAUDE.md)
 - [Claude Code için ilk iş](docs/ILK_GOREV.md)
 - [ChatGPT ve Claude iş akışı](docs/IS_AKISI.md)
+- [Geliştirme günlüğü](docs/GELISTIRME_GUNLUGU.md)
+- [Codex / ChatGPT yedek geliştirici talimatları](AGENTS.md)
 
 ## Yerelde çalıştırma
 

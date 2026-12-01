@@ -1,5 +1,14 @@
 Closes #
 
+**Yazan:** Claude / ChatGPT <!-- birini bırakın; ChatGPT yazdıysa PR'a `chatgpt-yazdi` etiketi ekleyin -->
+
+## Durum
+
+<!-- Taslak PR'da güncel tutun. Limit biterse devralan buradan devam eder. -->
+
+- [ ] 
+- [ ] 
+
 ## Özet
 
 <!-- Ne değişti, hangi mimari karara göre? -->
@@ -21,7 +30,7 @@ Closes #
 
 ## Test edilemeyenler
 
-<!-- Canlı mağaza, yayın veya gerçek anahtar gerektiren doğrulamalar. -->
+<!-- Canlı mağaza, yayın veya gerçek anahtar gerektiren doğrulamalar. Çalıştırılamayan kontrol varsa "Test edilmedi" yazın. -->
 
 - 
 
@@ -29,9 +38,14 @@ Closes #
 
 <!-- Yeni migration dosyası veya "Değişiklik yok". -->
 
+## Günlük
+
+- [ ] `docs/GELISTIRME_GUNLUGU.md` sonuna girdi eklendi
+
 ## İnceleyen için (ChatGPT)
 
 - [ ] Kabul ölçütleri karşılanıyor
 - [ ] Kapsam dışına taşan değişiklik yok
 - [ ] Anahtar veya kişisel veri eklenmemiş
-- [ ] Birleştir → ChatGPT Sites'a yayımla → issue'ya `canlida` ekle
+- [ ] Eski migration dosyalarına dokunulmamış
+- [ ] Orhan onayı alındı → birleştir → ChatGPT Sites'a yayımla → issue'ya `canlida` ekle
