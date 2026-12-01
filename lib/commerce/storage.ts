@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { channels } from "@/db/schema";
 import { type Channel, type Connected, type Snapshot } from "./model";
 import { loadChannel, PanelError, validateCredentials } from "./providers";
+import { bookShopSales } from "./physical-stock";
 import { seal, unseal } from "./vault";
 
 const owned = (owner: string, channel: Channel, label?: string) =>
@@ -28,9 +29,12 @@ export async function connect(owner: string, channel: Channel, values: unknown) 
   const secret = await seal(c,env.CHANNEL_VAULT_KEY,owner,channel);
   const snapshot = await loadChannel(channel,c);
   const revision = crypto.randomUUID();
-  const result = await db.insert(channels).values({owner,channel,label:c.account,secret,snapshot:JSON.stringify(snapshot),
-    revision,syncedAt:Date.now()}).onConflictDoNothing().returning({revision:channels.revision}).get();
-  if (!result) throw changed();
+  const [saved] = await db.batch([
+    db.insert(channels).values({owner,channel,label:c.account,secret,snapshot:JSON.stringify(snapshot),
+      revision,syncedAt:Date.now()}).onConflictDoNothing().returning({revision:channels.revision}),
+    bookShopSales(db,owner,channel,c.account,revision,snapshot),
+  ]);
+  if (!saved.length) throw changed();
 }
 export async function updateChannel(owner: string, channel: Channel, revision: string, remove: boolean, account?: string) {
   const db=getDb(), condition=and(owned(owner,channel,account),eq(channels.revision,revision));
@@ -52,7 +56,11 @@ export async function updateChannel(owner: string, channel: Channel, revision: s
     await db.update(channels).set({error:message}).where(condition);
     throw err;
   }
-  const result = await db.update(channels).set({snapshot:JSON.stringify(snapshot),revision:crypto.randomUUID(),error:null,syncedAt:Date.now()})
-    .where(condition).returning({id:channels.revision}).get();
-  if (!result) throw changed();
+  const nextRevision=crypto.randomUUID();
+  const [saved] = await db.batch([
+    db.update(channels).set({snapshot:JSON.stringify(snapshot),revision:nextRevision,error:null,syncedAt:Date.now()})
+      .where(condition).returning({id:channels.revision}),
+    bookShopSales(db,owner,channel,row.label,nextRevision,snapshot),
+  ]);
+  if (!saved.length) throw changed();
 }

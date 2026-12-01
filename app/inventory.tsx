@@ -24,15 +24,15 @@ function InventoryScope({stores, selected, onSelect}:{
   return <div className="inventory-scope" role="group" aria-label="Envanter görünümü">
     <button className="inventory-scope-button inventory-scope-all" type="button" aria-pressed={selected==="all"} onClick={()=>onSelect("all")}>
       <span className="inventory-scope-icon"><Layers size={21} aria-hidden="true"/></span>
-      <span><b>Tüm envanter</b><small>{countText(stores.length)} mağaza</small></span>
+      <span><b>Tüm envanter</b><small>{countText(stores.filter(store=>store.channel!=="manual").length)} mağaza</small></span>
     </button>
     <div className="inventory-stores">
       {stores.map(store => <button className="inventory-scope-button" type="button" key={store.key}
         title={store.account ? salesNames[store.channel]+" · "+store.account : undefined}
         aria-pressed={store.key===selected} onClick={()=>onSelect(store.key)}>
         <ChannelMark channel={store.channel}/>
-        <span className="inventory-store-label"><b>{salesNames[store.channel]}</b>
-          <small>{store.account ?? "Örnek mağaza"}</small></span>
+        <span className="inventory-store-label"><b>{store.channel==="manual"?"Fiziki envanter":salesNames[store.channel]}</b>
+          {store.channel!=="manual"&&<small>{store.account ?? "Örnek mağaza"}</small>}</span>
       </button>)}
     </div>
   </div>;
@@ -42,14 +42,17 @@ function StockQuantity({product}:{product:Product}) {
   const state=stockState(product.quantity);
   return <div className={"inventory-quantity inventory-"+state}>
     <b>{product.quantity===null?"—":countText(product.quantity)}</b>
-    <small>{state==="available"?"adet":stockStateLabels[state]}</small>
+    <small>{product.physicalLinked===false?"Fiziki SKU eşleşmedi":state==="available"?"adet":stockStateLabels[state]}</small>
+    {product.reportedQuantity!=null&&product.reportedQuantity!==product.quantity&&
+      <small>Mağaza bildirimi {countText(product.reportedQuantity)} adet</small>}
   </div>;
 }
 
 function ListingStore({product, showVariant=false}:{product:Product; showVariant?:boolean}) {
   return <div className="inventory-listing-store">
-    <ChannelName channel={product.channel}/>
-    {product.account&&<small className="store-identity">{product.account}</small>}
+    {product.channel==="manual"?<span className="channel-name"><ChannelMark channel="manual" small/>Fiziki envanter</span>:
+      <ChannelName channel={product.channel}/>}
+    {product.channel!=="manual"&&product.account&&<small className="store-identity">{product.account}</small>}
     {showVariant&&<small>{product.name}{product.barcode?" · "+product.barcode:""}</small>}
   </div>;
 }
@@ -131,7 +134,7 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
   const detail=detailKey ? source.find(row=>row.key===detailKey) : undefined;
   const connection=selected?.connection;
   const working=!!selected&&busy===selected.key;
-  const title=selected ? salesNames[selected.channel]+" envanteri" : "Birleşik envanter";
+  const title=selected ? selected.channel==="manual"?"Fiziki ürünler":salesNames[selected.channel]+" envanteri" : "Birleşik envanter";
   const activeFilters=!!query.trim()||filter!=="all";
   const download=()=>saveCsv((demo?"ornek-":"")+(selected?"magaza-envanteri":"tum-envanter"),inventoryCsvRows(rows));
 
@@ -153,7 +156,7 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
       <div className="inventory-header">
         <div className="inventory-heading">
           <h2 id="inventory-title" className={selected?"channel-heading":undefined}>{selected&&<ChannelMark channel={selected.channel} small/>}{title}</h2>
-          {selected?.account&&<span className="inventory-account">{selected.account}</span>}
+          {selected?.channel!=="manual"&&selected?.account&&<span className="inventory-account">{selected.account}</span>}
           {connection&&<p className="inventory-synced">
             <Clock3 size={14} aria-hidden="true"/> Son aktarım {dateTime(connection.syncedAt,{dateStyle:"short",timeStyle:"short"})}
           </p>}
@@ -193,7 +196,9 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
           <p>{activeFilters?"Aramayı veya stok filtresini değiştirin.":"Mağazanın son aktarımında ürün kaydı bulunmuyor."}</p>
         </div>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
-      {!selected&&rows.length>0&&<p className="inventory-note">Aynı SKU’lar birlikte gösterilir. Stok ve fiyatlar mağaza bazındadır.</p>}
+      {!selected&&rows.length>0&&<p className="inventory-note">
+        {demo?"Aynı SKU’lar birlikte gösterilir. Stok ve fiyatlar mağaza bazındadır.":"Ürün bazında toplam mağaza stoğu, fiziki envanterdeki adedi aşamaz."}
+      </p>}
     </section>
     {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze}/>}
   </div>;

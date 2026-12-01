@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { addDirectProduct, addDirectStock, readDirectPanel, recordDirectSale } from "@/lib/commerce/direct-store";
+import { addDirectProduct, addDirectStock, countPhysicalStock, readDirectPanel, recordDirectSale } from "@/lib/commerce/direct-store";
 import { maxDirectLines, maxDirectStock } from "@/lib/commerce/direct-sale";
 import { salesChannelIds } from "@/lib/commerce/model";
 import { maxMoney, maxUnits } from "@/lib/commerce/profit";
@@ -14,10 +14,12 @@ const uuid=z.string().uuid();
 const amount=z.number().int().nonnegative().max(maxMoney);
 const units=z.number().int().min(1).max(maxUnits);
 const command=z.discriminatedUnion("action",[
-  z.object({action:z.literal("add-product"),id:uuid,sku:z.string().trim().min(1).max(100),
+  z.object({action:z.literal("add-product"),id:uuid,sku:z.string().trim().min(1).max(150),
     name:z.string().trim().min(1).max(180),barcode:z.string().trim().max(100),
     quantity:z.number().int().nonnegative().max(maxDirectStock),price:amount,unitCost:amount.nullable()}).strict(),
   z.object({action:z.literal("add-stock"),id:uuid,revision:uuid,units}).strict(),
+  z.object({action:z.literal("count-stock"),id:uuid,revision:uuid,balance:z.number().int().safe(),
+    quantity:z.number().int().nonnegative().max(maxDirectStock)}).strict(),
   z.object({action:z.literal("sell"),id:uuid,
     source:z.object({channel:z.enum(salesChannelIds),account:z.string().min(1).max(255)}).strict(),
     currency:z.string().regex(/^[A-Z]{3}$/),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -51,6 +53,7 @@ export async function POST(request:Request) {
     let saleId:string|undefined;
     if(input.action==="sell")saleId=await recordDirectSale(owner,input);
     else if(input.action==="add-stock")await addDirectStock(owner,input.id,input.revision,input.units);
+    else if(input.action==="count-stock")await countPhysicalStock(owner,input.id,input.revision,input.balance,input.quantity);
     else await addDirectProduct(owner,input);
     return json({panel:await readDirectPanel(owner),saleId});
   }catch(e){

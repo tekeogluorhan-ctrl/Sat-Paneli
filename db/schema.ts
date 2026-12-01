@@ -99,6 +99,7 @@ export const directProducts = sqliteTable("direct_products", {
   name:text("name").notNull(),
   barcode:text("barcode").notNull(),
   received:integer("received_units").notNull(),
+  countedAt:integer("counted_at"),
   price:integer("sale_minor").notNull(),
   unitCost:integer("cost_minor"),
 }, t=>[
@@ -118,4 +119,16 @@ export const directSales = sqliteTable("direct_sales", {
 }, t=>[
   primaryKey({columns:[t.owner,t.id]}),
   index("direct_sales_stock_source").on(t.owner,t.sourceChannel,t.sourceAccount),
+]);
+
+export const shopStockSales = sqliteTable("shop_stock_sales", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  orderNumber:text("order_number").notNull(),
+  productId:text("product_id").notNull(),
+  units:integer("units").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.channel,t.account,t.orderNumber,t.productId]}),
+  index("shop_stock_sales_product").on(t.owner,t.productId),
 ]);

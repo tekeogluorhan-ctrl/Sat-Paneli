@@ -3,10 +3,11 @@ import { getDb } from "@/db";
 import { channels, directProducts, directSales } from "@/db/schema";
 import {
   directAccount, maxDirectStock, netDirectSale, stockSourceName,
-  type DirectPanel, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
+  type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
 } from "./direct-sale";
 import { dateFloor, istanbulDate, type Shipment } from "./management";
-import { recordKey, type Product, type Snapshot } from "./model";
+import { recordKey, type Channel, type Product, type Snapshot } from "./model";
+import { physicalStock, sharedStock } from "./physical-stock";
 import { PanelError } from "./provider-http";
 
 type Sale = typeof directSales.$inferSelect;
@@ -31,50 +32,77 @@ function toOrder(sale:Sale):Shipment {
 
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   const db=getDb();
-  const [products,sales]=await db.batch([
-    db.select().from(directProducts).where(eq(directProducts.owner,owner)).orderBy(directProducts.name),
-    db.select().from(directSales).where(eq(directSales.owner,owner)).orderBy(desc(directSales.at),desc(directSales.id)),
+  const [inventory,sales]=await Promise.all([
+    db.get<{products:string;stores:string}>(sql`
+      WITH ${sharedStock(owner)}
+      SELECT (
+        SELECT json_group_array(json_object(
+          'id',id,'sku',sku,'name',name,'barcode',barcode,'revision',revision,'countedAt',counted_at,
+          'quantity',MAX(0,balance),'shortage',MAX(0,-balance),'price',sale_minor/100.0,'unitCost',cost_minor
+        )) FROM (SELECT * FROM physical_stock ORDER BY name)
+      ) AS products, (
+        SELECT json_group_array(json_object(
+          'channel',channel,'account',account,'id',id,'quantity',available,'linked',physical_id IS NOT NULL
+        )) FROM store_stock
+      ) AS stores
+    `),
+    db.select().from(directSales).where(eq(directSales.owner,owner)).orderBy(desc(directSales.at),desc(directSales.id)).all(),
   ]);
+  const products=JSON.parse(inventory?.products??"[]") as Omit<DirectProduct,"channel"|"account"|"currency">[];
+  const stores=JSON.parse(inventory?.stores??"[]") as {
+    channel:Channel; account:string; id:string; quantity:number|null; linked:0|1;
+  }[];
   const used=new Map<string,number>();
   for(const sale of sales){
+    if(sale.sourceChannel==="manual")continue;
     for(const line of sale.lines){
       const key=recordKey({channel:sale.sourceChannel,account:sale.sourceAccount,id:line.productId});
       used.set(key,(used.get(key)??0)+line.units);
     }
   }
   return {
-    products:products.map(product=>{
-      const listing={channel:"manual" as const,account:directAccount,id:product.id};
-      const key=recordKey(listing);
-      const quantity=product.received-(used.get(key)??0);
-      used.delete(key);
-      return {...listing,name:product.name,sku:product.sku,barcode:product.barcode,
-        price:product.price/100,currency:"TRY",quantity,revision:product.revision,unitCost:product.unitCost};
-    }),
+    products:products.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
     orders:sales.map(toOrder),
     deductions:Object.fromEntries(used),
+    storeStock:Object.fromEntries(stores.map(store=>[
+      recordKey(store),{quantity:store.quantity,linked:!!store.linked},
+    ])),
   };
 }
 
 export async function addDirectProduct(owner:string,input:DirectProductInput) {
   const db=getDb(),{id,sku,name,barcode,quantity,price,unitCost}=input;
   const saved=await db.insert(directProducts).values({
-    id,sku,name,barcode,price,unitCost,owner,received:quantity,revision:crypto.randomUUID(),
+    id,sku,name,barcode,price,unitCost,owner,received:quantity,countedAt:Date.now(),revision:crypto.randomUUID(),
   }).onConflictDoNothing().returning({id:directProducts.id}).get();
   if(saved)return;
   const prior=await db.select().from(directProducts).where(and(eq(directProducts.owner,owner),eq(directProducts.id,input.id))).get();
   if(prior&&prior.sku===input.sku&&prior.name===input.name&&prior.barcode===input.barcode&&
     prior.price===input.price&&prior.unitCost===input.unitCost)return;
-  throw new PanelError("İşletme stoğunda bu ürün kodu zaten kullanılıyor.",409);
+  throw new PanelError("Fiziki envanterde bu ürün kodu zaten kullanılıyor.",409);
 }
 
 export async function addDirectStock(owner:string,id:string,revision:string,units:number) {
-  const changed=await getDb().update(directProducts).set({
-    received:sql`${directProducts.received}+${units}`,revision:crypto.randomUUID(),
-  }).where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision),
-    sql`${directProducts.received}+${units}<=${maxDirectStock}`))
-    .returning({id:directProducts.id}).get();
+  const changed=await getDb().get<{id:string}>(sql`
+    WITH ${physicalStock(owner)}
+    UPDATE direct_products SET received_units=received_units+${units},revision=${crypto.randomUUID()}
+    WHERE owner=${owner} AND id=${id} AND revision=${revision}
+      AND (SELECT balance FROM physical_stock WHERE id=${id})+${units}<=${maxDirectStock}
+    RETURNING id
+  `);
   if(!changed)throw new PanelError("Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.",409);
+}
+
+export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {
+  const changed=await getDb().get<{id:string}>(sql`
+    WITH ${physicalStock(owner)}
+    UPDATE direct_products SET received_units=received_units+${quantity}-${balance},
+      revision=${crypto.randomUUID()},counted_at=${Date.now()}
+    WHERE owner=${owner} AND id=${id} AND revision=${revision}
+      AND (SELECT balance FROM physical_stock WHERE id=${id})=${balance}
+    RETURNING id
+  `);
+  if(!changed)throw new PanelError("Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.",409);
 }
 
 export async function recordDirectSale(owner:string,input:DirectSaleInput):Promise<string> {
@@ -94,47 +122,42 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
     throw new PanelError("Bugün veya daha önceki bir satış tarihi girin.",422);
   const at=date===today?now:dateAt;
   let catalog:Pick<Product,"id"|"name"|"sku"|"barcode"|"currency">[];
+  const products=await db.select().from(directProducts).where(eq(directProducts.owner,owner));
+  const productsBySku=new Map(products.map(product=>[product.sku,product.id]));
+  const stockCtes=source.channel==="manual"?physicalStock(owner):sharedStock(owner);
   let stock;
   if(source.channel==="manual"){
-    if(source.account!==directAccount||currency!=="TRY")throw new PanelError("İşletme stoğu ve para birimini kontrol edin.",422);
-    const products=await db.select().from(directProducts).where(eq(directProducts.owner,owner));
+    if(source.account!==directAccount||currency!=="TRY")throw new PanelError("Fiziki envanteri ve para birimini kontrol edin.",422);
     catalog=products.map(p=>({...p,currency:"TRY"}));
-    stock=sql`SELECT id,received_units AS quantity FROM direct_products WHERE owner=${owner}`;
+    stock=sql`SELECT id,id AS physical_id,balance AS quantity FROM physical_stock`;
   }else{
     const connection=await db.select({snapshot:channels.snapshot,revision:channels.revision}).from(channels)
       .where(and(eq(channels.owner,owner),eq(channels.channel,source.channel),eq(channels.label,source.account))).get();
     if(!connection)throw new PanelError("Seçilen mağaza bağlantısı bulunamadı.",404);
     catalog=(JSON.parse(connection.snapshot) as Snapshot).products;
-    stock=sql`
-      SELECT json_extract(product.value,'$.id') AS id, json_extract(product.value,'$.quantity') AS quantity
-      FROM channels AS shop, json_each(shop.snapshot,'$.products') AS product
-      WHERE shop.owner=${owner} AND shop.channel=${source.channel} AND shop.label=${source.account}
-        AND shop.revision=${connection.revision}
-    `;
+    stock=sql`SELECT id,physical_id,available AS quantity FROM store_stock
+      WHERE channel=${source.channel} AND account=${source.account} AND revision=${connection.revision}`;
   }
   const items:DirectSaleLine[]=lines.map(line=>{
     const matches=catalog.filter(product=>product.id===line.productId);
     if(matches.length!==1||matches[0].currency!==currency)
       throw new PanelError("Ürün, mağaza veya para birimi doğrulanamadı.",422);
     const {name,sku,barcode}=matches[0];
-    return {...line,name,sku,barcode};
+    const physicalProductId=productsBySku.get(sku);
+    if(!physicalProductId)throw new PanelError("Önce bu SKU’yu fiziki envantere ekleyin.",422);
+    return {...line,name,sku,barcode,physicalProductId};
   });
   const payload=JSON.stringify(items);
   // The stock check and receipt insertion run in one SQLite write, including concurrent sales.
   const result=await db.get<{id:string}>(sql`
-    WITH stock AS (${stock}), sold AS (
-      SELECT json_extract(item.value,'$.productId') AS id, SUM(json_extract(item.value,'$.units')) AS units
-      FROM direct_sales AS sale, json_each(sale.lines) AS item
-      WHERE sale.owner=${owner} AND sale.source_channel=${source.channel} AND sale.source_account=${source.account}
-      GROUP BY json_extract(item.value,'$.productId')
-    )
+    WITH ${stockCtes}, stock AS (${stock})
     INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines)
     SELECT ${owner},${id},${requestHash},${source.channel},${source.account},${currency},${at},${payload}
     WHERE NOT EXISTS (
       SELECT 1 FROM json_each(${payload}) AS item
       LEFT JOIN stock ON stock.id=json_extract(item.value,'$.productId')
-      LEFT JOIN sold ON sold.id=stock.id
-      WHERE stock.quantity IS NULL OR stock.quantity-COALESCE(sold.units,0)<json_extract(item.value,'$.units')
+      WHERE stock.quantity IS NULL OR stock.physical_id<>json_extract(item.value,'$.physicalProductId')
+        OR stock.quantity<json_extract(item.value,'$.units')
     )
     ON CONFLICT(owner,id) DO NOTHING
     RETURNING id
