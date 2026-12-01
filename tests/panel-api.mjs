@@ -5,11 +5,13 @@ import { Miniflare } from "miniflare";
 
 const root=resolve("dist/server");
 const paths=(await readdir(root,{recursive:true})).filter(p=>p.endsWith(".js")&&p!=="index.js"&&!p.startsWith("."));
+const panelOwnerEmail="panel-owner@example.test";
 const mf = new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root,
   compatibilityDate: "2026-05-15",
   compatibilityFlags: ["nodejs_compat"],
+  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner"},
   d1Databases: ["DB"],
   cf: false,
 });
@@ -28,7 +30,9 @@ try {
   }
   const origin="http://localhost:43899";
   const api=async (user, payload, requestOrigin=origin, route="profits") => {
-    const headers = user ? {"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"} : {};
+    const headers = typeof user==="string"
+      ? {"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"}
+      : {...user};
     if (payload) Object.assign(headers, {Origin:requestOrigin,"Content-Type":"application/json"});
     const res = await mf.dispatchFetch(origin+"/api/"+route,{method:payload?"POST":"GET",headers,body:payload&&JSON.stringify(payload)});
     const result = await res.json();
@@ -192,6 +196,13 @@ try {
   const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date());
   const physical={channel:"manual",account:"İşletme stoğu"};
   const add={action:"add-product",id:crypto.randomUUID(),sku:"EL-1",name:"Elden satış ürünü",barcode:"123456",quantity:7,price:12000,unitCost:5000};
+  const ownerEmailOnly={"oai-authenticated-user-email":panelOwnerEmail.toUpperCase()};
+  const ownerWithSiteId={...ownerEmailOnly,"oai-authenticated-user-id":"qa-site-subject"};
+  assert.equal((await direct({"oai-authenticated-user-email":"other@example.test"},add)).status,401);
+  assert.equal((await direct(ownerEmailOnly,add)).status,200);
+  assert.equal((await direct(ownerWithSiteId)).result.panel.products[0].id,add.id);
+  assert.deepEqual((await direct("beta")).result.panel.products,[]);
+
   const addSecond={...add,id:crypto.randomUUID(),sku:"EL-2",name:"İkinci ürün",quantity:1};
   const line={productId:add.id,units:2,price:12000,vatBp:2000,unitCost:5000};
   const sale={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:[line]};

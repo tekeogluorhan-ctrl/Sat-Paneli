@@ -46,7 +46,11 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   const clearAnalysisRequest=useCallback(()=>setAnalysisRequest(null),[]);
   const demo=!initialProblem&&!directProblem&&connected.length===0&&direct.products.length===0&&direct.orders.length===0;
   useEffect(()=>{
-    const read=()=>{const v=window.location.hash.slice(1);setPage(nav.some(n=>n.id===v)?v as View:"ozet");setDetail(null);};
+    const read=()=>{
+      const {hash,search}=window.location;
+      const v=hash.slice(1)||new URLSearchParams(search).get("view");
+      setPage(nav.some(n=>n.id===v)?v as View:"ozet");setDetail(null);
+    };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[]);
   function go(v:View) {
