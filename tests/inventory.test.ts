@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inventoryCsvRows, inventoryPivot, inventoryRows, inventoryStores } from "../lib/commerce/inventory";
-import { storeKey, type Connected, type Product } from "../lib/commerce/model";
+import { recordKey, storeKey, type Connected, type Product } from "../lib/commerce/model";
+import { applyStockDeductions, directStock } from "../lib/commerce/direct-sale";
 
 function item(account:string, fields:Partial<Product>={}):Product {
   return {id:"1",channel:"trendyol",account,name:"İnce fincan",sku:"INC-01",barcode:"868123",
@@ -54,4 +55,16 @@ test("search and stock pivots distinguish zero, low and unavailable quantities",
   assert.deepEqual(inventoryPivot(combined,"86901","unknown").rows[0].entries,[unknown]);
   assert.equal(inventoryPivot(inventoryRows(stores,stores[1]),"","low").rows.length,0);
   assert.deepEqual(inventoryCsvRows(inventoryPivot(combined,"","out").rows).at(-1)?.slice(5),[0,0,"TRY","Tükenen"]);
+});
+
+test("deducts from the selected shop only and includes physical inventory without demo rows",()=>{
+  const first=item("1001"),second=item("1002"),local={...first,...directStock,quantity:11};
+  const raw=[connection("1001",[first]),connection("1002",[second])];
+  const stocked=applyStockDeductions(raw,{[recordKey(first)]:3});
+  assert.equal(stocked[0].products[0].quantity,1);
+  assert.equal(stocked[1].products[0].quantity,4);
+  assert.equal(first.quantity,4);
+  const stores=inventoryStores(stocked,[item("demo")],[local]);
+  assert.deepEqual(stores.map(store=>store.products[0].quantity),[1,4,11]);
+  assert.deepEqual(inventoryStores([], [item("demo")], [local]).flatMap(store=>store.products),[local]);
 });

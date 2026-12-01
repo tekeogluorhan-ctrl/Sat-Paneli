@@ -1,7 +1,7 @@
-import { channelIds, counted, names, states, type Channel, type Order, type Status } from "./model";
+import { salesChannelIds, counted, salesNames, states, type SalesChannel, type Order, type Status } from "./model";
 
 export type OrderFilter = "all" | "active" | "open" | Status;
-type ChannelFilter = Channel | "all";
+type ChannelFilter = SalesChannel | "all";
 type Choice<T> = { value:T; label:string; count:number };
 
 const statusOptions: [OrderFilter,string][] = [
@@ -16,16 +16,17 @@ function matchesStatus(order:Order, status:OrderFilter) {
   return order.status===status;
 }
 
-export function orderPivot(orders:Order[], query:string, channel:ChannelFilter, status:OrderFilter, platforms:readonly Channel[]=orders.map(o=>o.channel)) {
+export function orderPivot(orders:Order[], query:string, channel:ChannelFilter, status:OrderFilter, platforms:readonly SalesChannel[]=orders.map(o=>o.channel)) {
   const term=query.trim().toLocaleLowerCase("tr");
   const searched=term ? orders.filter(order=>
-    [order.number,order.title,order.sku,order.id,order.account].join(" ").toLocaleLowerCase("tr").includes(term)
+    [order.number,order.title,order.sku,order.id,order.account,...(order.channel==="manual"?(order.lines??[]).flatMap(line=>[line.name,line.sku]):[])]
+      .join(" ").toLocaleLowerCase("tr").includes(term)
   ) : orders;
   const channelScope=searched.filter(order=>matchesStatus(order,status));
   const statusScope=searched.filter(order=>channel==="all" || order.channel===channel);
   const channels: Choice<ChannelFilter>[] = [
     {value:"all",label:"Tüm kanallar",count:channelScope.length},
-    ...channelIds.filter(value=>value===channel||platforms.includes(value)).map(value=>({value,label:names[value],count:channelScope.filter(order=>order.channel===value).length})),
+    ...salesChannelIds.filter(value=>value===channel||platforms.includes(value)).map(value=>({value,label:salesNames[value],count:channelScope.filter(order=>order.channel===value).length})),
   ];
   const statuses: Choice<OrderFilter>[] = statusOptions
     .map(([value,label])=>({value,label,count:statusScope.filter(order=>matchesStatus(order,value)).length}))

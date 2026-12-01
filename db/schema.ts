@@ -1,5 +1,6 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import { channelIds } from "../lib/commerce/model";
+import { channelIds, salesChannelIds } from "../lib/commerce/model";
+import type { DirectSaleLine } from "../lib/commerce/direct-sale";
 
 export const channels = sqliteTable("channels", {
   owner: text("owner").notNull(),
@@ -88,4 +89,33 @@ export const commissionFacts = sqliteTable("commission_facts", {
 }, t=>[
   primaryKey({columns:[t.owner,t.key]}),
   index("commission_facts_period").on(t.owner,t.at),
+]);
+
+export const directProducts = sqliteTable("direct_products", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  revision:text("revision").notNull(),
+  sku:text("sku").notNull(),
+  name:text("name").notNull(),
+  barcode:text("barcode").notNull(),
+  received:integer("received_units").notNull(),
+  price:integer("sale_minor").notNull(),
+  unitCost:integer("cost_minor"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("direct_products_sku").on(t.owner,t.sku),
+]);
+
+export const directSales = sqliteTable("direct_sales", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  requestHash:text("request_hash").notNull(),
+  sourceChannel:text("source_channel",{enum:salesChannelIds}).notNull(),
+  sourceAccount:text("source_account").notNull(),
+  currency:text("currency").notNull(),
+  at:integer("sold_at").notNull(),
+  lines:text("lines",{mode:"json"}).$type<DirectSaleLine[]>().notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  index("direct_sales_stock_source").on(t.owner,t.sourceChannel,t.sourceAccount),
 ]);

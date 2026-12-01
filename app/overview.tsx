@@ -1,7 +1,7 @@
 "use client";
 import { useState, type ComponentType } from "react";
 import { Wallet, ShoppingBag, PackageOpen, GitCompareArrows, ChartColumn, Clock3, Layers, ArrowUpRight, ArrowDownRight, type LucideProps } from "lucide-react";
-import { type Order, type Channel, type StockGroup, amountText, countText, countOrders, counted, dateTime, startOfDay, since, day, names } from "@/lib/commerce/model";
+import { type Order, type SalesChannel, type StockGroup, amountText, countText, countOrders, counted, dateTime, startOfDay, since, day, salesNames } from "@/lib/commerce/model";
 import { ChannelMark, type OrderFilter } from "./panel-ui";
 
 type Icon = ComponentType<LucideProps>;
@@ -10,8 +10,8 @@ function Metric({title,value,detail,icon:IconName,accent,onClick,change}:{title:
     <strong>{value}</strong><span className="metric-note">{change!=null&&<span className={"trend "+(change<0?"down":"")}>{change<0?<ArrowDownRight size={14}/>:<ArrowUpRight size={14}/>} %{Math.abs(change).toLocaleString("tr-TR",{maximumFractionDigits:0})}</span>}{detail}</span></button>;
 }
 const sum = (orders:Order[]) => orders.reduce((n,o)=>n+(o.amount ?? 0),0);
-export function Overview({all,period,now,code,stock,channels,openOrders,openDiff,children}:{all:Order[];period:number;now:number;code:string;stock:StockGroup[];channels:Channel[];
-  openOrders:(f:OrderFilter,c?:Channel)=>void;openDiff:()=>void;children:React.ReactNode}) {
+export function Overview({all,period,now,code,stock,channels,openOrders,openDiff,children}:{all:Order[];period:number;now:number;code:string;stock:StockGroup[];channels:SalesChannel[];
+  openOrders:(f:OrderFilter,c?:SalesChannel)=>void;openDiff:()=>void;children:React.ReactNode}) {
   const start=since(now,period), rows=all.filter(o=>o.at>=start&&o.at<=now&&o.currency===code);
   const active=rows.filter(counted), total=sum(active);
   const lastWeek=all.filter(o=>o.at>=start-period*day&&o.at<start&&o.currency===code&&counted(o));
@@ -49,13 +49,13 @@ function SalesChart({orders,now,period,code}:{orders:Order[];now:number;period:n
     </div><div className={"x-axis "+(period===14?"dense":"")}>{points.map((p,i)=><span key={p.at}>{period===7?dateTime(p.at,{weekday:"short"}):i%2===0||i===period-1?dateTime(p.at,{day:"numeric"}):""}</span>)}</div>
     </div></div></section>;
 }
-function ChannelShares({rows,channels,total,code,openOrders}:{rows:Order[];channels:Channel[];total:number;code:string;openOrders:(f:OrderFilter,c?:Channel)=>void}) {
+function ChannelShares({rows,channels,total,code,openOrders}:{rows:Order[];channels:SalesChannel[];total:number;code:string;openOrders:(f:OrderFilter,c?:SalesChannel)=>void}) {
   const values=channels.map(channel=>({channel,value:sum(rows.filter(o=>o.channel===channel))})).sort((a,b)=>b.value-a.value);
   return <section className="panel channel-share"><div className="section-heading"><div><div className="eyebrow"><Layers size={14}/> KANAL ANALİZİ</div><h2>Satış dağılımı</h2></div></div>
     <div className="share-summary"><strong>{amountText(total,code)}</strong><span>toplam sipariş tutarı</span></div>
     <div className="share-track" aria-hidden="true">{values.filter(v=>v.value>0).map(v=><span key={v.channel} className={v.channel} style={{width:(total?v.value/total*100:0)+"%"}}/>)}</div>
     <div className="share-list">{values.map(v=><button key={v.channel} className="share-row" onClick={()=>openOrders("active",v.channel)}><ChannelMark channel={v.channel}/>
-      <span><b>{names[v.channel]}</b><small>{amountText(v.value,code)}</small></span><strong>%{(total?v.value/total*100:0).toLocaleString("tr-TR",{maximumFractionDigits:1})}</strong></button>)}</div>
+      <span><b>{salesNames[v.channel]}</b><small>{amountText(v.value,code)}</small></span><strong>%{(total?v.value/total*100:0).toLocaleString("tr-TR",{maximumFractionDigits:1})}</strong></button>)}</div>
     {!values.length&&<p className="muted">Mağaza bağlandığında kanal payları burada görünür.</p>}</section>;
 }
 export function Freshness({children}:{children:React.ReactNode}) {

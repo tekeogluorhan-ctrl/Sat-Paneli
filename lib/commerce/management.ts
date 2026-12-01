@@ -1,13 +1,14 @@
-import { type Channel, type Order, type Product, type ProductCategory, day, startOfDay, storeKey } from "./model";
+import { type SalesChannel, type Order, type Product, type ProductCategory, day, startOfDay, storeKey } from "./model";
 
 export type SalesLine = {
   id: string; name: string; sku: string; variant?: string; barcode?: string; currency?: string;
   category?:ProductCategory; commissionGross?:number|null; commissionAdjusted?:boolean; commissionVersion?:string;
   ordered: number; units: number | null; sales: number | null; shippedValue: number | null;
+  unitCost?: number | null;
 };
 export type EntryKind = "cost" | "cost-line" | "freight" | "freight-line" | "sales-line";
 export type ReportEntry = {
-  channel: Channel; account: string; currency: string; kind: EntryKind; key: string;
+  channel: SalesChannel; account: string; currency: string; kind: EntryKind; key: string;
   effective: number; amount: number; source: string; revision: string;
 };
 export type ReportInput = Omit<ReportEntry, "revision"> & {revision?: string};
@@ -60,9 +61,10 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
   const rows:ReportRow[]=[];
   for(const s of shipments) {
     if (s.status==="pending") continue;
-    const shop=storeKey(s.channel,s.account);
+    const source=s.stockSource??s;
+    const shop=storeKey(source.channel,source.account);
     // Catalog entries without account belong to legacy in-memory examples only.
-    const channelProducts=(catalog.get(shop)??catalog.get(storeKey(s.channel))??[]).filter(p=>p.currency===s.currency);
+    const channelProducts=(catalog.get(shop)??catalog.get(storeKey(source.channel))??[]).filter(p=>p.currency===s.currency);
     const lines=s.lines;
     if(!lines?.length)continue;
     const freight=inputs.get(entryKey({...s,kind:"freight",key:s.id}))?.[0];
@@ -85,16 +87,17 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
       const rowKey=lineKey(s.id,original.id);
       const manualSale=inputs.get(entryKey({...s,kind:"sales-line",key:rowKey}))?.[0];
       const l=manualSale&&original.sales===null?{...original,sales:manualSale.amount}:original;
-      const exact=channelProducts.filter(p=>(l.variant&&p.id===l.variant)||(l.barcode&&p.barcode===l.barcode));
+      const exact=channelProducts.filter(p=>s.channel==="manual" ? p.id===l.variant :
+        (l.variant&&p.id===l.variant)||(l.barcode&&p.barcode===l.barcode));
       const matches=exact.length?exact:channelProducts.filter(p=>l.sku&&p.sku===l.sku);
       const product=matches.length===1?matches[0]:undefined;
       const key=product?.sku||l.sku;
       const historicalCost=key&&matches.length<=1&&(!l.currency||l.currency===s.currency)
         ? inputs.get(entryKey({...s,kind:"cost",key}))?.find(e=>e.effective<=s.at):undefined;
       const costEntry=inputs.get(entryKey({...s,kind:"cost-line",key:rowKey}))?.[0] ?? historicalCost;
-      const unitCost=costEntry?.amount??null;
+      const unitCost=s.channel==="manual"?l.unitCost??null:costEntry?.amount??null;
       const cost=l.units===0?0:l.units===null||unitCost===null?null:unitCost*l.units;
-      const shipping=direct[i]??common[i];
+      const shipping=s.channel==="manual"?0:direct[i]??common[i];
       if(s.status==="cancelled"&&shipping===null)continue;
       const profit=l.sales===null||cost===null||shipping===null?null:l.sales-cost-shipping;
       const unambiguous=key&&matches.length<=1&&!ambiguousSkus.has(key);
