@@ -505,6 +505,41 @@ test("#23 inceleme 2: modeli doğrulanan bağımsız pil ve kartuş aramaları k
   assert.equal(kartus.offers.find(o=>o.id===kartus.winnerId)?.store,"Trendyol");
 });
 
+test("#23 inceleme 3: parantez içindeki açık parça bilgisi işlenir",()=>{
+  const result=run("Arçelik TKM 3341",[
+    tkm(1,"Trendyol",1197,"Arçelik TKM 3341 (Yedek Cezve)","Ücretsiz kargo"),
+    tkm(2,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,308900);
+  // Parantez içi satıcı bilgisi ürün adını değiştirmez.
+  assert.equal(run("iPhone 15 128GB",[offer(1,"Trendyol",35000,{title:"Apple iPhone 15 128GB Siyah (Apple Türkiye Garantili)",delivery:"Ücretsiz kargo"})]).offers[0].match,"exact");
+});
+
+test("#23 inceleme 3: tek belirsiz cihaz parçası kazanan olmaz; tek bağımsız pil ve kartuş korunur",()=>{
+  const alone=run("Arçelik TKM 3341",[tkm(1,"Trendyol",1100,"Arçelik TKM 3341 Cezve","Ücretsiz kargo")]);
+  assert.deepEqual(alone.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(alone.winnerId,null);
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const kartus=run("HP 305",[item(1,"Trendyol",400,"HP 305 Siyah Kartuş")]);
+  assert.deepEqual([kartus.offers[0].match,kartus.offers[0].reason,kartus.offers.find(o=>o.id===kartus.winnerId)?.store],["exact",null,"Trendyol"]);
+  const pil=run("Duracell CR2032",[item(1,"Trendyol",60,"Duracell CR2032 3V Lityum Pil")]);
+  assert.deepEqual([pil.offers[0].match,pil.offers[0].reason],["exact",null]);
+});
+
+test("#23 inceleme 3: bağlaçla yazılan platformlar özellik sayılır",()=>{
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Logitech M185",[
+    mouse(1,"Trendyol",599,"Logitech M185 Windows ve Mac Uyumlu Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",610,"Logitech M185 Windows Uyumlu Kablosuz Mouse"),
+    mouse(3,"n11",90,"Logitech M185 Kablosuz Mouse Uyumlu Mouse Pad"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["Hepsiburada","exact",null],["n11","similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,59900);
+});
+
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
   const url=new URL(signInUrl("piyasa"));
   assert.equal(url.origin,new URL(siteUrl).origin);

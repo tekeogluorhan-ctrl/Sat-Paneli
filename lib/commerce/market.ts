@@ -395,44 +395,57 @@ export function partStem(word: string): string {
   else if (/[^aeıioöuü][ıiuü]$/.test(w) && w.length > 3) w = w.slice(0, -1);
   return foldText(w).replace(/g$/, "k");
 }
-// Başka bir ürünün parçası olarak da satılan adlar (kökleriyle). Parça ifadesi olmayan bir teklifin satılan kalemi
-// bunlardan biriyse ve aynı modelin başka bir ürün türünde (ör. kahve makinesi) teklifi varsa tür belirsiz sayılır.
-// Tek başına satılan pil veya kartuş araması ("HP 305 Siyah Kartuş") bu yüzden etkilenmez.
-const partNouns = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "adaptor", "kilif", "pil", "batarya",
-  "kayis", "firca", "torba", "hortum", "bicak", "rezistans", "kartus", "toner", "ampul", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
+// Parça ifadesi olmayan bir teklifin satılan kalemi (kökleriyle):
+// - Cihaz parçası adıysa ("Arçelik TKM 3341 Cezve") kalem cihaz mı parça mı doğrulanamaz; tek sonuç olsa da
+//   doğrulanmış toplama girmez. Aranan ad sorguda geçiyorsa ("iPhone 15 kılıf") etkilenmez.
+// - Model koduyla tek başına satılan sarf malzemesiyse ("HP 305 Siyah Kartuş", "Duracell CR2032 Lityum Pil") yalnızca
+//   aynı model için başka türde bir ürün de eşleştiğinde belirsiz sayılır.
+const deviceParts = new Set(["cezve", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "adaptor", "kilif", "kayis", "firca", "torba",
+  "hortum", "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
+const consumables = new Set(["pil", "batarya", "kartus", "toner", "ampul", "filtre"]);
+const partNouns = new Set([...deviceParts, ...consumables]);
+// Platform ifadelerini bağlayan sözcükler ("Windows ve Mac Uyumlu").
+const conjunctions = new Set(["ve", "veya", "ya", "da", "and", "or"]);
 type ProductType = { part: boolean; head: string | null };
 const letters = (w: string | undefined): w is string => !!w && /^\p{L}{2,}$/u.test(w);
 /** codes: sorgudaki model kodları. head: satılan kalemin adı (kök). */
 function productType(title: string, codes: Set<string>): ProductType {
   // Sözcükler Türkçe harfleriyle (kök için) ve sadeleştirilmiş biçimleriyle (işaret ve liste karşılaştırması için) tutulur.
-  // Sadeleştirme harf sayısını değiştirmez; kutu içeriği aynı uzunlukta boşlukla örtülür.
-  const raw = lower(title).normalize("NFC").replace(/\([^)]*\)/g, " ");
+  // Sadeleştirme harf sayısını değiştirmez; kutu içeriği aynı uzunlukta boşlukla örtülür. Parantez içi tür bilgisi
+  // ("(Yedek Cezve)") işlenir; ana ürün adı ararken parantez dışı sözcükler önceliklidir ("(Apple Türkiye Garantili)").
+  const raw = lower(title).normalize("NFC");
   const masked = foldText(raw).replace(inclusionPattern, m => " ".repeat(m.length));
   const matches = [...masked.matchAll(/[\p{L}\p{N}]+/gu)];
   const words = matches.map(m => raw.slice(m.index!, m.index! + m[0].length)), folded = matches.map(m => m[0]);
+  const group = matches.map(m => {
+    const open = raw.lastIndexOf("(", m.index!), close = raw.lastIndexOf(")", m.index!);
+    return open > close ? open : -1;
+  });
   const skip = (i: number) => partMarkers.has(folded[i]) || compatMarkers.has(folded[i]) || partFillers.has(folded[i])
-    || descriptors.has(folded[i]) || descriptors.has(partStem(words[i]));
-  const lastName = (from: number, to: number) => {
-    for (let j = to - 1; j >= from; j--) if (letters(folded[j]) && !skip(j)) return partStem(words[j]);
-    return null;
+    || conjunctions.has(folded[i]) || descriptors.has(folded[i]) || descriptors.has(partStem(words[i]));
+  const lastName = (from: number, to: number, outside = false): string | null => {
+    for (let j = to - 1; j >= from; j--) if (letters(folded[j]) && !skip(j) && (!outside || group[j] < 0)) return partStem(words[j]);
+    return outside ? lastName(from, to) : null;
   };
+  // Parantez içindeki işaretin adı aynı parantezin içinde aranır.
+  const groupEnd = (i: number) => { let j = i; while (j + 1 < folded.length && group[j + 1] === group[i]) j++; return j + 1; };
   const hasCode = (w: string) => modelTokens(w).some(t => isCode(t) && codes.has(t));
   for (let i = 0; i < folded.length; i++) {
-    const w = folded[i];
+    const w = folded[i], end = group[i] >= 0 ? groupEnd(i) : folded.length;
     if (partMarkers.has(w)) {
       // "cezve sapı yedek parça" / "cezve yedeği": ad öncedir; "yedek cezve sapı": sonradır.
-      const before = w === "yedegi" || (w === "yedek" && (i === folded.length - 1 || /^parca/.test(folded[i + 1])));
-      return {part: true, head: before ? lastName(Math.max(0, i - 1), i) : lastName(i + 1, folded.length)};
+      const before = w === "yedegi" || (w === "yedek" && (i === end - 1 || /^parca/.test(folded[i + 1])));
+      return {part: true, head: before ? lastName(Math.max(0, i - 1), i) : lastName(i + 1, end)};
     }
     if (!compatMarkers.has(w)) continue;
     let code = -1;
     for (let k = i - 1; k >= 0; k--) if (hasCode(folded[k])) { code = k; break; }
     if (code < 0) continue;
-    const between = folded.slice(code + 1, i).filter(x => !partFillers.has(x) && !hasCode(x));
+    const between = folded.slice(code + 1, i).filter(x => !partFillers.has(x) && !conjunctions.has(x) && !hasCode(x));
     if (between.length && between.every(x => featureTargets.has(x) || !letters(x))) continue;
-    return {part: true, head: lastName(i + 1, folded.length)};
+    return {part: true, head: lastName(i + 1, end)};
   }
-  return {part: false, head: lastName(0, folded.length)};
+  return {part: false, head: lastName(0, folded.length, true)};
 }
 
 const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace(/^0+/, "");
@@ -510,15 +523,16 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     return null;
   };
   const reasons = new Map(drafts.map(d => [d, modelReason(d)]));
-  // Parça ifadesi olmayan teklifin satılan kalemi bir parça adıysa ("Arçelik TKM 3341 Cezve") ve aynı model için başka
-  // türde bir ürün de eşleştiyse (kahve makinesi) bu kalem cihaz mı parça mı doğrulanamaz. Bütün eşleşen teklifler aynı
-  // türdeyse ("HP 305 Siyah Kartuş", "Duracell CR2032 Lityum Pil") etkilenmez; cihaz teklifi hiçbir durumda elenmez.
+  // Parça ifadesi olmayan teklifin satılan kalemi bir cihaz parçası adıysa ("Arçelik TKM 3341 Cezve") tür doğrulanamaz;
+  // başka teklifin yokluğu kanıt sayılmaz. Sarf malzemesi ("HP 305 Siyah Kartuş") yalnızca aynı model için başka türde
+  // ürün de eşleştiğinde belirsizdir. Cihaz teklifi hiçbir durumda elenmez.
   if (kind === "text" && !queryPart) {
     const plain = drafts.filter(d => reasons.get(d) === null && !types.get(d)!.part);
     for (const d of plain) {
       const head = types.get(d)!.head;
       if (!head || !partNouns.has(head) || queryStems.has(head)) continue;
-      if (plain.some(o => { const h = types.get(o)!.head; return !!h && h !== head && !partNouns.has(h); })) reasons.set(d, "Ürün türü doğrulanamadı");
+      const conflict = plain.some(o => { const h = types.get(o)!.head; return !!h && h !== head && !partNouns.has(h); });
+      if (deviceParts.has(head) || conflict) reasons.set(d, "Ürün türü doğrulanamadı");
     }
   }
   // Parça adı yazılmamış parça aramasında birden çok parça türü varsa kullanıcı türü seçene kadar kazanan seçilmez.

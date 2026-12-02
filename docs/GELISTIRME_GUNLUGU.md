@@ -147,3 +147,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Parça adı kökü Türkçe harflerle alınıyor ("kartuşu" → kartuş). Niteleyici listesi (renk, adet, set) ve platform/kullanım yeri listesi eklendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Sonuçta yalnızca parça ifadesiz bir parça teklifi varsa (cihaz teklifi yoksa) tür belirsizliği tespit edilemez. Bu oturumda `npm test` (104/104) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 üçüncü inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 3 satır yorumu düzeltildi.
+  - Parantez içindeki tür bilgisi işleniyor: "Arçelik TKM 3341 (Yedek Cezve)" ayrılıyor; kazanan 3.089,00 TL cihaz.
+  - Parça ifadesi olmayan cihaz parçası ("Arçelik TKM 3341 Cezve") tek sonuç olsa da "Ürün türü doğrulanamadı"; kazanan yok. Sarf malzemesi (pil, kartuş, toner, ampul, filtre) yalnızca tür çelişkisinde belirsiz; tek "HP 305 Siyah Kartuş" ve "Duracell CR2032 3V Lityum Pil" kesin eşleşiyor.
+  - "Windows ve Mac Uyumlu Kablosuz Mouse" gibi bağlaçlı platform ifadesi özellik.
+- Mimari kararlar / yeni kurallar: Parça adı listesi cihaz parçası (`deviceParts`) ve sarf malzemesi (`consumables`) olarak ikiye ayrıldı.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Listede olmayan bir parça adını parça ifadesi olmadan taşıyan başlık cihaz sayılır. Bu oturumda `npm test` (107/107) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
