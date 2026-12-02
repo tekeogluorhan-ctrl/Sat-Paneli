@@ -59,7 +59,11 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
   const [text, setText] = useState("");
   const [state, setState] = useState<State>({status: "idle"});
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  // Sayfadan çıkınca süren arama iptal edilir.
+  useEffect(() => {
+    const request = pending;
+    return () => request.current?.abort();
+  }, []);
 
   if (!signedIn) return <div className="notice warning direct-sign-in">
     <Store size={18} aria-hidden="true"/>
