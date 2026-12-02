@@ -24,6 +24,14 @@ const mf = new Miniflare({
       if(q==="kota")return Response.json({error:"Your account has run out of searches."},{status:429});
       if(q==="kesinti")return new Response("Internal Server Error",{status:500});
       if(q==="bos sonuc")return Response.json({search_metadata:{status:"Success"},error:"Google hasn't returned any results for this query."});
+      if(q?.startsWith("Arçelik TKM 3341")){
+        const row=(position,source,price,shown,title,delivery)=>({position,title,product_id:"t"+position,source,price:shown,extracted_price:price,delivery});
+        return Response.json({search_metadata:{status:"Success",processed_at:"2026-12-02 04:30:00 UTC"},shopping_results:[
+          row(1,"Trendyol",1197,"₺1.197,00","Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+          row(2,"Arçelik",2999,"₺2.999,00","Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL"),
+          row(3,"Hepsiburada",1999,"₺1.999,00","Arçelik TKM 3341 2'li Yedek Cezve","Ücretsiz kargo"),
+          row(4,"n11.com",3100,"₺3.100,00","Arçelik TKM 3341 Cezve Dahil Türk Kahve Makinesi",undefined)]});
+      }
       const item=(position,source,price,delivery)=>({position,title:"Apple iPhone 15 128GB Siyah",product_id:"p"+position,source,
         price:"₺"+price,extracted_price:price,delivery,product_link:"https://www.google.com.tr/shopping/product/p"+position});
       return Response.json({search_metadata:{status:"Success",processed_at:"2026-12-02 04:30:00 UTC"},shopping_results:[
@@ -474,6 +482,17 @@ try {
   assert.deepEqual([outage.status,outage.result.code],[503,"unavailable"]);
   const empty=await market(marketUser,{query:"bos sonuc"});
   assert.deepEqual([empty.status,empty.result.result.offers,empty.result.result.winnerId],[200,[],null]);
+  // #23: ana cihaz aramasında uyumlu yedek cezve ayrılır; parça aramasında tam cihaz ayrılır.
+  const device=(await market(marketUser,{query:"Arçelik TKM 3341"})).result.result;
+  assert.deepEqual(device.offers.map(o=>[o.store,o.total,o.group,o.reason]),[
+    ["Arçelik",308900,"verified",null],["n11.com",null,"missing-shipping",null],
+    ["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"],["Hepsiburada",199900,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(device.offers.find(o=>o.id===device.winnerId)?.store,"Arçelik");
+  const part=(await market(marketUser,{query:"Arçelik TKM 3341 yedek cezve"})).result.result;
+  assert.deepEqual(part.offers.map(o=>[o.store,o.total,o.group,o.reason]),[
+    ["Trendyol",119700,"verified",null],["Arçelik",308900,"similar","Tam ürün; aranan yedek parça değil"],
+    ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
+  assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
   console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
