@@ -51,3 +51,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Ayrıntı salt okunur ve sipariş seçilince yükleniyor; kayıt veritabanına yazılmıyor. Sipariş, doğrulanmış kullanıcının o kanal ve mağazadaki son aktarımında aranıyor; bulunamazsa kanala istek gitmiyor. Kanala sunucudaki kayıtta bulunan sipariş numarası ve kimliği gönderiliyor. Yanıt özel ve önbelleksiz. Takip bağlantısı yalnızca doğrulanabilen `https` adresiyse gösteriliyor. Kanalın paylaşmadığı tutar boş kalıyor, sıfır sayılmıyor. TC kimlik numarası gösterilmiyor. Satıcı kargosu ve komisyon net kârla aynı rapor satırlarından hesaplanıyor (`order-profits` yanıtında `charges`); `calculateOrderProfits` davranışı değişmedi. Shopify adres ve iletişim bilgisi ayrı sorguda okunuyor, izin yoksa boş kalıyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: PR, birleştirilmemiş PR #17'nin dalına dayanıyor. #17 birleşince `main`'e taşınıp tabanı değiştirilmeli. Hepsiburada indirim alanı (`hbDiscount`) ve n11 indirim/`dueAmount` alanlarının anlamı gerçek kayıtla doğrulanmalı. Trendyol paket yanıtı müşterinin ödediği kargoyu içermediği için bu alan Trendyol'da boş görünüyor. Bu oturumda `npm run build`, `npm run test:api` ve tip paketli `tsc` çalıştırılamadı.
+
+## 2026-12-02 · #18 PR #19 inceleme düzeltmeleri · PR #19 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 7 satır yorumu düzeltildi.
+  - n11'de `cargoSenderNumber` takip numarası, `cargoTrackingNumber` barkod/kampanya kodu olarak okunuyor.
+  - Hepsiburada indirimi `totalHBDiscount` ve `totalMerchantDiscount` alanlarından (eski `hbDiscount` ve `merchantDiscount` biçimleri de) okunuyor. Kalemde indirim alanı yoksa toplam bilinmiyor sayılıyor. Dizi biçimindeki paket yanıtı test edildi.
+  - Bölünmüş siparişte satıcı kargosu, komisyon ve net kâr, sipariş toplamıyla aynı kapsamda bütün paketlerden toplanıyor (`combineOrderParts`). İptal edilen paketin giderleri 0.
+  - Trendyol satır toplamı, tam olduğunda `discountDetails.lineItemPrice` dökümünden hesaplanıyor.
+  - Shopify iletişim sorgusunda reddedilen alan boş kalıyor, izinli alanlar korunuyor (`query(..., {partial:true})`).
+  - Shopify kalemleri imleçle sonuna kadar okunuyor. Trendyol ve n11 bütün sayfaları okunuyor (en fazla 10 sayfa), Hepsiburada'da 20 paketin takibi okunuyor. Sınır aşılırsa ayrıntıda not çıkıyor.
+  - Satır ayrıntısı olmayan örnek ve eski kayıtta bilinen ilk ürün gösteriliyor; listenin eksik olduğu belirtiliyor.
+- Mimari kararlar / yeni kurallar: `shopifyGraphQL` sorgusu isteğe bağlı `partial` seçeneği alıyor. Yalnızca salt okunur iletişim sorgusu bunu kullanıyor; mevcut çağrıların davranışı değişmedi. `OrderDetailData.linesPartial` eklendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: n11 ve Hepsiburada belge sayfaları bu oturumda açılamadı; eşlemeler incelemenin alıntıladığı resmî belgelere göre yapıldı. Gerçek kanal yanıtıyla doğrulama canlı doğrulamada yapılmalı.

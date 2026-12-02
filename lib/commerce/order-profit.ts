@@ -107,6 +107,8 @@ export function calculateOrderCharges(
     const sameCurrency = lines.every(line => !line.currency || line.currency === order.currency);
     const complete = lines.length > 0 && rows.length === lines.length && sameCurrency;
     const freight = packageFreight.get(key);
+    // İptal edilen paket net kârda 0 sayılır; giderleri de aynı kuralla 0'dır.
+    if (order.status === "cancelled") return [key, {sellerShipping: 0, commission: 0}];
     const sellerShipping = !lines.length
       ? freight !== undefined && Number.isSafeInteger(freight) && freight >= 0 ? freight : null
       : complete && rows.every(row => row.shipping !== null)
@@ -120,6 +122,29 @@ export function calculateOrderCharges(
     }
     return [key, {sellerShipping, commission}];
   }));
+}
+
+export type OrderPart = { currency: string; profit?: OrderProfit; charges?: OrderCharges };
+/**
+ * Birden çok pakete bölünen siparişin satıcı giderlerini ve net kârını birleştirir. Bir paketin tutarı
+ * bilinmiyorsa veya paketler farklı para birimindeyse toplam null kalır; eksik paket sıfır sayılmaz.
+ */
+export function combineOrderParts(parts: OrderPart[]): { profit?: OrderProfit; charges?: OrderCharges } {
+  if (parts.length <= 1) return {profit: parts[0]?.profit, charges: parts[0]?.charges};
+  const sameCurrency = parts.every(part => part.currency === parts[0].currency);
+  const sum = (values: (number | null)[]) => sameCurrency && values.every(value => value !== null)
+    ? values.reduce<number>((total, value) => total + value!, 0) : null;
+  const profits = parts.map(part => part.profit);
+  const sources = new Set(profits.map(profit => profit?.source));
+  const profit = profits.every(Boolean) ? {
+    amount: sum(profits.map(p => p!.amount)),
+    source: sources.size === 1 ? profits[0]!.source : sources.has("rate") ? "rate" as const : "net" as const,
+  } : undefined;
+  const charges = parts.every(part => part.charges) ? {
+    sellerShipping: sum(parts.map(part => part.charges!.sellerShipping)),
+    commission: sum(parts.map(part => part.charges!.commission)),
+  } : undefined;
+  return {profit, charges};
 }
 
 export function directOrderCharges(order: Order): OrderCharges {

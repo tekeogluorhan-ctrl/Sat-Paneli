@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  cargoCreated, hepsiburadaOrderDetail, n11OrderDetail, safeTrackingUrl, shopifyOrderDetail, summaryOrderDetail, trendyolOrderDetail,
+  allCursorPages, allPages, cargoCreated, hepsiburadaOrderDetail, n11OrderDetail, safeTrackingUrl, shopifyContact, shopifyOrderDetail,
+  summaryOrderDetail, trendyolOrderDetail,
 } from "../lib/commerce/order-detail";
 import type { Order } from "../lib/commerce/model";
 
@@ -118,35 +119,56 @@ test("takip bağlantısı yalnızca doğrulanabilir https adresi olduğunda gös
     assert.equal(safeTrackingUrl(value),null,String(value));
 });
 
-test("Hepsiburada paketleri paket numarasıyla ayrılır, TC kimlik numarası gösterilmez",()=>{
-  const raw={orderNumber:"HB-1",customer:{name:"Can Ak"},
-    deliveryAddress:{name:"Can Ak",address:"Sokak 3",town:"Çankaya",city:"Ankara",phoneNumber:"0500"},
-    invoice:{turkishIdentityNumber:"11111111111",taxOffice:"Çankaya",taxNumber:"999",address:{name:"Can Ak",address:"Sokak 3",city:"Ankara"}},
-    items:[
-      {id:"i1",productName:"Kupa",merchantSku:"KUPA-01",sku:"HBV1",quantity:2,unitPrice:{amount:150,currency:"TRY"},totalPrice:{amount:300,currency:"TRY"},
-        hbDiscount:{totalPrice:{amount:50,currency:"TRY"}},vat:41.67,vatRate:20,status:"Delivered",packageNumber:"PK1",cargoCompany:"Yurtiçi Kargo"},
-      {id:"i2",productName:"Tabak",merchantSku:"TABAK-01",sku:"HBV2",quantity:1,unitPrice:{amount:250,currency:"TRY"},totalPrice:{amount:250,currency:"TRY"},
-        vat:41.67,vatRate:20,status:"Open"},
-    ],shipments:[{packageNumber:"PK1",barcode:"BC1"}]};
-  const detail=hepsiburadaOrderDetail(raw,{PK1:{status:"Delivered",trackingInfoCode:"YK-1",trackingInfoUrl:"https://kargo.example.com/YK-1"}},{number:"HB-1",currency:"TRY"});
+const hbItem=(id:string,fields:Record<string,unknown>)=>({id,productName:"Ürün "+id,merchantSku:"SKU-"+id,sku:"HB"+id,quantity:1,
+  unitPrice:{amount:150,currency:"TRY"},totalPrice:{amount:150,currency:"TRY"},vat:25,vatRate:20,status:"Delivered",packageNumber:"PK1",...fields});
+const hbOrder=(items:unknown[])=>({orderNumber:"HB-1",customer:{name:"Can Ak"},
+  deliveryAddress:{name:"Can Ak",address:"Sokak 3",town:"Çankaya",city:"Ankara",phoneNumber:"0500"},
+  invoice:{turkishIdentityNumber:"11111111111",taxOffice:"Çankaya",taxNumber:"999",address:{name:"Can Ak",address:"Sokak 3",city:"Ankara"}},
+  items,shipments:[{packageNumber:"PK1",barcode:"BC1"}]});
+
+test("Hepsiburada paketleri paket numarasıyla ayrılır; dizi biçimindeki paket yanıtından takip okunur; TC kimlik gösterilmez",()=>{
+  const raw=hbOrder([
+    hbItem("1",{quantity:2,totalPrice:{amount:300,currency:"TRY"},cargoCompany:"Yurtiçi Kargo",
+      totalHBDiscount:{amount:30,currency:"TRY"},totalMerchantDiscount:{amount:20,currency:"TRY"}}),
+    hbItem("2",{totalPrice:{amount:250,currency:"TRY"},status:"Open",packageNumber:undefined,
+      totalHBDiscount:{amount:0,currency:"TRY"},totalMerchantDiscount:{amount:0,currency:"TRY"}}),
+  ]);
+  // Paket uç noktası dizi döndürür; ilk kayıt kullanılır.
+  const packageReply=[{packageNumber:"PK1",status:"Delivered",cargoCompany:"Yurtiçi Kargo",trackingInfoCode:"YK-1",
+    trackingInfoUrl:"https://kargotakip.example.com/YK-1",barcode:"BC1"}];
+  const detail=hepsiburadaOrderDetail(raw,{PK1:packageReply},{number:"HB-1",currency:"TRY"});
   assert.deepEqual(detail.packages.map(p=>[p.id,p.state,p.carrier,p.barcode,p.trackingNumber,p.trackingUrl,p.items.length]),[
-    ["PK1","delivered","Yurtiçi Kargo","BC1","YK-1","https://kargo.example.com/YK-1",1]]);
-  assert.deepEqual(detail.totals,{products:55000,discount:5000,tax:8334,customerShipping:null,total:50000});
+    ["PK1","delivered","Yurtiçi Kargo","BC1","YK-1","https://kargotakip.example.com/YK-1",1]]);
+  // 30 TL platform + 20 TL satıcı indirimi.
+  assert.deepEqual(detail.totals,{products:55000,discount:5000,tax:5000,customerShipping:null,total:50000});
   assert.equal(detail.invoice?.taxNumber,"999");
   assert.ok(!JSON.stringify(detail).includes("11111111111"));
 });
 
-test("n11 paketleri sipariş numarasına göre süzülür ve kargo bilgileri pakette kalır",()=>{
+test("Hepsiburada eski indirim biçimini okur; indirim alanı olmayan kalemde indirim sıfır sayılmaz",()=>{
+  const legacy=hepsiburadaOrderDetail(hbOrder([hbItem("1",{hbDiscount:{totalPrice:{amount:15,currency:"TRY"}},
+    merchantDiscount:{totalPrice:{amount:5,currency:"TRY"}}})]),{},{number:"HB-1",currency:"TRY"});
+  assert.equal(legacy.totals.discount,2000);
+  assert.equal(legacy.totals.total,13000);
+  const unknown=hepsiburadaOrderDetail(hbOrder([hbItem("1",{totalHBDiscount:{amount:10,currency:"TRY"}}),hbItem("2",{})]),{},{number:"HB-1",currency:"TRY"});
+  assert.equal(unknown.totals.discount,null);
+  assert.equal(unknown.totals.total,null);
+  assert.equal(unknown.totals.products,30000);
+});
+
+test("n11'de cargoSenderNumber takip numarası, cargoTrackingNumber barkod; paketler sipariş numarasına göre süzülür",()=>{
   const pack=(id:string,status:string,orderNumber="N-1")=>({id,orderNumber,shipmentPackageStatus:status,cargoProviderName:"MNG",
-    cargoTrackingNumber:"MNG-"+id,cargoTrackingLink:"https://kargo.example.com/"+id,totalAmount:300,customerfullName:"Ece Su",
+    cargoSenderNumber:"TRACK-"+id,cargoTrackingNumber:"BARCODE-"+id,cargoTrackingLink:"https://kargo.example.com/"+id,totalAmount:270,customerfullName:"Ece Su",
     shippingAddress:{fullName:"Ece Su",address:"Yol 4",district:"Nilüfer",city:"Bursa",gsm:"0500"},
     packageHistories:[{status:"Created",createdDate:1_800_000_000_000}],
-    lines:[{orderLineId:id+"1",productName:"Kupa",stockCode:"KUPA-01",quantity:2,price:150,dueAmount:300,vatRate:20,
-      totalSellerDiscountPrice:0,totalMallDiscountPrice:0,variantAttributes:[{name:"Renk",value:"Mavi"}]}]});
-  const detail=n11OrderDetail([pack("1","Shipped"),pack("2","Created"),pack("3","Shipped","N-9")],{number:"N-1",currency:"TRY"});
-  assert.deepEqual(detail.packages.map(p=>[p.id,p.state,p.trackingNumber]),[["1","shipped","MNG-1"],["2","new","MNG-2"]]);
+    lines:[{orderLineId:id+"1",productName:"Kupa",stockCode:"KUPA-01",quantity:2,price:150,dueAmount:270,vatRate:20,
+      totalSellerDiscountPrice:20,totalMallDiscountPrice:10,variantAttributes:[{name:"Renk",value:"Mavi"}]}]});
+  const detail=n11OrderDetail([pack("QA","Shipped"),pack("2","Created"),pack("3","Shipped","N-9")],{number:"N-1",currency:"TRY"});
+  assert.deepEqual(detail.packages.map(p=>[p.id,p.state,p.trackingNumber,p.barcode]),[
+    ["QA","shipped","TRACK-QA","BARCODE-QA"],["2","new","TRACK-2","BARCODE-2"]]);
   assert.equal(detail.lines[0].variant,"Renk: Mavi");
-  assert.deepEqual(detail.totals,{products:60000,discount:0,tax:10000,customerShipping:null,total:60000});
+  assert.equal(detail.lines[0].total,27000,"dueAmount korunur");
+  assert.deepEqual(detail.totals,{products:60000,discount:6000,tax:9000,customerShipping:null,total:54000});
 });
 
 test("doğrudan satış detayı Elden teslim ve satış satırlarını kanal çağrısı yapmadan gösterir",()=>{
@@ -170,3 +192,58 @@ test("pazar yeri özetinde kanal paylaşmadan paket veya kargo varmış gibi gö
   assert.equal(detail.totals.customerShipping,null);
   assert.equal(detail.lines[0].unitPrice,null);
 });
+
+test("Trendyol satır toplamı adet bazlı fiyat dökümünden hesaplanır; döküm eksikse birim fiyat kullanılır",()=>{
+  const line=(details:unknown[]|undefined)=>trendyolPackage("D","Delivered",{packageGrossAmount:300,packageTotalDiscount:0.01,packageTotalPrice:299.99,
+    lines:[{lineId:"D-1",productName:"Kupa",stockCode:"KUPA-01",quantity:3,lineUnitPrice:100,vatRate:20,discountDetails:details}]});
+  const full=trendyolOrderDetail([line([{lineItemPrice:99.99},{lineItemPrice:100},{lineItemPrice:100}])],ref);
+  assert.equal(full.lines[0].total,29999);
+  assert.equal(full.totals.total,29999);
+  const partial=trendyolOrderDetail([line([{lineItemPrice:99.99}])],ref);
+  assert.equal(partial.lines[0].total,30000);
+  const none=trendyolOrderDetail([line(undefined)],ref);
+  assert.equal(none.lines[0].total,30000);
+});
+
+test("satır ayrıntısı olmayan örnek ve eski kayıtta bilinen ilk ürün gösterilir; adet ve tutar doldurulmaz",()=>{
+  const legacy:Order={id:"e1",number:"TY-OLD",channel:"trendyol",account:"4101",at:1,status:"delivered",amount:120,currency:"TRY",
+    raw:"Delivered",title:"Kupa",sku:"KUPA-01"};
+  const detail=summaryOrderDetail(legacy);
+  assert.equal(detail.linesPartial,true);
+  assert.deepEqual(detail.lines.map(l=>[l.name,l.sku,l.quantity,l.unitPrice,l.total]),[["Kupa","KUPA-01",null,null,null]]);
+  const nothing=summaryOrderDetail({...legacy,title:"",sku:""});
+  assert.deepEqual([nothing.lines.length,nothing.linesPartial],[0,false]);
+  const withLines=summaryOrderDetail({...legacy,lines:[{id:"1",name:"Kupa",sku:"KUPA-01",ordered:1,units:1,sales:10000,shippedValue:10000}]});
+  assert.equal(withLines.linesPartial,false);
+});
+
+test("sayfalı yanıtların bütün sayfaları okunur; sınır aşılırsa eksik olduğu bildirilir",async ()=>{
+  const pages=[["a","b"],["c"],["d"]];
+  const read:number[]=[];
+  const all=await allPages({content:pages[0],totalPages:3},async n=>{read.push(n);return pages[n];});
+  assert.deepEqual([all.content,all.complete,read],[["a","b","c","d"],true,[1,2]]);
+  const capped=await allPages({content:pages[0],totalPages:3},async n=>pages[n],2);
+  assert.deepEqual([capped.content,capped.complete],[["a","b","c"],false]);
+  assert.deepEqual(await allPages({content:["x"],totalPages:null},async ()=>assert.fail("ikinci sayfa yok")),{content:["x"],complete:true});
+});
+
+test("Shopify imleç sayfaları 101 kalemi tamamlar; tekrar eden imleç eksik sonuç sayılır",async ()=>{
+  const first={nodes:Array.from({length:100},(_,i)=>i),pageInfo:{hasNextPage:true,endCursor:"c1"}};
+  const all=await allCursorPages(first,async cursor=>{assert.equal(cursor,"c1");return {nodes:[100],pageInfo:{hasNextPage:false,endCursor:null}};});
+  assert.deepEqual([all.nodes.length,all.nodes.at(-1),all.complete],[101,100,true]);
+  const loop=await allCursorPages(first,async ()=>({nodes:[100],pageInfo:{hasNextPage:true,endCursor:"c1"}}));
+  assert.equal(loop.complete,false);
+});
+
+test("Shopify iletişim yanıtında reddedilen alan boş kalır, izinli adres korunur",()=>{
+  const partial=shopifyContact({order:{email:"ali@example.test",phone:null,
+    shippingAddress:{name:"Ali Veli",address1:"Cadde 2",city:"İzmir",country:"Türkiye",phone:null},billingAddress:null}});
+  const detail=shopifyOrderDetail(shopifyOrder("TRY"),partial,{number:"#1001",currency:"TRY"});
+  assert.equal(detail.delivery?.name,"Ali Veli");
+  assert.equal(detail.delivery?.email,"ali@example.test");
+  assert.equal(detail.delivery?.phone,null);
+  assert.equal(detail.invoice,null);
+  assert.equal(shopifyContact(null),null,"izin yoksa data gelmez");
+  assert.equal(shopifyOrderDetail(shopifyOrder("TRY"),shopifyContact(null),{number:"#1001",currency:"TRY"}).delivery,null);
+});
+

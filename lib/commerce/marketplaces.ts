@@ -2,7 +2,7 @@ import { z } from "zod";
 import { minor, type SalesLine } from "./management";
 import { since, type Credentials, type Order, type Product, type Snapshot, type Status } from "./model";
 import { invalidReply, PanelError, providerJson } from "./provider-http";
-import { hepsiburadaOrderDetail, hepsiburadaPackageNumbers, n11OrderDetail, type OrderDetailData } from "./order-detail";
+import { allPages, hepsiburadaOrderDetail, hepsiburadaPackageNumbers, n11OrderDetail, type OrderDetailData } from "./order-detail";
 
 const id = z.union([z.string().trim().min(1).max(150), z.number().int().safe().nonnegative()]).transform(String);
 const text = z.string().trim().max(300).nullish();
@@ -250,20 +250,26 @@ export async function loadHepsiburada(c:Credentials, now:number):Promise<Snapsho
     partial:catalogPartial||stockOrdersPartial||listings.size>400,reportPartial,stockOrdersPartial};
 }
 
-const detailContent=z.object({content:z.array(z.unknown())});
+const detailContent=z.object({content:z.array(z.unknown()),totalPages:z.number().int().nonnegative().nullish()});
 /** Salt okunur: siparişin tüm n11 paketlerini sipariş numarasıyla okur. */
 export async function loadN11OrderDetail(c:Credentials, order:Pick<Order,"number"|"currency">):Promise<OrderDetailData> {
-  const url=new URL("https://api.n11.com/rest/delivery/v1/shipmentPackages");
-  url.search=new URLSearchParams({orderNumber:order.number,page:"0",size:"50"}).toString();
-  const result=detailContent.parse(await providerJson(url,{headers:n11Headers(c)}));
-  for(const row of result.content){
+  const page=async (n:number)=>{
+    const url=new URL("https://api.n11.com/rest/delivery/v1/shipmentPackages");
+    url.search=new URLSearchParams({orderNumber:order.number,page:String(n),size:"50"}).toString();
+    return detailContent.parse(await providerJson(url,{headers:n11Headers(c)}));
+  };
+  const all=await allPages(await page(0),async n=>(await page(n)).content);
+  for(const row of all.content){
     const seller=z.object({sellerId:id}).safeParse(row);
     if(seller.success)verifySeller(seller.data.sellerId,c.account);
   }
-  return n11OrderDetail(result.content,order);
+  const detail=n11OrderDetail(all.content,order);
+  if(!all.complete)detail.notes.push("Kanal yanıtındaki ilk 500 paket gösteriliyor.");
+  return detail;
 }
 
-/** Salt okunur: Hepsiburada sipariş detayını ve en fazla beş paketin kargo bilgisini okur. */
+const hepsiburadaPackageLimit=20;
+/** Salt okunur: Hepsiburada sipariş detayını ve paketlerin kargo bilgisini okur (en fazla 20 paket). */
 export async function loadHepsiburadaOrderDetail(c:Credentials, order:Pick<Order,"number"|"currency">):Promise<OrderDetailData> {
   const headers=hepsiburadaHeaders(c);
   const account=encodeURIComponent(c.account), oms="https://oms-external.hepsiburada.com";
@@ -271,9 +277,14 @@ export async function loadHepsiburadaOrderDetail(c:Credentials, order:Pick<Order
   const echoed=z.preprocess(caseInsensitive,z.object({ordernumber:id.optional()})).safeParse(raw);
   if(!echoed.success||echoed.data.ordernumber!==undefined&&echoed.data.ordernumber!==order.number)throw invalidReply();
   const packages:Record<string,unknown>={};
-  await Promise.all(hepsiburadaPackageNumbers(raw).slice(0,5).map(async number=>{
+  const numbers=hepsiburadaPackageNumbers(raw);
+  await Promise.all(numbers.slice(0,hepsiburadaPackageLimit).map(async number=>{
     try{packages[number]=await providerJson(oms+"/packages/merchantid/"+account+"/packagenumber/"+encodeURIComponent(number),{headers});}
     catch{/* Paket bilgisi okunamazsa sipariş satırındaki kargo bilgisi gösterilir. */}
   }));
-  return hepsiburadaOrderDetail(raw,packages,order);
+  const detail=hepsiburadaOrderDetail(raw,packages,order);
+  const missing=numbers.filter(number=>!(number in packages)).length;
+  if(numbers.length>hepsiburadaPackageLimit)detail.notes.push("Takip bilgisi ilk "+hepsiburadaPackageLimit+" paket için okundu.");
+  else if(missing)detail.notes.push(missing+" paketin takip bilgisi şu an okunamadı.");
+  return detail;
 }

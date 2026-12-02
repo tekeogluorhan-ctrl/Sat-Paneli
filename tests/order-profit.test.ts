@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
 import { lineKey, managementDemo, reportRows, type Shipment } from "../lib/commerce/management";
-import { calculateOrderCharges, calculateOrderProfits, directOrderCharges, directOrderProfit, initialOrderProfit, orderProfitKey } from "../lib/commerce/order-profit";
+import { calculateOrderCharges, calculateOrderProfits, combineOrderParts, directOrderCharges, directOrderProfit, initialOrderProfit, orderProfitKey } from "../lib/commerce/order-profit";
 import { netDirectSale } from "../lib/commerce/direct-sale";
 
 const demo = managementDemo(Date.parse("2026-11-26T15:00:00+03:00"));
@@ -111,3 +111,28 @@ test("#18: doğrudan satışta komisyon ve satıcı kargosu yoktur",()=>{
   const direct = {...order,channel:"manual" as const,account:"İşletme stoğu",lines:order.lines!.map(line=>({...line,unitCost:100}))};
   assert.deepEqual(directOrderCharges(direct),{sellerShipping:0,commission:0});
 });
+
+test("#18: bölünmüş siparişte farklı paket giderleri sipariş toplamıyla aynı kapsamda birleştirilir",()=>{
+  const first = {currency:"TRY",profit:{amount:10000,source:"net" as const},charges:{sellerShipping:2500,commission:1500}};
+  const second = {currency:"TRY",profit:{amount:5000,source:"net" as const},charges:{sellerShipping:4000,commission:900}};
+  assert.deepEqual(combineOrderParts([first,second]),{profit:{amount:15000,source:"net"},charges:{sellerShipping:6500,commission:2400}});
+  // Tek paket değişmeden döner.
+  assert.deepEqual(combineOrderParts([first]),{profit:first.profit,charges:first.charges});
+  // Bir paketin gideri bilinmiyorsa toplam da bilinmez; sıfır sayılmaz.
+  const unknown = {...second,charges:{sellerShipping:null,commission:900}};
+  assert.deepEqual(combineOrderParts([first,unknown]).charges,{sellerShipping:null,commission:2400});
+  assert.deepEqual(combineOrderParts([first,{...second,profit:{amount:null,source:"net" as const}}]).profit,{amount:null,source:"net"});
+  // Farklı para birimleri toplanmaz.
+  assert.deepEqual(combineOrderParts([first,{...second,currency:"USD"}]),{profit:{amount:null,source:"net"},charges:{sellerShipping:null,commission:null}});
+  // Rapor henüz yüklenmediyse gider gösterilmez.
+  assert.equal(combineOrderParts([first,{...second,charges:undefined}]).charges,undefined);
+  assert.equal(combineOrderParts([first,{...second,profit:{amount:2000,source:"rate" as const}}]).profit?.source,"rate");
+});
+
+test("#18: iptal edilen paketin giderleri net kârdaki gibi sıfırdır",()=>{
+  const cancelled:Shipment = {...order,status:"cancelled"};
+  const key = orderProfitKey(cancelled);
+  assert.deepEqual(calculateOrderCharges([cancelled],demo.products,demo.entries,[])[key],{sellerShipping:0,commission:0});
+  assert.equal(calculateOrderProfits([cancelled],demo.products,demo.entries,[])[key].amount,0);
+});
+

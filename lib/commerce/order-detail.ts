@@ -24,6 +24,8 @@ export type DetailTotals = {
 };
 export type OrderDetailData = {
   number: string; currency: string; lines: DetailLine[];
+  /** true: kayıtta siparişin bütün kalemleri yok (ör. yalnızca ilk ürün bilinir). */
+  linesPartial: boolean;
   /** false: kanal paket veya kargo bilgisi paylaşmadı. true ve packages boşsa kargo henüz oluşmadı. */
   packagesShared: boolean; packages: DetailPackage[];
   customer: string | null; delivery: DetailAddress | null; invoice: DetailAddress | null;
@@ -139,7 +141,11 @@ export function trendyolOrderDetail(content: unknown[], order: OrderRef): OrderD
       const l = bag(raw);
       const quantity = num(l, "quantity");
       const unitPrice = cents(num(l, "lineUnitPrice", "price"));
-      const total = unitPrice === null || quantity === null ? null : unitPrice * quantity;
+      // Adet bazlı fiyat dökümü tamsa toplam ondan hesaplanır; böylece adet başına indirimler kaybolmaz.
+      const perUnit = list(l, "discountDetails").map(bag).map(d => cents(num(d, "lineItemPrice")));
+      const total = quantity !== null && perUnit.length === quantity && perUnit.every(v => v !== null)
+        ? perUnit.reduce<number>((sum, v) => sum + v!, 0)
+        : unitPrice === null || quantity === null ? null : unitPrice * quantity;
       const status = text(l, "orderLineItemStatusName");
       const name = text(l, "productName") ?? "";
       const variant = [text(l, "productColor"), text(l, "productSize")].filter(Boolean).join(" · ") || null;
@@ -170,7 +176,7 @@ export function trendyolOrderDetail(content: unknown[], order: OrderRef): OrderD
     // Trendyol paket yanıtında müşterinin ödediği kargo ücreti yer almaz.
     totals: totalsOf(sumOf("packageGrossAmount", "grossAmount"), sumOf("packageTotalDiscount", "totalDiscount"),
       add(taxes), null, sumOf("packageTotalPrice", "totalPrice")),
-    notes, handover: false,
+    notes, linesPartial: false, handover: false,
   };
 }
 
@@ -227,7 +233,7 @@ export function shopifyOrderDetail(raw: unknown, contact: unknown, order: OrderR
       : shopAmount(pick(o, "subtotalPriceSet"), currency)! + (shopAmount(pick(o, "totalDiscountsSet"), currency) ?? 0),
       shopAmount(pick(o, "totalDiscountsSet"), currency), shopAmount(pick(o, "totalTaxSet"), currency),
       shopAmount(pick(o, "totalShippingPriceSet"), currency), shopAmount(pick(o, "currentTotalPriceSet"), currency)),
-    notes, handover: false,
+    notes, linesPartial: false, handover: false,
   };
 }
 
@@ -235,6 +241,16 @@ const hbMoney = (value: unknown, currency: string) => {
   const money = bag(value);
   const code = text(money, "currency") === "TL" ? "TRY" : text(money, "currency");
   return code && code !== currency ? null : cents(num(money, "amount"));
+};
+/**
+ * Hepsiburada kalem indirimi: platform (totalHBDiscount, eski biçimde hbDiscount.totalPrice) ve satıcı
+ * (totalMerchantDiscount, eski biçimde merchantDiscount.totalPrice) indirimlerinin toplamı. Kalemde hiçbir
+ * indirim alanı yoksa tutar bilinmiyor sayılır; sıfır kabul edilmez.
+ */
+const hepsiburadaDiscount = (currency: string) => (l: Bag | null) => {
+  const parts = [pick(l, "totalHBDiscount") ?? pick(nested(l, "hbDiscount"), "totalPrice"),
+    pick(l, "totalMerchantDiscount") ?? pick(nested(l, "merchantDiscount"), "totalPrice")].filter(v => v !== undefined);
+  return parts.length ? add(parts.map(v => hbMoney(v, currency))) : null;
 };
 /** Hepsiburada sipariş detayındaki paket numaraları; paket bilgisi bu numaralarla ayrıca okunur. */
 export function hepsiburadaPackageNumbers(raw: unknown): string[] {
@@ -270,10 +286,9 @@ export function hepsiburadaOrderDetail(raw: unknown, packageInfo: Record<string,
         quantity: num(l, "quantity")})), events: []};
   });
   const invoice = nested(o, "invoice");
-  const discounts = items.map(l => hbMoney(pick(nested(l, "hbDiscount"), "totalPrice"), currency));
   const live = items.filter(l => !cancelledLine(text(l, "status")));
   const productTotal = add(live.map(l => hbMoney(pick(l, "totalPrice"), currency)));
-  const discount = discounts.some(d => d !== null) ? add(discounts.map(d => d ?? 0)) : null;
+  const discount = add(live.map(hepsiburadaDiscount(currency)));
   return {
     number: text(o, "orderNumber") ?? order.number, currency, lines, packagesShared: true, packages,
     customer: text(nested(o, "customer"), "name") ?? text(items[0] ?? null, "customerName"),
@@ -284,7 +299,7 @@ export function hepsiburadaOrderDetail(raw: unknown, packageInfo: Record<string,
       productTotal === null || discount === null ? null : productTotal - discount),
     notes: items.filter(l => cancelledLine(text(l, "status"))).map(l => (text(l, "productName", "name") ?? "Ürün") + ": " +
       (packageStatus(text(l, "status")) === "returned" ? "İade" : "İptal")),
-    handover: false,
+    linesPartial: false, handover: false,
   };
 }
 
@@ -311,8 +326,9 @@ export function n11OrderDetail(content: unknown[], order: OrderRef): OrderDetail
     }
     const events = sortedEvents(list(p, "packageHistories").map(bag).map(h => ({at: time(pick(h, "createdDate")), status: text(h, "status") ?? ""})));
     const status = text(p, "shipmentPackageStatus") ?? "";
+    // n11 Sipariş Listeleme Servisi: cargoSenderNumber takip numarası, cargoTrackingNumber barkod/kampanya kodudur.
     return {id, state: packageStatus(status), status, carrier: text(p, "cargoProviderName", "shipmentCompanyName"),
-      barcode: text(p, "cargoSenderNumber"), trackingNumber: text(p, "cargoTrackingNumber"),
+      barcode: text(p, "cargoTrackingNumber"), trackingNumber: text(p, "cargoSenderNumber"),
       trackingUrl: safeTrackingUrl(pick(p, "cargoTrackingLink")),
       shippedAt: eventAt(events, "shipped"), deliveredAt: eventAt(events, "delivered"), estimatedAt: null, items, events};
   });
@@ -333,18 +349,22 @@ export function n11OrderDetail(content: unknown[], order: OrderRef): OrderDetail
     invoice: address(nested(first, "billingAddress")),
     totals: totalsOf(products, add(discounts), add(allLines.map(l => vatOf(cents(num(l, "dueAmount")), num(l, "vatRate"))) ), null,
       add(packages.map(p => cents(num(p, "totalAmount"))))),
-    notes, handover: false,
+    notes, linesPartial: false, handover: false,
   };
 }
 
 /** Liste özetinden veya doğrudan satıştan, kanal çağrısı yapmadan oluşturulan ayrıntı. */
 export function summaryOrderDetail(order: Order): OrderDetailData {
   const direct = order.channel === "manual";
-  const lines: DetailLine[] = (order.lines ?? []).map(l => {
+  const known: DetailLine[] = (order.lines ?? []).map(l => {
     const total = direct ? l.shippedValue : null;
     return {id: l.id, name: l.name, variant: null, sku: l.sku, barcode: l.barcode ?? null, quantity: l.ordered,
       unitPrice: total === null || !l.ordered || total % l.ordered ? null : total / l.ordered, total, status: null};
   });
+  // Satır ayrıntısı olmayan kayıtta yalnızca listede bilinen ilk ürün gösterilir; adet ve tutar doldurulmaz.
+  const first = !known.length && (order.title || order.sku);
+  const lines: DetailLine[] = first ? [{id: "ilk-urun", name: order.title, variant: null, sku: order.sku, barcode: null,
+    quantity: null, unitPrice: null, total: null, status: null}] : known;
   const shipping = order.customerShipping == null ? null : cents(order.customerShipping);
   const total = cents(order.amount);
   return {
@@ -355,6 +375,41 @@ export function summaryOrderDetail(order: Order): OrderDetailData {
     customer: null, delivery: null, invoice: null,
     totals: {products: direct ? add(lines.map(l => l.total)) : null, discount: null, tax: null,
       customerShipping: direct ? 0 : shipping, total},
-    notes: [], handover: direct,
+    notes: [], linesPartial: !!first, handover: direct,
   };
+}
+
+/**
+ * Sayfalı kanal yanıtının bütün sayfalarını okur. Sınır aşılırsa complete false döner;
+ * çağıran eksik kalan kısmı ayrıntıda açıkça belirtir.
+ */
+export async function allPages<T>(first: {content: T[]; totalPages?: number | null}, next: (page: number) => Promise<T[]>, limit = 10) {
+  const total = Math.max(1, Math.floor(first.totalPages ?? 1));
+  const content = [...first.content];
+  for (let page = 1; page < Math.min(total, limit); page++) content.push(...await next(page));
+  return {content, complete: total <= limit};
+}
+
+type CursorPage<T> = {nodes: T[]; pageInfo: {hasNextPage: boolean; endCursor?: string | null}};
+/** Shopify bağlantı sayfalarını imleçle sonuna kadar okur; tekrarlanan imleç veya sınır eksik sonuç sayılır. */
+export async function allCursorPages<T>(first: CursorPage<T>, next: (cursor: string) => Promise<CursorPage<T>>, limit = 40) {
+  let page = first, pages = 1;
+  const nodes = [...first.nodes], seen = new Set<string>();
+  while (page.pageInfo.hasNextPage) {
+    const cursor = page.pageInfo.endCursor;
+    if (!cursor || seen.has(cursor) || pages >= limit) return {nodes, complete: false};
+    seen.add(cursor);
+    page = await next(cursor);
+    pages++;
+    nodes.push(...page.nodes);
+  }
+  return {nodes, complete: true};
+}
+
+/**
+ * Shopify iletişim sorgusunun yanıtı. Korunan bir alan reddedildiğinde Shopify o alanı null bırakıp
+ * errors ile birlikte kısmi data döndürür; izinli alanlar korunur. data hiç yoksa iletişim bilgisi yoktur.
+ */
+export function shopifyContact(reply: unknown): unknown {
+  return bag(reply) ? pick(bag(reply), "order") ?? null : null;
 }

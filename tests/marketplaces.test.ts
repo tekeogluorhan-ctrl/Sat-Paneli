@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {countOrders, stockGroups, type Order, type Product} from "../lib/commerce/model";
-import {loadChannel, PanelError} from "../lib/commerce/providers";
+import {loadChannel, loadOrderDetail, PanelError} from "../lib/commerce/providers";
 import {checkMarketplaceBatch, writeMarketplaceStock} from "../lib/commerce/marketplace-stock-api";
 import {sameListing} from "../lib/commerce/profit";
 
@@ -148,3 +148,111 @@ test("identical orders and SKUs in two stores keep separate identities",()=>{
   assert.equal(group.ambiguous,false);
   assert.equal(sameListing(item,next),false);
 });
+
+const shopMoney=(amount:number)=>({shopMoney:{amount:String(amount),currencyCode:"TRY"}});
+const shopLine=(i:number)=>({id:"gid://shopify/LineItem/"+i,title:"Ürün "+i,variantTitle:null,sku:"SKU-"+i,quantity:1,currentQuantity:1,
+  originalUnitPriceSet:shopMoney(10),discountedTotalSet:shopMoney(10)});
+function shopifyDetailFetch(contact:(body:{query:string})=>unknown) {
+  const queries:string[]=[];
+  const fetch=async (url:string|URL,init:RequestInit)=>{
+    const input=new URL(url);
+    assert.equal(input.hostname,"test-shop.myshopify.com");
+    if(input.pathname==="/admin/oauth/access_token")return Response.json({access_token:"token"});
+    const body=JSON.parse(String(init.body)) as {query:string;variables:{id:string;cursor?:string}};
+    assert.equal(body.variables.id,"gid://shopify/Order/9");
+    const name=/query (\w+)/.exec(body.query)![1];
+    queries.push(name);
+    if(name==="OrderDetail")return Response.json({data:{order:{id:"gid://shopify/Order/9",name:"#1009",
+      subtotalPriceSet:shopMoney(1010),totalDiscountsSet:shopMoney(0),totalTaxSet:shopMoney(0),totalShippingPriceSet:shopMoney(0),currentTotalPriceSet:shopMoney(1010),
+      lineItems:{nodes:Array.from({length:100},(_,i)=>shopLine(i+1)),pageInfo:{hasNextPage:true,endCursor:"c100"}},
+      fulfillments:[{id:"gid://shopify/Fulfillment/1",displayStatus:"IN_TRANSIT",trackingInfo:[{company:"UPS",number:"1Z",url:"https://ups.example.com/1Z"}],
+        fulfillmentLineItems:{nodes:[{quantity:1,lineItem:{title:"Ürün 1",sku:"SKU-1"}}],pageInfo:{hasNextPage:false}},events:{nodes:[]}}],refunds:[]}}});
+    if(name==="OrderDetailLines"){
+      assert.equal(body.variables.cursor,"c100");
+      return Response.json({data:{order:{lineItems:{nodes:[shopLine(101)],pageInfo:{hasNextPage:false,endCursor:null}}}}});
+    }
+    assert.equal(name,"OrderContact");
+    return Response.json(contact(body));
+  };
+  return {fetch,queries};
+}
+const shopifyCredentials={account:"test-shop.myshopify.com",key:"test-client",secret:"test-secret"};
+const shopifyOrder={id:"gid://shopify/Order/9",number:"#1009",currency:"TRY"};
+
+test("#18: Shopify ayrıntısı 101 kalemin tamamını okur ve reddedilen iletişim alanında izinli adresi korur",async t=>{
+  const mock=shopifyDetailFetch(()=>({data:{order:{email:"ali@example.test",phone:null,billingAddress:null,
+    shippingAddress:{name:"Ali Veli",company:null,address1:"Cadde 2",address2:null,city:"İzmir",province:null,zip:"35000",country:"Türkiye",phone:null}}},
+    errors:[{message:"Access denied for phone field.",path:["order","phone"],extensions:{code:"ACCESS_DENIED"}}]}));
+  t.mock.method(globalThis,"fetch",mock.fetch);
+  const detail=await loadOrderDetail("shopify",shopifyCredentials,shopifyOrder);
+  assert.deepEqual(mock.queries,["OrderDetail","OrderDetailLines","OrderContact"]);
+  assert.equal(detail.lines.length,101);
+  assert.equal(detail.lines.at(-1)?.sku,"SKU-101");
+  assert.equal(detail.linesPartial,false);
+  assert.equal(detail.delivery?.name,"Ali Veli");
+  assert.equal(detail.delivery?.email,"ali@example.test");
+  assert.equal(detail.delivery?.phone,null);
+  assert.deepEqual(detail.packages.map(p=>[p.state,p.trackingNumber,p.trackingUrl]),[["shipped","1Z","https://ups.example.com/1Z"]]);
+});
+
+test("#18: Shopify korunan müşteri verisi izni yoksa ayrıntı iletişim bilgisi olmadan açılır",async t=>{
+  const mock=shopifyDetailFetch(()=>({data:null,errors:[{message:"This app is not approved to access the Order object.",extensions:{code:"ACCESS_DENIED"}}]}));
+  t.mock.method(globalThis,"fetch",mock.fetch);
+  const detail=await loadOrderDetail("shopify",shopifyCredentials,shopifyOrder);
+  assert.equal(detail.lines.length,101);
+  assert.equal(detail.delivery,null);
+  assert.equal(detail.invoice,null);
+});
+
+test("#18: Trendyol ayrıntısı bütün sayfaları okur ve sipariş numarasıyla sorgular",async t=>{
+  const pages:string[]=[];
+  const pack=(id:string)=>({shipmentPackageId:id,orderNumber:"TY-7",currencyCode:"TRY",shipmentPackageStatus:"Shipped",
+    cargoTrackingNumber:"T-"+id,packageGrossAmount:10,packageTotalDiscount:0,packageTotalPrice:10,
+    lines:[{lineId:id+"1",productName:"Kupa",stockCode:"KUPA",quantity:1,lineUnitPrice:10,vatRate:20}]});
+  t.mock.method(globalThis,"fetch",async (url:string|URL,init:RequestInit)=>{
+    const input=new URL(url);
+    assert.equal(input.pathname,"/integration/order/sellers/4101/v2/orders");
+    assert.equal(input.searchParams.get("orderNumber"),"TY-7");
+    assert.equal(new Headers(init.headers).get("storeFrontCode"),"TR");
+    const page=input.searchParams.get("page")!;
+    pages.push(page);
+    return Response.json({totalPages:2,content:page==="0"?[pack("a")]:[pack("b")]});
+  });
+  const detail=await loadOrderDetail("trendyol",{account:"4101",key:"k",secret:"s"},{id:"a",number:"TY-7",currency:"TRY"});
+  assert.deepEqual(pages,["0","1"]);
+  assert.deepEqual(detail.packages.map(p=>p.trackingNumber),["T-a","T-b"]);
+  assert.deepEqual(detail.notes,[]);
+});
+
+test("#18: n11 ayrıntısında takip numarası ve barkod belgedeki alanlardan okunur",async t=>{
+  t.mock.method(globalThis,"fetch",async (url:string|URL)=>{
+    const input=new URL(url);
+    assert.equal(input.pathname,"/rest/delivery/v1/shipmentPackages");
+    assert.equal(input.searchParams.get("orderNumber"),"N-QA");
+    return Response.json({totalPages:1,content:[{id:11,sellerId:4001,orderNumber:"N-QA",shipmentPackageStatus:"Shipped",
+      cargoProviderName:"Aras",cargoSenderNumber:"TRACK-QA",cargoTrackingNumber:"BARCODE-QA",totalAmount:240,
+      lines:[{orderLineId:1,productName:"Kupa",stockCode:"X",quantity:2,price:120,dueAmount:240,vatRate:20,
+        totalSellerDiscountPrice:0,totalMallDiscountPrice:0}]}]});
+  });
+  const detail=await loadOrderDetail("n11",n11,{id:"11",number:"N-QA",currency:"TRY"});
+  assert.deepEqual(detail.packages.map(p=>[p.trackingNumber,p.barcode]),[["TRACK-QA","BARCODE-QA"]]);
+  assert.equal(detail.totals.total,24000);
+});
+
+test("#18: Hepsiburada paket yanıtı dizi olarak geldiğinde takip bilgisi okunur",async t=>{
+  const paths:string[]=[];
+  t.mock.method(globalThis,"fetch",async (url:string|URL)=>{
+    const input=new URL(url);
+    paths.push(input.pathname);
+    if(input.pathname==="/orders/merchantid/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/ordernumber/HB-9")return Response.json({orderNumber:"HB-9",
+      items:[{id:"i1",productName:"Kupa",merchantSku:"KUPA",quantity:1,totalPrice:{amount:100,currency:"TRY"},
+        totalHBDiscount:{amount:5,currency:"TRY"},totalMerchantDiscount:{amount:0,currency:"TRY"},status:"Shipped",packageNumber:"PK9"}]});
+    assert.equal(input.pathname,"/packages/merchantid/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/packagenumber/PK9");
+    return Response.json([{packageNumber:"PK9",status:"Shipped",cargoCompany:"HepsiJet",trackingInfoCode:"HJ-9",trackingInfoUrl:"https://hepsijet.example.com/HJ-9"}]);
+  });
+  const detail=await loadOrderDetail("hepsiburada",{account:"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",key:"test-connector",secret:"test-service-key"},{id:"PK9",number:"HB-9",currency:"TRY"});
+  assert.deepEqual(detail.packages.map(p=>[p.carrier,p.trackingNumber,p.trackingUrl]),[["HepsiJet","HJ-9","https://hepsijet.example.com/HJ-9"]]);
+  assert.equal(detail.totals.discount,500);
+  assert.equal(paths.length,2);
+});
+

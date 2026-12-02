@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Search, Download, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, ShoppingBag } from "lucide-react";
 import { salesNames, recordKey, storeKey, amountText, countText, states, dateTime, type SalesChannel, type Order, type Connected } from "@/lib/commerce/model";
 import { orderPivot } from "@/lib/commerce/order-filters";
-import { directOrderCharges, directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderCharges, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
+import { combineOrderParts, directOrderCharges, directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderCharges, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
 import { cargoCreated, packageLabel, packageStatus, summaryOrderDetail, type DetailAddress, type DetailPackage, type OrderDetailData } from "@/lib/commerce/order-detail";
 import { money } from "@/lib/commerce/profit";
 import { ChannelMark, ChannelName, StatusTag, Dialog, saveCsv, type OrderFilter } from "./panel-ui";
@@ -143,7 +143,12 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
     <Pagination total={rows.length} page={current} setPage={setPage}/>
     <p className="table-note">Net kâr paket bazında, KDV hariç satıştan ürün maliyeti, satıcı kargosu ve komisyon düşülerek hesaplanır.
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
-    {detail&&<OrderDetail o={detail} net={netProfit(detail)} charges={sellerCharges(detail)} remote={!demo} close={()=>setDetailKey(null)}/>}
+    {detail&&(()=>{
+      // Bölünmüş siparişin sipariş toplamı bütün paketleri kapsar; giderler ve net kâr da bütün paketlerden toplanır.
+      const parts=detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number);
+      const whole=combineOrderParts(parts.map(o=>({currency:o.currency,profit:netProfit(o),charges:sellerCharges(o)})));
+      return <OrderDetail o={detail} net={whole.profit} charges={whole.charges} packageCount={parts.length} remote={!demo} close={()=>setDetailKey(null)}/>;
+    })()}
   </section>;
 }
 type DetailFeed = {key:string; detail?:OrderDetailData; error?:string};
@@ -188,7 +193,7 @@ function PackageCard({p,index,count}:{p:DetailPackage;index:number;count:number}
   </li>;
 }
 
-export function OrderDetail({o,close,net,charges,remote=true}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;remote?:boolean}) {
+export function OrderDetail({o,close,net,charges,remote=true,packageCount=1}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;remote?:boolean;packageCount?:number}) {
   const direct=o.channel==="manual";
   const live=remote&&!direct&&!!o.account;
   const key=recordKey(o);
@@ -221,6 +226,7 @@ export function OrderDetail({o,close,net,charges,remote=true}:{o:Order;close:()=
   const charge=(value:number|null|undefined)=>value===undefined?"—":value===null
     ?<span className="detail-missing">—<small>Eksik veri</small></span>:value===0?money(0,o.currency):"−"+money(value,o.currency);
   const lines=detail.lines.length?detail.lines:summary.lines;
+  const linesPartial=detail.lines.length?detail.linesPartial:summary.linesPartial;
   const t=detail.totals;
   return <Dialog title={"Sipariş detayı · "+o.number} onClose={close} className="order-detail-dialog">
     <div className="detail-banner"><ChannelName channel={o.channel}/><StatusTag status={o.status}/></div>
@@ -245,6 +251,8 @@ export function OrderDetail({o,close,net,charges,remote=true}:{o:Order;close:()=
           <td data-head="Birim fiyat" className="num">{price(line.unitPrice)}</td>
           <td data-head="Tutar" className="num">{price(line.total)}</td></tr>)}</tbody></table>
         :<p className="detail-empty">{pending?"Ürün satırları yükleniyor…":"Kanal bu sipariş için ürün satırı paylaşmıyor."}</p>}
+      {linesPartial&&!pending&&<p className="detail-empty">{detail.lines.length?"Kanal siparişin bütün kalemlerini döndürmedi; liste eksik."
+        :"Bu kayıtta yalnızca ilk ürün bilgisi var; siparişin tam kalem listesi, adedi ve tutarı bilinmiyor."}</p>}
     </section>
 
     <section className="order-detail-section" aria-labelledby="order-detail-packages"><h3 id="order-detail-packages">{detail.handover?"Teslimat":"Paketler ve kargo"}</h3>
@@ -273,7 +281,8 @@ export function OrderDetail({o,close,net,charges,remote=true}:{o:Order;close:()=
         {profit&&<><dt>Net kâr</dt><dd><NetProfit profit={profit} currency={o.currency}/></dd></>}
       </dl>
       {detail.notes.length>0&&<ul className="detail-notes" aria-label="İptal ve iade bilgileri">{detail.notes.map((note,i)=><li key={i}>{note}</li>)}</ul>}
-      <p className="detail-footnote">Satıcı kargo gideri, komisyon ve net kâr KDV hariçtir ve Yönetim Raporu’ndaki doğrulanmış kayıtlardan hesaplanır.</p>
+      <p className="detail-footnote">{packageCount>1?"Satıcı kargo gideri, komisyon ve net kâr siparişin "+countText(packageCount)+" paketinin toplamıdır. ":""}
+        Bu tutarlar KDV hariçtir ve Yönetim Raporu’ndaki doğrulanmış kayıtlardan hesaplanır.</p>
     </section>
     <div className="dialog-actions"><button className="btn primary" type="button" onClick={close}>Kapat</button></div></Dialog>;
 }
