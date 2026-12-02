@@ -235,7 +235,8 @@ export function modelTokens(text: string): string[] {
  */
 type Measure = { dim: string; key: string; value: number | null; raw: string; text: string };
 // Varyantı belirleyen ölçüler; aynı boyuttaki birimler ortak ölçeğe çevrilir (cm → mm, kg → g, L → ml). İnç ile cm çevrilmez.
-const measurePattern = /(\d+(?:[.,]\d+)?)\s*(mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi)(?![\p{L}\p{N}])/gu;
+// Sayı bir sözcüğün parçası olmamalı: "S24 Ekran", "QE55 inç" içindeki sayılar model kodudur, ölçü değildir.
+const measurePattern = /(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)?)\s*(mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi)(?![\p{L}\p{N}])/gu;
 const measureUnits: Record<string, [string, number]> = {
   mb: ["mb", 1], mp: ["mp", 1], mah: ["mah", 1], wh: ["wh", 1], w: ["w", 1], watt: ["w", 1], hz: ["hz", 1], khz: ["hz", 1e3], ghz: ["hz", 1e9],
   inç: ["inç", 1], inc: ["inç", 1], inch: ["inç", 1], '"': ["inç", 1], "''": ["inç", 1], "″": ["inç", 1], "”": ["inç", 1],
@@ -254,7 +255,7 @@ for (const inch of screenClasses) {
 }
 /** cm ile yazılmış ekranın inç sınıfı; aralık dışında veya iki sınıfa düşüyorsa null. */
 export const screenClass = (cm: number) => screenByCm.get(Math.round(cm)) ?? null;
-const screenPattern = /(\d{2,3}(?:[.,]\d)?)\s*(?:cm\s*)?ekran(?![\p{L}\p{N}])/gu;
+const screenPattern = /(?<![\p{L}\p{N}.,])(\d{2,3}(?:[.,]\d)?)\s*(?:cm\s*)?ekran(?![\p{L}\p{N}])/gu;
 const decimal = (raw: string) => Number(raw.replace(",", "."));
 /**
  * Büyük ekran eşiği için yaklaşık inç: sınıfı belirsiz cm ölçüsünde ham değer / 2,54 ("25,4 cm Ekran" → 10 inç;
@@ -364,6 +365,94 @@ function variantReason(d: Draft, reference: MarketReference): string | null {
   if (d.condition !== reference.condition) return "Farklı ürün durumu";
   return null;
 }
+// Ürün türü: satılan kalem ana ürün mü, uyumlu yedek parça veya aksesuar mı? Karar teklifin kendi başlığından verilir.
+// - "yedek", "yedek parça", "aksesuar" kalemi parça yapar.
+// - "uyumlu", "için" ancak önünde sorgudaki model kodu varsa ve model ile işaret arasındaki ifade bir ürün adıysa
+//   ("TKM 3341 uyumlu cezve", "TKM 3341 Kahve Makinesi İçin Cezve Seti", "M185 Kablosuz Mouse Uyumlu Mouse Pad")
+//   parça kanıtıdır. Arada yalnızca platform veya kullanım yeri varsa ("M185 Windows Uyumlu Kablosuz Mouse") özelliktir.
+// - "cezve dahil", "hediyeli", "ile birlikte", "+ cezve" kutu içeriğidir.
+// Satılan kalemin adı, ilgili ifadenin son ad sözcüğüdür (renk, adet gibi niteleyiciler atlanır): "Uyumlu Kablosuz
+// Mouse Pad" → pad, "Cezve Sapı Yedek Parça" → sap, "İçin Cezve Seti" → set. Baştaki sıfat veya ortak ürün sözcüğü
+// ("kablosuz", "kahve") türü kanıtlamaz. Model kodunun başlıkta geçmesi tür kanıtı değildir.
+const foldText = (text: string) => lower(text).normalize("NFC").replace(/[çğıöşü]/g, c => fold[c]);
+const partMarkers = new Set(["yedek", "yedegi", "aksesuar", "aksesuari", "aksesuarlari", "spare", "replacement"]);
+const compatMarkers = new Set(["uyumlu", "compatible", "icin"]);
+const partFillers = new Set(["parca", "parcasi", "parcalari", "part", "parts", "ile"]);
+// Uyumluluğun ürün değil platform veya kullanım yeri olduğu ifadeler: kalemi parça yapmaz.
+const featureTargets = new Set(["windows", "mac", "macos", "ios", "ipados", "android", "linux", "chromeos", "chromebook", "bluetooth",
+  "usb", "wifi", "hdmi", "alexa", "homekit", "google", "asistan", "ev", "ofis", "mutfak", "kamp", "seyahat", "tum", "her"]);
+// Satılan kalemin adı aranırken atlanan niteleyiciler.
+const descriptors = new Set(["siyah", "beyaz", "kirmizi", "mavi", "gri", "yesil", "sari", "pembe", "mor", "turuncu", "lacivert", "bordo",
+  "krem", "gumus", "altin", "seffaf", "renkli", "inox", "metal", "adet", "paket", "orijinal", "yeni", "garantili", "dahil", "hediyeli",
+  "hediye", "model", "renk", "li", "lu", "set", "takim", "kit"]);
+// "+ Yedek Cezve", "ve Yedek Cezve": cihazla birlikte verilen kalem; ifade virgül, parantez veya satır sonuna kadar sürer.
+// Bitişik "+" model adının parçasıdır ("Roborock Q7 Max+ Yedek Filtre"); yalnızca önünde boşluk olan "+" kutu içeriğidir.
+const inclusionPattern = /(?:\p{L}+\s+)?\p{L}+\s+(?:dahil|dahildir|hediyeli|hediye|ile\s+birlikte)(?!\p{L})|(?<=\s)\+[^,;|()]*|(?<!\p{L})(?:ve|ile)\s+yedek(?!\p{L})[^,;|()]*/gu;
+/**
+ * Parça adının kökü: "cezvesi" → cezve, "sapı" → sap, "kapağı" → kapak, "kartuşu" → kartuş. Ek, Türkçe harfler
+ * sadeleştirilmeden atılır ("kartuşu" ile "cezvesi" ayrılsın), sonra sadeleştirilir.
+ */
+export function partStem(word: string): string {
+  let w = lower(word).normalize("NFC");
+  if (/[aeıioöuü]s[ıiuü]$/.test(w) && w.length > 4) w = w.slice(0, -2);
+  else if (/[^aeıioöuü][ıiuü]$/.test(w) && w.length > 3) w = w.slice(0, -1);
+  return foldText(w).replace(/g$/, "k");
+}
+// Bir cihazın bileşeni olan ve kendi model koduyla tek başına satılmayan parça adları (kökleriyle). Parça ifadesi
+// olmayan bir teklifin satılan kalemi bunlardan biriyse ("Arçelik TKM 3341 Cezve", "Philips FC9332 Filtre") başlıktaki
+// model kodu büyük olasılıkla uyumlu cihazındır; tür doğrulanamaz. Karar yalnızca teklifin kendi başlığına bakar; aynı
+// aramada cihaz teklifinin olup olmaması sonucu değiştirmez. Kablo ve cihaza takılan aksesuarlar (kılıf, ekran koruyucu,
+// kordon) listededir: "Philips FC9332 Güç Kablosu", "Samsung Galaxy S24 Silikon Kılıf" başlığındaki kod cihazındır.
+// Kendi model koduyla satılan bağımsız ürünler (pil, kartuş, toner, ampul, adaptör: "HP 305 Siyah Kartuş", "Samsung
+// EP-TA800 25W Şarj Adaptörü") listede yoktur.
+// Aranan ad sorguda geçiyorsa ("Philips FC9332 filtre") etkilenmez.
+const componentParts = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "kilif", "koruyucu", "kordon", "kayis", "firca", "torba", "hortum",
+  "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"].map(partStem));
+// Liste, başlıktan çıkarılan adla aynı biçimde (kökle) karşılaştırılır: "koruyucu" → koruyuc.
+// Platform ifadelerini bağlayan sözcükler ("Windows ve Mac Uyumlu").
+const conjunctions = new Set(["ve", "veya", "ya", "da", "and", "or"]);
+type ProductType = { part: boolean; head: string | null };
+const letters = (w: string | undefined): w is string => !!w && /^\p{L}{2,}$/u.test(w);
+/** codes: sorgudaki model kodları. head: satılan kalemin adı (kök). */
+function productType(title: string, codes: Set<string>): ProductType {
+  // Sözcükler Türkçe harfleriyle (kök için) ve sadeleştirilmiş biçimleriyle (işaret ve liste karşılaştırması için) tutulur.
+  // Sadeleştirme harf sayısını değiştirmez; kutu içeriği aynı uzunlukta boşlukla örtülür. Parantez içi tür bilgisi
+  // ("(Yedek Cezve)") işlenir; ana ürün adı ararken parantez dışı sözcükler önceliklidir ("(Apple Türkiye Garantili)").
+  const raw = lower(title).normalize("NFC");
+  const masked = foldText(raw).replace(inclusionPattern, m => " ".repeat(m.length));
+  const matches = [...masked.matchAll(/[\p{L}\p{N}]+/gu)];
+  const words = matches.map(m => raw.slice(m.index!, m.index! + m[0].length)), folded = matches.map(m => m[0]);
+  const group = matches.map(m => {
+    const open = raw.lastIndexOf("(", m.index!), close = raw.lastIndexOf(")", m.index!);
+    return open > close ? open : -1;
+  });
+  const skip = (i: number) => partMarkers.has(folded[i]) || compatMarkers.has(folded[i]) || partFillers.has(folded[i])
+    || conjunctions.has(folded[i]) || descriptors.has(folded[i]) || descriptors.has(partStem(words[i]));
+  const lastName = (from: number, to: number, outside = false): string | null => {
+    for (let j = to - 1; j >= from; j--) if (letters(folded[j]) && !skip(j) && (!outside || group[j] < 0)) return partStem(words[j]);
+    return outside ? lastName(from, to) : null;
+  };
+  // Parantez içindeki işaretin adı aynı parantezin içinde aranır.
+  const groupEnd = (i: number) => { let j = i; while (j + 1 < folded.length && group[j + 1] === group[i]) j++; return j + 1; };
+  const hasCode = (w: string) => modelTokens(w).some(t => isCode(t) && codes.has(t));
+  for (let i = 0; i < folded.length; i++) {
+    const w = folded[i], end = group[i] >= 0 ? groupEnd(i) : folded.length;
+    if (partMarkers.has(w)) {
+      // "cezve sapı yedek parça" / "cezve yedeği": ad öncedir; "yedek cezve sapı": sonradır.
+      const before = w === "yedegi" || (w === "yedek" && (i === end - 1 || /^parca/.test(folded[i + 1])));
+      return {part: true, head: before ? lastName(Math.max(0, i - 1), i) : lastName(i + 1, end)};
+    }
+    if (!compatMarkers.has(w)) continue;
+    let code = -1;
+    for (let k = i - 1; k >= 0; k--) if (hasCode(folded[k])) { code = k; break; }
+    if (code < 0) continue;
+    const between = folded.slice(code + 1, i).filter(x => !partFillers.has(x) && !conjunctions.has(x) && !hasCode(x));
+    if (between.length && between.every(x => featureTargets.has(x) || !letters(x))) continue;
+    return {part: true, head: lastName(i + 1, end)};
+  }
+  return {part: false, head: lastName(0, folded.length, true)};
+}
+
 const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace(/^0+/, "");
 
 /**
@@ -381,7 +470,17 @@ const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace
 export function compareOffers(query: string, kind: "text" | "barcode", drafts: Draft[]): {
   offers: MarketOffer[]; winnerId: string | null; reference: MarketReference; modelCheck: ModelCheck; alternatives: MarketAlternative[];
 } {
-  const queryTokens = modelTokens(query), querySet = new Set(queryTokens);
+  // Sorgudaki parça ifadesi ("yedek", "aksesuar", "uyumlu") aramanın parça araması olduğunu söyler; parça ifadesi
+  // ve aranan parça adı ("cezve") kelime eşleşmesinde aranmaz, parça adı teklifin satılan kalemiyle karşılaştırılır.
+  const plainTokens = modelTokens(query);
+  const queryType = kind === "text" ? productType(query, new Set(plainTokens.filter(isCode))) : null;
+  const queryPart = queryType?.part ?? false;
+  const queryHead = queryPart ? queryType!.head : null;
+  const queryTokens = plainTokens.filter(t => !queryPart || !(partMarkers.has(t) || compatMarkers.has(t) || partFillers.has(t) || partStem(t) === queryHead));
+  const querySet = new Set(queryTokens), queryStems = new Set(plainTokens.map(partStem));
+  // Parça adı seçilmemiş aramada ("yedek parça") farklı parça türleri aynı karşılaştırmaya girmez; türler seçenek olur.
+  const partQuery = (stem: string) => marketQuery(query.replace(/(?<!\p{L})(?:yedek\s+parça\p{L}*|yedek|aksesuar\p{L}*|uyumlu)(?!\p{L})/giu, " ") + " yedek " + stem)?.query ?? null;
+  const types = new Map<Draft, ProductType>();
   const generic = kind === "text" && !queryTokens.some(isCode);
   const queryMeasures = byDimension(kind === "text" ? measuresOf(query) : []);
   const hits = kind === "barcode" ? drafts.filter(d => d.barcodes.some(b => sameBarcode(b, query))) : [];
@@ -397,8 +496,23 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
       if (!hits.length) suggest(modelQueryOf(d.title));
       return "Barkod teklifte doğrulanamadı";
     }
-    const title = modelTokens(d.title), titleSet = new Set(title);
-    if (!queryTokens.length || !queryTokens.every(t => titleSet.has(t))) return "Model eşleşmesi doğrulanamadı";
+    const title = modelTokens(d.title), titleSet = new Set(title), titleStems = new Set(title.map(partStem));
+    // Sorgu sözcüğü başlıkta aynen ya da Türkçe ekiyle geçebilir ("filtre" ↔ "filtresi").
+    const inTitle = (t: string) => titleSet.has(t) || (/^\p{L}{3,}$/u.test(t) && titleStems.has(partStem(t)));
+    const type = productType(d.title, new Set(queryTokens.filter(isCode)));
+    types.set(d, type);
+    if (!queryTokens.length || !queryTokens.every(inTitle)) return "Model eşleşmesi doğrulanamadı";
+    if (queryPart) {
+      // Parça aramasında tam ürün ve türü belirsiz kalem karşılaştırmaya girmez; parça teklifin kendi adına göre eşleşir.
+      if (!type.part) return queryHead && type.head === queryHead ? "Ürün türü doğrulanamadı" : "Tam ürün; aranan yedek parça değil";
+      if (!type.head) return "Parça türü doğrulanamadı";
+      if (queryHead && type.head !== queryHead) return "Farklı yedek parça";
+    } else if (type.part && !(type.head && queryStems.has(type.head))) {
+      // Ana ürün aramasında uyumlu parça veya aksesuar, aynı model kodunu ve ortak kelimeleri taşısa da ayrılır.
+      // Satılan kalemin adı bulunamazsa da ayrılır.
+      if (type.head) suggest(partQuery(type.head));
+      return "Uyumlu yedek parça veya aksesuar";
+    }
     const own = byDimension(measuresOf(d.title));
     const extra = extraModel(querySet, title, new Set([...own.values()].flat().map(m => m.raw)));
     const label = modelLabel(d.title, new Set([...extra.codes, ...extra.variants]));
@@ -416,6 +530,22 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     return null;
   };
   const reasons = new Map(drafts.map(d => [d, modelReason(d)]));
+  // Parça ifadesi olmayan teklifin satılan kalemi bir cihaz bileşeniyse tür doğrulanamaz (yalnızca kendi başlığı).
+  if (kind === "text" && !queryPart) {
+    for (const d of drafts) {
+      const type = types.get(d);
+      if (reasons.get(d) === null && type && !type.part && type.head && componentParts.has(type.head) && !queryStems.has(type.head)) {
+        reasons.set(d, "Ürün türü doğrulanamadı");
+      }
+    }
+  }
+  // Parça adı yazılmamış parça aramasında birden çok parça türü varsa kullanıcı türü seçene kadar kazanan seçilmez.
+  if (queryPart && !queryHead) {
+    const heads = new Set(drafts.filter(d => reasons.get(d) === null).map(d => types.get(d)!.head!));
+    if (heads.size > 1) {
+      for (const d of drafts) if (reasons.get(d) === null) { suggest(partQuery(types.get(d)!.head!)); reasons.set(d, "Parça türü seçilmedi"); }
+    }
+  }
   // Sorguda olmayan ölçüler: aynı modelin teklifleri bir ölçüde çelişiyorsa (43/55/65 inç) ya da ekran 10 inç ve
   // üzeriyse (TV, monitör, dizüstü, tablet aynı adla farklı boyutta satılır) bu ölçüler varyanttır. Varyant ölçülerinin
   // hepsi tek değerle yazılmış teklifler aynı imzada toplanır; kaynakta gerçekten bulunan en kalabalık imza (eşitlikte
@@ -450,7 +580,9 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
   const reference: MarketReference = {
     storage: storageOf(query) ?? mostCommon(candidates.map(d => d.storage)) ?? null,
     measures: referenceMeasures,
-    pack: /\d\s*['’]?\s*(li|lı|lu|lü|adet|paket)(?![\p{L}\p{N}])/iu.test(query) ? packOf(query) : mostCommon(candidates.map(d => d.pack)) ?? 1,
+    // Sorguda paket adedi yoksa tek adet karşılaştırılır; tek adet teklif yoksa en sık paket adedi.
+    pack: /\d\s*['’]?\s*(li|lı|lu|lü|adet|paket)(?![\p{L}\p{N}])/iu.test(query) ? packOf(query)
+      : candidates.some(d => d.pack === 1) ? 1 : mostCommon(candidates.map(d => d.pack)) ?? 1,
     condition: conditionOf(query),
     productId: kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null,
   };

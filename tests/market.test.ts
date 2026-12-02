@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compareOffers, marketQuery, offerPriceText, offerTotalText, parseShipping, screenClass, serpOffers, shippingText } from "../lib/commerce/market";
+import { compareOffers, marketQuery, measuresOf, offerPriceText, offerTotalText, parseShipping, screenClass, serpOffers, shippingText } from "../lib/commerce/market";
 import { signInUrl, siteUrl, viewFromLocation } from "../lib/site-name";
 
 type Row = Record<string, unknown>;
@@ -336,6 +336,300 @@ test("barkod doğrulanamazsa açık model başlıkları barkod doğrulanmış sa
   assert.deepEqual(chosen.offers.filter(o=>o.match==="exact").map(o=>o.store),["Hepsiburada","Trendyol"]);
   // Barkod doğrulandıysa seçenek önerilmez.
   assert.deepEqual(run("8690000000013",[offer(1,"Trendyol",100,{title:"Philips EP2220/10 8690000000013"}),...rows],"barcode").alternatives,[]);
+});
+
+const tkm=(position:number,source:string,price:number,title:string,delivery?:string)=>offer(position,source,price,{title,product_id:"t-"+position,delivery});
+
+test("#23 ana cihaz aramasında uyumlu yedek cezve ayrılır; doğrulanmış en düşük toplam tam cihazdır",()=>{
+  const rows=[
+    tkm(1,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+    tkm(2,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL"),
+    tkm(3,"n11",1250,"Arçelik TKM 3341 Kahve Makinesi İçin Yedek Cezve","Ücretsiz kargo"),
+  ];
+  const result=run("Arçelik TKM 3341",rows);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.price,o.total,o.group,o.reason]),[
+    ["Arçelik",299900,308900,"verified",null],
+    ["Trendyol",119700,119700,"similar","Uyumlu yedek parça veya aksesuar"],
+    ["n11",125000,125000,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,308900,"3.089,00 TL tam cihaz");
+  assert.deepEqual(result.alternatives,[{query:"Arçelik TKM 3341 yedek cezve",count:2}],"parça araması seçenek olarak sunulur");
+  // Cihazın kargosu bilinmiyorsa ücretsiz kargolu yedek cezve kazanamaz; en düşük toplam boş kalır.
+  const unknown=run("Arçelik TKM 3341",[rows[0],tkm(2,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi")]);
+  assert.equal(unknown.winnerId,null);
+  assert.deepEqual(unknown.offers.map(o=>[o.store,o.total,o.group]),[["Arçelik",null,"missing-shipping"],["Trendyol",119700,"similar"]]);
+  // Parça ifadesi olmadan yalnız parça adını taşıyan kalem cihaz mı parça mı doğrulanamaz.
+  const bare=run("Arçelik TKM 3341",[...rows,tkm(4,"Mağaza",1100,"Arçelik TKM 3341 Cezve","Ücretsiz kargo")]);
+  assert.deepEqual(bare.offers.find(o=>o.store==="Mağaza")?.reason,"Ürün türü doğrulanamadı");
+  assert.equal(bare.offers.find(o=>o.id===bare.winnerId)?.store,"Arçelik");
+});
+
+test("#23 açıkça yedek cezve arandığında aynı parçalar karşılaştırılır; tam cihaz ve belirsiz kalemler ayrılır",()=>{
+  const result=run("Arçelik TKM 3341 yedek cezve",[
+    tkm(1,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+    tkm(2,"Hepsiburada",1999,"Arçelik TKM 3341 2'li Yedek Cezve","Ücretsiz kargo"),
+    tkm(3,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL"),
+    tkm(4,"n11",1250,"Arçelik TKM 3341 Uyumlu Cezve","Ücretsiz kargo"),
+    tkm(5,"Mağaza",1100,"Arçelik TKM 3341 Cezve","Ücretsiz kargo"),
+    tkm(6,"Mağaza B",400,"Arçelik TKM 3341 Uyumlu Filtre","Ücretsiz kargo"),
+    tkm(7,"Mağaza C",900,"Universal Yedek Cezve","Ücretsiz kargo"),
+  ]);
+  assert.equal(result.reference.pack,1,"sorguda paket yoksa tek adet karşılaştırılır");
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["n11","exact",null],
+    ["Hepsiburada","similar","Farklı paket adedi"],["Arçelik","similar","Tam ürün; aranan yedek parça değil"],
+    ["Mağaza","similar","Ürün türü doğrulanamadı"],["Mağaza B","similar","Farklı yedek parça"],
+    ["Mağaza C","similar","Model eşleşmesi doğrulanamadı"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,119700);
+});
+
+test("#23 kutuya dahil cezve cihazı parça yapmaz; “için yedek cezve” parçadır ve iki kalem aynı gruba girmez",()=>{
+  const rows=[
+    tkm(1,"Hepsiburada",3100,"Arçelik TKM 3341 Cezve Dahil Türk Kahve Makinesi","Ücretsiz kargo"),
+    tkm(2,"Trendyol",1197,"Arçelik TKM 3341 Kahve Makinesi İçin Yedek Cezve","Ücretsiz kargo"),
+    tkm(3,"n11",3050,"Arçelik TKM 3341 Kahve Makinesi + Cezve Hediyeli","Ücretsiz kargo"),
+  ];
+  const device=run("Arçelik TKM 3341",rows);
+  assert.deepEqual(device.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["n11","exact",null],["Hepsiburada","exact",null],["Trendyol","similar","Uyumlu yedek parça veya aksesuar"]]);
+  const part=run("Arçelik TKM 3341 yedek cezve",rows);
+  assert.deepEqual(part.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["Hepsiburada","similar","Tam ürün; aranan yedek parça değil"],["n11","similar","Tam ürün; aranan yedek parça değil"]]);
+});
+
+test("#23 parça ayrımında para birimi, bilinmeyen kargo ve paket korumaları sürer; tutarlar kuruştur",()=>{
+  const result=run("Arçelik TKM 3341 yedek cezve",[
+    tkm(1,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+    offer(2,"US Store",40,{title:"Arçelik TKM 3341 Cezve Yedek Parça",price:"$40.00",delivery:"Free delivery"}),
+    tkm(3,"n11",1150,"Arçelik TKM 3341 Yedek Cezve"),
+    tkm(4,"Hepsiburada",1999,"Arçelik TKM 3341 2'li Yedek Cezve","Ücretsiz kargo"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.price,o.currency,o.total,o.group]),[
+    ["Trendyol",119700,"TRY",119700,"verified"],["n11",115000,"TRY",null,"missing-shipping"],
+    ["US Store",4000,"USD",4000,"other-currency"],["Hepsiburada",199900,"TRY",199900,"similar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.store,"Trendyol","kargosu bilinmeyen daha ucuz parça kazanamaz");
+});
+
+test("#23 inceleme: uzun cihaz aramasında ortak kelimeli uyumlu cezve ayrılır; tür satılan kalemden belirlenir",()=>{
+  const device=tkm(2,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL");
+  const result=run("Arçelik TKM 3341 Kahve Makinesi",[tkm(1,"Trendyol",1197,"Arçelik TKM 3341 uyumlu kahve makinesi cezvesi","Ücretsiz kargo"),device]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,308900);
+});
+
+test("#23 inceleme: yedek cezve aramasında cezve sapı ayrılır; parça adı yoksa türler seçilene kadar kazanan yok",()=>{
+  const rows=[
+    tkm(1,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+    tkm(2,"Hepsiburada",249,"Arçelik TKM 3341 Cezve Sapı Yedek Parça","Ücretsiz kargo"),
+    tkm(3,"n11",400,"Arçelik TKM 3341 Uyumlu Filtre","Ücretsiz kargo"),
+    tkm(4,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL"),
+  ];
+  const cezve=run("Arçelik TKM 3341 yedek cezve",rows);
+  assert.deepEqual(cezve.offers.find(o=>o.store==="Hepsiburada")?.reason,"Farklı yedek parça");
+  assert.deepEqual(cezve.offers.find(o=>o.id===cezve.winnerId)?.["store"],"Trendyol");
+  const any=run("Arçelik TKM 3341 yedek parça",rows);
+  assert.equal(any.winnerId,null);
+  assert.deepEqual(any.offers.filter(o=>o.reason==="Parça türü seçilmedi").map(o=>o.store),["Trendyol","Hepsiburada","n11"]);
+  assert.deepEqual(any.alternatives.map(a=>a.query).sort(),["Arçelik TKM 3341 yedek cezve","Arçelik TKM 3341 yedek filtre","Arçelik TKM 3341 yedek sap"]);
+  // Seçilen tür yeniden arandığında yalnızca o parça karşılaştırılır.
+  assert.deepEqual(run("Arçelik TKM 3341 yedek filtre",rows).offers.filter(o=>o.match==="exact").map(o=>o.store),["n11"]);
+});
+
+test("#23 inceleme: tür kararı başka tekliflere bağlı değil; eksik veya ilgisiz sonuçlar cihazı etkilemez",()=>{
+  const device=tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL");
+  const bare=run("Arçelik TKM 3341",[device,tkm(2,"Mağaza",1100,"Arçelik TKM 3341 Cezve","Ücretsiz kargo")]);
+  assert.deepEqual(bare.offers.map(o=>[o.store,o.match,o.reason]),[["Arçelik","exact",null],["Mağaza","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(bare.offers.find(o=>o.id===bare.winnerId)?.store,"Arçelik","1.100,00 TL'lik cezve kazanamaz");
+  const unrelated=run("Arçelik TKM 3341",[device,tkm(2,"Trendyol",300,"DeLonghi EC685 Uyumlu Kahve Makinesi Filtresi","Ücretsiz kargo"),
+    tkm(3,"n11",3050,"Arçelik TKM 3341 Filtre Kahve Makinesi Siyah","Ücretsiz kargo")]);
+  assert.deepEqual(unrelated.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["n11","exact",null],["Arçelik","exact",null],["Trendyol","similar","Model eşleşmesi doğrulanamadı"]]);
+});
+
+test("#23 inceleme: uyumluluk özelliği tam ürünü aksesuar yapmaz; model kodundan hemen sonra gelirse parçadır",()=>{
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Logitech M185",[
+    mouse(1,"Trendyol",400,"Logitech M185 Windows Uyumlu Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",420,"Logitech M185 Kablosuz Mouse"),
+    mouse(3,"n11",90,"Logitech M185 Uyumlu Mouse Pad"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["Hepsiburada","exact",null],["n11","similar","Uyumlu yedek parça veya aksesuar"]]);
+});
+
+test("#23 inceleme: tek adet teklif yoksa karşılaştırma tek bir çoklu paket grubunda kalır",()=>{
+  const result=run("Arçelik TKM 3341 yedek cezve",[
+    tkm(1,"Trendyol",1999,"Arçelik TKM 3341 2'li Yedek Cezve","Ücretsiz kargo"),
+    tkm(2,"Hepsiburada",2050,"Arçelik TKM 3341 Yedek Cezve 2 Adet","Ücretsiz kargo"),
+    tkm(3,"n11",2800,"Arçelik TKM 3341 3'lü Yedek Cezve","Ücretsiz kargo"),
+  ]);
+  assert.equal(result.reference.pack,2);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.pack,o.match,o.reason]),[
+    ["Trendyol",2,"exact",null],["Hepsiburada",2,"exact",null],["n11",3,"similar","Farklı paket adedi"]]);
+});
+
+test("#23 inceleme 2: model ile uyumluluk ifadesi arasındaki ürün adı parçayı gizlemez; platform uyumu özelliktir",()=>{
+  const device=tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL");
+  const set=run("Arçelik TKM 3341",[device,tkm(2,"Trendyol",1197,"Arçelik TKM 3341 Kahve Makinesi İçin Cezve Seti","Ücretsiz kargo")]);
+  assert.deepEqual(set.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.deepEqual(set.alternatives,[{query:"Arçelik TKM 3341 yedek cezve",count:1}],"“Seti” satılan kalemin adı sayılmaz");
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const pad=run("Logitech M185",[
+    mouse(1,"Trendyol",599,"Logitech M185 Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",90,"Logitech M185 Kablosuz Mouse Uyumlu Mouse Pad"),
+    mouse(3,"n11",610,"Logitech M185 Windows Uyumlu Kablosuz Mouse"),
+  ]);
+  assert.deepEqual(pad.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["n11","exact",null],["Hepsiburada","similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(pad.offers.find(o=>o.id===pad.winnerId)?.store,"Trendyol");
+});
+
+test("#23 inceleme 2: çok kelimeli aksesuarda baştaki ortak sözcük türü kanıtlamaz",()=>{
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Logitech M185 Kablosuz Mouse",[
+    mouse(1,"Trendyol",599,"Logitech M185 Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",90,"Logitech M185 Uyumlu Kablosuz Mouse Pad"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Trendyol",59900,"exact",null],["Hepsiburada",9000,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,59900,"90,00 TL'lik mouse pad kazanamaz");
+});
+
+test("#23 inceleme 2: modeli doğrulanan bağımsız pil ve kartuş aramaları korunur",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const pil=run("Duracell CR2032",[item(1,"Trendyol",60,"Duracell CR2032 3V Lityum Pil"),item(2,"Hepsiburada",65,"Duracell CR2032 Lityum Pil")]);
+  assert.deepEqual(pil.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Hepsiburada","exact",null]]);
+  const kartus=run("HP 305",[item(1,"Trendyol",400,"HP 305 Siyah Kartuş"),item(2,"Hepsiburada",420,"HP 305 Siyah Mürekkep Kartuşu")]);
+  assert.deepEqual(kartus.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Hepsiburada","exact",null]]);
+  assert.equal(kartus.offers.find(o=>o.id===kartus.winnerId)?.store,"Trendyol");
+});
+
+test("#23 inceleme 3: parantez içindeki açık parça bilgisi işlenir",()=>{
+  const result=run("Arçelik TKM 3341",[
+    tkm(1,"Trendyol",1197,"Arçelik TKM 3341 (Yedek Cezve)","Ücretsiz kargo"),
+    tkm(2,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,308900);
+  // Parantez içi satıcı bilgisi ürün adını değiştirmez.
+  assert.equal(run("iPhone 15 128GB",[offer(1,"Trendyol",35000,{title:"Apple iPhone 15 128GB Siyah (Apple Türkiye Garantili)",delivery:"Ücretsiz kargo"})]).offers[0].match,"exact");
+});
+
+test("#23 inceleme 3: tek belirsiz cihaz parçası kazanan olmaz; tek bağımsız pil ve kartuş korunur",()=>{
+  const alone=run("Arçelik TKM 3341",[tkm(1,"Trendyol",1100,"Arçelik TKM 3341 Cezve","Ücretsiz kargo")]);
+  assert.deepEqual(alone.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(alone.winnerId,null);
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const kartus=run("HP 305",[item(1,"Trendyol",400,"HP 305 Siyah Kartuş")]);
+  assert.deepEqual([kartus.offers[0].match,kartus.offers[0].reason,kartus.offers.find(o=>o.id===kartus.winnerId)?.store],["exact",null,"Trendyol"]);
+  const pil=run("Duracell CR2032",[item(1,"Trendyol",60,"Duracell CR2032 3V Lityum Pil")]);
+  assert.deepEqual([pil.offers[0].match,pil.offers[0].reason],["exact",null]);
+});
+
+test("#23 inceleme 3: bağlaçla yazılan platformlar özellik sayılır",()=>{
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Logitech M185",[
+    mouse(1,"Trendyol",599,"Logitech M185 Windows ve Mac Uyumlu Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",610,"Logitech M185 Windows Uyumlu Kablosuz Mouse"),
+    mouse(3,"n11",90,"Logitech M185 Kablosuz Mouse Uyumlu Mouse Pad"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["Hepsiburada","exact",null],["n11","similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,59900);
+});
+
+test("#23 inceleme 4: cihaz bileşeni tek sonuçta da doğrulanmaz; kendi model koduyla satılan bağımsız ürün korunur",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const filtre=item(1,"Trendyol",249,"Philips FC9332 Filtre");
+  const alone=run("Philips FC9332",[filtre]);
+  assert.deepEqual([alone.offers[0].match,alone.offers[0].reason,alone.winnerId],["similar","Ürün türü doğrulanamadı",null]);
+  // Aynı satırın sonucu, sağlayıcının cihazı da döndürüp döndürmemesine bağlı değildir.
+  const withDevice=run("Philips FC9332",[filtre,item(2,"Hepsiburada",4500,"Philips FC9332 Torbasız Elektrikli Süpürge")]);
+  assert.deepEqual(withDevice.offers.map(o=>[o.store,o.match,o.reason]),[["Hepsiburada","exact",null],["Trendyol","similar","Ürün türü doğrulanamadı"]]);
+  // Filtre açıkça aranırsa karşılaştırılır.
+  assert.equal(run("Philips FC9332 filtre",[filtre]).offers[0].match,"exact");
+  const adapter=run("Samsung EP-TA800",[item(1,"Trendyol",399,"Samsung EP-TA800 25W Şarj Adaptörü")]);
+  assert.deepEqual([adapter.offers[0].match,adapter.offers[0].reason,adapter.offers.find(o=>o.id===adapter.winnerId)?.store],["exact",null,"Trendyol"]);
+  // Pil ve kartuş, tek başına da cihaz teklifiyle birlikte de korunur.
+  for (const [query,title] of [["HP 305","HP 305 Siyah Kartuş"],["Duracell CR2032","Duracell CR2032 3V Lityum Pil"]]) {
+    assert.equal(run(query,[item(1,"Trendyol",60,title)]).offers[0].match,"exact");
+    assert.equal(run(query,[item(1,"Trendyol",60,title),item(2,"n11",900,query+" Yazıcı Ünitesi")]).offers.find(o=>o.store==="Trendyol")?.match,"exact");
+  }
+});
+
+test("#23 inceleme 4: çok kelimeli kutu içeriği cihazı parça yapmaz",()=>{
+  const result=run("Arçelik TKM 3341",[
+    tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Türk Kahve Makinesi + Yedek Cezve","Kargo 90 TL"),
+    tkm(2,"Hepsiburada",3050,"Arçelik TKM 3341 Türk Kahve Makinesi ve Yedek Cezve","Kargo 90 TL"),
+    tkm(3,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Hepsiburada",314000,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,308900);
+  const part=run("Arçelik TKM 3341 yedek cezve",[result.offers[0],result.offers[2]].map((o,i)=>tkm(i+1,o.store,o.price!/100,o.title,i===0?"Kargo 90 TL":"Ücretsiz kargo")));
+  assert.deepEqual(part.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Arçelik","similar","Tam ürün; aranan yedek parça değil"]]);
+});
+
+test("#23 inceleme 5: model adındaki bitişik “+” yedek parça bilgisini silmez; ayrı “+ Yedek Cezve” kutu içeriğidir",()=>{
+  const item=(position:number,source:string,price:number,title:string,delivery="Ücretsiz kargo")=>offer(position,source,price,{title,delivery});
+  const robot=run("Roborock Q7 Max+",[item(1,"Trendyol",249,"Roborock Q7 Max+ Yedek Filtre"),item(2,"Hepsiburada",15000,"Roborock Q7 Max+ Robot Süpürge")]);
+  assert.deepEqual(robot.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Hepsiburada","exact",null],["Trendyol","similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(robot.offers.find(o=>o.id===robot.winnerId)?.store,"Hepsiburada","249,00 TL'lik yedek filtre kazanamaz");
+  const coffee=run("Arçelik TKM 3341",[
+    tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Türk Kahve Makinesi + Yedek Cezve","Kargo 90 TL"),
+    tkm(2,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+  ]);
+  assert.deepEqual(coffee.offers.map(o=>[o.store,o.total,o.match]),[["Arçelik",308900,"exact"],["Trendyol",119700,"similar"]]);
+  assert.equal(coffee.offers.find(o=>o.id===coffee.winnerId)?.total,308900);
+});
+
+test("#23 inceleme 5: uyumlu güç kablosu cihaz aramasını kazanmaz; kendi kodlu adaptör korunur",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Philips FC9332",[item(1,"Trendyol",249,"Philips FC9332 Güç Kablosu"),item(2,"Hepsiburada",4500,"Philips FC9332 Torbasız Elektrikli Süpürge")]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Hepsiburada","exact",null],["Trendyol","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,450000);
+  const adapter=run("Samsung EP-TA800",[item(1,"Trendyol",399,"Samsung EP-TA800 25W Şarj Adaptörü")]);
+  assert.deepEqual([adapter.offers[0].match,adapter.offers.find(o=>o.id===adapter.winnerId)?.store],["exact","Trendyol"]);
+  // Türle aramada Türkçe ek eşleşmeyi bozmaz ("filtre" ↔ "Filtresi").
+  assert.equal(run("3M 60926 filtre",[item(1,"Trendyol",500,"3M 60926 Gaz Maske Filtresi")]).offers[0].match,"exact");
+});
+
+test("#23 inceleme 6: telefon aramasında model kodlu kılıf kazanmaz; kılıf açıkça aranınca karşılaştırılır",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const rows=[item(1,"Trendyol",249,"Samsung Galaxy S24 Silikon Kılıf"),item(2,"Hepsiburada",35000,"Samsung Galaxy S24 Akıllı Telefon")];
+  const phone=run("Samsung Galaxy S24",rows);
+  assert.deepEqual(phone.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Hepsiburada",3500000,"exact",null],["Trendyol",24900,"similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(phone.offers.find(o=>o.id===phone.winnerId)?.store,"Hepsiburada","249,00 TL'lik kılıf kazanamaz");
+  const cover=run("Samsung Galaxy S24 kılıf",rows);
+  assert.deepEqual(cover.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["Hepsiburada","similar","Model eşleşmesi doğrulanamadı"]]);
+  assert.equal(cover.offers.find(o=>o.id===cover.winnerId)?.total,24900);
+});
+
+test("#23 inceleme 7: telefon aramasında ekran koruyucu kazanmaz; açıkça aranınca model kodu ekran ölçüsü sayılmaz",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const rows=[
+    item(1,"Trendyol",199,"Samsung Galaxy S24 Temperli Cam Ekran Koruyucu"),
+    item(2,"Hepsiburada",35000,"Samsung Galaxy S24 Akıllı Telefon"),
+    item(3,"n11",249,"Samsung Galaxy S24 Ekran Koruyucu"),
+  ];
+  const phone=run("Samsung Galaxy S24",rows);
+  assert.deepEqual(phone.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Hepsiburada","exact",null],["Trendyol","similar","Ürün türü doğrulanamadı"],["n11","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(phone.offers.find(o=>o.id===phone.winnerId)?.store,"Hepsiburada","199,00 TL'lik koruyucu kazanamaz");
+  assert.deepEqual(measuresOf("Samsung Galaxy S24 ekran koruyucu"),[],"S24 içindeki 24 ekran ölçüsü değildir");
+  const guard=run("Samsung Galaxy S24 ekran koruyucu",rows);
+  assert.deepEqual(guard.reference.measures,[]);
+  assert.deepEqual(guard.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["n11","exact",null],["Hepsiburada","similar","Model eşleşmesi doğrulanamadı"]]);
+  assert.equal(guard.offers.find(o=>o.id===guard.winnerId)?.total,19900);
+  // Ayrı yazılmış gerçek ekran ölçüsü okunmaya devam eder.
+  assert.deepEqual(measuresOf("Samsung QE55Q60C 139 Ekran").map(m=>[m.dim,m.key]),[["inç","55"]]);
 });
 
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{

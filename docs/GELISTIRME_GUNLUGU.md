@@ -121,3 +121,64 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Eşleşme anahtarı değişmedi; cm25 inç sınıfına atanmıyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #23 Ana ürün ve yedek parça eşleşmesi · PR #24 · Yazan: Claude
+- Ne değişti: Piyasa Analizi'nde ürün türü kararı `compareOffers` ortak eşleşme akışına eklendi (`productType`). Başlıkta "yedek", "yedek parça", "aksesuar", "uyumlu" veya model kodundan sonra "için" geçen kalem parça sayılıyor; "cezve dahil", "hediyeli", "ile birlikte", "+ cezve" kutu içeriği olarak parça kanıtı sayılmıyor. `Arçelik TKM 3341` aramasında 1.197,00 TL'lik yedek cezve "Uyumlu yedek parça veya aksesuar" ile ayrılıyor; 2.999,00 TL + 90,00 TL kargolu cihaz 3.089,00 TL ile kazanıyor, cihaz kargosu bilinmiyorsa kazanan boş. `Arçelik TKM 3341 yedek cezve` aramasında aynı parçalar karşılaştırılıyor; tam ürün, parça ifadesi olmayan kalem ve başka parça gerekçesiyle ayrılıyor.
+- Mimari kararlar / yeni kurallar: Model kodunun başlıkta geçmesi tür kanıtı değil. Parça adı parça ifadesinin yanından alınıyor ve ana ürün aramasında aynı sonuçtaki parça tekliflerinden öğreniliyor. Sorguda paket adedi yoksa tek adet karşılaştırılıyor (tek adet teklif yoksa en sık paket adedi).
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Parça ifadesi ve parça adı taşımayan parça başlığı ayırt edilemez. Bu oturumda `npm test` (96/96) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu ve proje bağımlılıkları kurulamadığı için çalıştırılamadı. #21 bu PR `main`'e birleştirildikten sonra başlayacak.
+
+## 2026-12-02 · #23 PR #24 inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 4 satır yorumu düzeltildi. Ürün türü kararı yalnızca teklifin kendi başlığından veriliyor; diğer tekliflerden parça adı öğrenme kaldırıldı.
+  - Satılan kalemin adı parça ifadesinin yanındaki tamlamanın başı: "uyumlu kahve makinesi cezvesi" → cezve. `Arçelik TKM 3341 Kahve Makinesi` aramasında ortak "kahve" kelimesi cezveyi cihazla eşleştirmiyor; kazanan 3.089,00 TL cihaz.
+  - Parça aramasında parça adı teklifin kendi adına göre: "Cezve Sapı Yedek Parça" "Farklı yedek parça". "yedek parça" aramasında birden çok tür varsa "Parça türü seçilmedi", kazanan yok, türler seçenek.
+  - Parça ifadesiz "Arçelik TKM 3341 Cezve" sabit parça adı listesiyle "Ürün türü doğrulanamadı"; ilgisiz "DeLonghi … Filtresi" geçerli Arçelik cihazını etkilemiyor.
+  - "uyumlu"/"için" yalnızca hemen önünde sorgudaki model kodu varsa parça kanıtı; "Logitech M185 Windows Uyumlu Kablosuz Mouse" tam ürün.
+  - Tek adet teklif yoksa seçilen paket adedi tablo başlığında gösteriliyor.
+- Mimari kararlar / yeni kurallar: `partStem` parça adı kökü (iyelik eki, ğ → k). Sabit parça adı listesi (`partNouns`) yalnızca parça ifadesi olmayan başlıkta belirsizlik için kullanılıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Listede olmayan bir parça adını parça ifadesi olmadan taşıyan başlık cihaz sayılır. Bu oturumda `npm test` (101/101) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 ikinci inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 3 satır yorumu düzeltildi.
+  - "uyumlu"/"için" önünde sorgudaki model kodu varsa ve aradaki ifade bir ürün adıysa parça kanıtı: "Arçelik TKM 3341 Kahve Makinesi İçin Cezve Seti" ve "Logitech M185 Kablosuz Mouse Uyumlu Mouse Pad" ayrılıyor. Arada yalnızca platform veya kullanım yeri varsa ("Windows Uyumlu Kablosuz Mouse") özellik.
+  - Satılan kalemin adı ifadenin son ad sözcüğü; "Uyumlu Kablosuz Mouse Pad" → pad. 90,00 TL'lik mouse pad 599,00 TL'lik fareyi geçmiyor.
+  - Sabit parça adı listesi yalnızca aynı model için başka türde bir ürün de eşleştiğinde belirsizlik veriyor; "Duracell CR2032 3V Lityum Pil" ve "HP 305 Siyah Kartuş" kesin eşleşiyor.
+- Mimari kararlar / yeni kurallar: Parça adı kökü Türkçe harflerle alınıyor ("kartuşu" → kartuş). Niteleyici listesi (renk, adet, set) ve platform/kullanım yeri listesi eklendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Sonuçta yalnızca parça ifadesiz bir parça teklifi varsa (cihaz teklifi yoksa) tür belirsizliği tespit edilemez. Bu oturumda `npm test` (104/104) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 üçüncü inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 3 satır yorumu düzeltildi.
+  - Parantez içindeki tür bilgisi işleniyor: "Arçelik TKM 3341 (Yedek Cezve)" ayrılıyor; kazanan 3.089,00 TL cihaz.
+  - Parça ifadesi olmayan cihaz parçası ("Arçelik TKM 3341 Cezve") tek sonuç olsa da "Ürün türü doğrulanamadı"; kazanan yok. Sarf malzemesi (pil, kartuş, toner, ampul, filtre) yalnızca tür çelişkisinde belirsiz; tek "HP 305 Siyah Kartuş" ve "Duracell CR2032 3V Lityum Pil" kesin eşleşiyor.
+  - "Windows ve Mac Uyumlu Kablosuz Mouse" gibi bağlaçlı platform ifadesi özellik.
+- Mimari kararlar / yeni kurallar: Parça adı listesi cihaz parçası (`deviceParts`) ve sarf malzemesi (`consumables`) olarak ikiye ayrıldı.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Listede olmayan bir parça adını parça ifadesi olmadan taşıyan başlık cihaz sayılır. Bu oturumda `npm test` (107/107) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 dördüncü inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 satır yorumu düzeltildi.
+  - Belirsizlik kararı yalnızca teklifin kendi başlığından: cihaz bileşeni listesi (cezve, filtre, hazne, kapak, conta, sap…) parça ifadesiz başlıkta "Ürün türü doğrulanamadı" veriyor; tür çelişkisine bakan kural kaldırıldı. "Philips FC9332 Filtre" tek başına da cihazla birlikte de ayrılıyor; "Samsung EP-TA800 25W Şarj Adaptörü", "HP 305 Siyah Kartuş" ve "Duracell CR2032 3V Lityum Pil" kesin eşleşiyor.
+  - "+ Yedek Cezve" ve "ve Yedek Cezve" kutu içeriği ifadesinin tamamı örtülüyor; "Arçelik TKM 3341 Türk Kahve Makinesi + Yedek Cezve" 3.089,00 TL ile karşılaştırılıyor.
+- Mimari kararlar / yeni kurallar: `deviceParts`/`consumables` yerine tek `componentParts` listesi. Bağımsız ürün adları (pil, kartuş, toner, ampul, adaptör, kablo, kılıf) listede yok.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Kendi model koduyla tek başına satılan bir filtre (ör. su arıtma kartuşu) sorguda "filtre" yazılmazsa ayrılır. Bu oturumda `npm test` (109/109) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 beşinci inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 satır yorumu düzeltildi.
+  - Yalnızca önünde boşluk olan "+" kutu içeriği; bitişik "+" model adının parçası. "Roborock Q7 Max+ Yedek Filtre" yedek parça olarak ayrılıyor, robot süpürge kazanıyor; "Kahve Makinesi + Yedek Cezve" cihaz olarak 3.089,00 TL ile karşılaştırılıyor.
+  - Kablo yeniden cihaz bileşeni listesinde: "Philips FC9332 Güç Kablosu" "Ürün türü doğrulanamadı", süpürge kazanıyor. "Samsung EP-TA800 25W Şarj Adaptörü" kesin eşleşmeye devam ediyor.
+  - İnceleme notu: sorgu sözcüğü başlıkta Türkçe ekiyle de eşleşiyor ("3M 60926 filtre" ↔ "Filtresi").
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (111/111) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 altıncı inceleme düzeltmesi · PR #24 · Yazan: Claude
+- Ne değişti: Kılıf, ekran koruyucu ve kordon cihaz bileşeni listesine (`componentParts`) eklendi. `Samsung Galaxy S24` aramasında 249,00 TL'lik "Samsung Galaxy S24 Silikon Kılıf" "Ürün türü doğrulanamadı" oluyor, telefon kazanıyor. `Samsung Galaxy S24 kılıf` aramasında kılıf karşılaştırılıyor, telefon ayrılıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Kendi model koduyla satılan kılıf (ör. üretici kılıf kodu) sorguda "kılıf" yazılmazsa ayrılır. Bu oturumda `npm test` (112/112) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 yedinci inceleme düzeltmesi · PR #24 · Yazan: Claude
+- Ne değişti: Cihaz bileşeni listesi başlıktan çıkarılan adla aynı biçimde (kökle) karşılaştırılıyor; "koruyucu" artık eşleşiyor. `Samsung Galaxy S24` aramasında 199,00 TL'lik "Temperli Cam Ekran Koruyucu" ayrılıyor, telefon kazanıyor. Ölçü desenleri sözcüğün içindeki sayıyı okumuyor: "S24 Ekran" ekran ölçüsü değil; `Samsung Galaxy S24 ekran koruyucu` aramasında koruyucular karşılaştırılıyor. TV ekran ölçüsü senaryoları geçiyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (113/113) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.

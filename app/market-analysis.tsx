@@ -132,7 +132,7 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
             : result.modelCheck === "barcode-unverified" ? (result.alternatives.length
               ? "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Aşağıdaki seçenekler barkodu doğrulamaz, model adıyla yeni arama başlatır."
               : "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Ürünün tam model adıyla arayın.")
-            : "Farklı model, varyant veya ölçüdeki teklifler karşılaştırmadan ayrıldı."
+            : "Farklı model, varyant, ölçü veya ürün türündeki (ör. uyumlu yedek parça) teklifler karşılaştırmadan ayrıldı."
               + (result.reference.measures.length ? " Karşılaştırılan ölçü: " + result.reference.measures.join(" · ") + "." : "")
               + " Başka bir seçeneği karşılaştırmak için seçin."}</span>
           {result.alternatives.length > 0 && <div className="market-model-list" role="group" aria-label="Model seçin">
@@ -142,7 +142,8 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
         </div>
       </div>}
       {groups.comparable.length > 0 && <div className="market-group">
-        <h3>Karşılaştırılabilir teklifler <small>{[result.currency, ...result.reference.measures, result.reference.storage?.replaceAll("+", " · ")].filter(Boolean).join(" · ")} · aynı model, varyant, durum ve paket adedi</small></h3>
+        <h3>Karşılaştırılabilir teklifler <small>{[result.currency, ...result.reference.measures, result.reference.storage?.replaceAll("+", " · "),
+          result.reference.pack > 1 ? countText(result.reference.pack) + " adetlik paket" : null].filter(Boolean).join(" · ")} · aynı model, varyant, durum ve paket adedi</small></h3>
         <OfferTable offers={groups.comparable} winnerId={result.winnerId} caption="Karşılaştırılabilir teklifler"/>
       </div>}
       {groups.otherCurrency.length > 0 && <div className="market-group">
