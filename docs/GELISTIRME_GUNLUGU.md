@@ -101,3 +101,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MarketReference.measures` eklendi (karşılaştırılan ölçüler, başlıkta gösteriliyor). Ölçüler `measuresOf` ile ortak ölçeğe çevriliyor (cm → mm, kg → g, L → ml); inç ile cm çevrilmiyor. Uzunluk birimleri otomatik çelişki denetimine girmiyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (90/90) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; tarayıcıda seçenek düğmeleri denenemedi.
+
+## 2026-12-02 · #20 PR #22 ölçü düzeltmeleri · PR #22 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 ölçü yorumu düzeltildi.
+  - "139 Ekran" ve "139 cm ekran" ekran boyutu olarak okunuyor ve inç sınıfına çevriliyor (139 → 55 inç). "Samsung Q60C 139 Ekran TV" aramasında daha çok ve daha ucuz 65 inç teklif "Farklı ölçü" oluyor; kazanan 55 inç. İki sınıfa düşen cm değerleri (ör. 125) çevrilmiyor; inç teklifiyle eşleşmiş sayılmıyor.
+  - Boyutsuz aramada varsayılan, kaynakta bulunan ve ölçüleri doğrulanmış bir teklif grubu: varyant ölçüleri (çelişen ölçüler ve 10 inç ve üzeri ekran) birlikte bir imza oluşturuyor, en kalabalık imza seçiliyor. Ölçüsü yazmayan teklif doğrulanmış gruba girmiyor; 55 inç/120 Hz gibi kaynakta olmayan birleşim üretilmiyor. Karşılaştırılan ölçü ekranda gösteriliyor, diğer gruplar seçenek.
+- Mimari kararlar / yeni kurallar: `Measure` karşılaştırma anahtarı (`key`) taşıyor; `screenClass` cm → inç ekran sınıfı. 10 inçten küçük ekran (telefon) tek değerle yazılıyorsa varyant sayılmıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.

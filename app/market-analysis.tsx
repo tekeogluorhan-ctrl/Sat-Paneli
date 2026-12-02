@@ -132,7 +132,9 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
             : result.modelCheck === "barcode-unverified" ? (result.alternatives.length
               ? "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Aşağıdaki seçenekler barkodu doğrulamaz, model adıyla yeni arama başlatır."
               : "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Ürünün tam model adıyla arayın.")
-            : "Farklı model, varyant veya ölçüdeki teklifler karşılaştırmadan ayrıldı. Başka bir seçeneği karşılaştırmak için seçin."}</span>
+            : "Farklı model, varyant veya ölçüdeki teklifler karşılaştırmadan ayrıldı."
+              + (result.reference.measures.length ? " Karşılaştırılan ölçü: " + result.reference.measures.join(" · ") + "." : "")
+              + " Başka bir seçeneği karşılaştırmak için seçin."}</span>
           {result.alternatives.length > 0 && <div className="market-model-list" role="group" aria-label="Model seçin">
             {result.alternatives.map(a => <button key={a.query} type="button" className="btn subtle" disabled={state.status === "loading"}
               onClick={() => { setText(a.query); void search(a.query); }}>{a.query} <small>{countText(a.count)} teklif</small></button>)}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compareOffers, marketQuery, offerPriceText, offerTotalText, parseShipping, serpOffers, shippingText } from "../lib/commerce/market";
+import { compareOffers, marketQuery, offerPriceText, offerTotalText, parseShipping, screenClass, serpOffers, shippingText } from "../lib/commerce/market";
 import { signInUrl, siteUrl, viewFromLocation } from "../lib/site-name";
 
 type Row = Record<string, unknown>;
@@ -223,6 +223,64 @@ test("aranan ekran boyutu teklifte doğrulanır; daha ucuz 65 inç, 55 inç aram
     ["Hepsiburada","Farklı ölçü"],["n11","Farklı ölçü"],["Mağaza B","Ölçü doğrulanamadı"]]);
   assert.equal(open.offers.find(o=>o.id===open.winnerId)?.store,"Trendyol");
   assert.deepEqual(open.alternatives,[{query:"Samsung Q60C TV 55 inç",count:2},{query:"Samsung Q60C TV 43 inç",count:1},{query:"Samsung Q60C TV 65 inç",count:1}]);
+});
+
+test("“139 Ekran” araması ekran boyutu olarak uygulanır; doğrulanamayan eşdeğerlik farklı boyutu kazandırmaz",()=>{
+  // Ekran sınıfı cm aralığı: 55 inç = 139,7 cm → 137–140; iki sınıfa düşen 107 (42/43) ve 125 (49/50) dönüştürülmez.
+  assert.deepEqual([139,140,163,164,108,107,125].map(screenClass),[55,55,65,65,43,null,null]);
+  const tv=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const rows=[
+    tv(1,"Trendyol",30000,"Samsung Q60C 55 inç QLED TV"),
+    tv(2,"Hepsiburada",28000,"Samsung Q60C 65 inç QLED TV"),
+    tv(3,"n11",28500,"Samsung Q60C 65 inç QLED TV"),
+    tv(4,"Mağaza A",29500,"Samsung Q60C 139 Ekran QLED TV"),
+    tv(5,"Mağaza B",29800,"Samsung Q60C 140 cm Ekran QLED TV"),
+    tv(6,"Mağaza C",27000,"Samsung Q60C QLED TV"),
+    tv(7,"Mağaza D",26000,"Samsung Q60C 125 Ekran QLED TV"),
+  ];
+  const result=run("Samsung Q60C 139 Ekran TV",rows);
+  assert.equal(result.modelCheck,"verified","“139” model kodu sayılmaz");
+  assert.deepEqual(result.reference.measures,["139 Ekran"]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Mağaza A","exact",null],["Mağaza B","exact",null],["Trendyol","exact",null],
+    ["Hepsiburada","similar","Farklı ölçü"],["n11","similar","Farklı ölçü"],
+    ["Mağaza C","similar","Ölçü doğrulanamadı"],["Mağaza D","similar","Ölçü doğrulanamadı"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.store,"Mağaza A","65 inç daha ucuz ve daha çok olsa da kazanamaz");
+  // Sorgudaki cm iki sınıfa düşüyorsa inç teklifiyle eşdeğerlik doğrulanamaz; yalnızca aynı cm yazan teklif eşleşir.
+  const ambiguous=run("Samsung Q60C 125 Ekran TV",[tv(1,"Trendyol",25000,"Samsung Q60C 50 inç QLED TV"),tv(2,"Hepsiburada",25500,"Samsung Q60C 125 Ekran QLED TV")]);
+  assert.deepEqual(ambiguous.offers.map(o=>[o.store,o.match,o.reason]),[["Hepsiburada","exact",null],["Trendyol","similar","Ölçü doğrulanamadı"]]);
+});
+
+test("boyutsuz aramada varsayılan, kaynakta bulunan ve ölçüleri doğrulanmış bir teklif grubudur",()=>{
+  const tv=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  // Tek bilinen boyut varken ölçüsü yazmayan daha ucuz teklif doğrulanmış gruba girmez.
+  const single=run("Samsung Q60C TV",[tv(1,"Trendyol",30000,"Samsung Q60C 55 inç QLED TV"),tv(2,"Hepsiburada",27000,"Samsung Q60C QLED TV")]);
+  assert.deepEqual(single.reference.measures,["55 inç"]);
+  assert.deepEqual(single.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Hepsiburada","similar","Ölçü doğrulanamadı"]]);
+  assert.equal(single.offers.find(o=>o.id===single.winnerId)?.store,"Trendyol");
+  // Boyut ve yenileme hızı birlikte seçilir: her ölçünün çoğunluğu ayrı seçilse kaynakta olmayan 55 inç/120 Hz çıkardı.
+  const combo=run("Samsung Q60C TV",[
+    tv(1,"Trendyol",30000,"Samsung Q60C 55 inç 60 Hz QLED TV"),
+    tv(2,"Hepsiburada",31000,'Samsung Q60C 55" 60Hz QLED TV'),
+    tv(3,"n11",40000,"Samsung Q60C 65 inç 120 Hz QLED TV"),
+    tv(4,"Mağaza A",20000,"Samsung Q60C 43 inç 120 Hz QLED TV"),
+    tv(5,"Mağaza B",25000,"Samsung Q60C 50 inç 120 Hz QLED TV"),
+    tv(6,"Mağaza C",19000,"Samsung Q60C 120 Hz QLED TV"),
+  ]);
+  assert.deepEqual(combo.reference.measures,["55 inç","60 Hz"]);
+  assert.deepEqual(combo.offers.filter(o=>o.match==="exact").map(o=>o.store),["Trendyol","Hepsiburada"]);
+  assert.deepEqual(combo.offers.filter(o=>o.match==="similar").map(o=>[o.store,o.reason]),[
+    ["n11","Farklı ölçü"],["Mağaza A","Farklı ölçü"],["Mağaza B","Farklı ölçü"],["Mağaza C","Ölçü doğrulanamadı"]]);
+  assert.equal(combo.offers.find(o=>o.id===combo.winnerId)?.store,"Trendyol");
+  assert.deepEqual(combo.alternatives.map(a=>[a.query,a.count]),[
+    ["Samsung Q60C TV 55 inç 60 Hz",2],["Samsung Q60C TV 43 inç 120 Hz",1],["Samsung Q60C TV 50 inç 120 Hz",1],["Samsung Q60C TV 65 inç 120 Hz",1]]);
+  // Eşit büyüklükteki gruplarda sağlayıcı sırasındaki ilk grup seçilir.
+  const tie=run("Samsung Q60C TV",[tv(1,"Trendyol",40000,"Samsung Q60C 65 inç QLED TV"),tv(2,"Hepsiburada",30000,"Samsung Q60C 55 inç QLED TV")]);
+  assert.deepEqual([tie.reference.measures,tie.offers.find(o=>o.id===tie.winnerId)?.store],[["65 inç"],"Trendyol"]);
+  // Telefonda 10 inçten küçük ekran tek değerle yazılıyorsa varyant sayılmaz; yazmayan teklif dışarıda kalmaz.
+  const phone=run("iPhone 15 128GB",[offer(1,"Trendyol",35000,{title:"Apple iPhone 15 128GB 6,1 inç",delivery:"Ücretsiz kargo"}),
+    offer(2,"Hepsiburada",34000,{title:"Apple iPhone 15 128 GB",delivery:"Ücretsiz kargo"})]);
+  assert.deepEqual(phone.offers.map(o=>o.match),["exact","exact"]);
 });
 
 test("kargo tutarı kargo ifadesine bağlanır; ürün fiyatı kargo sayılmaz",()=>{

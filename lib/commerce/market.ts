@@ -230,7 +230,10 @@ export function modelTokens(text: string): string[] {
     .replace(/[çğıöşü]/g, c => fold[c]).replace(/(\p{L})(?=\p{N})|(\p{N})(?=\p{L})/gu, "$1$2 ")
     .replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter(Boolean);
 }
-type Measure = { dim: string; value: number; raw: string; text: string };
+/**
+ * key: karşılaştırma anahtarı. value: ortak ölçekte değer; ekran sınıfı doğrulanamayan "125 Ekran" için null (anahtar "cm125").
+ */
+type Measure = { dim: string; key: string; value: number | null; raw: string; text: string };
 // Varyantı belirleyen ölçüler; aynı boyuttaki birimler ortak ölçeğe çevrilir (cm → mm, kg → g, L → ml). İnç ile cm çevrilmez.
 const measurePattern = /(\d+(?:[.,]\d+)?)\s*(mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi)(?![\p{L}\p{N}])/gu;
 const measureUnits: Record<string, [string, number]> = {
@@ -239,14 +242,36 @@ const measureUnits: Record<string, [string, number]> = {
   mm: ["mm", 1], cm: ["mm", 10], m: ["mm", 1000], km: ["mm", 1e6], mg: ["g", 0.001], g: ["g", 1], gr: ["g", 1], gram: ["g", 1], kg: ["g", 1000],
   ml: ["ml", 1], cl: ["ml", 10], l: ["ml", 1000], lt: ["ml", 1000], litre: ["ml", 1000], v: ["v", 1], volt: ["v", 1], bar: ["bar", 1], rpm: ["rpm", 1], dpi: ["dpi", 1],
 };
-/** Metindeki ölçüler: "55 inç", "65\"", "1,5 L", "750 g". 4G/5G gibi ağ adları ölçü sayılmaz. */
+/**
+ * TV ekranı Türkiye'de "139 Ekran" gibi cm ile de yazılır (55 inç = 139,7 cm; üreticiler 139 veya 140 yazar).
+ * Bir ekran sınıfı için kabul edilen cm aralığı [⌊2,54·inç⌋ − 2, ⌈2,54·inç⌉]. İki sınıfa birden düşen değerler
+ * (107, 122, 125, 216) belirsizdir ve dönüştürülmez; böyle bir teklif inç teklifiyle eşleşmiş sayılmaz.
+ */
+const screenClasses = [24, 28, 32, 40, 42, 43, 48, 49, 50, 55, 58, 60, 65, 70, 75, 77, 83, 85, 86, 98, 100];
+const screenByCm = new Map<number, number | null>();
+for (const inch of screenClasses) {
+  for (let cm = Math.floor(inch * 2.54) - 2; cm <= Math.ceil(inch * 2.54); cm++) screenByCm.set(cm, screenByCm.has(cm) ? null : inch);
+}
+/** cm ile yazılmış ekranın inç sınıfı; aralık dışında veya iki sınıfa düşüyorsa null. */
+export const screenClass = (cm: number) => screenByCm.get(Math.round(cm)) ?? null;
+const screenPattern = /(\d{2,3}(?:[.,]\d)?)\s*(?:cm\s*)?ekran(?![\p{L}\p{N}])/gu;
+const decimal = (raw: string) => Number(raw.replace(",", "."));
+/** Metindeki ölçüler: "55 inç", "65\"", "139 Ekran" (→ 55 inç), "1,5 L", "750 g". 4G/5G gibi ağ adları ölçü sayılmaz. */
 export function measuresOf(text: string): Measure[] {
-  const t = lower(text).replace(/ı/g, "i").replace(/(?<![\p{N}.,])[2-5]g(?![\p{L}\p{N}])/gu, " ");
-  return [...t.matchAll(measurePattern)].flatMap(m => {
-    const [dim, factor] = measureUnits[m[2]];
-    const value = Math.round(Number(m[1].replace(",", ".")) * factor * 1000) / 1000;
-    return Number.isFinite(value) && value > 0 ? [{dim, value, raw: m[1], text: m[0].trim()}] : [];
+  // Eşleşmeler küçük harfli metinde aranır; değiştirmeler aynı uzunlukta yapılır ki gösterim özgün yazımdan alınabilsin.
+  const blank = (m: string) => " ".repeat(m.length);
+  let t = lower(text).replace(/ı/g, "i").replace(/(?<![\p{N}.,])[2-5]g(?![\p{L}\p{N}])/gu, blank);
+  const shown = (m: RegExpMatchArray) => (t.length === text.length ? text.slice(m.index!, m.index! + m[0].length) : m[0]).trim();
+  const screens = [...t.matchAll(screenPattern)].map((m): Measure => {
+    const inch = screenClass(decimal(m[1]));
+    return {dim: "inç", key: inch === null ? "cm" + Math.round(decimal(m[1])) : String(inch), value: inch, raw: m[1], text: shown(m)};
   });
+  t = t.replace(screenPattern, blank);
+  return [...screens, ...[...t.matchAll(measurePattern)].flatMap((m): Measure[] => {
+    const [dim, factor] = measureUnits[m[2]];
+    const value = Math.round(decimal(m[1]) * factor * 1000) / 1000;
+    return Number.isFinite(value) && value > 0 ? [{dim, key: String(value), value, raw: m[1], text: shown(m)}] : [];
+  })];
 }
 const byDimension = (measures: Measure[]) => {
   const map = new Map<string, Measure[]>();
@@ -338,8 +363,9 @@ const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace
  * Teklifleri eşleştirir ve sıralar. Kesin eşleşme: aynı model ve varyant, ölçü, depolama, paket adedi ve ürün durumu.
  * Metin aramasında sorgunun bütün model kelimeleri başlıkta geçmeli ve başlıkta sorguda olmayan model kodu veya varyant
  * (Pro, Max, Plus…) bulunmamalı; sorguda model kodu yoksa (ör. "Kahve makinesi") hiçbir teklif aynı ürün sayılmaz.
- * Sorgudaki ölçü (ör. "55 inç") teklifte aynı değerle geçmeli; sorguda olmayan bir ölçüde teklifler çelişiyorsa
- * (43/55/65 inç) en sık değer karşılaştırılır, diğerleri ayrılır ve seçenek olarak sunulur.
+ * Sorgudaki ölçü (ör. "55 inç" veya "139 Ekran") teklifte aynı değerle veya doğrulanabilen eşdeğer ekran sınıfıyla
+ * geçmeli. Sorguda olmayan varyant ölçülerinde kaynakta bulunan en kalabalık ölçü grubu karşılaştırılır; diğer gruplar
+ * seçenek olarak sunulur, ölçüsü yazmayan teklif doğrulanmış gruba girmez.
  * Barkod aramasında barkod teklifin başlığında veya eklerinde geçmeli; aynı Google ürün kaydındaki teklifler buna bağlanır.
  * Barkod doğrulanamazsa açık model kodu olan başlıklar, barkod doğrulanmış sayılmadan model adıyla arama olarak sunulur.
  * Referans kapasite önce sorgudan, yoksa doğrulanmış tekliflerin en sık değerinden gelir. Kazanan yalnızca kesin
@@ -354,7 +380,7 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
   const hits = kind === "barcode" ? drafts.filter(d => d.barcodes.some(b => sameBarcode(b, query))) : [];
   const anchored = new Set(hits.map(d => d.productId).filter((id): id is string => !!id));
   const alternatives = new Map<string, number>();
-  const suggest = (q: string | null) => { if (q) alternatives.set(q, (alternatives.get(q) ?? 0) + 1); };
+  const suggest = (q: string | null, count = 1) => { if (q) alternatives.set(q, (alternatives.get(q) ?? 0) + count); };
   const modelReason = (d: Draft): string | null => {
     if (kind === "barcode") {
       if (hits.includes(d)) return null;
@@ -374,33 +400,44 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     if (extra.variants.length) return "Farklı model veya varyant";
     if (extra.codes.length) return "Ek model kodu doğrulanamadı";
     for (const [dim, wanted] of queryMeasures) {
-      const have = own.get(dim);
-      if (!have) return "Ölçü doğrulanamadı";
-      if (!have.some(m => wanted.some(w => w.value === m.value))) return "Farklı ölçü";
+      const keys = new Set((own.get(dim) ?? []).map(m => m.key));
+      if (keys.size === 1 && wanted.some(w => keys.has(w.key))) continue;
+      // Ölçü yoksa, başlıkta çelişen değerler varsa veya eşdeğerlik (cm ↔ inç) doğrulanamıyorsa farklı boyut kazanamaz.
+      const unverifiable = keys.size !== 1 || wanted.some(w => w.value === null) || (own.get(dim) ?? []).some(m => m.value === null);
+      return unverifiable ? "Ölçü doğrulanamadı" : "Farklı ölçü";
     }
     return null;
   };
   const reasons = new Map(drafts.map(d => [d, modelReason(d)]));
-  // Sorguda olmayan bir ölçüde aynı modelin teklifleri çelişiyorsa (43/55/65 inç) en sık değer karşılaştırılır.
-  // Uzunluk (cm, mm, m) bunun dışında: TV'de 138/139 cm gibi yuvarlama farkı ve kablo boyu varyant değildir.
+  // Sorguda olmayan ölçüler: aynı modelin teklifleri bir ölçüde çelişiyorsa (43/55/65 inç) ya da ekran 10 inç ve
+  // üzeriyse (TV, monitör, dizüstü, tablet aynı adla farklı boyutta satılır) bu ölçüler varyanttır. Varyant ölçülerinin
+  // hepsi tek değerle yazılmış teklifler aynı imzada toplanır; kaynakta gerçekten bulunan en kalabalık imza (eşitlikte
+  // sağlayıcı sırasında ilk) karşılaştırılır. Böylece "55 inç/120 Hz" gibi hiçbir teklifte olmayan bir birleşim seçilmez.
+  // Ölçüsü yazmayan veya çelişen teklif doğrulanmış gruba girmez. Uzunluk (cm, mm, m) varyant sayılmaz.
   const matched = drafts.filter(d => reasons.get(d) === null);
   const measured = new Map(matched.map(d => [d, byDimension(measuresOf(d.title))]));
   const referenceMeasures = [...queryMeasures.values()].map(list => list[0].text);
-  for (const dim of new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))) {
-    if (queryMeasures.has(dim) || dim === "mm") continue;
-    const first = (d: Draft) => measured.get(d)!.get(dim)?.[0] ?? null;
-    const values = matched.map(first).filter((m): m is Measure => !!m);
-    if (new Set(values.map(m => m.value)).size < 2) continue;
-    const common = mostCommon(values.map(m => m.value))!;
-    referenceMeasures.push(values.find(m => m.value === common)!.text);
-    // Her değer için tek seçenek; ilk görülen yazım kullanılır ("55 inç" ve 55" aynı seçenektir).
-    for (const m of values) suggest(marketQuery(query + " " + values.find(v => v.value === m.value)!.text)?.query ?? null);
+  const variantDims = [...new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))].filter(dim => !queryMeasures.has(dim) && dim !== "mm" &&
+    (new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key))).size > 1 ||
+      (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(m => (m.value ?? 0) >= 10)))))
+    .sort((a, b) => Number(b === "inç") - Number(a === "inç") || a.localeCompare(b));
+  if (variantDims.length) {
+    const groups = new Map<string, { offers: Draft[]; measures: Measure[] }>();
     for (const d of matched) {
-      if (reasons.get(d) !== null) continue;
-      const m = first(d);
-      if (!m) reasons.set(d, "Ölçü doğrulanamadı");
-      else if (m.value !== common) reasons.set(d, "Farklı ölçü");
+      const picked = variantDims.map(dim => measured.get(d)!.get(dim) ?? []);
+      if (picked.some(list => new Set(list.map(m => m.key)).size !== 1)) { reasons.set(d, "Ölçü doğrulanamadı"); continue; }
+      const key = picked.map(list => list[0].key).join("|");
+      const group = groups.get(key) ?? {offers: [], measures: picked.map(list => list[0])};
+      group.offers.push(d);
+      groups.set(key, group);
     }
+    // Map ekleme sırası sağlayıcı sırasıdır; eşit sayıda ilk görülen grup seçilir.
+    const chosen = [...groups.values()].reduce<{ offers: Draft[]; measures: Measure[] } | null>((best, g) => !best || g.offers.length > best.offers.length ? g : best, null);
+    for (const group of groups.values()) {
+      if (groups.size > 1) suggest(marketQuery(query + " " + group.measures.map(m => m.text).join(" "))?.query ?? null, group.offers.length);
+      if (group !== chosen) for (const d of group.offers) reasons.set(d, "Farklı ölçü");
+    }
+    if (chosen) referenceMeasures.push(...chosen.measures.map(m => m.text));
   }
   const candidates = drafts.filter(d => reasons.get(d) === null);
   const reference: MarketReference = {
