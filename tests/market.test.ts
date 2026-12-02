@@ -277,6 +277,16 @@ test("boyutsuz aramada varsayılan, kaynakta bulunan ve ölçüleri doğrulanmı
   // Eşit büyüklükteki gruplarda sağlayıcı sırasındaki ilk grup seçilir.
   const tie=run("Samsung Q60C TV",[tv(1,"Trendyol",40000,"Samsung Q60C 65 inç QLED TV"),tv(2,"Hepsiburada",30000,"Samsung Q60C 55 inç QLED TV")]);
   assert.deepEqual([tie.reference.measures,tie.offers.find(o=>o.id===tie.winnerId)?.store],[["65 inç"],"Trendyol"]);
+  // Sınıfı belirsiz "125 Ekran" inç sınıfına atanmaz (anahtar cm125) ama büyük ekran sayılır; ölçüsüz teklif kazanamaz.
+  const raw=run("Samsung Q60C TV",[tv(1,"Trendyol",30000,"Samsung Q60C 125 Ekran QLED TV"),tv(2,"Hepsiburada",27000,"Samsung Q60C QLED TV"),
+    tv(3,"n11",30500,"Samsung Q60C 125 Ekran Smart TV")]);
+  assert.deepEqual(raw.reference.measures,["125 Ekran"]);
+  assert.deepEqual(raw.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["n11","exact",null],["Hepsiburada","similar","Ölçü doğrulanamadı"]]);
+  assert.equal(raw.offers.find(o=>o.id===raw.winnerId)?.store,"Trendyol");
+  // Aynı cm grubu inç teklifiyle birleşmez: 125 Ekran ile 50 inç ayrı gruplardır.
+  const split=run("Samsung Q60C TV",[tv(1,"Trendyol",30000,"Samsung Q60C 125 Ekran QLED TV"),tv(2,"Hepsiburada",29000,"Samsung Q60C 50 inç QLED TV"),
+    tv(3,"n11",30500,"Samsung Q60C 125 Ekran Smart TV")]);
+  assert.deepEqual(split.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["n11","exact",null],["Hepsiburada","similar","Farklı ölçü"]]);
   // Telefonda 10 inçten küçük ekran tek değerle yazılıyorsa varyant sayılmaz; yazmayan teklif dışarıda kalmaz.
   const phone=run("iPhone 15 128GB",[offer(1,"Trendyol",35000,{title:"Apple iPhone 15 128GB 6,1 inç",delivery:"Ücretsiz kargo"}),
     offer(2,"Hepsiburada",34000,{title:"Apple iPhone 15 128 GB",delivery:"Ücretsiz kargo"})]);

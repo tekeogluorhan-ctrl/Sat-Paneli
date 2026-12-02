@@ -109,3 +109,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `Measure` karşılaştırma anahtarı (`key`) taşıyor; `screenClass` cm → inç ekran sınıfı. 10 inçten küçük ekran (telefon) tek değerle yazılıyorsa varyant sayılmıyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #20 PR #22 belirsiz cm ekran eşiği · PR #22 · Yazan: Claude
+- Ne değişti: Sınıfı belirsiz cm ekran ölçüsü ("125 Ekran", anahtar `cm125`) büyük ekran eşiğinde ham cm / 2,54 ile değerlendiriliyor. "Samsung Q60C TV" aramasında 125 Ekran teklifleri doğrulanmış grup oluyor; ölçüsü yazmayan daha ucuz teklif "Ölçü doğrulanamadı" ile dışarıda kalıyor ve kazanamıyor. 125 Ekran ile 50 inç ayrı gruplar.
+- Mimari kararlar / yeni kurallar: `screenInches` yalnızca eşik içindir; eşleşme anahtarı değişmedi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.

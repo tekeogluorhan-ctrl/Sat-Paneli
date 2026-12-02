@@ -256,6 +256,11 @@ for (const inch of screenClasses) {
 export const screenClass = (cm: number) => screenByCm.get(Math.round(cm)) ?? null;
 const screenPattern = /(\d{2,3}(?:[.,]\d)?)\s*(?:cm\s*)?ekran(?![\p{L}\p{N}])/gu;
 const decimal = (raw: string) => Number(raw.replace(",", "."));
+/**
+ * Büyük ekran eşiği için yaklaşık inç: sınıfı belirsiz cm ölçüsünde ("125 Ekran" → anahtar cm125) ham cm / 2,54.
+ * Yalnızca eşik içindir; eşleşme anahtarı cm125 olarak kalır, inç sınıfına atanmaz.
+ */
+const screenInches = (m: Measure) => m.value ?? (m.key.startsWith("cm") ? Number(m.key.slice(2)) / 2.54 : 0);
 /** Metindeki ölçüler: "55 inç", "65\"", "139 Ekran" (→ 55 inç), "1,5 L", "750 g". 4G/5G gibi ağ adları ölçü sayılmaz. */
 export function measuresOf(text: string): Measure[] {
   // Eşleşmeler küçük harfli metinde aranır; değiştirmeler aynı uzunlukta yapılır ki gösterim özgün yazımdan alınabilsin.
@@ -419,7 +424,7 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
   const referenceMeasures = [...queryMeasures.values()].map(list => list[0].text);
   const variantDims = [...new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))].filter(dim => !queryMeasures.has(dim) && dim !== "mm" &&
     (new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key))).size > 1 ||
-      (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(m => (m.value ?? 0) >= 10)))))
+      (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(m => screenInches(m) >= 10)))))
     .sort((a, b) => Number(b === "inç") - Number(a === "inç") || a.localeCompare(b));
   if (variantDims.length) {
     const groups = new Map<string, { offers: Draft[]; measures: Measure[] }>();
