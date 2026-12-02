@@ -8,6 +8,7 @@ const paths=(await readdir(root,{recursive:true})).filter(p=>p.endsWith(".js")&&
 const panelOwnerEmail="panel-owner@example.test";
 const shopFixtures=new Map([["4101",{quantity:8,orders:[]}],["4102",{quantity:7,orders:[]}]]);
 const stockWrites=[], stockBatches=new Map();
+const orderDetailRequests=[];
 const mf = new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root,
@@ -39,6 +40,11 @@ const mf = new Miniflare({
       return Response.json({status:"COMPLETED",items:[{status:"SUCCESS",failureReasons:[]}]});
     }
     if(url.pathname.endsWith("/claims"))return Response.json({content:[],totalPages:1});
+    if(url.pathname.endsWith("/v2/orders")){
+      const number=url.searchParams.get("orderNumber");
+      orderDetailRequests.push({account,number});
+      return Response.json({content:[...shop.orders,...(shop.detailOnly??[])].filter(row=>row.orderNumber===number)});
+    }
     return new Response("unexpected test path",{status:502});
   },
   d1Databases: ["DB"],
@@ -374,6 +380,40 @@ try {
   for(let attempt=0;attempt<3;attempt++)await stockJob(stockUser,{});
   assert.deepEqual([...shopFixtures.values()].map(shop=>shop.quantity),[0,0]);
 
+  // #18: salt okunur sipariş detayı, mağaza sınırı ve iki paket.
+  const detailUser="order-detail-qa";
+  const tracked=(account,id,status,extra={})=>({...orderPackage(id,"SAME-1",Date.now()-3_600_000),shipmentPackageStatus:status,
+    cargoProviderName:"Kargo "+account,cargoTrackingNumber:"TRK-"+id,cargoTrackingLink:"https://kargo.example.com/"+id,...extra});
+  shopFixtures.set("4201",{quantity:1,orders:[tracked("4201","pkg-a","Delivered"),tracked("4201","pkg-b","Shipped",{cargoTrackingLink:"http://kargo.example.com/pkg-b"})]});
+  shopFixtures.set("4202",{quantity:1,orders:[tracked("4202","pkg-c","Created",{cargoProviderName:null,cargoTrackingNumber:null,cargoTrackingLink:null})]});
+  for(const account of ["4201","4202"]){
+    const connected=await links(detailUser,{action:"connect",channel:"trendyol",values:{account,key:"fixture-key",secret:"fixture-secret"}});
+    assert.equal(connected.status,200,JSON.stringify(connected.result));
+  }
+  const detailFetch=(user,params)=>mf.dispatchFetch(origin+"/api/orders?"+new URLSearchParams(params),{
+    headers:user?{"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"}:{},
+  });
+  const orderDetail=async (user,params)=>{
+    const response=await detailFetch(user,params);
+    return {status:response.status,cache:response.headers.get("cache-control"),body:await response.json()};
+  };
+  assert.equal((await orderDetail(null,{channel:"trendyol",account:"4201",id:"pkg-a"})).status,401);
+  assert.equal((await orderDetail(detailUser,{channel:"amazon",account:"4201",id:"pkg-a"})).status,400);
+  const twoPackages=await orderDetail(detailUser,{channel:"trendyol",account:"4201",id:"pkg-a"});
+  assert.equal(twoPackages.status,200,JSON.stringify(twoPackages.body));
+  assert.equal(twoPackages.cache,"private, no-store");
+  assert.deepEqual(twoPackages.body.detail.packages.map(p=>[p.id,p.state,p.trackingNumber,p.trackingUrl]),[
+    ["pkg-a","delivered","TRK-pkg-a","https://kargo.example.com/pkg-a"],["pkg-b","shipped","TRK-pkg-b",null]]);
+  const otherStore=await orderDetail(detailUser,{channel:"trendyol",account:"4202",id:"pkg-c"});
+  assert.equal(otherStore.status,200,JSON.stringify(otherStore.body));
+  assert.deepEqual(otherStore.body.detail.packages.map(p=>[p.id,p.carrier,p.trackingNumber]),[["pkg-c",null,null]]);
+  assert.deepEqual(orderDetailRequests.slice(-2),[{account:"4201",number:"SAME-1"},{account:"4202",number:"SAME-1"}]);
+  const requests=orderDetailRequests.length;
+  assert.equal((await orderDetail(detailUser,{channel:"trendyol",account:"4202",id:"pkg-a"})).status,404);
+  assert.equal((await orderDetail("beta",{channel:"trendyol",account:"4201",id:"pkg-a"})).status,404);
+  assert.equal((await orderDetail(stockUser,{channel:"trendyol",account:"4201",id:"pkg-a"})).status,404);
+  assert.equal(orderDetailRequests.length,requests,"yetkisiz istek kanala gitmez");
+
   const mcp=async (method,params,headers={})=>{
     const res=await mf.dispatchFetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json",...headers},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
@@ -398,7 +438,7 @@ try {
   const checked=await jobFetch("GET","test-stock-job");
   assert.equal(checked.status,200);
   assert(Number.isFinite((await checked.json()).finishedAt));
-  console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback and authorized job access");
+  console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback, authorized job access and store-scoped order details");
 } finally {
   await mf.dispose();
 }

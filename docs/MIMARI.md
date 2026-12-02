@@ -24,7 +24,7 @@ flowchart TD
 | Panel | `app/dashboard.tsx`, `app/records.tsx`, `app/inventory.tsx`, `app/profit/`, `app/management/` | Satış özeti, sipariş ve stok, ürün kârlılığı, kanal ayrıntıları, CSV ve gerçekleşen sipariş kârlılığı |
 | Kârlılık hesabı | `lib/commerce/profit.ts` | Birim ve toplam maliyet, komisyon, marj, SKU ve para birimi bazında toplama |
 | Kanal adaptörleri | `lib/commerce/providers.ts` | Trendyol, Shopify, Hepsiburada ve n11 istekleri, yanıt doğrulama, kalemlerin ortak modele dönüştürülmesi |
-| Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts`, `app/api/management/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma |
+| Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts`, `app/api/management/route.ts`, `app/api/orders/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma; salt okunur sipariş detayı |
 | Veri ve yayın | `db/schema.ts`, `drizzle/`, `worker/index.ts` | Cloudflare D1 tabloları, SQL geçişleri, Vinext Worker giriş noktası |
 
 ## Verinin sahipliği ve güncellenmesi
@@ -58,6 +58,14 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - Trendyol fatura sorgusu giden kargo tutarını sipariş numarası ve kargo paketinin kimliğiyle eşleştirir. Kargo gideri kullanıcı tarafından da doğrulanabilir. Shopify’da ürünle eşleştirilemeyen iade düzeltmeleri için net ürün satışı elle doğrulanabilir.
 - Hepsiburada ve n11’de iade sonucu doğrulanmamış gönderiler için net adet ve net satış boş kalabilir. Satıcı kargo gideri doğrulanmış tutar olarak girilir.
 - Kargo sonrası ürün kârı, net satıştan tarihsel ürün maliyetini ve satıcı kargosunu düşer. Kâr ve marj yalnız hesaplanabilen satırlardan oluşur. Müşteriden alınan kargo ve güncel katalog fiyatı ayrıntıda ayrı alanlardır.
+
+## Sipariş detayı
+
+- Siparişler ekranında satır, mobil kart veya sipariş numarası `Sipariş detayı` penceresini açar. Pencere önce liste özetini gösterir; kanal ayrıntısı seçilen sipariş için ayrıca ve salt okunur yüklenir. Seçim değişince veya pencere kapanınca önceki istek iptal edilir.
+- `GET /api/orders?channel=&account=&id=` doğrulanmış kullanıcının o kanal ve mağazadaki son aktarımında siparişi arar; bulunamazsa kanala istek gitmez. Kanala sunucudaki kayıtta yer alan sipariş numarası veya kimliği gönderilir. Yanıt adres ve iletişim bilgisi içerebileceği için özel ve önbelleksizdir; kayıt veritabanına yazılmaz.
+- Kanal yanıtları `lib/commerce/order-detail.ts` içinde ortak modele çevrilir: kalemler, paketler (kargo firması, barkod veya kampanya kodu, takip numarası ve bağlantısı, gönderim/teslim tarihleri, hareket geçmişi), teslimat ve fatura bilgileri, ürün toplamı, indirim, KDV, müşterinin ödediği kargo ve sipariş toplamı. Trendyol Order v2 `orderNumber`, Shopify `order(id)` ve gönderileri, Hepsiburada sipariş detayı ile en fazla beş paket, n11 `shipmentPackages?orderNumber=` kullanılır. Shopify adres ve iletişim alanları ayrı sorguda okunur; izin yoksa ayrıntı yine açılır.
+- Takip bağlantısı yalnızca doğrulanabilen `https` adresiyse gösterilir. Kanalın paylaşmadığı tutar boş kalır, sıfır sayılmaz. Kargo oluşmamış paket, kanalın paylaşmadığı alan ve istek hatası ayrı gösterilir. TC kimlik numarası gösterilmez.
+- Satıcı kargo gideri ve komisyon, net kârla aynı rapor satırlarından `calculateOrderCharges` ile ayrı alanlar olarak hesaplanır ve `order-profits` yanıtında `charges` olarak döner. Eksik tutar net kârdaki eksik veri durumunu korur. Doğrudan satışta ürün dökümü ve `Elden teslim` kanal çağrısı yapılmadan gösterilir.
 
 ## Mağaza ve kategori komisyonu
 

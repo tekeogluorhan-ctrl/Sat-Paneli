@@ -157,5 +157,5 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")} reloadStock={reloadStock}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
-    </main></div>{detail&&<OrderDetail o={detail} close={()=>setDetail(null)}/>}</div>;
+    </main></div>{detail&&<OrderDetail o={detail} remote={!demo} close={()=>setDetail(null)}/>}</div>;
 }
