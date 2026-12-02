@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
 import { lineKey, managementDemo, reportRows, type Shipment } from "../lib/commerce/management";
-import { calculateOrderProfits, directOrderProfit, initialOrderProfit, orderProfitKey } from "../lib/commerce/order-profit";
+import { calculateOrderCharges, calculateOrderProfits, directOrderCharges, directOrderProfit, initialOrderProfit, orderProfitKey } from "../lib/commerce/order-profit";
 import { netDirectSale } from "../lib/commerce/direct-sale";
 
 const demo = managementDemo(Date.parse("2026-11-26T15:00:00+03:00"));
@@ -79,4 +79,35 @@ test("uses the direct sale's recorded cost, zero seller freight and zero marketp
   assert.deepEqual([row.cost,row.shipping,row.profit],[10000,0,10000]);
   assert.deepEqual(directOrderProfit(direct),{amount:10000,source:"net"});
   assert.equal(directOrderProfit({...direct,lines:[{...directLine,sales:null}]}).amount,null);
+});
+
+test("#18: sipariş detayı satıcı kargosunu ve komisyonu net kârla aynı satırlardan ayrı alanlarda verir",()=>{
+  const key = orderProfitKey(order);
+  const commissions = verified(order, 1000, "rule");
+  const charges = calculateOrderCharges([order],demo.products,demo.entries,commissions)[key];
+  const profit = calculateOrderProfits([order],demo.products,demo.entries,commissions)[key];
+  assert.equal(charges.sellerShipping,freight.amount);
+  assert.equal(charges.commission,1000*order.lines!.length);
+  assert.notEqual(profit.amount,null);
+
+  // Eksik kargo veya eksik komisyon sıfır sayılmaz; net kârın eksik veri durumu da korunur.
+  const noFreight = calculateOrderCharges([order],demo.products,[cupCost,boardCost],commissions)[key];
+  assert.equal(noFreight.sellerShipping,null);
+  assert.equal(calculateOrderProfits([order],demo.products,[cupCost,boardCost],commissions)[key].amount,null);
+  assert.equal(calculateOrderCharges([order],demo.products,demo.entries,commissions.slice(0,1))[key].commission,null);
+
+  // Aynı SKU'nun USD siparişinde satır para birimi siparişten farklıysa tutar boş kalır.
+  const mixed:Shipment = {...order,currency:"USD",lines:order.lines!.map(line=>({...line,currency:"TRY"}))};
+  assert.deepEqual(calculateOrderCharges([mixed],demo.products,demo.entries,verified(mixed,1000))[orderProfitKey(mixed)],
+    {sellerShipping:null,commission:null});
+
+  // Satır ayrıntısı olmayan eski paket için doğrulanmış paket kargosu kullanılır.
+  const legacy:Shipment = {...order,lines:undefined};
+  assert.equal(calculateOrderCharges([legacy],[],[freight],[])[orderProfitKey(legacy)].sellerShipping,freight.amount);
+  assert.equal(calculateOrderCharges([legacy],[],[],[])[orderProfitKey(legacy)].sellerShipping,null);
+});
+
+test("#18: doğrudan satışta komisyon ve satıcı kargosu yoktur",()=>{
+  const direct = {...order,channel:"manual" as const,account:"İşletme stoğu",lines:order.lines!.map(line=>({...line,unitCost:100}))};
+  assert.deepEqual(directOrderCharges(direct),{sellerShipping:0,commission:0});
 });

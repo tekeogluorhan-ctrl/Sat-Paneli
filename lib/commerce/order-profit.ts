@@ -7,9 +7,15 @@ export type OrderProfit = {
   amount: number | null;
   source: "net" | "rate" | "cancelled" | "returned" | "pending";
 };
+/** Sipariş detayındaki ticari döküm için satıcı giderleri; bilinmeyen tutar null kalır. */
+export type OrderCharges = {
+  sellerShipping: number | null;
+  commission: number | null;
+};
 export type OrderProfitReport = {
   profits: Record<string, OrderProfit>;
   revisions: Record<string, string>;
+  charges?: Record<string, OrderCharges>;
 };
 
 export const orderProfitKey = (order: Pick<Order, "channel" | "account" | "currency" | "id">) =>
@@ -25,12 +31,7 @@ export function initialOrderProfit(order: Order): OrderProfit {
   return {amount:null, source:order.status === "returned" || fullyRefunded ? "returned" : "net"};
 }
 
-export function calculateOrderProfits(
-  shipments: Shipment[],
-  products: Product[],
-  entries: ReportEntry[],
-  commissions: CommissionResult[],
-): Record<string, OrderProfit> {
+function accounting(shipments: Shipment[], products: Product[], entries: ReportEntry[], commissions: CommissionResult[]) {
   const reportByOrder = new Map<string, ReportRow[]>();
   const active = shipments.filter(order => order.status !== "cancelled" && order.status !== "pending");
   for (const row of reportRows(active, products, entries)) {
@@ -39,11 +40,20 @@ export function calculateOrderProfits(
     rows.push(row);
     reportByOrder.set(key, rows);
   }
-
   const byLine = new Map(commissions.map(commission => [commission.key, commission]));
   const packageFreight = new Map(entries
     .filter(entry => entry.kind === "freight" && entry.effective === 0)
     .map(entry => [orderProfitKey({...entry,id:entry.key}), entry.amount]));
+  return {reportByOrder, byLine, packageFreight};
+}
+
+export function calculateOrderProfits(
+  shipments: Shipment[],
+  products: Product[],
+  entries: ReportEntry[],
+  commissions: CommissionResult[],
+): Record<string, OrderProfit> {
+  const {reportByOrder, byLine, packageFreight} = accounting(shipments, products, entries, commissions);
 
   return Object.fromEntries(shipments.map((order):[string,OrderProfit] => {
     const key = orderProfitKey(order);
@@ -77,6 +87,43 @@ export function calculateOrderProfits(
     }
     return [key, Number.isSafeInteger(profit) ? {amount:profit, source:estimated ? "rate" : "net"} : initial];
   }));
+}
+
+/**
+ * Net kârla aynı rapor satırlarından satıcı kargo gideri ve komisyon toplamı.
+ * Bir satırın tutarı veya para birimi doğrulanamıyorsa toplam null kalır; eksik tutar sıfır sayılmaz.
+ */
+export function calculateOrderCharges(
+  shipments: Shipment[],
+  products: Product[],
+  entries: ReportEntry[],
+  commissions: CommissionResult[],
+): Record<string, OrderCharges> {
+  const {reportByOrder, byLine, packageFreight} = accounting(shipments, products, entries, commissions);
+  return Object.fromEntries(shipments.map((order):[string,OrderCharges] => {
+    const key = orderProfitKey(order);
+    const lines = order.lines ?? [];
+    const rows = reportByOrder.get(key) ?? [];
+    const sameCurrency = lines.every(line => !line.currency || line.currency === order.currency);
+    const complete = lines.length > 0 && rows.length === lines.length && sameCurrency;
+    const freight = packageFreight.get(key);
+    const sellerShipping = !lines.length
+      ? freight !== undefined && Number.isSafeInteger(freight) && freight >= 0 ? freight : null
+      : complete && rows.every(row => row.shipping !== null)
+        ? rows.reduce((total,row) => total + (row.shipping ?? 0),0) : null;
+    let commission: number | null = order.channel === "manual" ? 0 : lines.length && sameCurrency ? 0 : null;
+    if (order.channel !== "manual") for (const line of lines) {
+      const result = byLine.get(commissionKey(order,line));
+      const cancelledLine = line.ordered === 0 && line.units === 0 && line.sales === 0 && !line.commissionAdjusted;
+      const amount = result?.amount ?? (cancelledLine ? 0 : null);
+      commission = commission === null || amount === null ? null : commission + amount;
+    }
+    return [key, {sellerShipping, commission}];
+  }));
+}
+
+export function directOrderCharges(order: Order): OrderCharges {
+  return calculateOrderCharges([{...order,account:order.account??""}],[],[],[])[orderProfitKey(order)];
 }
 
 export function directOrderProfit(order: Order): OrderProfit {

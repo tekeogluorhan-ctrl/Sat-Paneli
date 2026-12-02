@@ -1,5 +1,5 @@
 import { channelIds, storeKey } from "@/lib/commerce/model";
-import { calculateOrderProfits } from "@/lib/commerce/order-profit";
+import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
 import { readCommissionReport } from "@/lib/commerce/commission-store";
 import { listChannels } from "@/lib/commerce/storage";
 import { and, eq, getTableColumns } from "drizzle-orm";
@@ -53,13 +53,15 @@ export async function POST(request:Request){
       const stores=await listChannels(owner);
       const shipments=stores.flatMap(store=>store.orders.map(order=>({...order,account:store.label})));
       const revisions=Object.fromEntries(stores.map(store=>[storeKey(store.channel,store.label),store.revision]));
-      if(!shipments.length)return respond({profits:{},revisions});
+      if(!shipments.length)return respond({profits:{},revisions,charges:{}});
       const [entries,commissions]=await Promise.all([
         db.select(publicColumns).from(table).where(eq(table.owner,owner)),
         readCommissionReport(owner,stores),
       ]);
-      const profits=calculateOrderProfits(shipments,stores.flatMap(store=>store.products),entries,commissions);
-      return respond({profits,revisions});
+      const products=stores.flatMap(store=>store.products);
+      const profits=calculateOrderProfits(shipments,products,entries,commissions);
+      const charges=calculateOrderCharges(shipments,products,entries,commissions);
+      return respond({profits,revisions,charges});
     }
     const connection=await db.select({secret:channels.secret,snapshot:channels.snapshot}).from(channels)
       .where(and(eq(channels.owner,owner),eq(channels.channel,input.channel),eq(channels.label,input.account))).get();
