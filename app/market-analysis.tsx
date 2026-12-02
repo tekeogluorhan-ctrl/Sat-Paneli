@@ -142,7 +142,8 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
         </div>
       </div>}
       {groups.comparable.length > 0 && <div className="market-group">
-        <h3>Karşılaştırılabilir teklifler <small>{[result.currency, ...result.reference.measures, result.reference.storage?.replaceAll("+", " · ")].filter(Boolean).join(" · ")} · aynı model, varyant, durum ve paket adedi</small></h3>
+        <h3>Karşılaştırılabilir teklifler <small>{[result.currency, ...result.reference.measures, result.reference.storage?.replaceAll("+", " · "),
+          result.reference.pack > 1 ? countText(result.reference.pack) + " adetlik paket" : null].filter(Boolean).join(" · ")} · aynı model, varyant, durum ve paket adedi</small></h3>
         <OfferTable offers={groups.comparable} winnerId={result.winnerId} caption="Karşılaştırılabilir teklifler"/>
       </div>}
       {groups.otherCurrency.length > 0 && <div className="market-group">

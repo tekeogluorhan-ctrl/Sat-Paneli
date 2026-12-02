@@ -127,3 +127,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Model kodunun başlıkta geçmesi tür kanıtı değil. Parça adı parça ifadesinin yanından alınıyor ve ana ürün aramasında aynı sonuçtaki parça tekliflerinden öğreniliyor. Sorguda paket adedi yoksa tek adet karşılaştırılıyor (tek adet teklif yoksa en sık paket adedi).
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Parça ifadesi ve parça adı taşımayan parça başlığı ayırt edilemez. Bu oturumda `npm test` (96/96) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu ve proje bağımlılıkları kurulamadığı için çalıştırılamadı. #21 bu PR `main`'e birleştirildikten sonra başlayacak.
+
+## 2026-12-02 · #23 PR #24 inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 4 satır yorumu düzeltildi. Ürün türü kararı yalnızca teklifin kendi başlığından veriliyor; diğer tekliflerden parça adı öğrenme kaldırıldı.
+  - Satılan kalemin adı parça ifadesinin yanındaki tamlamanın başı: "uyumlu kahve makinesi cezvesi" → cezve. `Arçelik TKM 3341 Kahve Makinesi` aramasında ortak "kahve" kelimesi cezveyi cihazla eşleştirmiyor; kazanan 3.089,00 TL cihaz.
+  - Parça aramasında parça adı teklifin kendi adına göre: "Cezve Sapı Yedek Parça" "Farklı yedek parça". "yedek parça" aramasında birden çok tür varsa "Parça türü seçilmedi", kazanan yok, türler seçenek.
+  - Parça ifadesiz "Arçelik TKM 3341 Cezve" sabit parça adı listesiyle "Ürün türü doğrulanamadı"; ilgisiz "DeLonghi … Filtresi" geçerli Arçelik cihazını etkilemiyor.
+  - "uyumlu"/"için" yalnızca hemen önünde sorgudaki model kodu varsa parça kanıtı; "Logitech M185 Windows Uyumlu Kablosuz Mouse" tam ürün.
+  - Tek adet teklif yoksa seçilen paket adedi tablo başlığında gösteriliyor.
+- Mimari kararlar / yeni kurallar: `partStem` parça adı kökü (iyelik eki, ğ → k). Sabit parça adı listesi (`partNouns`) yalnızca parça ifadesi olmayan başlıkta belirsizlik için kullanılıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Listede olmayan bir parça adını parça ifadesi olmadan taşıyan başlık cihaz sayılır. Bu oturumda `npm test` (101/101) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.

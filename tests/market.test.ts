@@ -409,6 +409,65 @@ test("#23 parça ayrımında para birimi, bilinmeyen kargo ve paket korumaları 
   assert.equal(result.offers.find(o=>o.id===result.winnerId)?.store,"Trendyol","kargosu bilinmeyen daha ucuz parça kazanamaz");
 });
 
+test("#23 inceleme: uzun cihaz aramasında ortak kelimeli uyumlu cezve ayrılır; tür satılan kalemden belirlenir",()=>{
+  const device=tkm(2,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL");
+  const result=run("Arçelik TKM 3341 Kahve Makinesi",[tkm(1,"Trendyol",1197,"Arçelik TKM 3341 uyumlu kahve makinesi cezvesi","Ücretsiz kargo"),device]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,308900);
+});
+
+test("#23 inceleme: yedek cezve aramasında cezve sapı ayrılır; parça adı yoksa türler seçilene kadar kazanan yok",()=>{
+  const rows=[
+    tkm(1,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+    tkm(2,"Hepsiburada",249,"Arçelik TKM 3341 Cezve Sapı Yedek Parça","Ücretsiz kargo"),
+    tkm(3,"n11",400,"Arçelik TKM 3341 Uyumlu Filtre","Ücretsiz kargo"),
+    tkm(4,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL"),
+  ];
+  const cezve=run("Arçelik TKM 3341 yedek cezve",rows);
+  assert.deepEqual(cezve.offers.find(o=>o.store==="Hepsiburada")?.reason,"Farklı yedek parça");
+  assert.deepEqual(cezve.offers.find(o=>o.id===cezve.winnerId)?.["store"],"Trendyol");
+  const any=run("Arçelik TKM 3341 yedek parça",rows);
+  assert.equal(any.winnerId,null);
+  assert.deepEqual(any.offers.filter(o=>o.reason==="Parça türü seçilmedi").map(o=>o.store),["Trendyol","Hepsiburada","n11"]);
+  assert.deepEqual(any.alternatives.map(a=>a.query).sort(),["Arçelik TKM 3341 yedek cezve","Arçelik TKM 3341 yedek filtre","Arçelik TKM 3341 yedek sap"]);
+  // Seçilen tür yeniden arandığında yalnızca o parça karşılaştırılır.
+  assert.deepEqual(run("Arçelik TKM 3341 yedek filtre",rows).offers.filter(o=>o.match==="exact").map(o=>o.store),["n11"]);
+});
+
+test("#23 inceleme: tür kararı başka tekliflere bağlı değil; eksik veya ilgisiz sonuçlar cihazı etkilemez",()=>{
+  const device=tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL");
+  const bare=run("Arçelik TKM 3341",[device,tkm(2,"Mağaza",1100,"Arçelik TKM 3341 Cezve","Ücretsiz kargo")]);
+  assert.deepEqual(bare.offers.map(o=>[o.store,o.match,o.reason]),[["Arçelik","exact",null],["Mağaza","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(bare.offers.find(o=>o.id===bare.winnerId)?.store,"Arçelik","1.100,00 TL'lik cezve kazanamaz");
+  const unrelated=run("Arçelik TKM 3341",[device,tkm(2,"Trendyol",300,"DeLonghi EC685 Uyumlu Kahve Makinesi Filtresi","Ücretsiz kargo"),
+    tkm(3,"n11",3050,"Arçelik TKM 3341 Filtre Kahve Makinesi Siyah","Ücretsiz kargo")]);
+  assert.deepEqual(unrelated.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["n11","exact",null],["Arçelik","exact",null],["Trendyol","similar","Model eşleşmesi doğrulanamadı"]]);
+});
+
+test("#23 inceleme: uyumluluk özelliği tam ürünü aksesuar yapmaz; model kodundan hemen sonra gelirse parçadır",()=>{
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Logitech M185",[
+    mouse(1,"Trendyol",400,"Logitech M185 Windows Uyumlu Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",420,"Logitech M185 Kablosuz Mouse"),
+    mouse(3,"n11",90,"Logitech M185 Uyumlu Mouse Pad"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["Hepsiburada","exact",null],["n11","similar","Uyumlu yedek parça veya aksesuar"]]);
+});
+
+test("#23 inceleme: tek adet teklif yoksa karşılaştırma tek bir çoklu paket grubunda kalır",()=>{
+  const result=run("Arçelik TKM 3341 yedek cezve",[
+    tkm(1,"Trendyol",1999,"Arçelik TKM 3341 2'li Yedek Cezve","Ücretsiz kargo"),
+    tkm(2,"Hepsiburada",2050,"Arçelik TKM 3341 Yedek Cezve 2 Adet","Ücretsiz kargo"),
+    tkm(3,"n11",2800,"Arçelik TKM 3341 3'lü Yedek Cezve","Ücretsiz kargo"),
+  ]);
+  assert.equal(result.reference.pack,2);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.pack,o.match,o.reason]),[
+    ["Trendyol",2,"exact",null],["Hepsiburada",2,"exact",null],["n11",3,"similar","Farklı paket adedi"]]);
+});
+
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
   const url=new URL(signInUrl("piyasa"));
   assert.equal(url.origin,new URL(siteUrl).origin);
