@@ -1,11 +1,11 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote } from "lucide-react";
+import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
 import { type Connected, type Order, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { demoData } from "@/lib/commerce/demo";
-import { siteName } from "@/lib/site-name";
+import { siteName, viewFromLocation } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { OrderDetail, Orders, Recent } from "./records";
@@ -15,13 +15,14 @@ import { Channels, type ConnectionAction } from "./channel-settings";
 import ManagementTab from "./management/tab";
 import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
+import MarketAnalysis from "./market-analysis";
 
 type ChannelReply = { channels?: Connected[]; panel?: DirectPanel; signedIn?: boolean; error?: string };
 type DirectReply = { panel?: DirectPanel; saleId?: string; error?: string };
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
   {id:"dogrudan-satis",label:"Doğrudan satış",icon:Banknote},
-  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Ürün kârlılığı",icon:Calculator}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
+  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Ürün kârlılığı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
 ] as const;
 const headings: Record<View,[string,string]> = {
   ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
@@ -29,13 +30,14 @@ const headings: Record<View,[string,string]> = {
   "dogrudan-satis":["Doğrudan satış","Elden teslim ettiğiniz ürünlerin satışını ve stok düşümünü kaydedin."],
   urunler:["Ürünler ve stok","Mağazalarınızın ürünlerini, stoklarını ve satış fiyatlarını izleyin."],
   karlilik:["Ürün kârlılığı","Ürünlerin satış fiyatını, birim maliyetini ve kâr marjını karşılaştırın."],
+  piyasa:["Piyasa Analizi","Bir ürünü arayın; Türkiye’deki pazaryeri ve mağaza tekliflerini kargo dahil toplamla karşılaştırın."],
   yonetim:["Yönetim raporu","En çok satan ürünleri, sipariş kârlılığını ve son katalog durumunu inceleyin."],
   komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
   kanallar:["Mağaza bağlantıları","Pazaryerinizi ve e-ticaret mağazanızı panele bağlayın."],
 };
-export default function Dashboard({initial,initialError,initialDirect,initialDirectError,directSignInUrl,signedIn,initialTime}:{
+export default function Dashboard({initial,initialError,initialDirect,initialDirectError,directSignInUrl,marketSignInUrl,signedIn,initialTime}:{
   initial:Connected[];initialError:string;initialDirect:DirectPanel;initialDirectError:string;
-  directSignInUrl:string;signedIn:boolean;initialTime:number;
+  directSignInUrl:string;marketSignInUrl:string;signedIn:boolean;initialTime:number;
 }) {
   const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
   const [direct,setDirect]=useState(initialDirect),[directProblem,setDirectProblem]=useState(initialDirectError);
@@ -48,8 +50,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   useEffect(()=>{
     const read=()=>{
       const {hash,search}=window.location;
-      const v=hash.slice(1)||new URLSearchParams(search).get("view");
-      setPage(nav.some(n=>n.id===v)?v as View:"ozet");setDetail(null);
+      setPage((viewFromLocation(hash,search,nav.map(n=>n.id))??"ozet") as View);setDetail(null);
     };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[]);
@@ -133,13 +134,13 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
       <h1>{headings[page][0]}</h1><p>{headings[page][1]}</p></div>
       {(page==="siparisler"||page==="urunler")?<button className="btn primary main-cta" onClick={()=>go("dogrudan-satis")}><Plus size={17}/> Doğrudan satış</button>:
-        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
+        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&page!=="piyasa"&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
     {initialProblem&&<div className="notice warning" role="alert"><CircleAlert size={18}/>{initialProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button></div>}
-    {directProblem&&page!=="kanallar"&&page!=="komisyonlar"&&<div className="notice warning" role="alert">
+    {directProblem&&page!=="kanallar"&&page!=="komisyonlar"&&page!=="piyasa"&&<div className="notice warning" role="alert">
       <CircleAlert size={18}/>{directProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button>
     </div>}
-    {(!loadFailed&&hasError&&page!=="kanallar")&&<div className="notice warning"><CircleAlert size={18}/>En az bir mağaza yenilenemedi. Son başarılı aktarım gösteriliyor.<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button></div>}
-    {data.partial&&!loadFailed&&page!=="karlilik"&&<div className="notice warning"><Info size={17}/>Aktarım sınırına ulaşıldı. Tablolar ve toplamlar yalnızca getirilen kayıtları kapsıyor.</div>}
+    {(!loadFailed&&hasError&&page!=="kanallar"&&page!=="piyasa")&&<div className="notice warning"><CircleAlert size={18}/>En az bir mağaza yenilenemedi. Son başarılı aktarım gösteriliyor.<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button></div>}
+    {data.partial&&!loadFailed&&page!=="karlilik"&&page!=="piyasa"&&<div className="notice warning"><Info size={17}/>Aktarım sınırına ulaşıldı. Tablolar ve toplamlar yalnızca getirilen kayıtları kapsıyor.</div>}
     {problem&&<div className="notice warning" role="status"><CircleAlert size={17}/>{problem}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setProblem("")}><X size={16}/></button></div>}
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
@@ -152,6 +153,8 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
     {page==="urunler"&&!loadFailed&&<Inventory connections={stocked} example={demo?exampleCatalog:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
+    {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
+    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={marketSignInUrl}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}

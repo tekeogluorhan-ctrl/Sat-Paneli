@@ -1,0 +1,167 @@
+"use client";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucide-react";
+import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
+import { countText, dateTime } from "@/lib/commerce/model";
+import { money } from "@/lib/commerce/profit";
+
+type Reply = { result?: MarketResult; error?: string; code?: string };
+type State =
+  | { status: "idle" }
+  | { status: "loading"; query: string }
+  | { status: "done"; result: MarketResult }
+  | { status: "error"; error: string; code?: string };
+
+const sourceNames: Record<MarketSource, string> = {trendyol: "Trendyol", hepsiburada: "Hepsiburada", n11: "n11", other: "Diğer mağaza"};
+const failure = "Arama tamamlanamadı. Bağlantınızı kontrol edip yeniden deneyin.";
+
+function OfferLinks({o}: {o: MarketOffer}) {
+  return <span className="market-links">
+    {o.links.merchant && <a href={o.links.merchant} target="_blank" rel="noopener noreferrer">Satıcı sayfası<ExternalLink size={12} aria-hidden="true"/>
+      <span className="sr-only"> (yeni sekmede açılır)</span></a>}
+    {o.links.google && <a href={o.links.google} target="_blank" rel="noopener noreferrer">Google Shopping<ExternalLink size={12} aria-hidden="true"/>
+      <span className="sr-only"> (yeni sekmede açılır)</span></a>}
+    {!o.links.merchant && !o.links.google && <span className="market-muted">Bağlantı yok</span>}
+  </span>;
+}
+
+function OfferTable({offers, winnerId, caption}: {offers: MarketOffer[]; winnerId: string | null; caption: string}) {
+  return <div className="market-table-wrap"><table className="market-table">
+    <caption className="sr-only">{caption}</caption>
+    <thead><tr><th>Mağaza</th><th>Ürün</th><th className="num">Fiyat</th><th>Kargo</th><th className="num">Toplam</th><th>Kaynak</th></tr></thead>
+    <tbody>{offers.map(o => { const price = offerPriceText(o), total = offerTotalText(o);
+      return <tr key={o.id} className={o.id === winnerId ? "market-winner" : undefined}>
+      <td data-head="Mağaza"><strong>{o.store}</strong><small className={"market-source s-" + o.source}>{sourceNames[o.source]}</small>
+        {o.id === winnerId && <small className="market-best">En düşük doğrulanmış toplam</small>}</td>
+      <td data-head="Ürün"><span className="market-title">{o.title || "Ürün adı yok"}</span>
+        <span className="market-tags">
+          <small>{conditionLabel(o.condition)}</small>{o.storage && <small>{o.storage.replaceAll("+", " · ")}</small>}
+          {o.pack > 1 && <small>{countText(o.pack)} adet</small>}{o.reason && <small className="market-reason">{o.reason}</small>}
+        </span></td>
+      {/* Para birimi belirsizse özgün metin gösterilir; ₺ varsayılmaz. */}
+      <td data-head="Fiyat" className="num">{!price ? <span className="market-muted">Fiyat yok</span>
+        : price.note ? <span className="market-missing">{price.text}<small>{price.note}</small></span> : price.text}</td>
+      <td data-head="Kargo" className={o.shipping.kind === "unknown" || o.shipping.kind === "conditional" ? "market-warn" : undefined}>
+        {shippingText(o.shipping)}{o.shipping.text && o.shipping.kind !== "unknown" && <small className="market-muted">{o.shipping.text}</small>}</td>
+      <td data-head="Toplam" className="num">{total === null ? <span className="market-missing">—<small>Eksik veri</small></span>
+        : <strong>{total}</strong>}</td>
+      <td data-head="Kaynak"><OfferLinks o={o}/></td>
+    </tr>; })}</tbody>
+  </table></div>;
+}
+
+export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean; signInUrl: string}) {
+  const [text, setText] = useState("");
+  const [state, setState] = useState<State>({status: "idle"});
+  const pending = useRef<AbortController | null>(null);
+  // Sayfadan çıkınca süren arama iptal edilir.
+  useEffect(() => {
+    const request = pending;
+    return () => request.current?.abort();
+  }, []);
+
+  if (!signedIn) return <div className="notice warning direct-sign-in">
+    <Store size={18} aria-hidden="true"/>
+    <span>Piyasa Analizi için panelin bağlı olduğu ChatGPT hesabınla giriş yap. Mağaza bağlantısı gerekmez.</span>
+    <a className="btn primary" href={signInUrl} target="_top">ChatGPT ile giriş yap</a>
+  </div>;
+
+  async function search(raw: string) {
+    const query = marketQuery(raw);
+    if (!query) { setState({status: "error", error: "Aramak için 2–120 karakterlik bir ürün adı, marka/model veya 8–14 haneli barkod yazın.", code: "invalid_query"}); return; }
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setState({status: "loading", query: query.query});
+    try {
+      const response = await fetch("/api/market", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({query: query.query}), signal: controller.signal, cache: "no-store"});
+      const reply = await response.json().catch(() => null) as Reply | null;
+      if (controller.signal.aborted) return;
+      setState(response.ok && reply?.result ? {status: "done", result: reply.result} : {status: "error", error: reply?.error || failure, code: reply?.code});
+    } catch {
+      if (!controller.signal.aborted) setState({status: "error", error: failure});
+    }
+  }
+
+  const result = state.status === "done" ? state.result : null;
+  const groups = result ? {
+    comparable: result.offers.filter(o => o.group === "verified" || o.group === "missing-shipping"),
+    otherCurrency: result.offers.filter(o => o.group === "other-currency"),
+    unknownCurrency: result.offers.filter(o => o.group === "unknown-currency"),
+    similar: result.offers.filter(o => o.group === "similar"),
+    noPrice: result.offers.filter(o => o.group === "no-price"),
+  } : null;
+  const winner = result?.offers.find(o => o.id === result.winnerId) ?? null;
+
+  return <section className="market" aria-labelledby="market-search-title">
+    <form className="panel market-form" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void search(text); }} role="search">
+      <h2 id="market-search-title" className="sr-only">Ürün ara</h2>
+      <label htmlFor="market-query">Ürün adı, marka/model veya barkod</label>
+      <div className="market-input">
+        <input id="market-query" type="search" value={text} onChange={e => setText(e.target.value)} maxLength={120}
+          placeholder="ör. Apple iPhone 15 128GB veya 8690000000000" autoComplete="off" enterKeyHint="search"/>
+        <button className="btn primary" type="submit" disabled={state.status === "loading"}>
+          {state.status === "loading" ? <RefreshCw className="spin" size={16} aria-hidden="true"/> : <Search size={16} aria-hidden="true"/>} Ara</button>
+      </div>
+      <p className="market-hint">Arama yalnızca siz başlattığınızda yapılır. Sonuçlar kaydedilmez; mağaza fiyatı veya stok değiştirilmez.</p>
+    </form>
+
+    {state.status === "loading" && <p className="market-status" role="status"><RefreshCw className="spin" size={15} aria-hidden="true"/>“{state.query}” için teklifler aranıyor…</p>}
+    {state.status === "error" && <div className={"notice " + (state.code === "not_configured" ? "info" : "warning")} role="alert">
+      {state.code === "not_configured" ? <Info size={17}/> : <CircleAlert size={17}/>}<span>{state.error}</span></div>}
+
+    {result && groups && <>
+      <div className="market-summary">
+        <div><strong>“{result.query}”</strong> · {result.kind === "barcode" ? "barkod" : "ürün"} araması · {countText(result.offers.length)} teklif</div>
+        <div className="market-muted">Son kontrol {dateTime(result.checkedAt, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})} · Kaynak: Google Shopping (SerpApi)</div>
+      </div>
+      {!result.offers.length && <div className="panel empty">Bu arama için teklif bulunamadı. Farklı bir ürün adı, model veya barkod deneyin.</div>}
+      {result.offers.length > 0 && <div className={"panel market-best-card" + (winner ? "" : " market-none")} role="status">
+        {winner ? <>
+          <span className="market-muted">En düşük doğrulanmış toplam ({result.currency}, kargo dahil)</span>
+          <strong className="market-best-total">{money(winner.total!, result.currency)}</strong>
+          <span>{winner.store} · {money(winner.price!, result.currency)} + {winner.shipping.amount ? money(winner.shipping.amount, result.currency) : "ücretsiz kargo"}</span>
+          <OfferLinks o={winner}/>
+        </> : <span>Doğrulanmış toplam yok: aynı varyantta fiyatı ve kargosu birlikte bilinen bir {result.currency} teklifi bulunamadı.</span>}
+      </div>}
+      {result.offers.length > 0 && (result.modelCheck !== "verified" || result.alternatives.length > 0) && <div className="notice info market-models">
+        <Info size={17} aria-hidden="true"/>
+        <div>
+          <span>{result.modelCheck === "generic" ? "Ürün adı genel olduğu için farklı marka ve modeller aynı ürün sayılmadı. Bir model seçin veya model kodu ya da barkodla arayın."
+            : result.modelCheck === "barcode-unverified" ? (result.alternatives.length
+              ? "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Aşağıdaki seçenekler barkodu doğrulamaz, model adıyla yeni arama başlatır."
+              : "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Ürünün tam model adıyla arayın.")
+            : "Farklı model, varyant veya ölçüdeki teklifler karşılaştırmadan ayrıldı."
+              + (result.reference.measures.length ? " Karşılaştırılan ölçü: " + result.reference.measures.join(" · ") + "." : "")
+              + " Başka bir seçeneği karşılaştırmak için seçin."}</span>
+          {result.alternatives.length > 0 && <div className="market-model-list" role="group" aria-label="Model seçin">
+            {result.alternatives.map(a => <button key={a.query} type="button" className="btn subtle" disabled={state.status === "loading"}
+              onClick={() => { setText(a.query); void search(a.query); }}>{a.query} <small>{countText(a.count)} teklif</small></button>)}
+          </div>}
+        </div>
+      </div>}
+      {groups.comparable.length > 0 && <div className="market-group">
+        <h3>Karşılaştırılabilir teklifler <small>{[result.currency, ...result.reference.measures, result.reference.storage?.replaceAll("+", " · ")].filter(Boolean).join(" · ")} · aynı model, varyant, durum ve paket adedi</small></h3>
+        <OfferTable offers={groups.comparable} winnerId={result.winnerId} caption="Karşılaştırılabilir teklifler"/>
+      </div>}
+      {groups.otherCurrency.length > 0 && <div className="market-group">
+        <h3>Diğer para birimleri <small>{result.currency} teklifleriyle sıralanmaz</small></h3>
+        <OfferTable offers={groups.otherCurrency} winnerId={null} caption="Diğer para birimlerindeki teklifler"/>
+      </div>}
+      {groups.unknownCurrency.length > 0 && <div className="market-group">
+        <h3>Para birimi belirsiz <small>Sağlayıcı para birimini yazmadı; karşılaştırmaya katılmaz</small></h3>
+        <OfferTable offers={groups.unknownCurrency} winnerId={null} caption="Para birimi belirsiz teklifler"/>
+      </div>}
+      {groups.similar.length > 0 && <div className="market-group">
+        <h3>Benzer teklifler <small>Eşleşmesi doğrulanamadı; karşılaştırmaya katılmaz</small></h3>
+        <OfferTable offers={groups.similar} winnerId={null} caption="Benzer teklifler"/>
+      </div>}
+      {groups.noPrice.length > 0 && <div className="market-group">
+        <h3>Fiyatı paylaşılmayan teklifler</h3>
+        <OfferTable offers={groups.noPrice} winnerId={null} caption="Fiyatı paylaşılmayan teklifler"/>
+      </div>}
+      {result.offers.length > 0 && <p className="footnote"><Info size={14}/>Teklifler sağlayıcının döndürdüğü kadarıyla gösterilir; Trendyol, Hepsiburada, n11 ve diğer mağazaların kapsamı sağlayıcıya bağlıdır. Fiyat tahmin edilmez. Bilinmeyen veya koşullu kargo sıfır sayılmaz ve en düşük toplam seçiminde kullanılmaz.</p>}
+    </>}
+  </section>;
+}

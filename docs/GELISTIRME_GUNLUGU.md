@@ -76,3 +76,48 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Kanal ayrıntısı varsa toplam yalnızca kanaldan gelir. Liste tutarı yalnızca kanal ayrıntısı yokken, paket bazlı kanallarda "Bu paketin tutarı" etiketiyle ve aynı paketin giderleriyle gösterilir.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (69/69) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; incelemede çalıştırılmalı.
+
+## 2026-12-02 · #20 Piyasa Analizi · Pazaryerlerinde ürün ve fiyat ara · PR #22 · Yazan: Claude
+- Ne değişti: Ana menüye **Piyasa Analizi** eklendi (`app/market-analysis.tsx`, `app/market-analysis.css`). Mağaza bağlantısı gerektirmeyen salt okunur `POST /api/market` rotası ve SerpApi Google Shopping adaptörü (`lib/commerce/market-search.ts`) yazıldı. Teklif modeli, kargo ve tutar ayrıştırma, eşleşme ve sıralama `lib/commerce/market.ts` içinde. Testler: `tests/market.test.ts`, `tests/market-search.test.ts` ve `tests/panel-api.mjs` içindeki market senaryoları.
+- Mimari kararlar / yeni kurallar: Anahtar `SERPAPI_API_KEY` yalnızca Sites üretim sırrı olarak tutuluyor. Türkiye ve Türkçe parametreleri sunucuda sabit, istek süresi 12 sn. Fiyat yalnızca sağlayıcıdan geliyor, üretilmiyor. Bilinmeyen ve koşullu kargo sıfır sayılmıyor. Kesin eşleşme için model, depolama, paket adedi ve durum gerekiyor. Kazanan yalnızca doğrulanmış TRY toplamından seçiliyor. Google Shopping ve satıcı bağlantısı ayrı tutuluyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Canlıda `SERPAPI_API_KEY` tanımlanmalı. Google Shopping yanıtı çoğu zaman doğrudan satıcı bağlantısı ve yapılandırılmış kargo tutarı içermiyor; mağaza bazında bağlantı ve kargo için Immersive Product API ek kredi harcar ve bu sürüme alınmadı. Bu oturumda `npm test` çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #20 PR #22 inceleme düzeltmeleri · PR #22 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 4 satır yorumu düzeltildi.
+  - Model eşleşmesi: başlıkta sorguda olmayan model kodu veya varyant (Pro, Plus, Max…) olan teklif kesin eşleşmiyor; daha ucuz iPhone 15 Pro, iPhone 15 aramasını kazanamıyor. Model kodu olmayan genel aramada ("Kahve makinesi") kazanan seçilmiyor; bulunan modeller daha dar arama düğmesi olarak sunuluyor. Barkod aramasında barkod teklifte geçmiyorsa en sık ürün kaydı seçilmiyor.
+  - Kargo: ücret yalnızca para birimiyle yazılmış tutardan okunuyor; "3 gün içinde teslimat" bilinmiyor, "Üyelere özel ücretsiz kargo" koşullu kalıyor.
+  - Para birimi: fiyat metninde para birimi yoksa (`"1.050,00"`) teklif "Para birimi belirsiz" grubunda özgün metniyle gösteriliyor, ₺ varsayılmıyor ve toplamı boş kalıyor.
+  - Giriş: Piyasa Analizi giriş bağlantısı `/?view=piyasa` adresine dönüyor.
+- Mimari kararlar / yeni kurallar: `MarketResult` içine `modelCheck` ve `alternatives`, `MarketOffer` içine `priceText` ve `barcodes`, `ShippingInfo` içine `currency` eklendi; yeni grup `unknown-currency`. Fiyat, toplam ve kargo metni `offerPriceText`, `offerTotalText`, `shippingText` saf fonksiyonlarında. `signInUrl` ve `viewFromLocation` `lib/site-name.ts` içinde.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Başlıkta üretici parça kodu (ör. MTP43TU/A) olan teklif "Ek model kodu doğrulanamadı" gerekçesiyle ayrılıyor; bu bilinçli olarak temkinli. Bu oturumda `npm test` (87/87) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; tarayıcıda giriş → arama akışı denenemedi.
+
+## 2026-12-02 · #20 PR #22 ikinci inceleme düzeltmeleri · PR #22 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 3 satır yorumu düzeltildi.
+  - Ölçü: sorgudaki ekran boyutu gibi ölçü teklifte doğrulanıyor. "Samsung Q60C 55 inç TV" aramasında daha ucuz 65 inç "Farklı ölçü", boyutsuz teklif "Ölçü doğrulanamadı" oluyor; kazanan 55 inç. Sorguda boyut yoksa çelişen boyutlarda en sık değer karşılaştırılıyor, diğerleri seçenek olarak sunuluyor. 4K, Ultra HD ve "139 Ekran" model kodu veya varyant sayılmıyor.
+  - Kargo: tutar kargo kelimesiyle aynı ifadeye bağlanıyor. "Ürün fiyatı 1.050 TL, kargo 90 TL" → 90 TL; yalnızca ürün fiyatı içeren teslimat metni ve aynı ifadede iki tutar bilinmiyor.
+  - Barkod: barkod doğrulanamazsa açık model kodu olan başlıklardan model adıyla arama seçeneği üretiliyor ("Philips EP2220/10"); barkod doğrulanmış sayılmıyor.
+- Mimari kararlar / yeni kurallar: `MarketReference.measures` eklendi (karşılaştırılan ölçüler, başlıkta gösteriliyor). Ölçüler `measuresOf` ile ortak ölçeğe çevriliyor (cm → mm, kg → g, L → ml); inç ile cm çevrilmiyor. Uzunluk birimleri otomatik çelişki denetimine girmiyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (90/90) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; tarayıcıda seçenek düğmeleri denenemedi.
+
+## 2026-12-02 · #20 PR #22 ölçü düzeltmeleri · PR #22 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 ölçü yorumu düzeltildi.
+  - "139 Ekran" ve "139 cm ekran" ekran boyutu olarak okunuyor ve inç sınıfına çevriliyor (139 → 55 inç). "Samsung Q60C 139 Ekran TV" aramasında daha çok ve daha ucuz 65 inç teklif "Farklı ölçü" oluyor; kazanan 55 inç. İki sınıfa düşen cm değerleri (ör. 125) çevrilmiyor; inç teklifiyle eşleşmiş sayılmıyor.
+  - Boyutsuz aramada varsayılan, kaynakta bulunan ve ölçüleri doğrulanmış bir teklif grubu: varyant ölçüleri (çelişen ölçüler ve 10 inç ve üzeri ekran) birlikte bir imza oluşturuyor, en kalabalık imza seçiliyor. Ölçüsü yazmayan teklif doğrulanmış gruba girmiyor; 55 inç/120 Hz gibi kaynakta olmayan birleşim üretilmiyor. Karşılaştırılan ölçü ekranda gösteriliyor, diğer gruplar seçenek.
+- Mimari kararlar / yeni kurallar: `Measure` karşılaştırma anahtarı (`key`) taşıyor; `screenClass` cm → inç ekran sınıfı. 10 inçten küçük ekran (telefon) tek değerle yazılıyorsa varyant sayılmıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #20 PR #22 belirsiz cm ekran eşiği · PR #22 · Yazan: Claude
+- Ne değişti: Sınıfı belirsiz cm ekran ölçüsü ("125 Ekran", anahtar `cm125`) büyük ekran eşiğinde ham cm / 2,54 ile değerlendiriliyor. "Samsung Q60C TV" aramasında 125 Ekran teklifleri doğrulanmış grup oluyor; ölçüsü yazmayan daha ucuz teklif "Ölçü doğrulanamadı" ile dışarıda kalıyor ve kazanamıyor. 125 Ekran ile 50 inç ayrı gruplar.
+- Mimari kararlar / yeni kurallar: `screenInches` yalnızca eşik içindir; eşleşme anahtarı değişmedi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #20 PR #22 ekran eşiğinde ham cm · PR #22 · Yazan: Claude
+- Ne değişti: 10 inç eşiği, sınıfı belirsiz cm ölçüsünde yuvarlanmış anahtar (cm25) yerine ham değerden hesaplanıyor (`decimal(m.raw) / 2,54`; 25,4 cm = 10 inç). "Lenovo Tab M10 Tablet" aramasında 5.000 TL'lik "25,4 cm Ekran" teklifi doğrulanmış grup oluyor; ölçüsüz 4.500 TL teklif kazanamıyor. Ondalıklı "25,4 cm Ekran" artık model kelimelerinden de çıkarılıyor.
+- Mimari kararlar / yeni kurallar: Eşleşme anahtarı değişmedi; cm25 inç sınıfına atanmıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
