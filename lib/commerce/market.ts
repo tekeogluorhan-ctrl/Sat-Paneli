@@ -44,7 +44,8 @@ export type MarketOffer = {
   reason: string | null;
   group: OfferGroup;
 };
-export type MarketReference = { storage: string | null; pack: number; condition: OfferCondition; productId: string | null };
+/** measures: karşılaştırılan ölçüler (ör. "55 inç"); sorgudan veya teklifler çeliştiğinde en sık değerden. */
+export type MarketReference = { storage: string | null; measures: string[]; pack: number; condition: OfferCondition; productId: string | null };
 /**
  * verified: sorgudaki model kodu veya barkod tekliflerde doğrulandı. generic: sorguda model kodu yok; farklı marka ve
  * modeller aynı ürün sayılmaz. barcode-unverified: barkod hiçbir teklifte geçmiyor.
@@ -125,49 +126,63 @@ export function parseAmount(text: string): number | null {
 }
 
 type Money = { amount: number; currency: string };
-const moneyPattern = /([₺$€£])\s*(\d[\d.,]*)|(\d[\d.,]*)\s*(₺|(?:tl|try|usd|eur|gbp)(?![\p{L}\p{N}]))/iu;
-/** Yalnızca para birimi işaretiyle birlikte yazılmış tutarı okur; "3 gün" gibi işaretsiz sayılar tutar sayılmaz. */
-function moneyIn(text: string): Money | null {
-  const m = moneyPattern.exec(text);
-  if (!m) return null;
-  const amount = parseAmount(m[2] ?? m[3]);
-  const currency = currencyOf(m[1] ?? m[4]);
-  return amount === null || !currency ? null : {amount, currency};
+const moneyPattern = /([₺$€£])\s*(\d[\d.,]*)|(\d[\d.,]*)\s*(₺|(?:tl|try|usd|eur|gbp)(?![\p{L}\p{N}]))/giu;
+/** Para birimi işaretiyle birlikte yazılmış bütün tutarlar; "3 gün" gibi işaretsiz sayılar tutar sayılmaz. */
+function moneysIn(text: string): Money[] {
+  return [...text.matchAll(moneyPattern)].flatMap(m => {
+    const amount = parseAmount(m[2] ?? m[3]), currency = currencyOf(m[1] ?? m[4]);
+    return amount === null || !currency ? [] : [{amount, currency}];
+  });
 }
+/** Metni ifadelere böler: ";", "·", "|", "•", satır sonu, ", " ve " - ". "1.050,00" içindeki virgül bölünmez. */
+const clausesOf = (text: string) => text.split(/\s*(?:[;·|•\n]|,\s|\s[-–—]\s)\s*/).map(c => c.trim()).filter(Boolean);
 const freeWords = /(ücretsiz|bedava)\s*(kargo|teslimat|gönderim)|(kargo|teslimat|gönderim)\s*(ücretsiz|bedava)|free\s+(delivery|shipping)/i;
 const shippingWords = /kargo|teslimat|gönderim|delivery|shipping/i;
 // "+₺29,99" ücret yazımıdır; "500 TL+" gibi sonda kalan artı eşik sayılır.
 const thresholdWords = /(üzeri|üstü|over|above|orders?\s+(of|over)|minimum|en\s+az|\+(?!\s*[₺$€£\d]))/i;
 // Üyelik, kupon veya kampanya şartı satıcıdan doğrulanamaz.
 const conditionWords = /üye|plus|premium|prime|elite|kupon|kod\s*ile|ilk\s+sipariş|seçili|kampanya|koşul|member|subscription|abone|uygulama|(?<!\p{L})app(?!\p{L})/iu;
+// Aynı ifadede ürün fiyatı veya toplam geçiyorsa tutarın kargoya ait olduğu doğrulanamaz.
+const priceWords = /fiyat|price|toplam|total|ürün|sepet|dahil|includ/i;
 
 /**
- * Kargo metnini yorumlar. Ücret yalnızca kargo metninde para birimiyle açıkça yazılmışsa ve teklifle aynı para
- * birimindeyse kabul edilir; süre ("3 gün içinde teslimat") veya işaretsiz sayı ücret sayılmaz. Eşikli ücretsiz kargo,
- * ürün fiyatı aynı para birimindeki eşiği karşılıyorsa ücretsizdir. Üyelik, kupon gibi şartlar koşullu kalır.
+ * Kargo metnini yorumlar. Ücret, kargo kelimesiyle aynı ifadede para birimiyle yazılmış tek tutardır ve teklifle aynı
+ * para birimindedir. Süre ("3 gün içinde teslimat"), işaretsiz sayı, aynı ifadede birden çok tutar veya ürün fiyatı
+ * ("Ürün fiyatı 1.050 TL kargo 90 TL") ve birbirini tutmayan ücretler bilinmiyor sayılır. Eşikli ücretsiz kargo, metindeki
+ * tek eşik ürün fiyatıyla aynı para biriminde karşılanıyorsa ücretsizdir. Üyelik, kupon gibi şartlar koşullu kalır.
  */
 export function parseShipping(texts: (string | null)[], price: number | null, currency: string | null): ShippingInfo {
   const candidates = texts.filter((t): t is string => !!t && shippingWords.test(t));
   const text = candidates[0] ?? null;
   for (const t of candidates) {
     if (!freeWords.test(t)) continue;
-    const limit = thresholdWords.test(t) ? moneyIn(t) : null;
-    const hasThreshold = thresholdWords.test(t) && /\d/.test(t);
+    const amounts = thresholdWords.test(t) ? moneysIn(t) : [];
+    // Eşik yalnızca metinde tek tutar varsa okunur; ürün fiyatı gibi ikinci tutar eşiği belirsiz yapar.
+    const limit = amounts.length === 1 ? amounts[0] : null;
     const threshold = limit?.amount ?? null, limitCurrency = limit?.currency ?? null;
     if (conditionWords.test(t)) return {kind: "conditional", amount: null, threshold, currency: limitCurrency, text: t};
-    if (hasThreshold) {
+    if (thresholdWords.test(t) && /\d/.test(t)) {
       if (limit && price !== null && limit.currency === currency && price >= limit.amount) return {kind: "free", amount: 0, threshold, currency, text: t};
       return {kind: "conditional", amount: null, threshold, currency: limitCurrency, text: t};
     }
     return {kind: "free", amount: 0, threshold: null, currency, text: t};
   }
+  const fees: { fee: Money; text: string }[] = [];
+  let ambiguous = false;
   for (const t of candidates) {
     // Eşiğe veya şarta bağlı ücret doğrulanamaz.
     if (thresholdWords.test(t) || conditionWords.test(t)) continue;
-    const fee = moneyIn(t);
-    if (fee && currency && fee.currency === currency) {
-      return fee.amount === 0 ? {kind: "free", amount: 0, threshold: null, currency, text: t} : {kind: "paid", amount: fee.amount, threshold: null, currency, text: t};
+    for (const clause of clausesOf(t)) {
+      const amounts = moneysIn(clause);
+      if (!amounts.length) continue;
+      if (!shippingWords.test(clause) || priceWords.test(clause) || amounts.length > 1) { if (shippingWords.test(clause)) ambiguous = true; continue; }
+      fees.push({fee: amounts[0], text: t});
     }
+  }
+  const distinct = new Set(fees.map(f => f.fee.currency + ":" + f.fee.amount));
+  if (!ambiguous && distinct.size === 1 && currency && fees[0].fee.currency === currency) {
+    const {fee, text: t} = fees[0];
+    return fee.amount === 0 ? {kind: "free", amount: 0, threshold: null, currency, text: t} : {kind: "paid", amount: fee.amount, threshold: null, currency, text: t};
   }
   return {kind: "unknown", amount: null, threshold: null, currency: null, text};
 }
@@ -202,26 +217,74 @@ export function conditionOf(title: string, extra: string | null = null): OfferCo
 // Model karşılaştırmasında kapasite, paket ve ölçü (W, inç, kg, yıl…) yok sayılır; bunlar ayrı denetlenir.
 const storagePattern = /\d+(?:[.,]\d+)?\s?(?:gb|tb)(?![\p{L}\p{N}])/giu;
 const packPattern = /\d{1,3}\s*['’]?\s*(?:li|lı|lu|lü|adet|paket|kutu|pcs|pack)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])\d{1,2}\s*x(?![\p{L}\p{N}])/giu;
-const specPattern = /\d+(?:[.,]\d+)?\s*(?:mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi|yıl|ay|gün|saat|dk|parça|°c?|derece)(?![\p{L}\p{N}])|%\s*\d+/giu;
+const specPattern = /\d+(?:[.,]\d+)?\s*(?:mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi|yıl|ay|gün|saat|dk|parça|°c?|derece)(?![\p{L}\p{N}])|%\s*\d+/giu;
+// Çözünürlük ve ekran sınıfı (4K, 1080p, Ultra HD, "139 Ekran") model kodu veya varyant değildir.
+const displayPattern = /(?<![\p{L}\p{N}])(?:\d{1,2}\s?k|\d{3,4}\s?p|\d{2,3}\s*(?:cm\s*)?ekran|(?:ultra|full)\s*hd|hd\s*ready)(?![\p{L}\p{N}])/giu;
 const fold: Record<string, string> = {ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u"};
 // Model/varyant kelimeleri: sorguda yoksa başlıktaki varlığı farklı ürün demektir (iPhone 15 ≠ iPhone 15 Pro).
 const variantWords = new Set(["pro", "max", "plus", "ultra", "mini", "lite", "air", "se", "fe", "neo", "slim", "xl", "fold", "flip", "edge"]);
 const isCode = (token: string) => /^\p{N}+$/u.test(token);
 /** Harf ve rakam sınırında bölünmüş, Türkçe karakterleri sadeleştirilmiş model kelimeleri: "EP2220" → ep, 2220. */
 export function modelTokens(text: string): string[] {
-  return lower(text).normalize("NFC").replace(storagePattern, " ").replace(packPattern, " ").replace(specPattern, " ")
+  return lower(text).normalize("NFC").replace(displayPattern, " ").replace(storagePattern, " ").replace(packPattern, " ").replace(specPattern, " ")
     .replace(/[çğıöşü]/g, c => fold[c]).replace(/(\p{L})(?=\p{N})|(\p{N})(?=\p{L})/gu, "$1$2 ")
     .replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter(Boolean);
 }
-/** Başlıkta olup sorguda olmayan model kodları (sayılar) ve varyant kelimeleri. */
-function extraModel(query: Set<string>, title: string[]) {
-  const extra = (test: (t: string) => boolean) => [...new Set(title.filter(t => test(t) && !query.has(t)))];
+type Measure = { dim: string; value: number; raw: string; text: string };
+// Varyantı belirleyen ölçüler; aynı boyuttaki birimler ortak ölçeğe çevrilir (cm → mm, kg → g, L → ml). İnç ile cm çevrilmez.
+const measurePattern = /(\d+(?:[.,]\d+)?)\s*(mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi)(?![\p{L}\p{N}])/gu;
+const measureUnits: Record<string, [string, number]> = {
+  mb: ["mb", 1], mp: ["mp", 1], mah: ["mah", 1], wh: ["wh", 1], w: ["w", 1], watt: ["w", 1], hz: ["hz", 1], khz: ["hz", 1e3], ghz: ["hz", 1e9],
+  inç: ["inç", 1], inc: ["inç", 1], inch: ["inç", 1], '"': ["inç", 1], "''": ["inç", 1], "″": ["inç", 1], "”": ["inç", 1],
+  mm: ["mm", 1], cm: ["mm", 10], m: ["mm", 1000], km: ["mm", 1e6], mg: ["g", 0.001], g: ["g", 1], gr: ["g", 1], gram: ["g", 1], kg: ["g", 1000],
+  ml: ["ml", 1], cl: ["ml", 10], l: ["ml", 1000], lt: ["ml", 1000], litre: ["ml", 1000], v: ["v", 1], volt: ["v", 1], bar: ["bar", 1], rpm: ["rpm", 1], dpi: ["dpi", 1],
+};
+/** Metindeki ölçüler: "55 inç", "65\"", "1,5 L", "750 g". 4G/5G gibi ağ adları ölçü sayılmaz. */
+export function measuresOf(text: string): Measure[] {
+  const t = lower(text).replace(/ı/g, "i").replace(/(?<![\p{N}.,])[2-5]g(?![\p{L}\p{N}])/gu, " ");
+  return [...t.matchAll(measurePattern)].flatMap(m => {
+    const [dim, factor] = measureUnits[m[2]];
+    const value = Math.round(Number(m[1].replace(",", ".")) * factor * 1000) / 1000;
+    return Number.isFinite(value) && value > 0 ? [{dim, value, raw: m[1], text: m[0].trim()}] : [];
+  });
+}
+const byDimension = (measures: Measure[]) => {
+  const map = new Map<string, Measure[]>();
+  for (const m of measures) map.set(m.dim, [...(map.get(m.dim) ?? []), m]);
+  return map;
+};
+/**
+ * Başlıkta olup sorguda olmayan model kodları (sayılar) ve varyant kelimeleri. Başlıktaki bir ölçüyle aynı sayı
+ * (QE55Q60C içindeki 55, başlıkta "55 inç" de varsa) model kodu sayılmaz; ölçü ayrıca denetlenir.
+ */
+function extraModel(query: Set<string>, title: string[], measured: Set<string>) {
+  const extra = (test: (t: string) => boolean) => [...new Set(title.filter(t => test(t) && !query.has(t) && !measured.has(t)))];
   return {codes: extra(isCode), variants: extra(t => variantWords.has(t))};
 }
 /** Ek model kodlarını veya varyantı başlıktaki özgün yazımıyla verir (ör. "Pro", "EP2220/10"). */
 function modelLabel(title: string, extras: Set<string>) {
-  const words = title.split(/\s+/).map(w => w.replace(/^[()[\],;:]+|[()[\],;:]+$/g, "")).filter(w => w && modelTokens(w).some(t => extras.has(t)));
+  const words = title.split(/\s+/).map(trimWord).filter(w => w && modelTokens(w).some(t => extras.has(t)));
   return [...new Set(words)].slice(0, 3).join(" ");
+}
+const trimWord = (w: string) => w.replace(/^[()[\],;:]+|[()[\],;:]+$/g, "");
+/**
+ * Barkodu doğrulanamayan teklifin başlığından model adıyla arama: ilk kelime (marka), model kodu içeren kelimeler
+ * (yalnız sayıysa önündeki ad da: "iPhone 15") ve ardından gelen varyant kelimeleri. Model kodu yoksa null.
+ */
+function modelQueryOf(title: string): string | null {
+  const words = title.replace(displayPattern, " ").replace(storagePattern, " ").replace(packPattern, " ").replace(specPattern, " ").split(/\s+/).map(trimWord).filter(Boolean);
+  const picked = new Set<number>();
+  words.forEach((word, i) => {
+    const tokens = modelTokens(word);
+    if (tokens.some(t => isCode(t) && t.length < 8)) {
+      picked.add(i);
+      if (/^\p{N}+$/u.test(word) && i > 0) picked.add(i - 1);
+    } else if (picked.size && tokens.some(t => variantWords.has(t))) picked.add(i);
+  });
+  if (!picked.size) return null;
+  picked.add(0);
+  const query = marketQuery([...picked].sort((a, b) => a - b).map(i => words[i]).join(" "));
+  return query && query.kind === "text" ? query.query : null;
 }
 
 const conditionLabels: Record<OfferCondition, string> = {new: "Sıfır", used: "İkinci el", refurbished: "Yenilenmiş"};
@@ -272,48 +335,83 @@ function variantReason(d: Draft, reference: MarketReference): string | null {
 const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace(/^0+/, "");
 
 /**
- * Teklifleri eşleştirir ve sıralar. Kesin eşleşme: aynı model ve varyant, depolama, paket adedi ve ürün durumu.
+ * Teklifleri eşleştirir ve sıralar. Kesin eşleşme: aynı model ve varyant, ölçü, depolama, paket adedi ve ürün durumu.
  * Metin aramasında sorgunun bütün model kelimeleri başlıkta geçmeli ve başlıkta sorguda olmayan model kodu veya varyant
  * (Pro, Max, Plus…) bulunmamalı; sorguda model kodu yoksa (ör. "Kahve makinesi") hiçbir teklif aynı ürün sayılmaz.
+ * Sorgudaki ölçü (ör. "55 inç") teklifte aynı değerle geçmeli; sorguda olmayan bir ölçüde teklifler çelişiyorsa
+ * (43/55/65 inç) en sık değer karşılaştırılır, diğerleri ayrılır ve seçenek olarak sunulur.
  * Barkod aramasında barkod teklifin başlığında veya eklerinde geçmeli; aynı Google ürün kaydındaki teklifler buna bağlanır.
+ * Barkod doğrulanamazsa açık model kodu olan başlıklar, barkod doğrulanmış sayılmadan model adıyla arama olarak sunulur.
  * Referans kapasite önce sorgudan, yoksa doğrulanmış tekliflerin en sık değerinden gelir. Kazanan yalnızca kesin
- * eşleşen, TRY, fiyatı ve kargosu bilinen tekliflerden seçilir. Ayrılan modeller kullanıcıya daha dar arama olarak sunulur.
+ * eşleşen, TRY, fiyatı ve kargosu bilinen tekliflerden seçilir.
  */
 export function compareOffers(query: string, kind: "text" | "barcode", drafts: Draft[]): {
   offers: MarketOffer[]; winnerId: string | null; reference: MarketReference; modelCheck: ModelCheck; alternatives: MarketAlternative[];
 } {
   const queryTokens = modelTokens(query), querySet = new Set(queryTokens);
   const generic = kind === "text" && !queryTokens.some(isCode);
+  const queryMeasures = byDimension(kind === "text" ? measuresOf(query) : []);
   const hits = kind === "barcode" ? drafts.filter(d => d.barcodes.some(b => sameBarcode(b, query))) : [];
   const anchored = new Set(hits.map(d => d.productId).filter((id): id is string => !!id));
   const alternatives = new Map<string, number>();
+  const suggest = (q: string | null) => { if (q) alternatives.set(q, (alternatives.get(q) ?? 0) + 1); };
   const modelReason = (d: Draft): string | null => {
     if (kind === "barcode") {
       if (hits.includes(d)) return null;
       if (d.barcodes.length) return "Farklı barkod";
-      return d.productId && anchored.has(d.productId) ? null : "Barkod teklifte doğrulanamadı";
+      if (d.productId && anchored.has(d.productId)) return null;
+      // Barkod doğrulanmış sayılmaz; yalnızca model adıyla yeni arama önerilir.
+      if (!hits.length) suggest(modelQueryOf(d.title));
+      return "Barkod teklifte doğrulanamadı";
     }
     const title = modelTokens(d.title), titleSet = new Set(title);
     if (!queryTokens.length || !queryTokens.every(t => titleSet.has(t))) return "Model eşleşmesi doğrulanamadı";
-    const extra = extraModel(querySet, title);
+    const own = byDimension(measuresOf(d.title));
+    const extra = extraModel(querySet, title, new Set([...own.values()].flat().map(m => m.raw)));
     const label = modelLabel(d.title, new Set([...extra.codes, ...extra.variants]));
-    const narrower = label ? marketQuery(query + " " + label) : null;
-    if (narrower && (generic || extra.codes.length || extra.variants.length)) alternatives.set(narrower.query, (alternatives.get(narrower.query) ?? 0) + 1);
+    if (label && (generic || extra.codes.length || extra.variants.length)) suggest(marketQuery(query + " " + label)?.query ?? null);
     if (generic) return "Genel ürün adı; model doğrulanamadı";
     if (extra.variants.length) return "Farklı model veya varyant";
     if (extra.codes.length) return "Ek model kodu doğrulanamadı";
+    for (const [dim, wanted] of queryMeasures) {
+      const have = own.get(dim);
+      if (!have) return "Ölçü doğrulanamadı";
+      if (!have.some(m => wanted.some(w => w.value === m.value))) return "Farklı ölçü";
+    }
     return null;
   };
   const reasons = new Map(drafts.map(d => [d, modelReason(d)]));
+  // Sorguda olmayan bir ölçüde aynı modelin teklifleri çelişiyorsa (43/55/65 inç) en sık değer karşılaştırılır.
+  // Uzunluk (cm, mm, m) bunun dışında: TV'de 138/139 cm gibi yuvarlama farkı ve kablo boyu varyant değildir.
+  const matched = drafts.filter(d => reasons.get(d) === null);
+  const measured = new Map(matched.map(d => [d, byDimension(measuresOf(d.title))]));
+  const referenceMeasures = [...queryMeasures.values()].map(list => list[0].text);
+  for (const dim of new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))) {
+    if (queryMeasures.has(dim) || dim === "mm") continue;
+    const first = (d: Draft) => measured.get(d)!.get(dim)?.[0] ?? null;
+    const values = matched.map(first).filter((m): m is Measure => !!m);
+    if (new Set(values.map(m => m.value)).size < 2) continue;
+    const common = mostCommon(values.map(m => m.value))!;
+    referenceMeasures.push(values.find(m => m.value === common)!.text);
+    // Her değer için tek seçenek; ilk görülen yazım kullanılır ("55 inç" ve 55" aynı seçenektir).
+    for (const m of values) suggest(marketQuery(query + " " + values.find(v => v.value === m.value)!.text)?.query ?? null);
+    for (const d of matched) {
+      if (reasons.get(d) !== null) continue;
+      const m = first(d);
+      if (!m) reasons.set(d, "Ölçü doğrulanamadı");
+      else if (m.value !== common) reasons.set(d, "Farklı ölçü");
+    }
+  }
   const candidates = drafts.filter(d => reasons.get(d) === null);
   const reference: MarketReference = {
     storage: storageOf(query) ?? mostCommon(candidates.map(d => d.storage)) ?? null,
+    measures: referenceMeasures,
     pack: /\d\s*['’]?\s*(li|lı|lu|lü|adet|paket)(?![\p{L}\p{N}])/iu.test(query) ? packOf(query) : mostCommon(candidates.map(d => d.pack)) ?? 1,
     condition: conditionOf(query),
     productId: kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null,
   };
   const offers = drafts.map((d): MarketOffer => {
-    // Önce model/barkod gerekçesi; yoksa varyant (kapasite, paket, durum) denetlenir.
+    // Önce model/barkod/ölçü gerekçesi; yoksa varyant (kapasite, paket, durum) denetlenir.
     const reason = reasons.get(d) ?? variantReason(d, reference);
     const match: OfferMatch = reason ? "similar" : "exact";
     const group: OfferGroup = d.price === null ? "no-price" : match === "similar" ? "similar" : d.currency === null ? "unknown-currency"

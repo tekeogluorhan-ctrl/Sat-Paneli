@@ -129,8 +129,10 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
         <Info size={17} aria-hidden="true"/>
         <div>
           <span>{result.modelCheck === "generic" ? "Ürün adı genel olduğu için farklı marka ve modeller aynı ürün sayılmadı. Bir model seçin veya model kodu ya da barkodla arayın."
-            : result.modelCheck === "barcode-unverified" ? "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Ürünün tam model adıyla arayın."
-            : "Farklı model veya varyanttaki teklifler karşılaştırmadan ayrıldı. Başka bir modeli karşılaştırmak için seçin."}</span>
+            : result.modelCheck === "barcode-unverified" ? (result.alternatives.length
+              ? "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Aşağıdaki seçenekler barkodu doğrulamaz, model adıyla yeni arama başlatır."
+              : "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Ürünün tam model adıyla arayın.")
+            : "Farklı model, varyant veya ölçüdeki teklifler karşılaştırmadan ayrıldı. Başka bir seçeneği karşılaştırmak için seçin."}</span>
           {result.alternatives.length > 0 && <div className="market-model-list" role="group" aria-label="Model seçin">
             {result.alternatives.map(a => <button key={a.query} type="button" className="btn subtle" disabled={state.status === "loading"}
               onClick={() => { setText(a.query); void search(a.query); }}>{a.query} <small>{countText(a.count)} teklif</small></button>)}
@@ -138,7 +140,7 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
         </div>
       </div>}
       {groups.comparable.length > 0 && <div className="market-group">
-        <h3>Karşılaştırılabilir teklifler <small>{result.currency} · aynı model, varyant, durum ve paket adedi</small></h3>
+        <h3>Karşılaştırılabilir teklifler <small>{[result.currency, ...result.reference.measures, result.reference.storage?.replaceAll("+", " · ")].filter(Boolean).join(" · ")} · aynı model, varyant, durum ve paket adedi</small></h3>
         <OfferTable offers={groups.comparable} winnerId={result.winnerId} caption="Karşılaştırılabilir teklifler"/>
       </div>}
       {groups.otherCurrency.length > 0 && <div className="market-group">

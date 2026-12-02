@@ -92,3 +92,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MarketResult` içine `modelCheck` ve `alternatives`, `MarketOffer` içine `priceText` ve `barcodes`, `ShippingInfo` içine `currency` eklendi; yeni grup `unknown-currency`. Fiyat, toplam ve kargo metni `offerPriceText`, `offerTotalText`, `shippingText` saf fonksiyonlarında. `signInUrl` ve `viewFromLocation` `lib/site-name.ts` içinde.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Başlıkta üretici parça kodu (ör. MTP43TU/A) olan teklif "Ek model kodu doğrulanamadı" gerekçesiyle ayrılıyor; bu bilinçli olarak temkinli. Bu oturumda `npm test` (87/87) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; tarayıcıda giriş → arama akışı denenemedi.
+
+## 2026-12-02 · #20 PR #22 ikinci inceleme düzeltmeleri · PR #22 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 3 satır yorumu düzeltildi.
+  - Ölçü: sorgudaki ekran boyutu gibi ölçü teklifte doğrulanıyor. "Samsung Q60C 55 inç TV" aramasında daha ucuz 65 inç "Farklı ölçü", boyutsuz teklif "Ölçü doğrulanamadı" oluyor; kazanan 55 inç. Sorguda boyut yoksa çelişen boyutlarda en sık değer karşılaştırılıyor, diğerleri seçenek olarak sunuluyor. 4K, Ultra HD ve "139 Ekran" model kodu veya varyant sayılmıyor.
+  - Kargo: tutar kargo kelimesiyle aynı ifadeye bağlanıyor. "Ürün fiyatı 1.050 TL, kargo 90 TL" → 90 TL; yalnızca ürün fiyatı içeren teslimat metni ve aynı ifadede iki tutar bilinmiyor.
+  - Barkod: barkod doğrulanamazsa açık model kodu olan başlıklardan model adıyla arama seçeneği üretiliyor ("Philips EP2220/10"); barkod doğrulanmış sayılmıyor.
+- Mimari kararlar / yeni kurallar: `MarketReference.measures` eklendi (karşılaştırılan ölçüler, başlıkta gösteriliyor). Ölçüler `measuresOf` ile ortak ölçeğe çevriliyor (cm → mm, kg → g, L → ml); inç ile cm çevrilmiyor. Uzunluk birimleri otomatik çelişki denetimine girmiyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (90/90) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; tarayıcıda seçenek düğmeleri denenemedi.

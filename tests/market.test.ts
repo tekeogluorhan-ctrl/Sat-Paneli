@@ -36,7 +36,7 @@ test("farklı depolama veya paket adedi kesin eşleşmede birleşmez; USD teklif
     offer(6,"Mağaza C",950,{title:"Apple iPhone 15 128GB Yenilenmiş",delivery:"Ücretsiz kargo"}),
     offer(7,"Mağaza D",800,{title:"Kılıf iPhone uyumlu",delivery:"Ücretsiz kargo"}),
   ]);
-  assert.deepEqual(result.reference,{storage:"128GB",pack:1,condition:"new",productId:null});
+  assert.deepEqual(result.reference,{storage:"128GB",measures:[],pack:1,condition:"new",productId:null});
   const by=(store:string)=>result.offers.find(o=>o.store===store)!;
   assert.deepEqual([by("Mağaza A").match,by("Mağaza A").reason],["similar","Farklı depolama kapasitesi"]);
   assert.deepEqual([by("Mağaza B").match,by("Mağaza B").reason],["similar","Farklı paket adedi"]);
@@ -78,7 +78,7 @@ test("sağlayıcı fiyat vermediyse fiyat üretilmez ve teklif sıralamaya girme
   assert.deepEqual([missing.price,missing.total,missing.currency,missing.group],[null,null,null,"no-price"]);
   assert.equal(result.offers.at(-1)?.store,"Trendyol");
   assert.equal(result.offers.find(o=>o.id===result.winnerId)?.store,"Hepsiburada");
-  assert.deepEqual(run("iphone 15",[]),{offers:[],winnerId:null,reference:{storage:null,pack:1,condition:"new",productId:null},modelCheck:"verified",alternatives:[]});
+  assert.deepEqual(run("iphone 15",[]),{offers:[],winnerId:null,reference:{storage:null,measures:[],pack:1,condition:"new",productId:null},modelCheck:"verified",alternatives:[]});
 });
 
 test("Google Shopping bağlantısı ile doğrudan satıcı bağlantısı ayrı tutulur; yalnızca https kabul edilir",()=>{
@@ -194,6 +194,73 @@ test("para birimi yazmayan fiyat ₺ sayılmaz; özgün metin belirsiz etiketiyl
   const known=result.offers.find(o=>o.store==="Hepsiburada")!;
   assert.match(offerPriceText(known)!.text,/₺/);
   assert.equal(offerPriceText({price:null,currency:null,priceText:"Fiyat için tıklayın"}),null);
+});
+
+test("aranan ekran boyutu teklifte doğrulanır; daha ucuz 65 inç, 55 inç aramasını kazanamaz",()=>{
+  const tv=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Samsung Q60C 55 inç TV",[
+    tv(1,"Trendyol",30000,"Samsung Q60C 55 inç QLED TV"),
+    tv(2,"Hepsiburada",28000,"Samsung Q60C 65 inç QLED TV"),
+    tv(3,"n11",27000,"Samsung Q60C QLED TV"),
+    tv(4,"Mağaza",30500,'Samsung QE55Q60C 55" 139 Ekran 4K Ultra HD Smart QLED TV'),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Trendyol",3000000,"exact",null],["Mağaza",3050000,"exact",null],
+    ["Hepsiburada",2800000,"similar","Farklı ölçü"],["n11",2700000,"similar","Ölçü doğrulanamadı"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.store,"Trendyol");
+  assert.deepEqual(result.reference.measures,["55 inç"]);
+  // Sorguda boyut yoksa çelişen boyutlar birleşmez: en sık boyut karşılaştırılır, diğerleri seçenek olur.
+  const open=run("Samsung Q60C TV",[
+    tv(1,"Trendyol",30000,"Samsung Q60C 55 inç QLED TV"),
+    tv(2,"Hepsiburada",28000,"Samsung Q60C 65 inç QLED TV"),
+    tv(3,"n11",20000,"Samsung Q60C 43 inç QLED TV"),
+    tv(4,"Mağaza",31000,'Samsung Q60C 55" QLED TV'),
+    tv(5,"Mağaza B",19000,"Samsung Q60C QLED TV"),
+  ]);
+  assert.deepEqual(open.reference.measures,["55 inç"]);
+  assert.deepEqual(open.offers.filter(o=>o.match==="exact").map(o=>o.store),["Trendyol","Mağaza"]);
+  assert.deepEqual(open.offers.filter(o=>o.match==="similar").map(o=>[o.store,o.reason]),[
+    ["Hepsiburada","Farklı ölçü"],["n11","Farklı ölçü"],["Mağaza B","Ölçü doğrulanamadı"]]);
+  assert.equal(open.offers.find(o=>o.id===open.winnerId)?.store,"Trendyol");
+  assert.deepEqual(open.alternatives,[{query:"Samsung Q60C TV 55 inç",count:2},{query:"Samsung Q60C TV 43 inç",count:1},{query:"Samsung Q60C TV 65 inç",count:1}]);
+});
+
+test("kargo tutarı kargo ifadesine bağlanır; ürün fiyatı kargo sayılmaz",()=>{
+  assert.deepEqual(parseShipping(["Ürün fiyatı 1.050 TL, kargo 90 TL"],105000,"TRY"),
+    {kind:"paid",amount:9000,threshold:null,currency:"TRY",text:"Ürün fiyatı 1.050 TL, kargo 90 TL"});
+  // Yalnızca ürün fiyatı içeren teslimat metni, aynı ifadede iki tutar ve birbirini tutmayan ücretler bilinmiyor.
+  assert.equal(parseShipping(["Teslimat dahil 1.050 TL"],105000,"TRY").kind,"unknown");
+  assert.equal(parseShipping(["Teslimat · Ürün fiyatı 1.050 TL"],105000,"TRY").kind,"unknown");
+  assert.equal(parseShipping(["Ürün 1.050 TL kargo 90 TL"],105000,"TRY").kind,"unknown");
+  assert.equal(parseShipping(["+₺29,99 kargo","Kargo 35 TL"],105000,"TRY").kind,"unknown");
+  assert.equal(parseShipping(["+₺29,99 kargo","Kargo 29,99 TL"],105000,"TRY").amount,2999);
+  assert.equal(parseShipping(["Ürün fiyatı 1.050 TL, 500 TL üzeri ücretsiz kargo"],105000,"TRY").kind,"conditional","eşik belirsiz");
+  const result=run("iphone 15 128gb",[
+    offer(1,"Trendyol",1050,{delivery:"Ürün fiyatı 1.050 TL, kargo 90 TL"}),
+    offer(2,"Hepsiburada",1000,{delivery:"Teslimat dahil 1.050 TL"}),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.shipping.kind,o.total,o.group]),[
+    ["Trendyol","paid",114000,"verified"],["Hepsiburada","unknown",null,"missing-shipping"]]);
+});
+
+test("barkod doğrulanamazsa açık model başlıkları barkod doğrulanmış sayılmadan model adıyla arama olarak sunulur",()=>{
+  const rows=[
+    offer(1,"Trendyol",9000,{product_id:"g9",title:"Philips Espresso Kahve Makinesi EP2220/10",delivery:"Ücretsiz kargo"}),
+    offer(2,"Hepsiburada",8800,{product_id:"g8",title:"Philips EP2220/10 Tam Otomatik Kahve Makinesi",delivery:"Ücretsiz kargo"}),
+    offer(3,"n11",50,{product_id:"g7",title:"Oyuncak araba seti",delivery:"Ücretsiz kargo"}),
+    offer(4,"Mağaza",40,{product_id:"g6",title:"Deterjan 3 kg",delivery:"Ücretsiz kargo"}),
+  ];
+  const result=run("8690000000013",rows,"barcode");
+  assert.equal(result.modelCheck,"barcode-unverified");
+  assert.equal(result.winnerId,null);
+  assert.ok(result.offers.every(o=>o.match==="similar"&&o.reason==="Barkod teklifte doğrulanamadı"));
+  assert.deepEqual(result.alternatives,[{query:"Philips EP2220/10",count:2}],"model kodu olmayan başlıklardan seçenek üretilmez");
+  // Seçenek yeni bir model adı aramasıdır; sonuç barkod değil model eşleşmesiyle değerlendirilir.
+  const chosen=run(result.alternatives[0].query,rows);
+  assert.equal(chosen.modelCheck,"verified");
+  assert.deepEqual(chosen.offers.filter(o=>o.match==="exact").map(o=>o.store),["Hepsiburada","Trendyol"]);
+  // Barkod doğrulandıysa seçenek önerilmez.
+  assert.deepEqual(run("8690000000013",[offer(1,"Trendyol",100,{title:"Philips EP2220/10 8690000000013"}),...rows],"barcode").alternatives,[]);
 });
 
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
