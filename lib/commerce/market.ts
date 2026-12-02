@@ -400,11 +400,12 @@ export function partStem(word: string): string {
 // Bir cihazın bileşeni olan ve kendi model koduyla tek başına satılmayan parça adları (kökleriyle). Parça ifadesi
 // olmayan bir teklifin satılan kalemi bunlardan biriyse ("Arçelik TKM 3341 Cezve", "Philips FC9332 Filtre") başlıktaki
 // model kodu büyük olasılıkla uyumlu cihazındır; tür doğrulanamaz. Karar yalnızca teklifin kendi başlığına bakar; aynı
-// aramada cihaz teklifinin olup olmaması sonucu değiştirmez. Kablo listededir: "Philips FC9332 Güç Kablosu" başlığındaki
-// kod süpürgenindir. Kendi model koduyla satılan bağımsız ürünler (pil, kartuş, toner, ampul, adaptör, kılıf: "HP 305 Siyah
-// Kartuş", "Samsung EP-TA800 25W Şarj Adaptörü") listede yoktur.
+// aramada cihaz teklifinin olup olmaması sonucu değiştirmez. Kablo ve cihaza takılan aksesuarlar (kılıf, ekran koruyucu,
+// kordon) listededir: "Philips FC9332 Güç Kablosu", "Samsung Galaxy S24 Silikon Kılıf" başlığındaki kod cihazındır.
+// Kendi model koduyla satılan bağımsız ürünler (pil, kartuş, toner, ampul, adaptör: "HP 305 Siyah Kartuş", "Samsung
+// EP-TA800 25W Şarj Adaptörü") listede yoktur.
 // Aranan ad sorguda geçiyorsa ("Philips FC9332 filtre") etkilenmez.
-const componentParts = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "kayis", "firca", "torba", "hortum",
+const componentParts = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "kilif", "koruyucu", "kordon", "kayis", "firca", "torba", "hortum",
   "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
 // Platform ifadelerini bağlayan sözcükler ("Windows ve Mac Uyumlu").
 const conjunctions = new Set(["ve", "veya", "ya", "da", "and", "or"]);

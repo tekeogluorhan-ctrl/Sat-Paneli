@@ -598,6 +598,19 @@ test("#23 inceleme 5: uyumlu güç kablosu cihaz aramasını kazanmaz; kendi kod
   assert.equal(run("3M 60926 filtre",[item(1,"Trendyol",500,"3M 60926 Gaz Maske Filtresi")]).offers[0].match,"exact");
 });
 
+test("#23 inceleme 6: telefon aramasında model kodlu kılıf kazanmaz; kılıf açıkça aranınca karşılaştırılır",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const rows=[item(1,"Trendyol",249,"Samsung Galaxy S24 Silikon Kılıf"),item(2,"Hepsiburada",35000,"Samsung Galaxy S24 Akıllı Telefon")];
+  const phone=run("Samsung Galaxy S24",rows);
+  assert.deepEqual(phone.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Hepsiburada",3500000,"exact",null],["Trendyol",24900,"similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(phone.offers.find(o=>o.id===phone.winnerId)?.store,"Hepsiburada","249,00 TL'lik kılıf kazanamaz");
+  const cover=run("Samsung Galaxy S24 kılıf",rows);
+  assert.deepEqual(cover.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["Hepsiburada","similar","Model eşleşmesi doğrulanamadı"]]);
+  assert.equal(cover.offers.find(o=>o.id===cover.winnerId)?.total,24900);
+});
+
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
   const url=new URL(signInUrl("piyasa"));
   assert.equal(url.origin,new URL(siteUrl).origin);
