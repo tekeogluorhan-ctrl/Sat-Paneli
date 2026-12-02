@@ -1,0 +1,64 @@
+/* Sipariş detayı (#18) */
+.order-table tbody tr.order-row{cursor:pointer}
+.order-table tbody tr.order-row:hover{background:#faf9fd}
+.order-link:focus-visible{outline:2px solid var(--purple);outline-offset:2px;border-radius:3px}
+
+.dialog.order-detail-dialog{width:min(780px,calc(100% - 24px));background:var(--surface)}
+.order-detail-section{margin-top:20px}
+.order-detail-section h3{font-size:1rem;margin:0 0 8px}
+.order-detail-status{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:.86rem;margin:10px 0 0}
+.order-detail-error{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.order-detail-error small{flex-basis:100%;color:inherit;opacity:.85}
+.detail-empty{color:var(--muted);font-size:.86rem;margin:4px 0}
+.detail-missing{display:inline-flex;flex-direction:column;align-items:flex-end;line-height:1.2}
+.detail-missing small{color:var(--muted);font-weight:500;font-size:.74rem}
+.detail-subhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-size:.88rem;margin:14px 0 2px}
+.detail-scope{display:block;color:var(--muted);font-size:.76rem;font-weight:500}
+.detail-subhead .detail-scope{display:inline;background:var(--lav);color:#473c76;border-radius:999px;padding:1px 8px}
+.detail-footnote{color:var(--muted);font-size:.76rem;margin:6px 0 0}
+.detail-notes{margin:8px 0 0;padding:9px 12px 9px 28px;background:#fff7ec;border:1px solid #f4e2c6;border-radius:8px;font-size:.84rem}
+
+.detail-lines{width:100%;border-collapse:collapse;font-size:.86rem}
+.detail-lines th{color:var(--muted);font-weight:600;text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);font-size:.78rem}
+.detail-lines td{padding:9px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.detail-lines .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.detail-lines td small{display:block;color:var(--muted);font-size:.76rem;margin-top:2px}
+
+.package-list{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.package-card{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:var(--surface)}
+.package-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:4px}
+.details.compact{margin:4px 0}
+.details.compact dt,.details.compact dd{padding:6px 0;font-size:.84rem}
+.tracking-link{display:inline-flex;align-items:center;gap:4px;color:var(--purple);font-weight:600}
+.package-items{list-style:none;padding:0;margin:6px 0 0;font-size:.84rem}
+.package-items li{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
+.package-items small{color:var(--muted)}
+.package-events{margin-top:6px;font-size:.84rem}
+.package-events summary{cursor:pointer;color:#473c76;font-weight:600;padding:4px 0}
+.package-events ol{list-style:none;margin:4px 0 0;padding:0 0 0 12px;border-left:2px solid var(--lav)}
+.package-events li{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
+.package-events time{color:var(--muted);white-space:nowrap}
+
+.order-detail-customer{font-size:.86rem;margin:0 0 8px}
+.address-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.address-block{background:#f7f6fa;border-radius:9px;padding:10px 12px;font-size:.86rem;overflow-wrap:anywhere}
+.address-block h4{margin:0 0 5px;font-size:.84rem;color:var(--muted);font-weight:600}
+.address-block p{margin:0 0 2px}
+
+/* Mobilde uzun detay tam ekran okunur. */
+@media(max-width:640px){
+  .dialog.order-detail-dialog{width:100%;max-width:100%;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0;
+    padding:0 14px calc(18px + env(safe-area-inset-bottom))}
+  .order-detail-dialog .dialog-title{position:sticky;top:0;z-index:1;background:var(--surface);margin:0 -14px 10px;padding:14px 14px 10px;border-bottom:1px solid var(--line)}
+  .order-detail-dialog .dialog-title h2{font-size:1.12rem}
+  .detail-lines thead{display:none}
+  .detail-lines,.detail-lines tbody{display:block}
+  .detail-lines tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .detail-lines td{display:block;border:0;padding:0}
+  .detail-lines td[data-head="Ürün"]{grid-column:1/-1}
+  .detail-lines td[data-head="Ürün kodu"],.detail-lines td.num{font-size:.8rem}
+  .detail-lines td.num{text-align:left}
+  .detail-lines td[data-head="Ürün kodu"]::before,.detail-lines td.num::before{content:attr(data-head) ": ";color:var(--muted);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  .address-grid{grid-template-columns:1fr}
+  .order-detail-dialog .dialog-actions .btn{width:100%;justify-content:center}
+}

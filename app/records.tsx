@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useState } from "react";
-import { Search, Download, ChevronLeft, ChevronRight, ShoppingBag } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Search, Download, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, ShoppingBag } from "lucide-react";
 import { salesNames, recordKey, storeKey, amountText, countText, states, dateTime, type SalesChannel, type Order, type Connected } from "@/lib/commerce/model";
 import { orderPivot } from "@/lib/commerce/order-filters";
-import { directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
+import { directOrderCharges, directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderCharges, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
+import { cargoCreated, orderMoneySummary, packageLabel, packageStatus, summaryOrderDetail, type DetailAddress, type DetailPackage, type OrderDetailData } from "@/lib/commerce/order-detail";
 import { money } from "@/lib/commerce/profit";
 import { ChannelMark, ChannelName, StatusTag, Dialog, saveCsv, type OrderFilter } from "./panel-ui";
 
@@ -35,7 +36,8 @@ function NetProfit({profit,currency}:{profit:OrderProfit;currency:string}) {
 }
 function OrderTable({rows,onDetail,netProfit}:{rows:Order[];onDetail:(row:Order)=>void;netProfit?:(row:Order)=>OrderProfit}) {
   return <div className="table-wrap"><table className="order-table"><thead><tr><th>Sipariş / ilk ürün</th><th>Kanal</th><th>Tarih</th><th>Durum</th><th className="num">Tutar</th>{netProfit&&<th className="num">Net kâr</th>}</tr></thead>
-    <tbody>{rows.map(o=><tr key={recordKey(o)}><td data-head="Sipariş"><button className="order-link" onClick={()=>onDetail(o)}>{o.number}</button><small className="truncate">{o.title||"Ürün bilgisi yok"}</small></td>
+    <tbody>{rows.map(o=><tr key={recordKey(o)} className="order-row" onClick={()=>onDetail(o)}><td data-head="Sipariş"><button className="order-link" type="button" aria-haspopup="dialog"
+      onClick={event=>{event.stopPropagation();onDetail(o);}}>{o.number}</button><small className="truncate">{o.title||"Ürün bilgisi yok"}</small></td>
       <td data-head="Kanal"><ChannelName channel={o.channel}/>{o.account&&<small className="store-identity">{o.account}</small>}</td><td data-head="Tarih" className="date-cell">{stamp(o.at)}</td><td data-head="Durum"><StatusTag status={o.status}/></td><td data-head="Tutar" className="num amount">{amountText(o.amount,o.currency,true)}</td>
       {netProfit&&<td className="num order-net-cell"><div className="order-net-line">
         <span className="order-net-mobile-label">Net kâr</span><NetProfit profit={netProfit(o)} currency={o.currency}/>
@@ -84,16 +86,23 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
 
   const feed=profitFeed?.connections===connections?profitFeed:null;
   const revisions=new Map(connections.map(connection=>[storeKey(connection.channel,connection.label),connection.revision]));
-  const netProfit=(order:Order)=>{
-    if(order.channel==="manual")return directOrderProfit(order);
-    if(demo)return exampleOrderProfit(order);
+  // Rapor yalnızca mağazanın güncel aktarım revizyonuyla eşleşiyorsa kullanılır.
+  const reportFor=(order:Order)=>{
     const key=storeKey(order.channel,order.account);
     const revision=revisions.get(key);
     const report=feed?.data;
-    if(report&&revision&&report.revisions[key]===revision){
-      return report.profits[orderProfitKey(order)] ?? initialOrderProfit(order);
-    }
-    return initialOrderProfit(order);
+    return report&&revision&&report.revisions[key]===revision?report:null;
+  };
+  const netProfit=(order:Order)=>{
+    if(order.channel==="manual")return directOrderProfit(order);
+    if(demo)return exampleOrderProfit(order);
+    return reportFor(order)?.profits[orderProfitKey(order)] ?? initialOrderProfit(order);
+  };
+  const sellerCharges=(order:Order):OrderCharges|undefined=>{
+    if(order.channel==="manual")return directOrderCharges(order);
+    if(demo)return undefined;
+    const report=reportFor(order);
+    return report?report.charges?.[orderProfitKey(order)]??{sellerShipping:null,commission:null}:undefined;
   };
   const detail=detailKey?orders.find(order=>orderProfitKey(order)===detailKey):undefined;
   const directAccounts=[...new Set(orders.filter(o=>o.channel==="manual").map(o=>o.account??""))];
@@ -134,23 +143,154 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
     <Pagination total={rows.length} page={current} setPage={setPage}/>
     <p className="table-note">Net kâr paket bazında, KDV hariç satıştan ürün maliyeti, satıcı kargosu ve komisyon düşülerek hesaplanır.
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
-    {detail&&<OrderDetail o={detail} net={netProfit(detail)} close={()=>setDetailKey(null)}/>}
+    {/* Aynı siparişin panelde bulunan paketleri; kapsam kanal yanıtıyla karşılaştırılarak ayrıntıda seçilir. */}
+    {detail&&<OrderDetail o={detail} remote={!demo} close={()=>setDetailKey(null)}
+      parts={(detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number))
+        .map(o=>({order:o,profit:netProfit(o),charges:sellerCharges(o)}))}/>}
   </section>;
 }
-export function OrderDetail({o,close,net}:{o:Order;close:()=>void;net?:OrderProfit}) {
+type DetailFeed = {key:string; detail?:OrderDetailData; error?:string};
+const detailFailure="Sipariş ayrıntısı alınamadı. Bağlantıyı kontrol edip yeniden deneyin.";
+class DetailRequestError extends Error {}
+const fullStamp=(at:number)=>dateTime(at,{dateStyle:"medium",timeStyle:"short"});
+const packageNumber=(id:string)=>id.replace(/^gid:\/\/shopify\/\w+\//,"");
+const eventLabel=(status:string)=>{const state=packageStatus(status);return state==="other"?status:states[state];};
+
+function AddressBlock({title,value,pending}:{title:string;value:DetailAddress|null;pending:boolean}) {
+  return <div className="address-block"><h4>{title}</h4>
+    {value?<>
+      {value.name&&<p><strong>{value.name}</strong></p>}
+      {value.company&&<p>{value.company}</p>}
+      {value.lines.map((line,i)=><p key={i}>{line}</p>)}
+      {!value.lines.length&&!value.name&&!value.company&&<p className="detail-empty">Adres bilgisi paylaşılmıyor.</p>}
+      {value.phone&&<p>Telefon: {value.phone}</p>}
+      {value.email&&<p>E-posta: {value.email}</p>}
+      {(value.taxOffice||value.taxNumber)&&<p>Vergi: {[value.taxOffice,value.taxNumber].filter(Boolean).join(" · ")}</p>}
+    </>:<p className="detail-empty">{pending?"Yükleniyor…":"Kanal bu bilgiyi paylaşmıyor."}</p>}
+  </div>;
+}
+function PackageCard({p,index,count}:{p:DetailPackage;index:number;count:number}) {
+  return <li className="package-card" aria-label={"Paket "+(index+1)+" / "+count}>
+    <div className="package-head"><strong>{count>1?"Paket "+(index+1)+" / "+count:"Paket"}</strong><span className={"status-tag s-"+p.state}>{packageLabel(p)}</span></div>
+    {!cargoCreated(p)&&<p className="detail-empty">Kargo henüz oluşmadı. Paket kargoya verildiğinde takip bilgisi burada görünür.</p>}
+    <dl className="details compact">
+      <dt>Paket numarası</dt><dd className="mono">{packageNumber(p.id)}</dd>
+      {p.carrier&&<><dt>Kargo firması</dt><dd>{p.carrier}</dd></>}
+      {p.barcode&&<><dt>Barkod / kampanya kodu</dt><dd className="mono">{p.barcode}</dd></>}
+      {p.trackingNumber&&<><dt>Takip numarası</dt><dd className="mono">{p.trackingNumber}</dd></>}
+      {p.trackingUrl&&<><dt>Takip bağlantısı</dt><dd><a className="tracking-link" href={p.trackingUrl} target="_blank" rel="noopener noreferrer">
+        Kargoyu takip et<ExternalLink size={13} aria-hidden="true"/><span className="sr-only"> (yeni sekmede açılır)</span></a></dd></>}
+      {p.shippedAt&&<><dt>Kargoya verildi</dt><dd>{fullStamp(p.shippedAt)}</dd></>}
+      {p.deliveredAt&&<><dt>Teslim edildi</dt><dd>{fullStamp(p.deliveredAt)}</dd></>}
+      {p.estimatedAt&&!p.deliveredAt&&<><dt>Tahmini teslimat</dt><dd>{fullStamp(p.estimatedAt)}</dd></>}
+    </dl>
+    {p.items.length>0&&<ul className="package-items" aria-label="Paketteki ürünler">{p.items.map((item,i)=><li key={i}>
+      <span>{item.name||item.sku||"Ürün"}{item.sku&&item.name&&<small className="mono"> {item.sku}</small>}</span>
+      <b>{item.quantity===null?"—":countText(item.quantity)+" adet"}</b></li>)}</ul>}
+    {p.events.length>0&&<details className="package-events"><summary>Hareket geçmişi ({countText(p.events.length)})</summary>
+      <ol>{p.events.map((event,i)=><li key={i}><span>{eventLabel(event.status)}</span><time>{event.at?fullStamp(event.at):"—"}</time></li>)}</ol></details>}
+  </li>;
+}
+
+type OrderPartInfo = {order:Order; profit?:OrderProfit; charges?:OrderCharges};
+export function OrderDetail({o,close,net,charges,parts,remote=true}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];remote?:boolean}) {
   const direct=o.channel==="manual";
-  const profit=net??(direct?directOrderProfit(o):undefined);
-  return <Dialog title={"Sipariş "+o.number} onClose={close}><div className="detail-banner"><ChannelName channel={o.channel}/><StatusTag status={o.status}/></div><dl className="details">
-    <dt>Tutar</dt><dd>{amountText(o.amount,o.currency,true)}</dd>
-    {profit&&<><dt>Net kâr</dt><dd><NetProfit profit={profit} currency={o.currency}/></dd></>}
-    <dt>Sipariş tarihi</dt><dd>{dateTime(o.at,{dateStyle:"long",timeStyle:"short"})}</dd>
-    {!direct&&<><dt>İlk ürün</dt><dd>{o.title||"—"}</dd><dt>Ürün kodu</dt><dd className="mono">{o.sku||"—"}</dd></>}
-    {o.account&&<><dt>{direct?"Stok kaynağı":"Mağaza"}</dt><dd className="store-identity">{o.account}</dd></>}
-    {!direct&&o.channel!=="shopify"&&o.channel!=="hepsiburada"&&<><dt>Paket numarası</dt><dd className="mono">{o.id}</dd></>}
-    {o.raw&&<><dt>{direct?"Teslimat":"Kanalın bildirdiği durum"}</dt><dd>{o.raw}</dd></>}</dl>
-    {direct&&<ul className="direct-receipt-lines" aria-label="Satılan ürünler">
-      {o.lines?.map(line=><li key={line.id}><div><strong>{line.name}</strong><small>{line.sku} · {countText(line.ordered)} adet</small></div>
-        <b>{line.shippedValue===null?"—":money(line.shippedValue,o.currency)}</b></li>)}
-    </ul>}
-    <div className="dialog-actions"><button className="btn primary" onClick={close}>Tamam</button></div></Dialog>;
+  const live=remote&&!direct&&!!o.account;
+  const key=recordKey(o);
+  const [feed,setFeed]=useState<DetailFeed|null>(null);
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    if(!live||!o.account)return;
+    const controller=new AbortController();
+    const params=new URLSearchParams({channel:o.channel,account:o.account,id:o.id});
+    void fetch("/api/orders?"+params.toString(),{signal:controller.signal,cache:"no-store"}).then(async response=>{
+      const body=await response.json().catch(()=>null) as {detail?:OrderDetailData;error?:string}|null;
+      if(!response.ok||!body?.detail)throw new DetailRequestError(body?.error||detailFailure);
+      if(!controller.signal.aborted)setFeed({key,detail:body.detail});
+    }).catch((error:unknown)=>{
+      // Kapatılan pencere veya yeni seçim için önceki isteğin sonucu ekrana yazılmaz.
+      if(controller.signal.aborted)return;
+      setFeed({key,error:error instanceof DetailRequestError?error.message:detailFailure});
+    });
+    return()=>controller.abort();
+  },[key,live,attempt,o.channel,o.account,o.id]);
+  const current=feed?.key===key?feed:null;
+  const summary=useMemo(()=>summaryOrderDetail(o),[o]);
+  const detail=current?.detail??summary;
+  const pending=live&&!current;
+  const failed=!!current?.error;
+  const currency=detail.currency||o.currency;
+  const price=(value:number|null)=>value===null?"—":money(value,currency);
+  // Satıcı giderleri ve net kâr, sipariş toplamıyla aynı paketleri kapsayabiliyorsa sipariş genelidir; yoksa yalnız seçilen paket.
+  // Sipariş toplamı, satıcı giderleri ve net kâr aynı kapsamı anlatır; kural orderMoneySummary içinde ve test edilir.
+  const own:OrderPartInfo={order:o,profit:net??(direct?directOrderProfit(o):undefined),charges:charges??(direct?directOrderCharges(o):undefined)};
+  const totals=orderMoneySummary(o,parts?.some(part=>part.order===o)?parts:[own],current?.detail??null);
+  const profit=totals.profit, cost=totals.charges;
+  const charge=(value:number|null|undefined)=>value===undefined?"—":value===null
+    ?<span className="detail-missing">—<small>Eksik veri</small></span>:value===0?money(0,o.currency):"−"+money(value,o.currency);
+  const lines=detail.lines.length?detail.lines:summary.lines;
+  const linesPartial=detail.lines.length?detail.linesPartial:summary.linesPartial;
+  const t=detail.totals;
+  return <Dialog title={"Sipariş detayı · "+o.number} onClose={close} className="order-detail-dialog">
+    <div className="detail-banner"><ChannelName channel={o.channel}/><StatusTag status={o.status}/></div>
+    <dl className="details">
+      <dt>Sipariş numarası</dt><dd className="mono">{o.number}</dd>
+      <dt>Kanal</dt><dd>{salesNames[o.channel]}</dd>
+      {o.account&&<><dt>{direct?"Stok kaynağı":"Bağlı mağaza"}</dt><dd className="store-identity">{o.account}</dd></>}
+      <dt>Sipariş tarihi</dt><dd>{dateTime(o.at,{dateStyle:"long",timeStyle:"short"})}</dd>
+      {o.raw&&!direct&&<><dt>Kanalın bildirdiği durum</dt><dd>{o.raw}</dd></>}
+    </dl>
+    {pending&&<p className="order-detail-status" role="status"><RefreshCw className="spin" size={15} aria-hidden="true"/>Kanal ayrıntıları yükleniyor…</p>}
+    {failed&&<div className="inline-error order-detail-error" role="alert"><span>{current?.error}</span>
+      <button className="text-btn" type="button" onClick={()=>{setFeed(null);setAttempt(n=>n+1);}}>Tekrar dene</button>
+      <small>Liste özetindeki bilgiler gösteriliyor.</small></div>}
+
+    <section className="order-detail-section" aria-labelledby="order-detail-lines"><h3 id="order-detail-lines">Ürünler</h3>
+      {lines.length?<table className="detail-lines"><thead><tr><th>Ürün</th><th>Ürün kodu</th><th className="num">Adet</th><th className="num">Birim fiyat</th><th className="num">Tutar</th></tr></thead>
+        <tbody>{lines.map(line=><tr key={line.id}>
+          <td data-head="Ürün"><strong>{line.name||"Ürün adı yok"}</strong>{line.variant&&<small>{line.variant}</small>}{line.status&&<small>{line.status}</small>}</td>
+          <td data-head="Ürün kodu" className="mono">{line.sku||"—"}</td>
+          <td data-head="Adet" className="num">{line.quantity===null?"—":countText(line.quantity)}</td>
+          <td data-head="Birim fiyat" className="num">{price(line.unitPrice)}</td>
+          <td data-head="Tutar" className="num">{price(line.total)}</td></tr>)}</tbody></table>
+        :<p className="detail-empty">{pending?"Ürün satırları yükleniyor…":"Kanal bu sipariş için ürün satırı paylaşmıyor."}</p>}
+      {linesPartial&&!pending&&<p className="detail-empty">{detail.lines.length?"Kanal siparişin bütün kalemlerini döndürmedi; liste eksik."
+        :"Bu kayıtta yalnızca ilk ürün bilgisi var; siparişin tam kalem listesi, adedi ve tutarı bilinmiyor."}</p>}
+    </section>
+
+    <section className="order-detail-section" aria-labelledby="order-detail-packages"><h3 id="order-detail-packages">{detail.handover?"Teslimat":"Paketler ve kargo"}</h3>
+      {detail.handover?<div className="package-card"><div className="package-head"><strong>Elden teslim</strong><span className="status-tag s-delivered">{states.delivered}</span></div>
+          <p className="detail-empty">Ürünler müşteriye elden teslim edildi; kargo kaydı yok.</p></div>
+        :!detail.packagesShared?<p className="detail-empty">{pending?"Paket ve kargo bilgisi yükleniyor…":failed?"Paket ve kargo bilgisi şu an alınamadı.":"Kanal bu sipariş için paket veya kargo bilgisi paylaşmıyor."}</p>
+        :!detail.packages.length?<p className="detail-empty">Kargo henüz oluşmadı. Paket hazırlandığında takip bilgisi burada görünür.</p>
+        :<ol className="package-list">{detail.packages.map((p,i)=><PackageCard key={p.id} p={p} index={i} count={detail.packages.length}/>)}</ol>}
+    </section>
+
+    {!direct&&<section className="order-detail-section" aria-labelledby="order-detail-contact"><h3 id="order-detail-contact">Teslimat ve fatura</h3>
+      {detail.customer&&<p className="order-detail-customer">Müşteri: <strong>{detail.customer}</strong></p>}
+      <div className="address-grid"><AddressBlock title="Teslimat ve iletişim" value={detail.delivery} pending={pending}/>
+        <AddressBlock title="Fatura bilgileri" value={detail.invoice} pending={pending}/></div>
+    </section>}
+
+    <section className="order-detail-section" aria-labelledby="order-detail-money"><h3 id="order-detail-money">Ticari döküm</h3>
+      <dl className="details">
+        <dt>Ürün toplamı</dt><dd>{price(t.products)}</dd>
+        <dt>İndirim</dt><dd>{t.discount===null?"—":t.discount?"−"+money(t.discount,currency):money(0,currency)}</dd>
+        <dt>KDV</dt><dd>{price(t.tax)}</dd>
+        <dt>Müşterinin ödediği kargo</dt><dd>{price(t.customerShipping)}</dd>
+        <dt>{totals.totalLabel}</dt>
+        <dd>{totals.total===null?<span className="detail-missing">—<small>Eksik veri</small></span>:<strong>{money(totals.total,totals.currency)}</strong>}
+          {totals.totalPackages>1&&<small className="detail-scope">{countText(totals.totalPackages)} paket</small>}</dd>
+      </dl>
+      <h4 className="detail-subhead">Satıcı giderleri ve kâr <small className="detail-scope">{totals.scopeLabel}</small></h4>
+      <dl className="details">
+        <dt>Satıcı kargo gideri</dt><dd>{charge(cost?.sellerShipping)}</dd>
+        <dt>Komisyon</dt><dd>{charge(cost?.commission)}</dd>
+        {profit&&<><dt>Net kâr</dt><dd><NetProfit profit={profit} currency={o.currency}/></dd></>}
+      </dl>
+      {detail.notes.length>0&&<ul className="detail-notes" aria-label="İptal ve iade bilgileri">{detail.notes.map((note,i)=><li key={i}>{note}</li>)}</ul>}
+      <p className="detail-footnote">{totals.note&&totals.note+" "}
+        Satıcı giderleri ve net kâr KDV hariçtir ve Yönetim Raporu’ndaki doğrulanmış kayıtlardan hesaplanır.</p>
+    </section>
+    <div className="dialog-actions"><button className="btn primary" type="button" onClick={close}>Kapat</button></div></Dialog>;
 }
