@@ -364,61 +364,75 @@ function variantReason(d: Draft, reference: MarketReference): string | null {
   if (d.condition !== reference.condition) return "Farklı ürün durumu";
   return null;
 }
-// Ürün türü: satılan kalem ana ürün mü, uyumlu yedek parça veya aksesuar mı? Karar yalnızca teklifin kendi başlığından
-// verilir; başka tekliflerden kelime öğrenilmez. "yedek", "yedek parça", "aksesuar" kalemi parça yapar. "uyumlu" ve
-// "için" yalnızca hemen önünde sorgudaki model kodu varsa parça kanıtıdır ("TKM 3341 uyumlu cezve"); "Windows Uyumlu
-// Mouse" gibi bir özellik ifadesi kalemi parça yapmaz. "cezve dahil", "hediyeli", "ile birlikte", "+ cezve" kutu
-// içeriğidir. Satılan kalemin adı, parça ifadesinden sonraki tamlamanın başıdır ("uyumlu kahve makinesi cezvesi" →
-// cezve, "cezve sapı yedek parça" → sap). Model kodunun başlıkta geçmesi tür kanıtı değildir.
+// Ürün türü: satılan kalem ana ürün mü, uyumlu yedek parça veya aksesuar mı? Karar teklifin kendi başlığından verilir.
+// - "yedek", "yedek parça", "aksesuar" kalemi parça yapar.
+// - "uyumlu", "için" ancak önünde sorgudaki model kodu varsa ve model ile işaret arasındaki ifade bir ürün adıysa
+//   ("TKM 3341 uyumlu cezve", "TKM 3341 Kahve Makinesi İçin Cezve Seti", "M185 Kablosuz Mouse Uyumlu Mouse Pad")
+//   parça kanıtıdır. Arada yalnızca platform veya kullanım yeri varsa ("M185 Windows Uyumlu Kablosuz Mouse") özelliktir.
+// - "cezve dahil", "hediyeli", "ile birlikte", "+ cezve" kutu içeriğidir.
+// Satılan kalemin adı, ilgili ifadenin son ad sözcüğüdür (renk, adet gibi niteleyiciler atlanır): "Uyumlu Kablosuz
+// Mouse Pad" → pad, "Cezve Sapı Yedek Parça" → sap, "İçin Cezve Seti" → set. Baştaki sıfat veya ortak ürün sözcüğü
+// ("kablosuz", "kahve") türü kanıtlamaz. Model kodunun başlıkta geçmesi tür kanıtı değildir.
 const foldText = (text: string) => lower(text).normalize("NFC").replace(/[çğıöşü]/g, c => fold[c]);
 const partMarkers = new Set(["yedek", "yedegi", "aksesuar", "aksesuari", "aksesuarlari", "spare", "replacement"]);
 const compatMarkers = new Set(["uyumlu", "compatible", "icin"]);
 const partFillers = new Set(["parca", "parcasi", "parcalari", "part", "parts", "ile"]);
+// Uyumluluğun ürün değil platform veya kullanım yeri olduğu ifadeler: kalemi parça yapmaz.
+const featureTargets = new Set(["windows", "mac", "macos", "ios", "ipados", "android", "linux", "chromeos", "chromebook", "bluetooth",
+  "usb", "wifi", "hdmi", "alexa", "homekit", "google", "asistan", "ev", "ofis", "mutfak", "kamp", "seyahat", "tum", "her"]);
+// Satılan kalemin adı aranırken atlanan niteleyiciler.
+const descriptors = new Set(["siyah", "beyaz", "kirmizi", "mavi", "gri", "yesil", "sari", "pembe", "mor", "turuncu", "lacivert", "bordo",
+  "krem", "gumus", "altin", "seffaf", "renkli", "inox", "metal", "adet", "paket", "orijinal", "yeni", "garantili", "dahil", "hediyeli",
+  "hediye", "model", "renk", "li", "lu", "set", "takim", "kit"]);
 const inclusionPattern = /(?:\p{L}+\s+)?\p{L}+\s+(?:dahil|dahildir|hediyeli|hediye|ile\s+birlikte)(?!\p{L})|\+\s*\p{L}+/gu;
-// "-(s)I" iyelik ekli tamlama başı ("makinesi", "cezvesi", "sapı"); renk gibi i/u ile biten sıfatlar hariç.
-const notPossessive = new Set(["gri", "mavi", "turuncu", "lacivert", "eflatun", "haki"]);
-const possessive = (w: string) => /^\p{L}+(?:s[iu]|[^aeiou\P{L}][iu])$/u.test(w) && !notPossessive.has(w);
-/** Parça adının kökü: "cezvesi" → cezve, "sapı" → sap, "kapağı" → kapak, "filtresi" → filtre. */
+/**
+ * Parça adının kökü: "cezvesi" → cezve, "sapı" → sap, "kapağı" → kapak, "kartuşu" → kartuş. Ek, Türkçe harfler
+ * sadeleştirilmeden atılır ("kartuşu" ile "cezvesi" ayrılsın), sonra sadeleştirilir.
+ */
 export function partStem(word: string): string {
-  let w = foldText(word);
-  if (/s[iu]$/.test(w) && w.length > 4) w = w.slice(0, -2);
-  else if (/[^aeiou][iu]$/.test(w) && w.length > 3) w = w.slice(0, -1);
-  return w.replace(/g$/, "k");
+  let w = lower(word).normalize("NFC");
+  if (/[aeıioöuü]s[ıiuü]$/.test(w) && w.length > 4) w = w.slice(0, -2);
+  else if (/[^aeıioöuü][ıiuü]$/.test(w) && w.length > 3) w = w.slice(0, -1);
+  return foldText(w).replace(/g$/, "k");
 }
-// Parça ifadesi olmadan da satılan kalemin parça olabileceğini gösteren adlar (kökleriyle). Yalnızca tamlama başıysa
-// ("Arçelik TKM 3341 Cezve") belirsizlik sayılır; "Filtre Kahve Makinesi" gibi niteleyen kullanım sayılmaz.
+// Başka bir ürünün parçası olarak da satılan adlar (kökleriyle). Parça ifadesi olmayan bir teklifin satılan kalemi
+// bunlardan biriyse ve aynı modelin başka bir ürün türünde (ör. kahve makinesi) teklifi varsa tür belirsiz sayılır.
+// Tek başına satılan pil veya kartuş araması ("HP 305 Siyah Kartuş") bu yüzden etkilenmez.
 const partNouns = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "adaptor", "kilif", "pil", "batarya",
   "kayis", "firca", "torba", "hortum", "bicak", "rezistans", "kartus", "toner", "ampul", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
-type ProductType = { part: boolean; head: string | null; bareParts: string[] };
+type ProductType = { part: boolean; head: string | null };
 const letters = (w: string | undefined): w is string => !!w && /^\p{L}{2,}$/u.test(w);
-/** codes: sorgudaki model kodları; "uyumlu"/"için" ancak hemen önünde bu kodlardan biri varsa parça kanıtıdır. */
+/** codes: sorgudaki model kodları. head: satılan kalemin adı (kök). */
 function productType(title: string, codes: Set<string>): ProductType {
-  const words = foldText(title).replace(inclusionPattern, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const skip = (w: string) => partMarkers.has(w) || compatMarkers.has(w) || partFillers.has(w);
-  // Tamlama başı: ilk addan sonra iyelik ekli kelimeler zinciri sürdükçe baş ilerler.
-  const headFrom = (j: number) => {
-    while (j < words.length && skip(words[j])) j++;
-    if (!letters(words[j])) return null;
-    while (letters(words[j + 1]) && possessive(words[j + 1]) && !skip(words[j + 1])) j++;
-    return partStem(words[j]);
+  // Sözcükler Türkçe harfleriyle (kök için) ve sadeleştirilmiş biçimleriyle (işaret ve liste karşılaştırması için) tutulur.
+  // Sadeleştirme harf sayısını değiştirmez; kutu içeriği aynı uzunlukta boşlukla örtülür.
+  const raw = lower(title).normalize("NFC").replace(/\([^)]*\)/g, " ");
+  const masked = foldText(raw).replace(inclusionPattern, m => " ".repeat(m.length));
+  const matches = [...masked.matchAll(/[\p{L}\p{N}]+/gu)];
+  const words = matches.map(m => raw.slice(m.index!, m.index! + m[0].length)), folded = matches.map(m => m[0]);
+  const skip = (i: number) => partMarkers.has(folded[i]) || compatMarkers.has(folded[i]) || partFillers.has(folded[i])
+    || descriptors.has(folded[i]) || descriptors.has(partStem(words[i]));
+  const lastName = (from: number, to: number) => {
+    for (let j = to - 1; j >= from; j--) if (letters(folded[j]) && !skip(j)) return partStem(words[j]);
+    return null;
   };
-  let part = false, head: string | null = null;
-  words.forEach((w, i) => {
-    if (part) return;
-    if (compatMarkers.has(w)) {
-      let k = i - 1;
-      while (k >= 0 && partFillers.has(words[k])) k--;
-      if (k < 0 || !modelTokens(words[k]).some(t => isCode(t) && codes.has(t))) return;
-    } else if (!partMarkers.has(w)) return;
-    part = true;
-    // "cezve sapı yedek parça" / "cezve yedeği": ad öncedir; "yedek cezve", "uyumlu ... cezvesi": sonradır.
-    head = w === "yedegi" || (w === "yedek" && (i === words.length - 1 || /^parca/.test(words[i + 1])))
-      ? (letters(words[i - 1]) && !skip(words[i - 1]) ? partStem(words[i - 1]) : null)
-      : headFrom(i + 1);
-  });
-  // Sonrasında iyelik ekli bir tamlama başı varsa ("Filtre Kahve Makinesi", "Cezve Kapasitesi") parça adı niteleyicidir.
-  const bareParts = words.filter((w, i) => letters(w) && partNouns.has(partStem(w)) && !words.slice(i + 1).some(n => letters(n) && possessive(n))).map(partStem);
-  return {part, head, bareParts};
+  const hasCode = (w: string) => modelTokens(w).some(t => isCode(t) && codes.has(t));
+  for (let i = 0; i < folded.length; i++) {
+    const w = folded[i];
+    if (partMarkers.has(w)) {
+      // "cezve sapı yedek parça" / "cezve yedeği": ad öncedir; "yedek cezve sapı": sonradır.
+      const before = w === "yedegi" || (w === "yedek" && (i === folded.length - 1 || /^parca/.test(folded[i + 1])));
+      return {part: true, head: before ? lastName(Math.max(0, i - 1), i) : lastName(i + 1, folded.length)};
+    }
+    if (!compatMarkers.has(w)) continue;
+    let code = -1;
+    for (let k = i - 1; k >= 0; k--) if (hasCode(folded[k])) { code = k; break; }
+    if (code < 0) continue;
+    const between = folded.slice(code + 1, i).filter(x => !partFillers.has(x) && !hasCode(x));
+    if (between.length && between.every(x => featureTargets.has(x) || !letters(x))) continue;
+    return {part: true, head: lastName(i + 1, folded.length)};
+  }
+  return {part: false, head: lastName(0, folded.length)};
 }
 
 const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace(/^0+/, "");
@@ -470,16 +484,14 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     if (!queryTokens.length || !queryTokens.every(t => titleSet.has(t))) return "Model eşleşmesi doğrulanamadı";
     if (queryPart) {
       // Parça aramasında tam ürün ve türü belirsiz kalem karşılaştırmaya girmez; parça teklifin kendi adına göre eşleşir.
-      if (!type.part) return queryHead && type.bareParts.includes(queryHead) ? "Ürün türü doğrulanamadı" : "Tam ürün; aranan yedek parça değil";
+      if (!type.part) return queryHead && type.head === queryHead ? "Ürün türü doğrulanamadı" : "Tam ürün; aranan yedek parça değil";
       if (!type.head) return "Parça türü doğrulanamadı";
       if (queryHead && type.head !== queryHead) return "Farklı yedek parça";
     } else if (type.part && !(type.head && queryStems.has(type.head))) {
       // Ana ürün aramasında uyumlu parça veya aksesuar, aynı model kodunu ve ortak kelimeleri taşısa da ayrılır.
+      // Satılan kalemin adı bulunamazsa da ayrılır.
       if (type.head) suggest(partQuery(type.head));
       return "Uyumlu yedek parça veya aksesuar";
-    } else if (!type.part && type.bareParts.some(n => !queryStems.has(n))) {
-      // Parça ifadesi yok ama satılan kalemin adı bir parça adı ("Arçelik TKM 3341 Cezve"): cihaz mı parça mı belirsiz.
-      return "Ürün türü doğrulanamadı";
     }
     const own = byDimension(measuresOf(d.title));
     const extra = extraModel(querySet, title, new Set([...own.values()].flat().map(m => m.raw)));
@@ -498,6 +510,17 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     return null;
   };
   const reasons = new Map(drafts.map(d => [d, modelReason(d)]));
+  // Parça ifadesi olmayan teklifin satılan kalemi bir parça adıysa ("Arçelik TKM 3341 Cezve") ve aynı model için başka
+  // türde bir ürün de eşleştiyse (kahve makinesi) bu kalem cihaz mı parça mı doğrulanamaz. Bütün eşleşen teklifler aynı
+  // türdeyse ("HP 305 Siyah Kartuş", "Duracell CR2032 Lityum Pil") etkilenmez; cihaz teklifi hiçbir durumda elenmez.
+  if (kind === "text" && !queryPart) {
+    const plain = drafts.filter(d => reasons.get(d) === null && !types.get(d)!.part);
+    for (const d of plain) {
+      const head = types.get(d)!.head;
+      if (!head || !partNouns.has(head) || queryStems.has(head)) continue;
+      if (plain.some(o => { const h = types.get(o)!.head; return !!h && h !== head && !partNouns.has(h); })) reasons.set(d, "Ürün türü doğrulanamadı");
+    }
+  }
   // Parça adı yazılmamış parça aramasında birden çok parça türü varsa kullanıcı türü seçene kadar kazanan seçilmez.
   if (queryPart && !queryHead) {
     const heads = new Set(drafts.filter(d => reasons.get(d) === null).map(d => types.get(d)!.head!));

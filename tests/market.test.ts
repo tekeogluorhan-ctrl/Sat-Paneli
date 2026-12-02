@@ -468,6 +468,43 @@ test("#23 inceleme: tek adet teklif yoksa karşılaştırma tek bir çoklu paket
     ["Trendyol",2,"exact",null],["Hepsiburada",2,"exact",null],["n11",3,"similar","Farklı paket adedi"]]);
 });
 
+test("#23 inceleme 2: model ile uyumluluk ifadesi arasındaki ürün adı parçayı gizlemez; platform uyumu özelliktir",()=>{
+  const device=tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Telve X Siyah Türk Kahve Makinesi","Kargo 90 TL");
+  const set=run("Arçelik TKM 3341",[device,tkm(2,"Trendyol",1197,"Arçelik TKM 3341 Kahve Makinesi İçin Cezve Seti","Ücretsiz kargo")]);
+  assert.deepEqual(set.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.deepEqual(set.alternatives,[{query:"Arçelik TKM 3341 yedek cezve",count:1}],"“Seti” satılan kalemin adı sayılmaz");
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const pad=run("Logitech M185",[
+    mouse(1,"Trendyol",599,"Logitech M185 Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",90,"Logitech M185 Kablosuz Mouse Uyumlu Mouse Pad"),
+    mouse(3,"n11",610,"Logitech M185 Windows Uyumlu Kablosuz Mouse"),
+  ]);
+  assert.deepEqual(pad.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["n11","exact",null],["Hepsiburada","similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(pad.offers.find(o=>o.id===pad.winnerId)?.store,"Trendyol");
+});
+
+test("#23 inceleme 2: çok kelimeli aksesuarda baştaki ortak sözcük türü kanıtlamaz",()=>{
+  const mouse=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Logitech M185 Kablosuz Mouse",[
+    mouse(1,"Trendyol",599,"Logitech M185 Kablosuz Mouse"),
+    mouse(2,"Hepsiburada",90,"Logitech M185 Uyumlu Kablosuz Mouse Pad"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Trendyol",59900,"exact",null],["Hepsiburada",9000,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,59900,"90,00 TL'lik mouse pad kazanamaz");
+});
+
+test("#23 inceleme 2: modeli doğrulanan bağımsız pil ve kartuş aramaları korunur",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const pil=run("Duracell CR2032",[item(1,"Trendyol",60,"Duracell CR2032 3V Lityum Pil"),item(2,"Hepsiburada",65,"Duracell CR2032 Lityum Pil")]);
+  assert.deepEqual(pil.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Hepsiburada","exact",null]]);
+  const kartus=run("HP 305",[item(1,"Trendyol",400,"HP 305 Siyah Kartuş"),item(2,"Hepsiburada",420,"HP 305 Siyah Mürekkep Kartuşu")]);
+  assert.deepEqual(kartus.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Hepsiburada","exact",null]]);
+  assert.equal(kartus.offers.find(o=>o.id===kartus.winnerId)?.store,"Trendyol");
+});
+
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
   const url=new URL(signInUrl("piyasa"));
   assert.equal(url.origin,new URL(siteUrl).origin);
