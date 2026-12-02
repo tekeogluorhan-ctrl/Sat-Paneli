@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  allCursorPages, allPages, cargoCreated, hepsiburadaOrderDetail, n11OrderDetail, safeTrackingUrl, shopifyContact, shopifyOrderDetail,
-  summaryOrderDetail, trendyolOrderDetail,
+  allCursorPages, allPages, cargoCreated, channelPackageKey, chargeScope, hepsiburadaOrderDetail, n11OrderDetail, safeTrackingUrl,
+  shopifyContact, shopifyOrderDetail, summaryOrderDetail, trendyolOrderDetail,
 } from "../lib/commerce/order-detail";
 import type { Order } from "../lib/commerce/model";
 
@@ -247,3 +247,57 @@ test("Shopify iletişim yanıtında reddedilen alan boş kalır, izinli adres ko
   assert.equal(shopifyOrderDetail(shopifyOrder("TRY"),shopifyContact(null),{number:"#1001",currency:"TRY"}).delivery,null);
 });
 
+test("Shopify adres boş gelse de API'nin izinli döndürdüğü e-posta ve telefon gösterilir",()=>{
+  const contact=shopifyContact({order:{email:"ali@example.test",phone:"+905000000000",shippingAddress:null,billingAddress:null}});
+  const detail=shopifyOrderDetail(shopifyOrder("TRY"),contact,{number:"#1001",currency:"TRY"});
+  assert.deepEqual(detail.delivery,{name:null,company:null,lines:[],phone:"+905000000000",email:"ali@example.test",taxNumber:null,taxOffice:null});
+  assert.equal(detail.invoice,null);
+  const phoneOnly=shopifyOrderDetail(shopifyOrder("TRY"),shopifyContact({order:{email:null,phone:"+905000000000",shippingAddress:null}}),
+    {number:"#1001",currency:"TRY"});
+  assert.equal(phoneOnly.delivery?.phone,"+905000000000");
+  const nothing=shopifyOrderDetail(shopifyOrder("TRY"),shopifyContact({order:{email:null,phone:null,shippingAddress:null}}),{number:"#1001",currency:"TRY"});
+  assert.equal(nothing.delivery,null);
+});
+
+const row=(id:string,fields:Partial<Order>={}):Order=>({id,number:"TY-100",channel:"trendyol",account:"4101",at:1,status:"shipped",
+  amount:200,currency:"TRY",raw:"Shipped",title:"Kupa",sku:"KUPA-01",...fields});
+
+test("kanal toplamları panelde bulunmayan bir paketi kapsıyorsa giderler yalnız seçilen paket için kalır",()=>{
+  const a=row("A");
+  const twoPackages=trendyolOrderDetail([trendyolPackage("A","Delivered"),trendyolPackage("B","Shipped")],ref);
+  assert.deepEqual(twoPackages.scopeIds,["A","B"]);
+  // A son aktarımda, B yalnızca kanal ayrıntısında.
+  assert.deepEqual(chargeScope(a,[a],twoPackages),{kind:"package",parts:[a]});
+  // A ve B panelde: sipariş toplamı ile giderler aynı paketleri kapsar.
+  const b=row("B");
+  assert.deepEqual(chargeScope(a,[a,b],twoPackages),{kind:"order",parts:[a,b]});
+  // Kanal yalnız A'yı döndürürken panelde B de varsa kapsam eşleşmez.
+  assert.equal(chargeScope(a,[a,b],trendyolOrderDetail([trendyolPackage("A","Delivered")],ref)).kind,"package");
+  // Paketlerden biri farklı para birimindeyse toplanmaz.
+  assert.equal(chargeScope(a,[a,row("B",{currency:"USD"})],twoPackages).kind,"package");
+  // Başka mağazadaki aynı numara kapsamı etkilemez.
+  assert.equal(chargeScope(a,[a,row("B",{account:"4102"})],twoPackages).kind,"package");
+});
+
+test("kanal isteği başarısızsa veya bekleniyorsa tutarlar yalnız seçilen paketi kapsar",()=>{
+  const a=row("A"), b=row("B");
+  assert.deepEqual(chargeScope(a,[a,b],null),{kind:"package",parts:[a]});
+  // Liste özetinde kanal paket kümesi yoktur.
+  assert.deepEqual(chargeScope(a,[a,b],summaryOrderDetail(a)),{kind:"package",parts:[a]});
+});
+
+test("Shopify ve doğrudan satış sipariş düzeyindedir; Hepsiburada paket anahtarı panel kimliğinden okunur",()=>{
+  const shop=row("gid://shopify/Order/1",{channel:"shopify",account:"test.myshopify.com"});
+  assert.deepEqual(chargeScope(shop,[shop],null),{kind:"order",parts:[shop]});
+  const direct=row("d1",{channel:"manual",account:"İşletme stoğu"});
+  assert.deepEqual(chargeScope(direct,[direct],null),{kind:"order",parts:[direct]});
+
+  const packed=row(JSON.stringify(["HB-1","PK1","TRY"]),{channel:"hepsiburada",account:"m",number:"HB-1"});
+  const loose=row(JSON.stringify(["HB-1","","TRY"]),{channel:"hepsiburada",account:"m",number:"HB-1"});
+  assert.equal(channelPackageKey(packed),"PK1");
+  assert.equal(channelPackageKey(loose),"");
+  const detail=hepsiburadaOrderDetail(hbOrder([hbItem("1",{}),hbItem("2",{packageNumber:undefined})]),{},{number:"HB-1",currency:"TRY"});
+  assert.deepEqual(detail.scopeIds,["PK1",""]);
+  assert.deepEqual(chargeScope(packed,[packed,loose],detail),{kind:"order",parts:[packed,loose]});
+  assert.equal(chargeScope(packed,[packed],detail).kind,"package");
+});

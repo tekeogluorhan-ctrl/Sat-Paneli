@@ -256,3 +256,13 @@ test("#18: Hepsiburada paket yanıtı dizi olarak geldiğinde takip bilgisi okun
   assert.equal(paths.length,2);
 });
 
+test("#18: Shopify adres izni yokken izinli e-posta ve telefonu gösterir",async t=>{
+  const mock=shopifyDetailFetch(()=>({data:{order:{email:"ali@example.test",phone:"+905000000000",shippingAddress:null,billingAddress:null}},
+    errors:[{message:"Access denied for shippingAddress field.",path:["order","shippingAddress"],extensions:{code:"ACCESS_DENIED"}}]}));
+  t.mock.method(globalThis,"fetch",mock.fetch);
+  const detail=await loadOrderDetail("shopify",shopifyCredentials,shopifyOrder);
+  assert.equal(detail.delivery?.email,"ali@example.test");
+  assert.equal(detail.delivery?.phone,"+905000000000");
+  assert.deepEqual(detail.delivery?.lines,[]);
+  assert.equal(detail.invoice,null);
+});

@@ -12,6 +12,9 @@
 .detail-empty{color:var(--muted);font-size:.86rem;margin:4px 0}
 .detail-missing{display:inline-flex;flex-direction:column;align-items:flex-end;line-height:1.2}
 .detail-missing small{color:var(--muted);font-weight:500;font-size:.74rem}
+.detail-subhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-size:.88rem;margin:14px 0 2px}
+.detail-scope{display:block;color:var(--muted);font-size:.76rem;font-weight:500}
+.detail-subhead .detail-scope{display:inline;background:var(--lav);color:#473c76;border-radius:999px;padding:1px 8px}
 .detail-footnote{color:var(--muted);font-size:.76rem;margin:6px 0 0}
 .detail-notes{margin:8px 0 0;padding:9px 12px 9px 28px;background:#fff7ec;border:1px solid #f4e2c6;border-radius:8px;font-size:.84rem}
 

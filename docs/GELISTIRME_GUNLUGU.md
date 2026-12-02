@@ -64,3 +64,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `shopifyGraphQL` sorgusu isteğe bağlı `partial` seçeneği alıyor. Yalnızca salt okunur iletişim sorgusu bunu kullanıyor; mevcut çağrıların davranışı değişmedi. `OrderDetailData.linesPartial` eklendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: n11 ve Hepsiburada belge sayfaları bu oturumda açılamadı; eşlemeler incelemenin alıntıladığı resmî belgelere göre yapıldı. Gerçek kanal yanıtıyla doğrulama canlı doğrulamada yapılmalı.
+
+## 2026-12-02 · #18 PR #19 kapsam ve iletişim düzeltmeleri · PR #19 · Yazan: Claude
+- Ne değişti: Çok paketli siparişte sipariş toplamı ile satıcı kargosu, komisyon ve net kâr artık aynı paketleri kapsıyor. Kanal ayrıntısının kapsadığı paketler (`scopeIds`) panelin son aktarımıyla `chargeScope` üzerinden karşılaştırılıyor. Küme birebir ve aynı para birimindeyse değerler sipariş geneli için toplanıyor. Aksi halde, kanal isteği başarısız olduğunda ya da beklenirken de, yalnızca seçilen paketin değerleri "Yalnızca bu paket" etiketiyle gösteriliyor; kanal ayrıntısı yoksa toplam satırı "Bu paketin tutarı" oluyor. Shopify'da adres boş gelse de izinli e-posta ve telefon gösteriliyor; sipariş düzeyindeki `phone` da okunuyor. Test dosyalarındaki fazladan boş satırlar temizlendi.
+- Mimari kararlar / yeni kurallar: `OrderDetailData.scopeIds` eklendi; Hepsiburada'da panel anahtarının paket numarası `channelPackageKey` ile okunuyor. `OrderDetail` toplanmış değerler yerine paketleri (`parts`) alıyor ve kapsamı kanal yanıtını gördükten sonra seçiyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (67/67) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; incelemede çalıştırılmalı.

@@ -26,6 +26,11 @@ export type OrderDetailData = {
   number: string; currency: string; lines: DetailLine[];
   /** true: kayıtta siparişin bütün kalemleri yok (ör. yalnızca ilk ürün bilinir). */
   linesPartial: boolean;
+  /**
+   * Kanal toplamlarının kapsadığı paket kimlikleri (panelin paket anahtarıyla aynı biçimde).
+   * Boşsa kanal sipariş düzeyinde çalışır veya kapsam bilinmez.
+   */
+  scopeIds: string[];
   /** false: kanal paket veya kargo bilgisi paylaşmadı. true ve packages boşsa kargo henüz oluşmadı. */
   packagesShared: boolean; packages: DetailPackage[];
   customer: string | null; delivery: DetailAddress | null; invoice: DetailAddress | null;
@@ -95,8 +100,9 @@ export const packageLabel = (p: DetailPackage) => {
   return p.status && p.status.toLowerCase() !== label.toLowerCase() && p.state === "other" ? p.status : label;
 };
 
-function address(source: Bag | null, extra: {email?: string | null} = {}): DetailAddress | null {
-  if (!source) return null;
+function address(source: Bag | null, extra: {email?: string | null; phone?: string | null} = {}): DetailAddress | null {
+  // Adres ve iletişim izinleri ayrı olabilir: adres gelmese de izinli e-posta ve telefon gösterilir.
+  if (!source && !extra.email && !extra.phone) return null;
   const name = text(source, "fullName", "name", "recipientName") ?? joined(text(source, "firstName"), text(source, "lastName"));
   const full = text(source, "fullAddress");
   const street = full ? [full] : [text(source, "address1", "address"), text(source, "address2")].filter((v): v is string => !!v);
@@ -106,10 +112,10 @@ function address(source: Bag | null, extra: {email?: string | null} = {}): Detai
     text(source, "country", "countryCode")].filter((v): v is string => !!v);
   const result: DetailAddress = {
     name, company: text(source, "company", "companyName"), lines: [...new Set(lines)],
-    phone: text(source, "phone", "phoneNumber", "gsm"), email: text(source, "email") ?? extra.email ?? null,
+    phone: text(source, "phone", "phoneNumber", "gsm") ?? extra.phone ?? null, email: text(source, "email") ?? extra.email ?? null,
     taxNumber: text(source, "taxNumber", "taxId"), taxOffice: text(source, "taxOffice", "taxHouse"),
   };
-  return result.name || result.company || result.lines.length || result.phone ? result : null;
+  return result.name || result.company || result.lines.length || result.phone || result.email ? result : null;
 }
 const sortedEvents = (events: TrackingEvent[]) => events.filter(e => e.status)
   .sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
@@ -169,7 +175,7 @@ export function trendyolOrderDetail(content: unknown[], order: OrderRef): OrderD
   const sumOf = (...keys: string[]) => add(current.map(p => cents(num(p, ...keys))));
   return {
     number: order.number, currency: text(first, "currencyCode") ?? order.currency, lines,
-    packagesShared: current.length > 0, packages: result,
+    packagesShared: current.length > 0, packages: result, scopeIds: result.map(p => p.id),
     customer: joined(text(first, "customerFirstName"), text(first, "customerLastName")),
     delivery: address(nested(first, "shipmentAddress"), {email: text(first, "customerEmail")}),
     invoice: address(nested(first, "invoiceAddress")),
@@ -225,9 +231,9 @@ export function shopifyOrderDetail(raw: unknown, contact: unknown, order: OrderR
     }),
   ].filter((n): n is string => !!n);
   return {
-    number: text(o, "name") ?? order.number, currency, lines, packagesShared: true, packages,
+    number: text(o, "name") ?? order.number, currency, lines, packagesShared: true, packages, scopeIds: [],
     customer: text(nested(c, "shippingAddress"), "name") ?? text(nested(c, "billingAddress"), "name"),
-    delivery: address(nested(c, "shippingAddress"), {email: text(c, "email")}),
+    delivery: address(nested(c, "shippingAddress"), {email: text(c, "email"), phone: text(c, "phone")}),
     invoice: address(nested(c, "billingAddress")),
     totals: totalsOf(shopAmount(pick(o, "subtotalPriceSet"), currency) === null ? null
       : shopAmount(pick(o, "subtotalPriceSet"), currency)! + (shopAmount(pick(o, "totalDiscountsSet"), currency) ?? 0),
@@ -291,6 +297,8 @@ export function hepsiburadaOrderDetail(raw: unknown, packageInfo: Record<string,
   const discount = add(live.map(hepsiburadaDiscount(currency)));
   return {
     number: text(o, "orderNumber") ?? order.number, currency, lines, packagesShared: true, packages,
+    // Panelde paket numarası olmayan kalemler "" paket anahtarında toplanır; kapsam karşılaştırması aynı biçimi kullanır.
+    scopeIds: [...hepsiburadaPackageNumbers(raw), ...(items.some(l => !text(l, "packageNumber")) ? [""] : [])],
     customer: text(nested(o, "customer"), "name") ?? text(items[0] ?? null, "customerName"),
     delivery: address(nested(o, "deliveryAddress", "shippingAddress") ?? nested(items[0] ?? null, "shippingAddress")),
     invoice: invoice ? address({...(nested(invoice, "address") ?? {}), taxnumber: pick(invoice, "taxNumber"), taxoffice: pick(invoice, "taxOffice")}) : null,
@@ -343,7 +351,7 @@ export function n11OrderDetail(content: unknown[], order: OrderRef): OrderDetail
     return seller === null && mall === null ? null : cents((seller ?? 0) + (mall ?? 0));
   });
   return {
-    number: order.number, currency: order.currency, lines, packagesShared: packages.length > 0, packages: result,
+    number: order.number, currency: order.currency, lines, packagesShared: packages.length > 0, packages: result, scopeIds: result.map(p => p.id),
     customer: text(first, "customerfullName", "customerFullName"),
     delivery: address(nested(first, "shippingAddress"), {email: text(first, "customerEmail")}),
     invoice: address(nested(first, "billingAddress")),
@@ -372,7 +380,7 @@ export function summaryOrderDetail(order: Order): OrderDetailData {
     packages: direct ? [{id: order.id, state: "delivered", status: "Elden teslim", carrier: null, barcode: null, trackingNumber: null,
       trackingUrl: null, shippedAt: order.at, deliveredAt: order.at, estimatedAt: null,
       items: lines.map(l => ({name: l.name, sku: l.sku, quantity: l.quantity})), events: []}] : [],
-    customer: null, delivery: null, invoice: null,
+    customer: null, delivery: null, invoice: null, scopeIds: [],
     totals: {products: direct ? add(lines.map(l => l.total)) : null, discount: null, tax: null,
       customerShipping: direct ? 0 : shipping, total},
     notes: [], linesPartial: !!first, handover: direct,
@@ -412,4 +420,28 @@ export async function allCursorPages<T>(first: CursorPage<T>, next: (cursor: str
  */
 export function shopifyContact(reply: unknown): unknown {
   return bag(reply) ? pick(bag(reply), "order") ?? null : null;
+}
+
+/** Panel satırının kanaldaki paket anahtarı: Hepsiburada satırında [sipariş, paket, para birimi] içindeki paket numarası. */
+export function channelPackageKey(order: Pick<Order, "channel" | "id">): string {
+  if (order.channel !== "hepsiburada") return order.id;
+  try {
+    const key: unknown = JSON.parse(order.id);
+    return Array.isArray(key) && typeof key[1] === "string" ? key[1] : order.id;
+  } catch { return order.id; }
+}
+
+/**
+ * Ticari dökümdeki satıcı giderleri ve net kârın kapsamı. Kanalın sipariş toplamı bir paket kümesini kapsar;
+ * panel bu kümenin tamamını aynı para birimiyle içeriyorsa giderler sipariş geneli için toplanır. Aksi halde
+ * (eksik paket, fazladan paket, farklı para birimi, kanal isteği başarısız veya bekleniyor) yalnızca seçilen
+ * paketin değerleri paket kapsamıyla gösterilir.
+ */
+export function chargeScope<T extends Order>(selected: T, siblings: T[], detail: OrderDetailData | null): {kind: "order" | "package"; parts: T[]} {
+  if (selected.channel === "manual" || selected.channel === "shopify") return {kind: "order", parts: [selected]};
+  if (!detail || !detail.scopeIds.length) return {kind: "package", parts: [selected]};
+  const same = siblings.filter(o => o.channel === selected.channel && o.account === selected.account && o.number === selected.number);
+  const panel = new Set(same.map(channelPackageKey)), channel = new Set(detail.scopeIds);
+  const covered = same.includes(selected) && panel.size === same.length && panel.size === channel.size && [...channel].every(id => panel.has(id));
+  return covered && same.every(o => o.currency === detail.currency) ? {kind: "order", parts: same} : {kind: "package", parts: [selected]};
 }

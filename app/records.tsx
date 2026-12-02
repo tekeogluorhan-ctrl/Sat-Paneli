@@ -4,7 +4,7 @@ import { Search, Download, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, S
 import { salesNames, recordKey, storeKey, amountText, countText, states, dateTime, type SalesChannel, type Order, type Connected } from "@/lib/commerce/model";
 import { orderPivot } from "@/lib/commerce/order-filters";
 import { combineOrderParts, directOrderCharges, directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderCharges, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
-import { cargoCreated, packageLabel, packageStatus, summaryOrderDetail, type DetailAddress, type DetailPackage, type OrderDetailData } from "@/lib/commerce/order-detail";
+import { cargoCreated, channelPackageKey, chargeScope, packageLabel, packageStatus, summaryOrderDetail, type DetailAddress, type DetailPackage, type OrderDetailData } from "@/lib/commerce/order-detail";
 import { money } from "@/lib/commerce/profit";
 import { ChannelMark, ChannelName, StatusTag, Dialog, saveCsv, type OrderFilter } from "./panel-ui";
 
@@ -143,12 +143,10 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
     <Pagination total={rows.length} page={current} setPage={setPage}/>
     <p className="table-note">Net kâr paket bazında, KDV hariç satıştan ürün maliyeti, satıcı kargosu ve komisyon düşülerek hesaplanır.
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
-    {detail&&(()=>{
-      // Bölünmüş siparişin sipariş toplamı bütün paketleri kapsar; giderler ve net kâr da bütün paketlerden toplanır.
-      const parts=detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number);
-      const whole=combineOrderParts(parts.map(o=>({currency:o.currency,profit:netProfit(o),charges:sellerCharges(o)})));
-      return <OrderDetail o={detail} net={whole.profit} charges={whole.charges} packageCount={parts.length} remote={!demo} close={()=>setDetailKey(null)}/>;
-    })()}
+    {/* Aynı siparişin panelde bulunan paketleri; kapsam kanal yanıtıyla karşılaştırılarak ayrıntıda seçilir. */}
+    {detail&&<OrderDetail o={detail} remote={!demo} close={()=>setDetailKey(null)}
+      parts={(detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number))
+        .map(o=>({order:o,profit:netProfit(o),charges:sellerCharges(o)}))}/>}
   </section>;
 }
 type DetailFeed = {key:string; detail?:OrderDetailData; error?:string};
@@ -164,6 +162,7 @@ function AddressBlock({title,value,pending}:{title:string;value:DetailAddress|nu
       {value.name&&<p><strong>{value.name}</strong></p>}
       {value.company&&<p>{value.company}</p>}
       {value.lines.map((line,i)=><p key={i}>{line}</p>)}
+      {!value.lines.length&&!value.name&&!value.company&&<p className="detail-empty">Adres bilgisi paylaşılmıyor.</p>}
       {value.phone&&<p>Telefon: {value.phone}</p>}
       {value.email&&<p>E-posta: {value.email}</p>}
       {(value.taxOffice||value.taxNumber)&&<p>Vergi: {[value.taxOffice,value.taxNumber].filter(Boolean).join(" · ")}</p>}
@@ -193,7 +192,8 @@ function PackageCard({p,index,count}:{p:DetailPackage;index:number;count:number}
   </li>;
 }
 
-export function OrderDetail({o,close,net,charges,remote=true,packageCount=1}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;remote?:boolean;packageCount?:number}) {
+type OrderPartInfo = {order:Order; profit?:OrderProfit; charges?:OrderCharges};
+export function OrderDetail({o,close,net,charges,parts,remote=true}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];remote?:boolean}) {
   const direct=o.channel==="manual";
   const live=remote&&!direct&&!!o.account;
   const key=recordKey(o);
@@ -221,8 +221,20 @@ export function OrderDetail({o,close,net,charges,remote=true,packageCount=1}:{o:
   const failed=!!current?.error;
   const currency=detail.currency||o.currency;
   const price=(value:number|null)=>value===null?"—":money(value,currency);
-  const profit=net??(direct?directOrderProfit(o):undefined);
-  const cost=charges??(direct?directOrderCharges(o):undefined);
+  // Satıcı giderleri ve net kâr, sipariş toplamıyla aynı paketleri kapsayabiliyorsa sipariş genelidir; yoksa yalnız seçilen paket.
+  const own:OrderPartInfo={order:o,profit:net??(direct?directOrderProfit(o):undefined),charges:charges??(direct?directOrderCharges(o):undefined)};
+  const infos=parts?.some(part=>part.order===o)?parts:[own];
+  const scope=chargeScope(o,infos.map(part=>part.order),current?.detail??null);
+  const whole=combineOrderParts(infos.filter(part=>scope.parts.includes(part.order))
+    .map(part=>({currency:part.order.currency,profit:part.profit,charges:part.charges})));
+  const profit=whole.profit, cost=whole.charges;
+  const perPackage=o.channel==="trendyol"||o.channel==="n11"||o.channel==="hepsiburada";
+  const channelTotals=!!current?.detail;
+  const channelPackages=current?.detail?.scopeIds.length??0;
+  const ownPackage=channelPackageKey(o);
+  const scopeLabel=scope.kind==="order"
+    ?scope.parts.length>1?"Sipariş geneli · "+countText(scope.parts.length)+" paket":"Sipariş geneli"
+    :"Yalnızca bu paket"+(ownPackage?" · "+packageNumber(ownPackage):"");
   const charge=(value:number|null|undefined)=>value===undefined?"—":value===null
     ?<span className="detail-missing">—<small>Eksik veri</small></span>:value===0?money(0,o.currency):"−"+money(value,o.currency);
   const lines=detail.lines.length?detail.lines:summary.lines;
@@ -265,7 +277,7 @@ export function OrderDetail({o,close,net,charges,remote=true,packageCount=1}:{o:
 
     {!direct&&<section className="order-detail-section" aria-labelledby="order-detail-contact"><h3 id="order-detail-contact">Teslimat ve fatura</h3>
       {detail.customer&&<p className="order-detail-customer">Müşteri: <strong>{detail.customer}</strong></p>}
-      <div className="address-grid"><AddressBlock title="Teslimat adresi" value={detail.delivery} pending={pending}/>
+      <div className="address-grid"><AddressBlock title="Teslimat ve iletişim" value={detail.delivery} pending={pending}/>
         <AddressBlock title="Fatura bilgileri" value={detail.invoice} pending={pending}/></div>
     </section>}
 
@@ -275,14 +287,23 @@ export function OrderDetail({o,close,net,charges,remote=true,packageCount=1}:{o:
         <dt>İndirim</dt><dd>{t.discount===null?"—":t.discount?"−"+money(t.discount,currency):money(0,currency)}</dd>
         <dt>KDV</dt><dd>{price(t.tax)}</dd>
         <dt>Müşterinin ödediği kargo</dt><dd>{price(t.customerShipping)}</dd>
-        <dt>Sipariş toplamı</dt><dd><strong>{t.total===null?amountText(o.amount,o.currency,true):price(t.total)}</strong></dd>
+        {/* Kanal ayrıntısı yoksa tutar liste özetindeki seçilen paketin tutarıdır. */}
+        <dt>{channelTotals||!perPackage?"Sipariş toplamı":"Bu paketin tutarı"}</dt>
+        <dd><strong>{t.total===null?amountText(o.amount,o.currency,true):price(t.total)}</strong>
+          {channelTotals&&channelPackages>1&&<small className="detail-scope">{countText(channelPackages)} paket</small>}</dd>
+      </dl>
+      <h4 className="detail-subhead">Satıcı giderleri ve kâr <small className="detail-scope">{scopeLabel}</small></h4>
+      <dl className="details">
         <dt>Satıcı kargo gideri</dt><dd>{charge(cost?.sellerShipping)}</dd>
         <dt>Komisyon</dt><dd>{charge(cost?.commission)}</dd>
         {profit&&<><dt>Net kâr</dt><dd><NetProfit profit={profit} currency={o.currency}/></dd></>}
       </dl>
       {detail.notes.length>0&&<ul className="detail-notes" aria-label="İptal ve iade bilgileri">{detail.notes.map((note,i)=><li key={i}>{note}</li>)}</ul>}
-      <p className="detail-footnote">{packageCount>1?"Satıcı kargo gideri, komisyon ve net kâr siparişin "+countText(packageCount)+" paketinin toplamıdır. ":""}
-        Bu tutarlar KDV hariçtir ve Yönetim Raporu’ndaki doğrulanmış kayıtlardan hesaplanır.</p>
+      <p className="detail-footnote">
+        {scope.kind==="package"&&perPackage&&(channelTotals&&channelPackages>1
+          ?"Sipariş toplamı kanaldaki "+countText(channelPackages)+" paketi kapsıyor. Panelde bu paketlerin tamamı aynı para birimiyle doğrulanamadığı için satıcı giderleri ve net kâr yalnızca seçilen paket için gösteriliyor. "
+          :!channelTotals?"Kanal ayrıntısı alınamadığı için tutarlar yalnızca seçilen paketi kapsıyor. ":"")}
+        Satıcı giderleri ve net kâr KDV hariçtir ve Yönetim Raporu’ndaki doğrulanmış kayıtlardan hesaplanır.</p>
     </section>
     <div className="dialog-actions"><button className="btn primary" type="button" onClick={close}>Kapat</button></div></Dialog>;
 }

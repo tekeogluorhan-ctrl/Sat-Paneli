@@ -135,4 +135,3 @@ test("#18: iptal edilen paketin giderleri net kârdaki gibi sıfırdır",()=>{
   assert.deepEqual(calculateOrderCharges([cancelled],demo.products,demo.entries,[])[key],{sellerShipping:0,commission:0});
   assert.equal(calculateOrderProfits([cancelled],demo.products,demo.entries,[])[key].amount,0);
 });
-
