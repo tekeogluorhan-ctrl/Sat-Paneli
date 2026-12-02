@@ -121,3 +121,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Eşleşme anahtarı değişmedi; cm25 inç sınıfına atanmıyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #23 Ana ürün ve yedek parça eşleşmesi · PR #24 · Yazan: Claude
+- Ne değişti: Piyasa Analizi'nde ürün türü kararı `compareOffers` ortak eşleşme akışına eklendi (`productType`). Başlıkta "yedek", "yedek parça", "aksesuar", "uyumlu" veya model kodundan sonra "için" geçen kalem parça sayılıyor; "cezve dahil", "hediyeli", "ile birlikte", "+ cezve" kutu içeriği olarak parça kanıtı sayılmıyor. `Arçelik TKM 3341` aramasında 1.197,00 TL'lik yedek cezve "Uyumlu yedek parça veya aksesuar" ile ayrılıyor; 2.999,00 TL + 90,00 TL kargolu cihaz 3.089,00 TL ile kazanıyor, cihaz kargosu bilinmiyorsa kazanan boş. `Arçelik TKM 3341 yedek cezve` aramasında aynı parçalar karşılaştırılıyor; tam ürün, parça ifadesi olmayan kalem ve başka parça gerekçesiyle ayrılıyor.
+- Mimari kararlar / yeni kurallar: Model kodunun başlıkta geçmesi tür kanıtı değil. Parça adı parça ifadesinin yanından alınıyor ve ana ürün aramasında aynı sonuçtaki parça tekliflerinden öğreniliyor. Sorguda paket adedi yoksa tek adet karşılaştırılıyor (tek adet teklif yoksa en sık paket adedi).
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Parça ifadesi ve parça adı taşımayan parça başlığı ayırt edilemez. Bu oturumda `npm test` (96/96) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu ve proje bağımlılıkları kurulamadığı için çalıştırılamadı. #21 bu PR `main`'e birleştirildikten sonra başlayacak.
