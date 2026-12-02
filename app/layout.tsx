@@ -4,6 +4,7 @@ import "./globals.css";
 import "./inventory.css";
 import "./direct-sales.css";
 import "./order-detail.css";
+import "./market-analysis.css";
 import "./profit/profit.css";
 import "./management/management.css";
 import "./commissions/commissions.css";

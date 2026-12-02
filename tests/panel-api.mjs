@@ -9,13 +9,26 @@ const panelOwnerEmail="panel-owner@example.test";
 const shopFixtures=new Map([["4101",{quantity:8,orders:[]}],["4102",{quantity:7,orders:[]}]]);
 const stockWrites=[], stockBatches=new Map();
 const orderDetailRequests=[];
+const marketRequests=[];
+const serpApiKey="serpapi-test-key";
 const mf = new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root,
   compatibilityDate: "2026-05-15",
   compatibilityFlags: ["nodejs_compat"],
-  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",PANEL_STOCK_JOB_TOKEN:"test-stock-job",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64")},
+  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",PANEL_STOCK_JOB_TOKEN:"test-stock-job",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64"),SERPAPI_API_KEY:serpApiKey},
   outboundService: async request=>{
+    if(new URL(request.url).hostname==="serpapi.com"){
+      const url=new URL(request.url), q=url.searchParams.get("q");
+      marketRequests.push(Object.fromEntries(url.searchParams));
+      if(q==="kota")return Response.json({error:"Your account has run out of searches."},{status:429});
+      if(q==="kesinti")return new Response("Internal Server Error",{status:500});
+      if(q==="bos sonuc")return Response.json({search_metadata:{status:"Success"},error:"Google hasn't returned any results for this query."});
+      const item=(position,source,price,delivery)=>({position,title:"Apple iPhone 15 128GB Siyah",product_id:"p"+position,source,
+        price:"₺"+price,extracted_price:price,delivery,product_link:"https://www.google.com.tr/shopping/product/p"+position});
+      return Response.json({search_metadata:{status:"Success",processed_at:"2026-12-02 04:30:00 UTC"},shopping_results:[
+        item(1,"Trendyol",1000,"+₺90,00 kargo"),item(2,"Hepsiburada",1050,"Ücretsiz kargo"),item(3,"n11.com",980,undefined)]});
+    }
     const url=new URL(request.url);
     const account=url.pathname.match(/\/sellers\/(\d+)\//)?.[1];
     const shop=shopFixtures.get(account);
@@ -438,7 +451,30 @@ try {
   const checked=await jobFetch("GET","test-stock-job");
   assert.equal(checked.status,200);
   assert(Number.isFinite((await checked.json()).finishedAt));
-  console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback, authorized job access and store-scoped order details");
+  // #20: Piyasa Analizi — mağaza bağlantısı gerektirmeyen salt okunur arama.
+  const market=(user,payload,requestOrigin=origin)=>api(user,payload,requestOrigin,"market");
+  const marketUser="market-qa-no-store";
+  assert.equal((await market(null,{query:"iphone 15"})).status,401);
+  assert.equal((await market(marketUser,{query:"iphone 15"},"https://evil.example")).status,403);
+  assert.equal((await market(marketUser,{query:"x"})).status,400);
+  assert.equal(marketRequests.length,0,"yetkisiz veya geçersiz istek sağlayıcıya gitmez");
+  const found=await market(marketUser,{query:"iphone 15 128gb"});
+  assert.equal(found.status,200,JSON.stringify(found.result));
+  assert.deepEqual(found.result.result.offers.map(o=>[o.store,o.total,o.group]),[
+    ["Hepsiburada",105000,"verified"],["Trendyol",109000,"verified"],["n11.com",null,"missing-shipping"]]);
+  assert.equal(found.result.result.winnerId,found.result.result.offers[0].id);
+  assert.ok(!JSON.stringify(found.result).includes(serpApiKey),"anahtar yanıta girmez");
+  assert.deepEqual([marketRequests[0].engine,marketRequests[0].gl,marketRequests[0].hl,marketRequests[0].google_domain,marketRequests[0].api_key],
+    ["google_shopping","tr","tr","google.com.tr",serpApiKey]);
+  assert.deepEqual((await links(marketUser)).result.channels,[],"arama için mağaza bağlantısı gerekmez");
+  const quota=await market(marketUser,{query:"kota"});
+  assert.deepEqual([quota.status,quota.result.code],[429,"quota"]);
+  const outage=await market(marketUser,{query:"kesinti"});
+  assert.deepEqual([outage.status,outage.result.code],[503,"unavailable"]);
+  const empty=await market(marketUser,{query:"bos sonuc"});
+  assert.deepEqual([empty.status,empty.result.result.offers,empty.result.result.winnerId],[200,[],null]);
+
+  console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
   await mf.dispose();
 }

@@ -24,7 +24,7 @@ flowchart TD
 | Panel | `app/dashboard.tsx`, `app/records.tsx`, `app/inventory.tsx`, `app/profit/`, `app/management/` | Satış özeti, sipariş ve stok, ürün kârlılığı, kanal ayrıntıları, CSV ve gerçekleşen sipariş kârlılığı |
 | Kârlılık hesabı | `lib/commerce/profit.ts` | Birim ve toplam maliyet, komisyon, marj, SKU ve para birimi bazında toplama |
 | Kanal adaptörleri | `lib/commerce/providers.ts` | Trendyol, Shopify, Hepsiburada ve n11 istekleri, yanıt doğrulama, kalemlerin ortak modele dönüştürülmesi |
-| Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts`, `app/api/management/route.ts`, `app/api/orders/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma; salt okunur sipariş detayı |
+| Uygulama API’si | `app/api/channels/route.ts`, `app/api/profits/route.ts`, `app/api/management/route.ts`, `app/api/orders/route.ts`, `app/api/market/route.ts` | Oturum, istek doğrulaması, hesap bazında okuma ve yazma; salt okunur sipariş detayı ve piyasa araması |
 | Veri ve yayın | `db/schema.ts`, `drizzle/`, `worker/index.ts` | Cloudflare D1 tabloları, SQL geçişleri, Vinext Worker giriş noktası |
 
 ## Verinin sahipliği ve güncellenmesi
@@ -68,6 +68,16 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - Satıcı kargo gideri ve komisyon, net kârla aynı rapor satırlarından `calculateOrderCharges` ile ayrı alanlar olarak hesaplanır ve `order-profits` yanıtında `charges` olarak döner. Eksik tutar net kârdaki eksik veri durumunu korur.
 - Kanalın sipariş toplamı bir paket kümesini kapsar (`scopeIds`). `chargeScope` bu kümeyi panelin son aktarımındaki aynı siparişin paketleriyle karşılaştırır. Küme birebir ve aynı para birimiyle bulunursa satıcı giderleri ve net kâr sipariş geneli için toplanır (`combineOrderParts`). Paket eksik veya fazlaysa, para birimi farklıysa, ya da kanal isteği bekleniyor veya başarısızsa yalnızca seçilen paketin değerleri "Yalnızca bu paket" etiketiyle gösterilir. Kanal ayrıntısı yoksa toplam satırı da "Bu paketin tutarı" olur. Kanal ayrıntısı geldiği halde sipariş toplamı hesaplanamıyorsa toplam "Eksik veri" olarak gösterilir; liste tutarına düşülmez. Kural `orderMoneySummary` içindedir. Shopify ve doğrudan satış sipariş düzeyindedir.
 - Shopify'da adres ve iletişim izinleri ayrıdır: adres gelmese de izinli e-posta ve telefon gösterilir. Doğrudan satışta ürün dökümü ve `Elden teslim` kanal çağrısı yapılmadan gösterilir.
+
+## Piyasa Analizi
+
+- Ana menüdeki **Piyasa Analizi**, mağaza bağlantısı gerektirmeden ürün adı, marka/model veya 8–14 haneli barkodla arama yapar. Arama yalnızca kullanıcı başlattığında yapılır; sonuçlar kaydedilmez, mağaza fiyatı veya stok değişmez.
+- `POST /api/market {query}` doğrulanmış oturum ister, başka kökenden gelen isteği reddeder (arama sağlayıcı kotası harcar) ve sorguyu 2–120 karakterle sınırlar. Yanıt özel ve önbelleksizdir.
+- Sağlayıcı SerpApi Google Shopping'dir (`lib/commerce/market-search.ts`). `gl=tr`, `hl=tr`, `google_domain=google.com.tr` sunucuda sabittir; istek 12 saniyede kesilir. Anahtar `SERPAPI_API_KEY` yalnızca Sites üretim ortamında sunucu sırrı olarak tanımlanır; GitHub'a, istemciye, yanıta, hata mesajına veya loga yazılmaz. Anahtar yok (503), geçersiz anahtar (502), kota veya saatlik sınır (429), süre aşımı (504) ve servis kesintisi (503) ayrı mesajlarla açıklanır. Boş sonuç hata değildir.
+- Teklif modeli ve karşılaştırma `lib/commerce/market.ts` içindedir. Tutarlar kuruş ölçeğindedir. Fiyat yalnızca sağlayıcının `extracted_price` değerinden gelir; fiyat üretilmez. Kargo, sağlayıcının kargo metninden açıkça yorumlanır: ücretsiz, ücretli veya koşullu (eşikli ücretsiz kargoda ürün fiyatı aynı para biriminde eşiği karşılamıyorsa). Bilinmeyen ve koşullu kargo sıfır sayılmaz; toplam boş kalır.
+- Kesin eşleşme için model (barkodda Google ürün kimliği), depolama kapasitesi, paket adedi ve ürün durumu referansla aynı olmalıdır. Referans önce sorgudan, sorguda yoksa model eşleşen tekliflerin en sık görülen değerinden alınır. Diğerleri gerekçesiyle "benzer teklif" olur. Sıralama: doğrulanmış TRY toplamı (kargo dahil), kargo bilgisi eksik TRY teklifleri, diğer para birimleri (TRY ile sıralanmaz), benzer teklifler, fiyatı paylaşılmayanlar. En düşük doğrulanmış toplam yalnızca ilk gruptan seçilir.
+- Google Shopping ürün bağlantısı (`product_link`) ve doğrudan satıcı bağlantısı (yanıtta varsa `link`) ayrı etiketlenir; yalnızca `https` bağlantılar gösterilir. Google Shopping yanıtı çoğu zaman doğrudan satıcı bağlantısı içermez.
+- **Canlı doğrulama:** Sites üretim ortamında `SERPAPI_API_KEY` sırrı tanımlanır. Mağaza bağlantısı olmayan doğrulanmış oturumda bir ürün adı ve bir model veya barkod araması yapılır. Karşılaştırılabilir iki teklif kaynak sayfasında varyant, fiyat ve kargo açısından kontrol edilir; dönen mağaza kapsamı (Trendyol, Hepsiburada, n11 ve diğerleri) not edilir.
 
 ## Mağaza ve kategori komisyonu
 

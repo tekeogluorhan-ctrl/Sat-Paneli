@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDown, Store, X } from "lucide-react";
 import { type Channel, type SalesChannel, type Status, salesNames, states } from "@/lib/commerce/model";
 
-export type View = "ozet" | "siparisler" | "dogrudan-satis" | "urunler" | "kanallar" | "karlilik" | "yonetim" | "komisyonlar";
+export type View = "ozet" | "siparisler" | "dogrudan-satis" | "urunler" | "kanallar" | "karlilik" | "piyasa" | "yonetim" | "komisyonlar";
 export type { OrderFilter } from "@/lib/commerce/order-filters";
 export function Brand() {
   return <span className="brand"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span><span className="brand-name">{siteName}</span></span>;
