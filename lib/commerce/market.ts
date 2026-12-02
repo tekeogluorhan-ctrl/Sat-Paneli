@@ -385,7 +385,8 @@ const descriptors = new Set(["siyah", "beyaz", "kirmizi", "mavi", "gri", "yesil"
   "krem", "gumus", "altin", "seffaf", "renkli", "inox", "metal", "adet", "paket", "orijinal", "yeni", "garantili", "dahil", "hediyeli",
   "hediye", "model", "renk", "li", "lu", "set", "takim", "kit"]);
 // "+ Yedek Cezve", "ve Yedek Cezve": cihazla birlikte verilen kalem; ifade virgül, parantez veya satır sonuna kadar sürer.
-const inclusionPattern = /(?:\p{L}+\s+)?\p{L}+\s+(?:dahil|dahildir|hediyeli|hediye|ile\s+birlikte)(?!\p{L})|\+[^,;|()]*|(?<!\p{L})(?:ve|ile)\s+yedek(?!\p{L})[^,;|()]*/gu;
+// Bitişik "+" model adının parçasıdır ("Roborock Q7 Max+ Yedek Filtre"); yalnızca önünde boşluk olan "+" kutu içeriğidir.
+const inclusionPattern = /(?:\p{L}+\s+)?\p{L}+\s+(?:dahil|dahildir|hediyeli|hediye|ile\s+birlikte)(?!\p{L})|(?<=\s)\+[^,;|()]*|(?<!\p{L})(?:ve|ile)\s+yedek(?!\p{L})[^,;|()]*/gu;
 /**
  * Parça adının kökü: "cezvesi" → cezve, "sapı" → sap, "kapağı" → kapak, "kartuşu" → kartuş. Ek, Türkçe harfler
  * sadeleştirilmeden atılır ("kartuşu" ile "cezvesi" ayrılsın), sonra sadeleştirilir.
@@ -399,10 +400,11 @@ export function partStem(word: string): string {
 // Bir cihazın bileşeni olan ve kendi model koduyla tek başına satılmayan parça adları (kökleriyle). Parça ifadesi
 // olmayan bir teklifin satılan kalemi bunlardan biriyse ("Arçelik TKM 3341 Cezve", "Philips FC9332 Filtre") başlıktaki
 // model kodu büyük olasılıkla uyumlu cihazındır; tür doğrulanamaz. Karar yalnızca teklifin kendi başlığına bakar; aynı
-// aramada cihaz teklifinin olup olmaması sonucu değiştirmez. Kendi model koduyla satılan bağımsız ürünler (pil, kartuş,
-// toner, ampul, adaptör, kablo, kılıf: "HP 305 Siyah Kartuş", "Samsung EP-TA800 25W Şarj Adaptörü") listede yoktur.
+// aramada cihaz teklifinin olup olmaması sonucu değiştirmez. Kablo listededir: "Philips FC9332 Güç Kablosu" başlığındaki
+// kod süpürgenindir. Kendi model koduyla satılan bağımsız ürünler (pil, kartuş, toner, ampul, adaptör, kılıf: "HP 305 Siyah
+// Kartuş", "Samsung EP-TA800 25W Şarj Adaptörü") listede yoktur.
 // Aranan ad sorguda geçiyorsa ("Philips FC9332 filtre") etkilenmez.
-const componentParts = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kayis", "firca", "torba", "hortum",
+const componentParts = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "kayis", "firca", "torba", "hortum",
   "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
 // Platform ifadelerini bağlayan sözcükler ("Windows ve Mac Uyumlu").
 const conjunctions = new Set(["ve", "veya", "ya", "da", "and", "or"]);
@@ -491,10 +493,12 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
       if (!hits.length) suggest(modelQueryOf(d.title));
       return "Barkod teklifte doğrulanamadı";
     }
-    const title = modelTokens(d.title), titleSet = new Set(title);
+    const title = modelTokens(d.title), titleSet = new Set(title), titleStems = new Set(title.map(partStem));
+    // Sorgu sözcüğü başlıkta aynen ya da Türkçe ekiyle geçebilir ("filtre" ↔ "filtresi").
+    const inTitle = (t: string) => titleSet.has(t) || (/^\p{L}{3,}$/u.test(t) && titleStems.has(partStem(t)));
     const type = productType(d.title, new Set(queryTokens.filter(isCode)));
     types.set(d, type);
-    if (!queryTokens.length || !queryTokens.every(t => titleSet.has(t))) return "Model eşleşmesi doğrulanamadı";
+    if (!queryTokens.length || !queryTokens.every(inTitle)) return "Model eşleşmesi doğrulanamadı";
     if (queryPart) {
       // Parça aramasında tam ürün ve türü belirsiz kalem karşılaştırmaya girmez; parça teklifin kendi adına göre eşleşir.
       if (!type.part) return queryHead && type.head === queryHead ? "Ürün türü doğrulanamadı" : "Tam ürün; aranan yedek parça değil";

@@ -572,6 +572,32 @@ test("#23 inceleme 4: çok kelimeli kutu içeriği cihazı parça yapmaz",()=>{
   assert.deepEqual(part.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Arçelik","similar","Tam ürün; aranan yedek parça değil"]]);
 });
 
+test("#23 inceleme 5: model adındaki bitişik “+” yedek parça bilgisini silmez; ayrı “+ Yedek Cezve” kutu içeriğidir",()=>{
+  const item=(position:number,source:string,price:number,title:string,delivery="Ücretsiz kargo")=>offer(position,source,price,{title,delivery});
+  const robot=run("Roborock Q7 Max+",[item(1,"Trendyol",249,"Roborock Q7 Max+ Yedek Filtre"),item(2,"Hepsiburada",15000,"Roborock Q7 Max+ Robot Süpürge")]);
+  assert.deepEqual(robot.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Hepsiburada","exact",null],["Trendyol","similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(robot.offers.find(o=>o.id===robot.winnerId)?.store,"Hepsiburada","249,00 TL'lik yedek filtre kazanamaz");
+  const coffee=run("Arçelik TKM 3341",[
+    tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Türk Kahve Makinesi + Yedek Cezve","Kargo 90 TL"),
+    tkm(2,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+  ]);
+  assert.deepEqual(coffee.offers.map(o=>[o.store,o.total,o.match]),[["Arçelik",308900,"exact"],["Trendyol",119700,"similar"]]);
+  assert.equal(coffee.offers.find(o=>o.id===coffee.winnerId)?.total,308900);
+});
+
+test("#23 inceleme 5: uyumlu güç kablosu cihaz aramasını kazanmaz; kendi kodlu adaptör korunur",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const result=run("Philips FC9332",[item(1,"Trendyol",249,"Philips FC9332 Güç Kablosu"),item(2,"Hepsiburada",4500,"Philips FC9332 Torbasız Elektrikli Süpürge")]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Hepsiburada","exact",null],["Trendyol","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,450000);
+  const adapter=run("Samsung EP-TA800",[item(1,"Trendyol",399,"Samsung EP-TA800 25W Şarj Adaptörü")]);
+  assert.deepEqual([adapter.offers[0].match,adapter.offers.find(o=>o.id===adapter.winnerId)?.store],["exact","Trendyol"]);
+  // Türle aramada Türkçe ek eşleşmeyi bozmaz ("filtre" ↔ "Filtresi").
+  assert.equal(run("3M 60926 filtre",[item(1,"Trendyol",500,"3M 60926 Gaz Maske Filtresi")]).offers[0].match,"exact");
+});
+
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
   const url=new URL(signInUrl("piyasa"));
   assert.equal(url.origin,new URL(siteUrl).origin);

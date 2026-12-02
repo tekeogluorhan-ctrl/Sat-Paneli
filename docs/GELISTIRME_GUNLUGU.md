@@ -164,3 +164,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `deviceParts`/`consumables` yerine tek `componentParts` listesi. Bağımsız ürün adları (pil, kartuş, toner, ampul, adaptör, kablo, kılıf) listede yok.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Kendi model koduyla tek başına satılan bir filtre (ör. su arıtma kartuşu) sorguda "filtre" yazılmazsa ayrılır. Bu oturumda `npm test` (109/109) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 beşinci inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 satır yorumu düzeltildi.
+  - Yalnızca önünde boşluk olan "+" kutu içeriği; bitişik "+" model adının parçası. "Roborock Q7 Max+ Yedek Filtre" yedek parça olarak ayrılıyor, robot süpürge kazanıyor; "Kahve Makinesi + Yedek Cezve" cihaz olarak 3.089,00 TL ile karşılaştırılıyor.
+  - Kablo yeniden cihaz bileşeni listesinde: "Philips FC9332 Güç Kablosu" "Ürün türü doğrulanamadı", süpürge kazanıyor. "Samsung EP-TA800 25W Şarj Adaptörü" kesin eşleşmeye devam ediyor.
+  - İnceleme notu: sorgu sözcüğü başlıkta Türkçe ekiyle de eşleşiyor ("3M 60926 filtre" ↔ "Filtresi").
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (111/111) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
