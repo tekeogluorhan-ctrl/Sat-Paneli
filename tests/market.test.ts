@@ -287,6 +287,13 @@ test("boyutsuz aramada varsayılan, kaynakta bulunan ve ölçüleri doğrulanmı
   const split=run("Samsung Q60C TV",[tv(1,"Trendyol",30000,"Samsung Q60C 125 Ekran QLED TV"),tv(2,"Hepsiburada",29000,"Samsung Q60C 50 inç QLED TV"),
     tv(3,"n11",30500,"Samsung Q60C 125 Ekran Smart TV")]);
   assert.deepEqual(split.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["n11","exact",null],["Hepsiburada","similar","Farklı ölçü"]]);
+  // Eşik ham cm ile hesaplanır: 25,4 cm = 10 inç (yuvarlanmış cm25 ile 9,84 olurdu); anahtar cm25 olarak korunur.
+  const tablet=run("Lenovo Tab M10 Tablet",[tv(1,"Trendyol",5000,"Lenovo Tab M10 25,4 cm Ekran Tablet"),tv(2,"Hepsiburada",4500,"Lenovo Tab M10 Tablet")]);
+  assert.deepEqual(tablet.reference.measures,["25,4 cm Ekran"]);
+  assert.deepEqual(tablet.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Hepsiburada","similar","Ölçü doğrulanamadı"]]);
+  assert.equal(tablet.offers.find(o=>o.id===tablet.winnerId)?.store,"Trendyol","ölçüsüz 4.500 TL teklif kazanamaz");
+  const tabletKey=run("Lenovo Tab M10 25,4 cm Ekran Tablet",[tv(1,"Trendyol",5000,"Lenovo Tab M10 25,4 cm Ekran Tablet"),tv(2,"Hepsiburada",4800,"Lenovo Tab M10 10 inç Tablet")]);
+  assert.deepEqual(tabletKey.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Hepsiburada","similar","Ölçü doğrulanamadı"]],"cm25 inç sınıfına atanmaz");
   // Telefonda 10 inçten küçük ekran tek değerle yazılıyorsa varyant sayılmaz; yazmayan teklif dışarıda kalmaz.
   const phone=run("iPhone 15 128GB",[offer(1,"Trendyol",35000,{title:"Apple iPhone 15 128GB 6,1 inç",delivery:"Ücretsiz kargo"}),
     offer(2,"Hepsiburada",34000,{title:"Apple iPhone 15 128 GB",delivery:"Ücretsiz kargo"})]);

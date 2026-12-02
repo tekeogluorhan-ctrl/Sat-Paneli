@@ -115,3 +115,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `screenInches` yalnızca eşik içindir; eşleşme anahtarı değişmedi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #20 PR #22 ekran eşiğinde ham cm · PR #22 · Yazan: Claude
+- Ne değişti: 10 inç eşiği, sınıfı belirsiz cm ölçüsünde yuvarlanmış anahtar (cm25) yerine ham değerden hesaplanıyor (`decimal(m.raw) / 2,54`; 25,4 cm = 10 inç). "Lenovo Tab M10 Tablet" aramasında 5.000 TL'lik "25,4 cm Ekran" teklifi doğrulanmış grup oluyor; ölçüsüz 4.500 TL teklif kazanamıyor. Ondalıklı "25,4 cm Ekran" artık model kelimelerinden de çıkarılıyor.
+- Mimari kararlar / yeni kurallar: Eşleşme anahtarı değişmedi; cm25 inç sınıfına atanmıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (92/92) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.

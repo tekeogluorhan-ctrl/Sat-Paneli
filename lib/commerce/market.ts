@@ -219,7 +219,7 @@ const storagePattern = /\d+(?:[.,]\d+)?\s?(?:gb|tb)(?![\p{L}\p{N}])/giu;
 const packPattern = /\d{1,3}\s*['’]?\s*(?:li|lı|lu|lü|adet|paket|kutu|pcs|pack)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])\d{1,2}\s*x(?![\p{L}\p{N}])/giu;
 const specPattern = /\d+(?:[.,]\d+)?\s*(?:mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi|yıl|ay|gün|saat|dk|parça|°c?|derece)(?![\p{L}\p{N}])|%\s*\d+/giu;
 // Çözünürlük ve ekran sınıfı (4K, 1080p, Ultra HD, "139 Ekran") model kodu veya varyant değildir.
-const displayPattern = /(?<![\p{L}\p{N}])(?:\d{1,2}\s?k|\d{3,4}\s?p|\d{2,3}\s*(?:cm\s*)?ekran|(?:ultra|full)\s*hd|hd\s*ready)(?![\p{L}\p{N}])/giu;
+const displayPattern = /(?<![\p{L}\p{N}])(?:\d{1,2}\s?k|\d{3,4}\s?p|\d{2,3}(?:[.,]\d)?\s*(?:cm\s*)?ekran|(?:ultra|full)\s*hd|hd\s*ready)(?![\p{L}\p{N}])/giu;
 const fold: Record<string, string> = {ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u"};
 // Model/varyant kelimeleri: sorguda yoksa başlıktaki varlığı farklı ürün demektir (iPhone 15 ≠ iPhone 15 Pro).
 const variantWords = new Set(["pro", "max", "plus", "ultra", "mini", "lite", "air", "se", "fe", "neo", "slim", "xl", "fold", "flip", "edge"]);
@@ -257,10 +257,12 @@ export const screenClass = (cm: number) => screenByCm.get(Math.round(cm)) ?? nul
 const screenPattern = /(\d{2,3}(?:[.,]\d)?)\s*(?:cm\s*)?ekran(?![\p{L}\p{N}])/gu;
 const decimal = (raw: string) => Number(raw.replace(",", "."));
 /**
- * Büyük ekran eşiği için yaklaşık inç: sınıfı belirsiz cm ölçüsünde ("125 Ekran" → anahtar cm125) ham cm / 2,54.
- * Yalnızca eşik içindir; eşleşme anahtarı cm125 olarak kalır, inç sınıfına atanmaz.
+ * Büyük ekran eşiği için yaklaşık inç: sınıfı belirsiz cm ölçüsünde ham değer / 2,54 ("25,4 cm Ekran" → 10 inç;
+ * yuvarlanmış anahtar cm25 kullanılmaz). Yalnızca eşik içindir; eşleşme anahtarı korunur, inç sınıfına atanmaz.
  */
-const screenInches = (m: Measure) => m.value ?? (m.key.startsWith("cm") ? Number(m.key.slice(2)) / 2.54 : 0);
+const screenInches = (m: Measure) => m.value ?? (m.key.startsWith("cm") ? decimal(m.raw) / 2.54 : 0);
+// Kayan nokta payı: 25,4 / 2,54 tam 10 sayılır.
+const largeScreen = (m: Measure) => screenInches(m) >= 10 - 1e-9;
 /** Metindeki ölçüler: "55 inç", "65\"", "139 Ekran" (→ 55 inç), "1,5 L", "750 g". 4G/5G gibi ağ adları ölçü sayılmaz. */
 export function measuresOf(text: string): Measure[] {
   // Eşleşmeler küçük harfli metinde aranır; değiştirmeler aynı uzunlukta yapılır ki gösterim özgün yazımdan alınabilsin.
@@ -424,7 +426,7 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
   const referenceMeasures = [...queryMeasures.values()].map(list => list[0].text);
   const variantDims = [...new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))].filter(dim => !queryMeasures.has(dim) && dim !== "mm" &&
     (new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key))).size > 1 ||
-      (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(m => screenInches(m) >= 10)))))
+      (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(largeScreen)))))
     .sort((a, b) => Number(b === "inç") - Number(a === "inç") || a.localeCompare(b));
   if (variantDims.length) {
     const groups = new Map<string, { offers: Draft[]; measures: Measure[] }>();
