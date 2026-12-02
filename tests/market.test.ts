@@ -540,6 +540,38 @@ test("#23 inceleme 3: bağlaçla yazılan platformlar özellik sayılır",()=>{
   assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,59900);
 });
 
+test("#23 inceleme 4: cihaz bileşeni tek sonuçta da doğrulanmaz; kendi model koduyla satılan bağımsız ürün korunur",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const filtre=item(1,"Trendyol",249,"Philips FC9332 Filtre");
+  const alone=run("Philips FC9332",[filtre]);
+  assert.deepEqual([alone.offers[0].match,alone.offers[0].reason,alone.winnerId],["similar","Ürün türü doğrulanamadı",null]);
+  // Aynı satırın sonucu, sağlayıcının cihazı da döndürüp döndürmemesine bağlı değildir.
+  const withDevice=run("Philips FC9332",[filtre,item(2,"Hepsiburada",4500,"Philips FC9332 Torbasız Elektrikli Süpürge")]);
+  assert.deepEqual(withDevice.offers.map(o=>[o.store,o.match,o.reason]),[["Hepsiburada","exact",null],["Trendyol","similar","Ürün türü doğrulanamadı"]]);
+  // Filtre açıkça aranırsa karşılaştırılır.
+  assert.equal(run("Philips FC9332 filtre",[filtre]).offers[0].match,"exact");
+  const adapter=run("Samsung EP-TA800",[item(1,"Trendyol",399,"Samsung EP-TA800 25W Şarj Adaptörü")]);
+  assert.deepEqual([adapter.offers[0].match,adapter.offers[0].reason,adapter.offers.find(o=>o.id===adapter.winnerId)?.store],["exact",null,"Trendyol"]);
+  // Pil ve kartuş, tek başına da cihaz teklifiyle birlikte de korunur.
+  for (const [query,title] of [["HP 305","HP 305 Siyah Kartuş"],["Duracell CR2032","Duracell CR2032 3V Lityum Pil"]]) {
+    assert.equal(run(query,[item(1,"Trendyol",60,title)]).offers[0].match,"exact");
+    assert.equal(run(query,[item(1,"Trendyol",60,title),item(2,"n11",900,query+" Yazıcı Ünitesi")]).offers.find(o=>o.store==="Trendyol")?.match,"exact");
+  }
+});
+
+test("#23 inceleme 4: çok kelimeli kutu içeriği cihazı parça yapmaz",()=>{
+  const result=run("Arçelik TKM 3341",[
+    tkm(1,"Arçelik",2999,"Arçelik TKM 3341 Türk Kahve Makinesi + Yedek Cezve","Kargo 90 TL"),
+    tkm(2,"Hepsiburada",3050,"Arçelik TKM 3341 Türk Kahve Makinesi ve Yedek Cezve","Kargo 90 TL"),
+    tkm(3,"Trendyol",1197,"Arçelik TKM 3341 Cezve Yedek Parça","Ücretsiz kargo"),
+  ]);
+  assert.deepEqual(result.offers.map(o=>[o.store,o.total,o.match,o.reason]),[
+    ["Arçelik",308900,"exact",null],["Hepsiburada",314000,"exact",null],["Trendyol",119700,"similar","Uyumlu yedek parça veya aksesuar"]]);
+  assert.equal(result.offers.find(o=>o.id===result.winnerId)?.total,308900);
+  const part=run("Arçelik TKM 3341 yedek cezve",[result.offers[0],result.offers[2]].map((o,i)=>tkm(i+1,o.store,o.price!/100,o.title,i===0?"Kargo 90 TL":"Ücretsiz kargo")));
+  assert.deepEqual(part.offers.map(o=>[o.store,o.match,o.reason]),[["Trendyol","exact",null],["Arçelik","similar","Tam ürün; aranan yedek parça değil"]]);
+});
+
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
   const url=new URL(signInUrl("piyasa"));
   assert.equal(url.origin,new URL(siteUrl).origin);

@@ -384,7 +384,8 @@ const featureTargets = new Set(["windows", "mac", "macos", "ios", "ipados", "and
 const descriptors = new Set(["siyah", "beyaz", "kirmizi", "mavi", "gri", "yesil", "sari", "pembe", "mor", "turuncu", "lacivert", "bordo",
   "krem", "gumus", "altin", "seffaf", "renkli", "inox", "metal", "adet", "paket", "orijinal", "yeni", "garantili", "dahil", "hediyeli",
   "hediye", "model", "renk", "li", "lu", "set", "takim", "kit"]);
-const inclusionPattern = /(?:\p{L}+\s+)?\p{L}+\s+(?:dahil|dahildir|hediyeli|hediye|ile\s+birlikte)(?!\p{L})|\+\s*\p{L}+/gu;
+// "+ Yedek Cezve", "ve Yedek Cezve": cihazla birlikte verilen kalem; ifade virgül, parantez veya satır sonuna kadar sürer.
+const inclusionPattern = /(?:\p{L}+\s+)?\p{L}+\s+(?:dahil|dahildir|hediyeli|hediye|ile\s+birlikte)(?!\p{L})|\+[^,;|()]*|(?<!\p{L})(?:ve|ile)\s+yedek(?!\p{L})[^,;|()]*/gu;
 /**
  * Parça adının kökü: "cezvesi" → cezve, "sapı" → sap, "kapağı" → kapak, "kartuşu" → kartuş. Ek, Türkçe harfler
  * sadeleştirilmeden atılır ("kartuşu" ile "cezvesi" ayrılsın), sonra sadeleştirilir.
@@ -395,15 +396,14 @@ export function partStem(word: string): string {
   else if (/[^aeıioöuü][ıiuü]$/.test(w) && w.length > 3) w = w.slice(0, -1);
   return foldText(w).replace(/g$/, "k");
 }
-// Parça ifadesi olmayan bir teklifin satılan kalemi (kökleriyle):
-// - Cihaz parçası adıysa ("Arçelik TKM 3341 Cezve") kalem cihaz mı parça mı doğrulanamaz; tek sonuç olsa da
-//   doğrulanmış toplama girmez. Aranan ad sorguda geçiyorsa ("iPhone 15 kılıf") etkilenmez.
-// - Model koduyla tek başına satılan sarf malzemesiyse ("HP 305 Siyah Kartuş", "Duracell CR2032 Lityum Pil") yalnızca
-//   aynı model için başka türde bir ürün de eşleştiğinde belirsiz sayılır.
-const deviceParts = new Set(["cezve", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "adaptor", "kilif", "kayis", "firca", "torba",
-  "hortum", "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
-const consumables = new Set(["pil", "batarya", "kartus", "toner", "ampul", "filtre"]);
-const partNouns = new Set([...deviceParts, ...consumables]);
+// Bir cihazın bileşeni olan ve kendi model koduyla tek başına satılmayan parça adları (kökleriyle). Parça ifadesi
+// olmayan bir teklifin satılan kalemi bunlardan biriyse ("Arçelik TKM 3341 Cezve", "Philips FC9332 Filtre") başlıktaki
+// model kodu büyük olasılıkla uyumlu cihazındır; tür doğrulanamaz. Karar yalnızca teklifin kendi başlığına bakar; aynı
+// aramada cihaz teklifinin olup olmaması sonucu değiştirmez. Kendi model koduyla satılan bağımsız ürünler (pil, kartuş,
+// toner, ampul, adaptör, kablo, kılıf: "HP 305 Siyah Kartuş", "Samsung EP-TA800 25W Şarj Adaptörü") listede yoktur.
+// Aranan ad sorguda geçiyorsa ("Philips FC9332 filtre") etkilenmez.
+const componentParts = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kayis", "firca", "torba", "hortum",
+  "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
 // Platform ifadelerini bağlayan sözcükler ("Windows ve Mac Uyumlu").
 const conjunctions = new Set(["ve", "veya", "ya", "da", "and", "or"]);
 type ProductType = { part: boolean; head: string | null };
@@ -523,16 +523,13 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     return null;
   };
   const reasons = new Map(drafts.map(d => [d, modelReason(d)]));
-  // Parça ifadesi olmayan teklifin satılan kalemi bir cihaz parçası adıysa ("Arçelik TKM 3341 Cezve") tür doğrulanamaz;
-  // başka teklifin yokluğu kanıt sayılmaz. Sarf malzemesi ("HP 305 Siyah Kartuş") yalnızca aynı model için başka türde
-  // ürün de eşleştiğinde belirsizdir. Cihaz teklifi hiçbir durumda elenmez.
+  // Parça ifadesi olmayan teklifin satılan kalemi bir cihaz bileşeniyse tür doğrulanamaz (yalnızca kendi başlığı).
   if (kind === "text" && !queryPart) {
-    const plain = drafts.filter(d => reasons.get(d) === null && !types.get(d)!.part);
-    for (const d of plain) {
-      const head = types.get(d)!.head;
-      if (!head || !partNouns.has(head) || queryStems.has(head)) continue;
-      const conflict = plain.some(o => { const h = types.get(o)!.head; return !!h && h !== head && !partNouns.has(h); });
-      if (deviceParts.has(head) || conflict) reasons.set(d, "Ürün türü doğrulanamadı");
+    for (const d of drafts) {
+      const type = types.get(d);
+      if (reasons.get(d) === null && type && !type.part && type.head && componentParts.has(type.head) && !queryStems.has(type.head)) {
+        reasons.set(d, "Ürün türü doğrulanamadı");
+      }
     }
   }
   // Parça adı yazılmamış parça aramasında birden çok parça türü varsa kullanıcı türü seçene kadar kazanan seçilmez.

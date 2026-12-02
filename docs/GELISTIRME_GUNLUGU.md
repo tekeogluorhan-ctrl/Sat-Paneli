@@ -156,3 +156,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Parça adı listesi cihaz parçası (`deviceParts`) ve sarf malzemesi (`consumables`) olarak ikiye ayrıldı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Listede olmayan bir parça adını parça ifadesi olmadan taşıyan başlık cihaz sayılır. Bu oturumda `npm test` (107/107) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 dördüncü inceleme düzeltmeleri · PR #24 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 satır yorumu düzeltildi.
+  - Belirsizlik kararı yalnızca teklifin kendi başlığından: cihaz bileşeni listesi (cezve, filtre, hazne, kapak, conta, sap…) parça ifadesiz başlıkta "Ürün türü doğrulanamadı" veriyor; tür çelişkisine bakan kural kaldırıldı. "Philips FC9332 Filtre" tek başına da cihazla birlikte de ayrılıyor; "Samsung EP-TA800 25W Şarj Adaptörü", "HP 305 Siyah Kartuş" ve "Duracell CR2032 3V Lityum Pil" kesin eşleşiyor.
+  - "+ Yedek Cezve" ve "ve Yedek Cezve" kutu içeriği ifadesinin tamamı örtülüyor; "Arçelik TKM 3341 Türk Kahve Makinesi + Yedek Cezve" 3.089,00 TL ile karşılaştırılıyor.
+- Mimari kararlar / yeni kurallar: `deviceParts`/`consumables` yerine tek `componentParts` listesi. Bağımsız ürün adları (pil, kartuş, toner, ampul, adaptör, kablo, kılıf) listede yok.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Kendi model koduyla tek başına satılan bir filtre (ör. su arıtma kartuşu) sorguda "filtre" yazılmazsa ayrılır. Bu oturumda `npm test` (109/109) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
