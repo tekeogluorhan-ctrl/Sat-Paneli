@@ -3,20 +3,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote } from "lucide-react";
 import { type Connected, type Order, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
-import { applyStockDeductions, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
+import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { demoData } from "@/lib/commerce/demo";
 import { siteName } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { OrderDetail, Orders, Recent } from "./records";
 import { Inventory } from "./inventory";
-import DirectSales from "./direct-sales";
+import DirectSales, { PhysicalInventory } from "./direct-sales";
 import { Channels, type ConnectionAction } from "./channel-settings";
 import ManagementTab from "./management/tab";
 import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 
-type ChannelReply = { channels?: Connected[]; signedIn?: boolean; error?: string };
+type ChannelReply = { channels?: Connected[]; panel?: DirectPanel; signedIn?: boolean; error?: string };
 type DirectReply = { panel?: DirectPanel; saleId?: string; error?: string };
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
@@ -46,7 +46,11 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   const clearAnalysisRequest=useCallback(()=>setAnalysisRequest(null),[]);
   const demo=!initialProblem&&!directProblem&&connected.length===0&&direct.products.length===0&&direct.orders.length===0;
   useEffect(()=>{
-    const read=()=>{const v=window.location.hash.slice(1);setPage(nav.some(n=>n.id===v)?v as View:"ozet");setDetail(null);};
+    const read=()=>{
+      const {hash,search}=window.location;
+      const v=hash.slice(1)||new URLSearchParams(search).get("view");
+      setPage(nav.some(n=>n.id===v)?v as View:"ozet");setDetail(null);
+    };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[]);
   function go(v:View) {
@@ -55,7 +59,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   }
   function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
   function navGo(v:View){if(v==="siparisler")goOrders();else {if(v==="urunler")setStockFilter("all");go(v);}}
-  const stocked=useMemo(()=>applyStockDeductions(connected,direct.deductions),[connected,direct.deductions]);
+  const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
     products:[...stocked.flatMap(r=>r.products),...direct.products],
@@ -76,14 +80,32 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     try {
       const res=await fetch("/api/channels",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
       const json=await res.json() as ChannelReply;
-      if(!res.ok||!Array.isArray(json.channels))throw new Error(json.error||"İşlem tamamlanamadı.");
-      setConnected(json.channels);setNow(Date.now());setInitialProblem("");setMessage(names[c]+(account?" · "+account:"")+(action==="connect"?" mağazası bağlandı.":action==="sync"?" verileri yenilendi.":" bağlantısı kaldırıldı."));return true;
+      if(!res.ok||!Array.isArray(json.channels)||!json.panel)throw new Error(json.error||"İşlem tamamlanamadı.");
+      setConnected(json.channels);setDirect(json.panel);setDirectProblem("");setNow(Date.now());setInitialProblem("");
+      setMessage(names[c]+(account?" · "+account:"")+(action==="connect"?" mağazası bağlandı.":action==="sync"?" verileri yenilendi.":" bağlantısı kaldırıldı."));return true;
     } catch(e) {
       const problem=e instanceof Error?e.message:"İşlem tamamlanamadı.";setProblem(problem);
-      try{const res=await fetch("/api/channels",{cache:"no-store"});if(res.ok){const json=await res.json() as ChannelReply;if(json.signedIn&&Array.isArray(json.channels))setConnected(json.channels);}}catch{}
+      await reloadStock();
       return false;
     } finally {lock.current=false;setBusy(null);}
   }
+  const reloadStock=useCallback(async()=>{
+    const [panel,stores]=await Promise.allSettled([
+      fetch("/api/direct-sales",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<DirectReply>:null),
+      fetch("/api/channels",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<ChannelReply>:null),
+    ]);
+    if(panel.status==="fulfilled"&&panel.value?.panel){setDirect(panel.value.panel);setDirectProblem("");}
+    if(stores.status==="fulfilled"&&stores.value?.signedIn&&Array.isArray(stores.value.channels)){
+      setConnected(stores.value.channels);setInitialProblem("");
+    }
+  },[]);
+  useEffect(()=>{
+    if(!signedIn||!["dogrudan-satis","urunler","kanallar"].includes(page))return;
+    const timer=window.setInterval(()=>{
+      if(!lock.current&&document.visibilityState==="visible")void reloadStock();
+    },30_000);
+    return ()=>window.clearInterval(timer);
+  },[signedIn,page,reloadStock]);
   async function saveDirect(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");
     lock.current=true;
@@ -91,16 +113,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       const res=await fetch("/api/direct-sales",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(command)});
       const reply=await res.json() as DirectReply;
       if(!res.ok||!reply.panel){
-        if(res.status===409){
-          const [panel,stores]=await Promise.allSettled([
-            fetch("/api/direct-sales",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<DirectReply>:null),
-            fetch("/api/channels",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<ChannelReply>:null),
-          ]);
-          if(panel.status==="fulfilled"&&panel.value?.panel){setDirect(panel.value.panel);setDirectProblem("");}
-          if(stores.status==="fulfilled"&&stores.value?.signedIn&&Array.isArray(stores.value.channels)){
-            setConnected(stores.value.channels);setInitialProblem("");
-          }
-        }
+        if(res.status===409)await reloadStock();
         throw new Error(reply.error??"Kayıt doğrulanamadı. Aynı formu tekrar gönderin.");
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
@@ -136,12 +149,13 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
     {page==="urunler"&&!loadFailed&&<Inventory connections={stocked} example={demo?exampleCatalog:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
-    {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")}/>}
+    {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")} reloadStock={reloadStock}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{detail&&<OrderDetail o={detail} close={()=>setDetail(null)}/>}</div>;
 }

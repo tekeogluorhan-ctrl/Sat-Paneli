@@ -30,7 +30,7 @@ function salesAmounts(gross: number | null, vat: number | null, ordered: number,
   // Shipment endpoints do not establish the complete return history, so keep settled sales unverified.
   const units = cancelled(status) ? 0 : issued(status) ? null : ordered;
   return { units, sales: units === 0 ? 0 : units === null ? null : beforeTax,
-    ordered: status === "cancelled" ? 0 : ordered,
+    ordered: status === "cancelled" ? 0 : ordered,stockUnits:cancelled(status)?0:ordered,
     shippedValue: status === "cancelled" ? 0 : beforeTax,
     commissionGross: units === null || units === 0 ? null : minor(gross), commissionAdjusted:status==="returned" };
 }
@@ -53,11 +53,16 @@ function verifySeller(actual: string, account: string) {
   if(actual!==account)throw new PanelError("API bilgileri girilen n11 satıcı ID’sine ait değil.",422);
 }
 
+export const n11Headers=(c:Credentials)=>({Accept:"application/json",appKey:c.key,appSecret:c.secret});
+export const hepsiburadaHeaders=(c:Credentials)=>({
+  Accept:"application/json",Authorization:"Basic "+btoa(c.account+":"+c.secret),"User-Agent":c.key,
+});
+
 export async function loadN11(c: Credentials, now:number):Promise<Snapshot> {
-  const headers={Accept:"application/json",appKey:c.key,appSecret:c.secret};
+  const headers=n11Headers(c);
   const start=since(now,14), localOffset=3*3600000;
   const orders=new Map<string,Order>(), products=new Map<string,Product>();
-  let partial=false, reportPartial=false;
+  let partial=false, reportPartial=false, missingOrderDates=false;
   for(let page=0;page<4;page++){
     const url=new URL("https://api.n11.com/rest/delivery/v1/shipmentPackages");
     url.search=new URLSearchParams({page:String(page),size:"100",startDate:String(start+localOffset),
@@ -69,7 +74,8 @@ export async function loadN11(c: Credentials, now:number):Promise<Snapshot> {
       const created=row.packageHistories?.filter(h=>h.status.trim()==="Created").map(h=>h.createdDate);
       const at=created?.length?Math.min(...created):null;
       // A modification date cannot represent the order date, particularly for split packages.
-      if(at===null||row.micro){reportPartial=true;continue;}
+      if(at===null){reportPartial=true;missingOrderDates=true;continue;}
+      if(row.micro)reportPartial=true;
       if(at<start||at>now)continue;
       const raw=row.shipmentPackageStatus.trim(),status=statusOf(raw);
       const lines=row.lines.map((l):SalesLine=>{
@@ -89,6 +95,7 @@ export async function loadN11(c: Credentials, now:number):Promise<Snapshot> {
     if(!result.content.length||page+1>=result.totalPages)break;
     if(page===3)partial=true;
   }
+  const stockOrdersPartial=partial||missingOrderDates;
   for(let page=0;page<4;page++){
     const url=new URL("https://api.n11.com/ms/product-query");
     url.search=new URLSearchParams({page:String(page),size:"100",productStatus:"Active"}).toString();
@@ -104,7 +111,7 @@ export async function loadN11(c: Credentials, now:number):Promise<Snapshot> {
     if(!result.content.length||page+1>=result.totalPages)break;
     if(page===3)partial=true;
   }
-  return {orders:[...orders.values()],products:[...products.values()],partial,reportPartial};
+  return {orders:[...orders.values()],products:[...products.values()],partial,reportPartial,stockOrdersPartial};
 }
 
 const hbMoney=z.preprocess(caseInsensitive,z.object({amount:nonnegative,currency:text})).nullish();
@@ -131,7 +138,7 @@ function hbDate(value:string|null|undefined) {
 }
 
 export async function loadHepsiburada(c:Credentials, now:number):Promise<Snapshot> {
-  const headers={Accept:"application/json",Authorization:"Basic "+btoa(c.account+":"+c.secret),"User-Agent":c.key};
+  const headers=hepsiburadaHeaders(c);
   const account=encodeURIComponent(c.account), sinceAt=since(now,14);
   const oms="https://oms-external.hepsiburada.com";
   const ordersPath=oms+"/orders/merchantid/"+account;
@@ -141,7 +148,7 @@ export async function loadHepsiburada(c:Credentials, now:number):Promise<Snapsho
   const orders=new Map<string,Order>();
   const packStates=new Map<string, Status>();
   const numbers=new Set<string>();
-  let partial=false, reportPartial=false;
+  let catalogPartial=false, stockOrdersPartial=false, reportPartial=false;
   const getPage=(path:string,size:number,page:number)=>{
     const url=new URL(path);
     url.search=new URLSearchParams({limit:String(size),offset:String(page*size)}).toString();
@@ -155,14 +162,14 @@ export async function loadHepsiburada(c:Credentials, now:number):Promise<Snapsho
       name:row.productname||row.merchantsku||row.hepsiburadasku,currency:"TRY",price:row.price,
       quantity:row.availablestock===null?null:Math.floor(row.availablestock)});
     if(rows.length<100||listing.totalcount!==undefined&&(page+1)*100>=listing.totalcount)break;
-    if(page===3)partial=true;
+    if(page===3)catalogPartial=true;
   }
 
   function add(number:string, source: z.infer<typeof hbLine>[], date?:string|null) {
     const groups=new Map<string,z.infer<typeof hbLine>[]>();
     for(const row of source) {
       const at=hbDate(row.orderdate??date);
-      if(!Number.isFinite(at)){reportPartial=true;continue;}
+      if(!Number.isFinite(at)){reportPartial=true;stockOrdersPartial=true;continue;}
       if(at<sinceAt||at>now)continue;
       const pkg=row.packagenumber??"";
       const key=JSON.stringify([number,pkg,currency(row.totalprice?.currency)??"TRY"]);
@@ -202,7 +209,7 @@ export async function loadHepsiburada(c:Credentials, now:number):Promise<Snapsho
       group.push(row);open.set(row.ordernumber,group);
     }
     if(rows.length<100||response.totalcount!==undefined&&(page+1)*100>=response.totalcount)break;
-    if(page===3)partial=true;
+    if(page===3)stockOrdersPartial=true;
   }
   const feeds=[["/delivered","delivered",50],["/shipped","shipped",50],
     ["/undelivered","failed",50],["","preparing",10]] as const;
@@ -213,14 +220,18 @@ export async function loadHepsiburada(c:Credentials, now:number):Promise<Snapsho
   }));
   // Cap order detail fan-out to stay within the Worker request budget.
   for(const result of results){
-    partial ||= result.capped;
+    stockOrdersPartial ||= result.capped;
     for(const packageInfo of result.rows){
       if(packageInfo.packagenumber&&!packStates.has(packageInfo.packagenumber))packStates.set(packageInfo.packagenumber,result.status);
+    }
+  }
+  for(const result of [...results].reverse()){
+    for(const packageInfo of result.rows){
       for(const n of [packageInfo.ordernumber,...packageInfo.ordernumbers??[]])if(n)numbers.add(n);
     }
   }
   const detailLimit=28;
-  if(numbers.size>detailLimit)partial=true;
+  if(numbers.size>detailLimit)stockOrdersPartial=true;
   const candidates=[...numbers].slice(0,detailLimit), detailed=new Set<string>();
   for(let start=0;start<candidates.length;start+=6){
     await Promise.all(candidates.slice(start,start+6).map(async number=>{
@@ -233,6 +244,7 @@ export async function loadHepsiburada(c:Credentials, now:number):Promise<Snapsho
   }
   for(const [number,rows] of open)if(!detailed.has(number))add(number,rows);
   const recent=[...orders.values()].sort((a,b)=>b.at-a.at);
+  stockOrdersPartial ||= recent.length>400;
   return {orders:recent.slice(0,400),products:[...listings.values()].slice(0,400),
-    partial:partial||recent.length>400||listings.size>400,reportPartial};
+    partial:catalogPartial||stockOrdersPartial||listings.size>400,reportPartial,stockOrdersPartial};
 }

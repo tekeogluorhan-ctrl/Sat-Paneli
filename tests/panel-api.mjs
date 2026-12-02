@@ -1,15 +1,46 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Miniflare } from "miniflare";
+import { Miniflare, Response } from "miniflare";
 
 const root=resolve("dist/server");
 const paths=(await readdir(root,{recursive:true})).filter(p=>p.endsWith(".js")&&p!=="index.js"&&!p.startsWith("."));
+const panelOwnerEmail="panel-owner@example.test";
+const shopFixtures=new Map([["4101",{quantity:8,orders:[]}],["4102",{quantity:7,orders:[]}]]);
+const stockWrites=[], stockBatches=new Map();
 const mf = new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root,
   compatibilityDate: "2026-05-15",
   compatibilityFlags: ["nodejs_compat"],
+  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",PANEL_STOCK_JOB_TOKEN:"test-stock-job",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64")},
+  outboundService: async request=>{
+    const url=new URL(request.url);
+    const account=url.pathname.match(/\/sellers\/(\d+)\//)?.[1];
+    const shop=shopFixtures.get(account);
+    if(url.hostname!=="apigw.trendyol.com"||!shop)return new Response("unexpected test request",{status:502});
+    if(url.pathname.endsWith("/orders/stream"))return Response.json({content:shop.orders,hasMore:false});
+    if(url.pathname.endsWith("/products/approved"))return Response.json({totalPages:1,content:[{
+      title:"Ortak ürün",variants:[{variantId:"shared-listing",barcode:"qa-barcode",stockCode:"SHARED-QA",stock:{quantity:shop.quantity},price:{salePrice:100}}],
+    }]});
+    if(url.pathname.endsWith("/products/price-and-inventory")&&request.method==="POST"){
+      assert.equal(request.headers.get("storeFrontCode"),"TR");
+      const {items}=await request.json();
+      assert.deepEqual(items,[{barcode:"qa-barcode",quantity:items[0].quantity}]);
+      const id="batch-"+stockWrites.length;
+      stockWrites.push({account,quantity:items[0].quantity});
+      stockBatches.set(id,{account,quantity:items[0].quantity,checks:0});
+      return Response.json({batchRequestId:id});
+    }
+    const batch=stockBatches.get(url.pathname.split("/").at(-1));
+    if(url.pathname.includes("/products/batch-requests/")&&batch?.account===account){
+      if(++batch.checks===1)return Response.json({status:"IN_PROGRESS",items:[{status:"WAITING"}]});
+      shop.quantity=batch.quantity;
+      return Response.json({status:"COMPLETED",items:[{status:"SUCCESS",failureReasons:[]}]});
+    }
+    if(url.pathname.endsWith("/claims"))return Response.json({content:[],totalPages:1});
+    return new Response("unexpected test path",{status:502});
+  },
   d1Databases: ["DB"],
   cf: false,
 });
@@ -28,7 +59,9 @@ try {
   }
   const origin="http://localhost:43899";
   const api=async (user, payload, requestOrigin=origin, route="profits") => {
-    const headers = user ? {"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"} : {};
+    const headers = typeof user==="string"
+      ? {"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"}
+      : {...user};
     if (payload) Object.assign(headers, {Origin:requestOrigin,"Content-Type":"application/json"});
     const res = await mf.dispatchFetch(origin+"/api/"+route,{method:payload?"POST":"GET",headers,body:payload&&JSON.stringify(payload)});
     const result = await res.json();
@@ -192,6 +225,13 @@ try {
   const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date());
   const physical={channel:"manual",account:"İşletme stoğu"};
   const add={action:"add-product",id:crypto.randomUUID(),sku:"EL-1",name:"Elden satış ürünü",barcode:"123456",quantity:7,price:12000,unitCost:5000};
+  const ownerEmailOnly={"oai-authenticated-user-email":panelOwnerEmail.toUpperCase()};
+  const ownerWithSiteId={...ownerEmailOnly,"oai-authenticated-user-id":"qa-site-subject"};
+  assert.equal((await direct({"oai-authenticated-user-email":"other@example.test"},add)).status,401);
+  assert.equal((await direct(ownerEmailOnly,add)).status,200);
+  assert.equal((await direct(ownerWithSiteId)).result.panel.products[0].id,add.id);
+  assert.deepEqual((await direct("beta")).result.panel.products,[]);
+
   const addSecond={...add,id:crypto.randomUUID(),sku:"EL-2",name:"İkinci ürün",quantity:1};
   const line={productId:add.id,units:2,price:12000,vatBp:2000,unitCost:5000};
   const sale={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:[line]};
@@ -230,16 +270,135 @@ try {
   const fromStore={...sale,id:crypto.randomUUID(),source:{channel:"trendyol",account:"1234"},
     lines:[{...line,productId:commissionProduct.id,units:1}]};
   assert.equal((await direct("beta",fromStore)).status,404);
-  assert.equal((await direct("alpha",fromStore)).status,200);
-  assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID()})).status,409);
+  assert.equal((await direct("alpha",fromStore)).status,422);
+  const countForShop={...add,id:crypto.randomUUID(),sku:commissionProduct.sku,quantity:6};
+  assert.equal((await direct("alpha",countForShop)).status,200);
+  const saleFromShop=await direct("alpha",fromStore);
+  assert.equal(saleFromShop.status,200,JSON.stringify(saleFromShop.result));
+  assert.equal(saleFromShop.result.panel.products.find(p=>p.id===countForShop.id).quantity,5);
+  assert.equal(saleFromShop.result.panel.storeStock[JSON.stringify(["trendyol","1234",commissionProduct.id])].quantity,5);
+  assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:6}]})).status,409);
   await db.prepare("UPDATE channels SET snapshot=?, revision=? WHERE owner=? AND channel=? AND label=?")
     .bind(JSON.stringify({orders:[],products:[{...commissionProduct,quantity:3}],partial:false}),crypto.randomUUID(),"alpha","trendyol","1234").run();
   const afterSync=(await direct("alpha")).result.panel;
   assert.equal(afterSync.deductions[JSON.stringify(["trendyol","1234",commissionProduct.id])],1);
+  assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:3}]})).status,200);
   assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:3}]})).status,409);
-  assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:2}]})).status,200);
-  assert.deepEqual((await direct("beta")).result.panel,{products:[],orders:[],deductions:{}});
-  console.log("PASS Worker and D1 API checks for existing features, direct sales, stock isolation, refresh, concurrency and retries");
+  assert.deepEqual((await direct("beta")).result.panel,{products:[],orders:[],deductions:{},storeStock:{}});
+
+  const stockUser="inventory-qa";
+  async function connectShop(account){
+    const response=await links(stockUser,{action:"connect",channel:"trendyol",values:{account,key:"fixture-key",secret:"fixture-secret"}});
+    assert.equal(response.status,200,JSON.stringify(response.result));
+    return response.result;
+  }
+  async function refreshShop(account){
+    const store=(await links(stockUser)).result.channels.find(shop=>shop.label===account);
+    const response=await links(stockUser,{action:"sync",channel:"trendyol",account,revision:store.revision});
+    assert.equal(response.status,200,JSON.stringify(response.result));
+    return response.result.panel;
+  }
+  function orderPackage(id,number,created){
+    return {shipmentPackageId:id,orderNumber:number,orderDate:created+3*3600000,currencyCode:"TRY",
+      shipmentPackageStatus:"Created",lines:[{lineId:"1",stockCode:"SHARED-QA",quantity:1,lineUnitPrice:100,vatRate:20}]};
+  }
+  const oldOrder=orderPackage("old","old-sale",Date.now()-86_400_000);
+  shopFixtures.get("4102").orders=[oldOrder];
+  await connectShop("4101");
+  await connectShop("4102");
+  const shared={...add,id:crypto.randomUUID(),sku:"SHARED-QA",quantity:10};
+  const counted=await direct(stockUser,shared);
+  assert.equal(counted.status,200,JSON.stringify(counted.result));
+  const shopQuantity=(panel,account)=>panel.storeStock[JSON.stringify(["trendyol",account,"shared-listing"])].quantity;
+  assert.deepEqual(["4101","4102"].map(account=>shopQuantity(counted.result.panel,account)),[10,10]);
+  assert.equal((await refreshShop("4102")).products[0].quantity,10);
+
+  const currentOrder=orderPackage("current","current-sale",Date.now());
+  shopFixtures.set("4102",{quantity:6,orders:[oldOrder,currentOrder]});
+  const imported=await refreshShop("4102");
+  assert.equal(imported.products[0].quantity,9);
+  assert.equal(shopQuantity(imported,"4102"),9);
+  assert.equal((await refreshShop("4102")).products[0].quantity,9);
+  shopFixtures.get("4102").orders=[{...currentOrder,shipmentPackageId:"replacement",originPackageIds:["current"]}];
+  assert.equal((await refreshShop("4102")).products[0].quantity,9);
+
+  const shopSale={...sale,id:crypto.randomUUID(),source:{channel:"trendyol",account:"4101"},
+    lines:[{...line,productId:"shared-listing",units:2}]};
+  const afterShopSale=await direct(stockUser,shopSale);
+  assert.equal(afterShopSale.status,200,JSON.stringify(afterShopSale.result));
+  assert.equal(afterShopSale.result.panel.products[0].quantity,7);
+  assert.deepEqual(["4101","4102"].map(account=>shopQuantity(afterShopSale.result.panel,account)),[7,7]);
+  const physicalSale={...sale,id:crypto.randomUUID(),lines:[{...line,productId:shared.id,units:1}]};
+  const afterPhysicalSale=(await direct(stockUser,physicalSale)).result.panel;
+  assert.equal(afterPhysicalSale.products[0].quantity,6);
+  assert.deepEqual(["4101","4102"].map(account=>shopQuantity(afterPhysicalSale,account)),[6,6]);
+  const recount={action:"count-stock",id:shared.id,revision:afterPhysicalSale.products[0].revision,balance:6,quantity:12};
+  assert.equal((await direct(stockUser,{...recount,balance:7})).status,409);
+  assert.equal((await direct(stockUser,recount)).result.panel.products[0].quantity,12);
+  assert.equal((await refreshShop("4102")).products[0].quantity,12);
+  const simultaneous=await Promise.all([
+    direct(stockUser,{...physicalSale,id:crypto.randomUUID(),lines:[{...physicalSale.lines[0],units:10}]}),
+    direct(stockUser,{...shopSale,id:crypto.randomUUID(),lines:[{...shopSale.lines[0],units:3}]}),
+  ]);
+  assert.deepEqual(simultaneous.map(result=>result.status).sort(),[200,409]);
+  const remaining=(await direct(stockUser)).result.panel;
+  assert(remaining.products[0].quantity>=0);
+  assert(Object.values(remaining.storeStock).every(row=>row.quantity===remaining.products[0].quantity));
+  assert.equal((await direct("beta")).result.panel.products.length,0);
+
+  const stockJob=(owner,payload,requestOrigin)=>api(owner,payload,requestOrigin,"stock-sync");
+  assert.equal((await stockJob(null)).status,401);
+  assert.equal((await stockJob(stockUser,{},"http://wrong.example")).status,403);
+  assert.deepEqual((await stockJob("beta")).result,{running:false,finishedAt:null,stores:[]});
+  const latestOrder=orderPackage("job-order","job-sale",Date.now());
+  shopFixtures.get("4102").orders.push(latestOrder);
+  shopFixtures.get("4101").quantity=11;
+  shopFixtures.get("4102").quantity--;
+  const expected=remaining.products[0].quantity-1;
+  const started=await stockJob(stockUser,{});
+  assert.equal(started.status,200,JSON.stringify(started.result));
+  assert.equal((await direct(stockUser)).result.panel.products[0].quantity,expected);
+  assert.deepEqual(started.result.stores.map(shop=>shop.state),["pending","pending"]);
+  assert.deepEqual(stockWrites,[{account:"4101",quantity:expected},{account:"4102",quantity:expected}]);
+  assert.deepEqual((await stockJob(stockUser,{})).result.stores.map(shop=>shop.state),["pending","pending"]);
+  assert.deepEqual((await stockJob(stockUser,{})).result.stores.map(shop=>shop.state),["waiting","waiting"]);
+  assert.deepEqual((await stockJob(stockUser,{})).result.stores.map(shop=>shop.state),["matched","matched"]);
+  assert.equal(stockWrites.length,2);
+  assert.equal((await direct(stockUser)).result.panel.products[0].quantity,expected);
+  assert.deepEqual([...shopFixtures.values()].map(shop=>shop.quantity),[expected,expected]);
+
+  const zeroSale={...physicalSale,id:crypto.randomUUID(),lines:[{...physicalSale.lines[0],units:expected}]};
+  assert.equal((await direct(stockUser,zeroSale)).status,200);
+  await Promise.all([stockJob(stockUser,{}),stockJob(stockUser,{})]);
+  assert.deepEqual(stockWrites.slice(2),[{account:"4101",quantity:0},{account:"4102",quantity:0}]);
+  for(let attempt=0;attempt<3;attempt++)await stockJob(stockUser,{});
+  assert.deepEqual([...shopFixtures.values()].map(shop=>shop.quantity),[0,0]);
+
+  const mcp=async (method,params,headers={})=>{
+    const res=await mf.dispatchFetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json",...headers},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+    assert.equal(res.status,200);
+    return (await res.json()).result;
+  };
+  const syncCall={name:"sync_marketplace_stock",arguments:{}};
+  assert.equal((await mcp("server/discover")).supportedVersions[0],"2026-07-28");
+  assert.equal((await mcp("tools/list")).tools.length,2);
+  assert.equal((await mcp("tools/call",syncCall)).isError,true);
+  assert.equal((await mcp("tools/call",syncCall,{"oai-authenticated-user-id":"qa-panel-owner","oai-authenticated-user-email":"another@example.test"})).isError,true);
+  const ownerHeaders={"oai-authenticated-user-email":panelOwnerEmail};
+  assert.equal((await mcp("tools/call",syncCall,ownerHeaders)).isError,false);
+  const mcpStatus=await mcp("tools/call",{name:"marketplace_stock_status"},ownerHeaders);
+  assert.equal(mcpStatus.isError,false);
+  assert(Number.isFinite(JSON.parse(mcpStatus.content[0].text).finishedAt));
+  const jobFetch=(method,token)=>mf.dispatchFetch(origin+"/api/stock-sync",{
+    method,headers:{"X-Panel-Stock-Job-Token":token},
+  });
+  assert.equal((await jobFetch("POST","invalid-cred")).status,401);
+  assert.equal((await jobFetch("POST","test-stock-job")).status,200);
+  const checked=await jobFetch("GET","test-stock-job");
+  assert.equal(checked.status,200);
+  assert(Number.isFinite((await checked.json()).finishedAt));
+  console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback and authorized job access");
 } finally {
   await mf.dispose();
 }

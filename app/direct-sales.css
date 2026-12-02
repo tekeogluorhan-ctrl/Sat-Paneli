@@ -16,6 +16,7 @@
   gap: 12px;
 }
 .direct-stock-heading { flex-wrap: wrap; margin-bottom: 12px; }
+.direct-stock-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; }
 .direct-panel .search-box { width: 100%; }
 .direct-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .direct-fields select {

@@ -4,7 +4,7 @@ export type SalesLine = {
   id: string; name: string; sku: string; variant?: string; barcode?: string; currency?: string;
   category?:ProductCategory; commissionGross?:number|null; commissionAdjusted?:boolean; commissionVersion?:string;
   ordered: number; units: number | null; sales: number | null; shippedValue: number | null;
-  unitCost?: number | null;
+  unitCost?: number | null; stockUnits?:number|null;
 };
 export type EntryKind = "cost" | "cost-line" | "freight" | "freight-line" | "sales-line";
 export type ReportEntry = {

@@ -258,21 +258,8 @@
   width: 48%;
 }
 
-.inventory-table.inventory-combined thead th:first-child {
-  width: 38%;
-}
-
-.inventory-table.inventory-combined thead th:nth-child(2) {
-  width: 25%;
-}
-
 .inventory-table tbody {
   background: white;
-  border-bottom: 1px solid var(--line);
-}
-
-.inventory-table tbody:last-child {
-  border-bottom: 0;
 }
 
 .inventory-table tbody tr:hover {
@@ -286,6 +273,95 @@
 
 .inventory-table td:last-child {
   padding-right: 21px;
+}
+
+.inventory-matrix-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #c9bddf transparent;
+}
+
+.inventory-matrix-scroll:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+
+.inventory-matrix {
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.inventory-table.inventory-matrix thead th:first-child {
+  width: 36%;
+  min-width: 13rem;
+}
+
+.inventory-matrix tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  border-right: 1px solid var(--line);
+}
+
+.inventory-matrix tbody .inventory-product {
+  background: white;
+}
+
+.inventory-matrix tbody tr:hover .inventory-product {
+  background: #fcfaff;
+}
+
+.inventory-matrix tbody tr + tr > * {
+  border-top: 1px solid var(--line);
+}
+
+.inventory-column {
+  min-width: 8rem;
+  text-align: right;
+}
+
+.inventory-column small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.inventory-matrix .inventory-stock {
+  text-align: right;
+}
+
+.inventory-matrix [data-physical="true"] {
+  background: #f9f7fd;
+}
+
+.inventory-matrix .inventory-quantity + .inventory-quantity {
+  margin-top: 7px;
+}
+
+.inventory-table tfoot :is(th, td) {
+  padding: 11px 15px;
+  border-top: 1px solid #ded5ec;
+  background: #f3eef9;
+  color: #41345e;
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-table tfoot th {
+  padding-left: 21px;
+  font-size: .86rem;
+  font-weight: 700;
+  white-space: normal;
+}
+
+.inventory-table tfoot td:last-child {
+  padding-right: 21px;
+}
+
+.inventory-table tfoot td[data-physical="true"] {
+  background: #ede6f7;
 }
 
 .inventory-product {
@@ -481,12 +557,12 @@
     padding: 6px 8px;
   }
 
-  .inventory-table,
-  .inventory-table tbody {
+  .inventory-table:not(.inventory-matrix),
+  .inventory-table:not(.inventory-matrix) :is(tbody, tfoot) {
     display: block;
   }
 
-  .inventory-table thead {
+  .inventory-table:not(.inventory-matrix) thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -495,12 +571,12 @@
     white-space: nowrap;
   }
 
-  .inventory-table tbody {
+  .inventory-table:not(.inventory-matrix) tbody {
     border-top: 1px solid var(--line);
     border-bottom: 0;
   }
 
-  .inventory-table tbody tr {
+  .inventory-table:not(.inventory-matrix) tr {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
@@ -508,38 +584,45 @@
     padding: 0 13px;
   }
 
-  .inventory-table.inventory-combined tbody tr {
-    grid-template-columns: minmax(0, 1.22fr) minmax(0, .85fr) minmax(0, 1fr);
-  }
-
-  .inventory-table tbody tr+tr {
+  .inventory-table:not(.inventory-matrix) tbody tr+tr {
     border-top: 1px dashed #ebe8f0;
   }
 
-  .inventory-table .inventory-product {
+  .inventory-table:not(.inventory-matrix) .inventory-product {
     display: block;
     grid-column: 1 / -1;
     padding: 10px 0 2px;
   }
 
-  .inventory-table td,
-  .inventory-table td:last-child {
+  .inventory-table:not(.inventory-matrix) tbody td {
     display: block;
     min-width: 0;
     padding: 7px 0 8px;
   }
 
-  .inventory-table .inventory-listing-store small {
-    margin-left: 0;
+  .inventory-table:not(.inventory-matrix) tfoot {
+    border-top: 1px solid var(--line);
+    background: #f3eef9;
   }
 
-  .inventory-table .channel-name {
-    white-space: normal;
-    overflow-wrap: anywhere;
+  .inventory-table:not(.inventory-matrix) tfoot :is(th, td) {
+    padding: 8px 0;
+    border: 0;
   }
 
-  .inventory-table .inventory-price,
-  .inventory-table .inventory-stock {
+  .inventory-table:not(.inventory-matrix) tfoot td:last-child {
+    display: none;
+  }
+
+  .inventory-table:not(.inventory-matrix) :is(.inventory-price, .inventory-stock) {
     text-align: right;
+  }
+
+  .inventory-table.inventory-matrix thead th:first-child {
+    min-width: 9rem;
+  }
+
+  .inventory-table.inventory-matrix tr > * {
+    padding-inline: 11px;
   }
 }

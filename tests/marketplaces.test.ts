@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {countOrders, stockGroups, type Order, type Product} from "../lib/commerce/model";
 import {loadChannel, PanelError} from "../lib/commerce/providers";
+import {checkMarketplaceBatch, writeMarketplaceStock} from "../lib/commerce/marketplace-stock-api";
 import {sameListing} from "../lib/commerce/profit";
 
 const now=Date.parse("2026-11-26T15:00:00+03:00");
@@ -34,6 +35,7 @@ test("n11 reads seller orders, products and prices and keeps unverified settled 
   assert.equal(result.orders[0].at,at);
   assert.equal(result.orders[0].lines?.[0].sales,20000);
   assert.equal(result.orders[1].lines?.[0].sales,null);
+  assert.equal(result.orders[1].lines?.[0].stockUnits,2);
   assert.equal(result.orders[1].amount,240);
   assert.equal(result.reportPartial,true);
   assert.deepEqual(result.products.map(p=>[p.id,p.sku,p.currency,p.price,p.quantity,p.category?.id]),[["987","X","TRY",120,4,"123"]]);
@@ -71,6 +73,69 @@ test("Hepsiburada joins listings and order details without merging different pac
   assert.equal(result.products[0].name,"Kupa");
   assert.equal(result.products[0].quantity,4);
   assert.equal(result.products[0].price,120);
+});
+
+const stockTarget={id:"HB-1",sku:"X",barcode:"X-BC",reported:3,available:0,price:120};
+
+test("n11 sends a stock-only request and checks the per-SKU result", async t=>{
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body));
+    if(url.endsWith("tasks/price-stock-update")){
+      assert.deepEqual(body.payload.skus,[{stockCode:"X",quantity:0}]);
+      return Response.json({id:362,status:"IN_QUEUE"});
+    }
+    assert.match(url,/task-details\/page-query$/);
+    assert.equal(body.taskId,362);
+    return Response.json({status:"PROCESSED",skus:{content:[{itemCode:"X",status:"SUCCESS"}]}});
+  });
+  const {batch}=await writeMarketplaceStock("n11",n11,[stockTarget],"nonce");
+  assert(batch);
+  assert.equal(await checkMarketplaceBatch(n11,batch),"done");
+});
+
+test("Hepsiburada writes zero and reopens stock with the reported price", async t=>{
+  const credentials={account:"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",key:"test-connector",secret:"test-service-key"};
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    if(url.endsWith("/id/batch-1"))return Response.json({Status:"Done",Errors:[]});
+    const body=JSON.parse(String(init.body));
+    if(url.endsWith("/stock-uploads"))
+      assert.deepEqual(body,[{hepsiburadaSku:"HB-1",merchantSku:"X",availableStock:0}]);
+    else {
+      assert.match(url,/inventory-uploads$/);
+      assert.deepEqual(body,[{hepsiburadaSku:"HB-1",merchantSku:"X",availableStock:3,price:120}]);
+    }
+    return Response.json({id:"batch-1"});
+  });
+  for(const target of [stockTarget,{...stockTarget,reported:0,available:3}]){
+    const {batch}=await writeMarketplaceStock("hepsiburada",credentials,[target],"nonce");
+    assert(batch);
+    assert.equal(await checkMarketplaceBatch(credentials,batch),"done");
+  }
+});
+
+test("Shopify writes the verified location with an idempotency key and compare-and-set", async t=>{
+  const credentials={account:"test-shop.myshopify.com",key:"test-client",secret:"test-secret"};
+  const id="gid://shopify/ProductVariant/1",locationId="gid://shopify/Location/1",inventoryItemId="gid://shopify/InventoryItem/1";
+  let locations=1,mutations=0;
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    if(url.endsWith("/access_token"))return Response.json({access_token:"fake-token"});
+    const {query,variables}=JSON.parse(String(init.body));
+    if(query.includes("query StockTargets")){
+      assert.deepEqual(variables.ids,[id]);
+      return Response.json({data:{nodes:[{id,sku:"X",inventoryItem:{id:inventoryItemId,tracked:true,inventoryLevels:{
+        pageInfo:{hasNextPage:false},nodes:Array.from({length:locations},()=>({location:{id:locationId,isActive:true},quantities:[{quantity:3}]})),
+      }}}]}});
+    }
+    mutations++;
+    assert.match(query,/@idempotent\(key:\$key\)/);
+    assert.equal(variables.key,"nonce");
+    assert.deepEqual(variables.input,{name:"available",reason:"correction",quantities:[{inventoryItemId,locationId,quantity:0,changeFromQuantity:3}]});
+    return Response.json({data:{inventorySetQuantities:{inventoryAdjustmentGroup:{createdAt:"2026-12-01T10:00:00Z"},userErrors:[]}}});
+  });
+  assert.equal((await writeMarketplaceStock("shopify",credentials,[{...stockTarget,id}],"nonce")).count,1);
+  locations=2;
+  await assert.rejects(()=>writeMarketplaceStock("shopify",credentials,[{...stockTarget,id}],"nonce"),PanelError);
+  assert.equal(mutations,1);
 });
 
 test("identical orders and SKUs in two stores keep separate identities",()=>{

@@ -2,7 +2,7 @@
 import { channelLogos } from "@/lib/commerce/channel-logos";
 import { csvText } from "@/lib/commerce/csv";
 import { siteName } from "@/lib/site-name";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Store, X } from "lucide-react";
 import { type Channel, type SalesChannel, type Status, salesNames, states } from "@/lib/commerce/model";
 
@@ -15,9 +15,13 @@ const channelInitials: Record<Channel,string> = {trendyol:"TY",shopify:"S",hepsi
 
 export function ChannelMark({channel,small=false}:{channel:SalesChannel;small?:boolean}) {
   const [unavailable,setUnavailable]=useState<Channel|null>(null);
+  const checkImage=useCallback((image:HTMLImageElement|null)=>{
+    // The browser can fail to load a server-rendered image before hydration.
+    if(channel!=="manual"&&image?.complete&&image.naturalWidth===0)setUnavailable(channel);
+  },[channel]);
   return <span className={"channel-mark "+channel+(small?" small":"")} aria-hidden="true">
     {channel==="manual" ? <Store size={small?13:18}/> : unavailable===channel ? channelInitials[channel] :
-      <img src={channelLogos[channel]} alt="" width={small?25:36} height={small?25:36}
+      <img ref={checkImage} src={channelLogos[channel]} alt="" width={small?25:36} height={small?25:36}
         referrerPolicy="no-referrer" decoding="async" onError={()=>setUnavailable(channel)}/>}
   </span>;
 }

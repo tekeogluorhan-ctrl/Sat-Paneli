@@ -24,7 +24,7 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
   const defaultKey=storeKey(directStock.channel,directStock.account);
   const sources=[{key:defaultKey,source:directStock,products:panel.products},
     ...connections.map(c=>({key:storeKey(c.channel,c.label),source:{channel:c.channel,account:c.label},products:c.products}))];
-  const [chosen,setChosen]=useState(()=>sources.find(s=>s.products.some(p=>(p.quantity??0)>0))?.key??defaultKey);
+  const [chosen,setChosen]=useState(defaultKey);
   const [date,setDate]=useState(today),[drafts,setDrafts]=useState<Draft[]>([blank(0)]),[query,setQuery]=useState("");
   const [saving,setSaving]=useState(false),[error,setError]=useState("");
   const [receipt,setReceipt]=useState<Order>();
@@ -88,10 +88,10 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
           </select></label>
           <label className="field">Satış tarihi<input type="date" value={date} max={today} required onChange={e=>setDate(e.target.value)}/></label>
         </div>
-        {shop.source.channel!=="manual"&&<p className="direct-help">Düşüm, bu mağazanın paneldeki stoğuna işlenir. Pazaryeri stoğu kendi mağaza hesabınızdan yönetilir.</p>}
+        {shop.source.channel!=="manual"&&<p className="direct-help">Satış fiziki stoğu düşürür. Bağlı ilanlar kalan adede eşitlenir.</p>}
         {available.length===0&&drafts.every(row=>!row.productId)?<div className="direct-empty">
           <Boxes size={23} aria-hidden="true"/><strong>Satılabilir ürün yok</strong>
-          <p>{shop.source.channel==="manual"?"Satışa başlamak için işletme stoğuna ürün veya adet ekleyin.":"Stoklu bir mağaza seçin veya mağaza verilerini yenileyin."}</p>
+          <p>{shop.source.channel==="manual"?"Fiziki envantere ürün veya adet ekleyin.":"Mağaza SKU’larını fiziki envantere ekleyin ve mağaza stoğunu kontrol edin."}</p>
         </div>:<>
           {shop.products.length>8&&<SearchBox q={query} setQ={setQuery} placeholder="Ürün adı, SKU veya barkod ara"/>}
           <div className="direct-line-list">
@@ -137,7 +137,7 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
   </section>;
 }
 
-function StockDialog({product,close,save}:{product?:DirectProduct;close:()=>void;save:Save}) {
+function StockDialog({product,counting,close,save}:{product?:DirectProduct;counting:boolean;close:()=>void;save:Save}) {
   const [error,setError]=useState(""),[saving,setSaving]=useState(false);
   const requestId=useRef<string>(null),revision=useRef(product?.revision),lock=useRef(false);
   async function submit(event:FormEvent<HTMLFormElement>) {
@@ -147,12 +147,15 @@ function StockDialog({product,close,save}:{product?:DirectProduct;close:()=>void
     const get=(field:string)=>String(form.get(field)??"").trim();
     const units=Number(get("quantity"));
     setError("");
-    if(!Number.isSafeInteger(units)||units<(product?1:0)||units>(product?maxUnits:maxDirectStock)){
+    const addingStock=!!product&&!counting;
+    if(!Number.isSafeInteger(units)||units<(addingStock?1:0)||units>(addingStock?maxUnits:maxDirectStock)){
       setError("Geçerli bir stok adedi girin.");return;
     }
     lock.current=true;setSaving(true);
     try{
-      if(product&&revision.current)await save({action:"add-stock",id:product.id,revision:revision.current,units});
+      if(product&&counting)await save({action:"count-stock",id:product.id,revision:product.revision,
+        balance:product.quantity-product.shortage,quantity:units});
+      else if(product&&revision.current)await save({action:"add-stock",id:product.id,revision:revision.current,units});
       else{
         const price=parseMinor(get("price")),unitCost=get("cost")?parseMinor(get("cost")):null;
         if(!get("name")||!get("sku")||price===null||(get("cost")&&unitCost===null))
@@ -165,18 +168,20 @@ function StockDialog({product,close,save}:{product?:DirectProduct;close:()=>void
     }catch(e){setError(e instanceof Error?e.message:"Stok kaydedilemedi.");}
     finally{lock.current=false;setSaving(false);}
   }
-  return <Dialog title={product?"İşletme stoğuna adet ekle":"İşletme stoğuna ürün ekle"} onClose={close} freeze={saving}>
+  const dialogTitle=product?(counting?"Fiziki sayımı kaydet":"Fiziki stoğa adet ekle"):"Fiziki envantere ürün ekle";
+  return <Dialog title={dialogTitle} onClose={close} freeze={saving}>
     <form onSubmit={submit}>
       <fieldset className="direct-fields" disabled={saving}>
         {product?<p className="dialog-help">{product.name} · Mevcut stok {countText(product.quantity)} adet</p>:<>
           <label className="field">Ürün adı<input name="name" required maxLength={180}/></label>
-          <label className="field">Ürün kodu (SKU)<input name="sku" required maxLength={100}/></label>
+          <label className="field">Ürün kodu (SKU)<input name="sku" required maxLength={150}/></label>
           <label className="field">Barkod<input name="barcode" inputMode="numeric" maxLength={100}/></label>
           <label className="field">Birim satış fiyatı (TRY)<input name="price" inputMode="decimal" required/></label>
           <label className="field">Birim maliyet (KDV hariç, TRY)<input name="cost" inputMode="decimal"/></label>
         </>}
-        <label className="field">{product?"Eklenecek adet":"Başlangıç stoğu"}<input name="quantity" type="number" min={product?1:0}
-          max={product?maxUnits:maxDirectStock} step={1} defaultValue={product?1:0} required/></label>
+        <label className="field">{counting?"Sayılan fiziki adet":product?"Eklenecek adet":"Başlangıçtaki fiziki adet"}
+          <input name="quantity" type="number" min={product&&!counting?1:0}
+            max={product&&!counting?maxUnits:maxDirectStock} step={1} defaultValue={counting?product?.quantity:product?1:0} required/></label>
         <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
           <button className="btn primary" type="submit">{saving?"Kaydediliyor…":"Kaydet"}</button></div>
       </fieldset>
@@ -185,14 +190,44 @@ function StockDialog({product,close,save}:{product?:DirectProduct;close:()=>void
   </Dialog>;
 }
 
+export function PhysicalInventory({products,connections,save}:{products:DirectProduct[];connections:Connected[];save:Save}) {
+  const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
+  const [query,setQuery]=useState(""),[page,setPage]=useState(1);
+  const matches=products.filter(product=>match(product,query));
+  const size=6, current=Math.min(page,Math.max(1,Math.ceil(matches.length/size)));
+  const listings=new Map<string,number>();
+  for(const {products:catalog} of connections)for(const item of catalog) {
+    if(item.physicalLinked)listings.set(item.sku,(listings.get(item.sku)??0)+1);
+  }
+  return <section className="panel direct-panel direct-stock" aria-labelledby="direct-stock-title">
+    <div className="direct-stock-heading">
+      <div className="section-inline"><span className="section-icon"><Boxes size={19}/></span><h2 id="direct-stock-title">Fiziki envanter</h2></div>
+      <button className="btn subtle" type="button" onClick={()=>setEditing({counting:false})}><Plus size={16}/> Ürün ekle</button>
+    </div>
+    <p className="direct-help">Mağaza SKU’sunu fiziki envanterde kullanın. Doğrudan satışlar ve mağaza siparişleri bu adedi düşürür.</p>
+    {products.length>=5&&<SearchBox q={query} setQ={value=>{setQuery(value);setPage(1);}} placeholder="Fiziki envanterde ara"/>}
+    {matches.length?<ul className="direct-stock-list">{matches.slice((current-1)*size,current*size).map(product=><li key={product.id}>
+      <div><strong>{product.name}</strong><small>{product.sku} · {amountText(product.price,product.currency,true)}</small>
+        <small>{countText(listings.get(product.sku)??0)} bağlı ilan</small>
+        {product.shortage>0&&<small className="negative-amount">{countText(product.shortage)} adet stok açığı</small>}
+        {product.countedAt===null&&<small>Mağaza düşümü için fiziki sayımı kaydedin.</small>}
+      </div>
+      <div className="direct-stock-actions"><b>{countText(product.quantity)} adet</b>
+        <button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
+          onClick={()=>setEditing({product,counting:false})}>Stok ekle</button>
+        <button className="text-btn" type="button" aria-label={product.name+" için fiziki sayımı kaydet"}
+          onClick={()=>setEditing({product,counting:true})}>Sayım gir</button>
+      </div>
+    </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Ürünlerinizi ve saydığınız başlangıç adetlerini ekleyin."}</p>}
+    <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
+    {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
+  </section>;
+}
+
 export default function DirectSales({panel,connections,now,signedIn,signInUrl,save,viewReceipt}:{
   panel:DirectPanel;connections:Connected[];now:number;signedIn:boolean;signInUrl:string;
   save:Save;viewReceipt:(order:Order)=>void;
 }) {
-  const [editing,setEditing]=useState<string|null>(null),[query,setQuery]=useState(""),[page,setPage]=useState(1);
-  const matches=panel.products.filter(product=>match(product,query));
-  const size=6, current=Math.min(page,Math.max(1,Math.ceil(matches.length/size)));
-  const edited=panel.products.find(product=>product.id===editing);
   if(!signedIn)return <div className="notice warning direct-sign-in">
     <Store size={18} aria-hidden="true"/>
     <span>Ürün ve elden satış kaydetmek için panelin bağlı olduğu ChatGPT hesabınla giriş yap.</span>
@@ -200,19 +235,6 @@ export default function DirectSales({panel,connections,now,signedIn,signInUrl,sa
   </div>;
   return <div className="direct-grid">
     <SaleForm panel={panel} connections={connections} today={istanbulDate(now)} save={save} viewReceipt={viewReceipt}/>
-    <section className="panel direct-panel direct-stock" aria-labelledby="direct-stock-title">
-      <div className="direct-stock-heading"><div className="section-inline"><span className="section-icon"><Boxes size={19}/></span>
-        <h2 id="direct-stock-title">İşletme stoğu</h2></div>
-        <button className="btn subtle" type="button" onClick={()=>setEditing("new")}><Plus size={16}/> Ürün ekle</button>
-      </div>
-      {panel.products.length>=5&&<SearchBox q={query} setQ={value=>{setQuery(value);setPage(1);}} placeholder="İşletme stoğunda ara"/>}
-      {matches.length?<ul className="direct-stock-list">{matches.slice((current-1)*size,current*size).map(product=><li key={product.id}>
-        <div><strong>{product.name}</strong><small>{product.sku} · {amountText(product.price,product.currency,true)}</small></div>
-        <div><b>{countText(product.quantity)} adet</b><button className="text-btn" type="button"
-          aria-label={product.name+" için stok ekle"} onClick={()=>setEditing(product.id)}>Stok ekle</button></div>
-      </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Elden sattığınız ürünleri ve başlangıç adetlerini ekleyin."}</p>}
-      <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
-    </section>
-    {(editing==="new"||edited)&&<StockDialog product={edited} close={()=>setEditing(null)} save={save}/>}
+    <PhysicalInventory products={panel.products} connections={connections} save={save}/>
   </div>;
 }
