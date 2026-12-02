@@ -177,3 +177,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Ne değişti: Kılıf, ekran koruyucu ve kordon cihaz bileşeni listesine (`componentParts`) eklendi. `Samsung Galaxy S24` aramasında 249,00 TL'lik "Samsung Galaxy S24 Silikon Kılıf" "Ürün türü doğrulanamadı" oluyor, telefon kazanıyor. `Samsung Galaxy S24 kılıf` aramasında kılıf karşılaştırılıyor, telefon ayrılıyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Kendi model koduyla satılan kılıf (ör. üretici kılıf kodu) sorguda "kılıf" yazılmazsa ayrılır. Bu oturumda `npm test` (112/112) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-02 · #23 PR #24 yedinci inceleme düzeltmesi · PR #24 · Yazan: Claude
+- Ne değişti: Cihaz bileşeni listesi başlıktan çıkarılan adla aynı biçimde (kökle) karşılaştırılıyor; "koruyucu" artık eşleşiyor. `Samsung Galaxy S24` aramasında 199,00 TL'lik "Temperli Cam Ekran Koruyucu" ayrılıyor, telefon kazanıyor. Ölçü desenleri sözcüğün içindeki sayıyı okumuyor: "S24 Ekran" ekran ölçüsü değil; `Samsung Galaxy S24 ekran koruyucu` aramasında koruyucular karşılaştırılıyor. TV ekran ölçüsü senaryoları geçiyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (113/113) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.

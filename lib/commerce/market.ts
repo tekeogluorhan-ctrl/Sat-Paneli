@@ -235,7 +235,8 @@ export function modelTokens(text: string): string[] {
  */
 type Measure = { dim: string; key: string; value: number | null; raw: string; text: string };
 // Varyantı belirleyen ölçüler; aynı boyuttaki birimler ortak ölçeğe çevrilir (cm → mm, kg → g, L → ml). İnç ile cm çevrilmez.
-const measurePattern = /(\d+(?:[.,]\d+)?)\s*(mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi)(?![\p{L}\p{N}])/gu;
+// Sayı bir sözcüğün parçası olmamalı: "S24 Ekran", "QE55 inç" içindeki sayılar model kodudur, ölçü değildir.
+const measurePattern = /(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)?)\s*(mb|mp|mah|wh|w|watt|hz|khz|ghz|inç|inc|inch|"|''|″|”|cm|mm|m|km|g|gr|gram|kg|mg|ml|cl|l|lt|litre|v|volt|bar|rpm|dpi)(?![\p{L}\p{N}])/gu;
 const measureUnits: Record<string, [string, number]> = {
   mb: ["mb", 1], mp: ["mp", 1], mah: ["mah", 1], wh: ["wh", 1], w: ["w", 1], watt: ["w", 1], hz: ["hz", 1], khz: ["hz", 1e3], ghz: ["hz", 1e9],
   inç: ["inç", 1], inc: ["inç", 1], inch: ["inç", 1], '"': ["inç", 1], "''": ["inç", 1], "″": ["inç", 1], "”": ["inç", 1],
@@ -254,7 +255,7 @@ for (const inch of screenClasses) {
 }
 /** cm ile yazılmış ekranın inç sınıfı; aralık dışında veya iki sınıfa düşüyorsa null. */
 export const screenClass = (cm: number) => screenByCm.get(Math.round(cm)) ?? null;
-const screenPattern = /(\d{2,3}(?:[.,]\d)?)\s*(?:cm\s*)?ekran(?![\p{L}\p{N}])/gu;
+const screenPattern = /(?<![\p{L}\p{N}.,])(\d{2,3}(?:[.,]\d)?)\s*(?:cm\s*)?ekran(?![\p{L}\p{N}])/gu;
 const decimal = (raw: string) => Number(raw.replace(",", "."));
 /**
  * Büyük ekran eşiği için yaklaşık inç: sınıfı belirsiz cm ölçüsünde ham değer / 2,54 ("25,4 cm Ekran" → 10 inç;
@@ -406,7 +407,8 @@ export function partStem(word: string): string {
 // EP-TA800 25W Şarj Adaptörü") listede yoktur.
 // Aranan ad sorguda geçiyorsa ("Philips FC9332 filtre") etkilenmez.
 const componentParts = new Set(["cezve", "filtre", "hazne", "kapak", "conta", "sap", "kulp", "kablo", "kilif", "koruyucu", "kordon", "kayis", "firca", "torba", "hortum",
-  "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"]);
+  "bicak", "rezistans", "kumanda", "tekerlek", "aparat", "pervane", "surahi", "tepsi"].map(partStem));
+// Liste, başlıktan çıkarılan adla aynı biçimde (kökle) karşılaştırılır: "koruyucu" → koruyuc.
 // Platform ifadelerini bağlayan sözcükler ("Windows ve Mac Uyumlu").
 const conjunctions = new Set(["ve", "veya", "ya", "da", "and", "or"]);
 type ProductType = { part: boolean; head: string | null };

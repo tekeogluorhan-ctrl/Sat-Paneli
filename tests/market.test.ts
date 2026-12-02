@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compareOffers, marketQuery, offerPriceText, offerTotalText, parseShipping, screenClass, serpOffers, shippingText } from "../lib/commerce/market";
+import { compareOffers, marketQuery, measuresOf, offerPriceText, offerTotalText, parseShipping, screenClass, serpOffers, shippingText } from "../lib/commerce/market";
 import { signInUrl, siteUrl, viewFromLocation } from "../lib/site-name";
 
 type Row = Record<string, unknown>;
@@ -609,6 +609,27 @@ test("#23 inceleme 6: telefon aramasında model kodlu kılıf kazanmaz; kılıf 
   assert.deepEqual(cover.offers.map(o=>[o.store,o.match,o.reason]),[
     ["Trendyol","exact",null],["Hepsiburada","similar","Model eşleşmesi doğrulanamadı"]]);
   assert.equal(cover.offers.find(o=>o.id===cover.winnerId)?.total,24900);
+});
+
+test("#23 inceleme 7: telefon aramasında ekran koruyucu kazanmaz; açıkça aranınca model kodu ekran ölçüsü sayılmaz",()=>{
+  const item=(position:number,source:string,price:number,title:string)=>offer(position,source,price,{title,delivery:"Ücretsiz kargo"});
+  const rows=[
+    item(1,"Trendyol",199,"Samsung Galaxy S24 Temperli Cam Ekran Koruyucu"),
+    item(2,"Hepsiburada",35000,"Samsung Galaxy S24 Akıllı Telefon"),
+    item(3,"n11",249,"Samsung Galaxy S24 Ekran Koruyucu"),
+  ];
+  const phone=run("Samsung Galaxy S24",rows);
+  assert.deepEqual(phone.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Hepsiburada","exact",null],["Trendyol","similar","Ürün türü doğrulanamadı"],["n11","similar","Ürün türü doğrulanamadı"]]);
+  assert.equal(phone.offers.find(o=>o.id===phone.winnerId)?.store,"Hepsiburada","199,00 TL'lik koruyucu kazanamaz");
+  assert.deepEqual(measuresOf("Samsung Galaxy S24 ekran koruyucu"),[],"S24 içindeki 24 ekran ölçüsü değildir");
+  const guard=run("Samsung Galaxy S24 ekran koruyucu",rows);
+  assert.deepEqual(guard.reference.measures,[]);
+  assert.deepEqual(guard.offers.map(o=>[o.store,o.match,o.reason]),[
+    ["Trendyol","exact",null],["n11","exact",null],["Hepsiburada","similar","Model eşleşmesi doğrulanamadı"]]);
+  assert.equal(guard.offers.find(o=>o.id===guard.winnerId)?.total,19900);
+  // Ayrı yazılmış gerçek ekran ölçüsü okunmaya devam eder.
+  assert.deepEqual(measuresOf("Samsung QE55Q60C 139 Ekran").map(m=>[m.dim,m.key]),[["inç","55"]]);
 });
 
 test("Piyasa Analizi girişi /?view=piyasa adresine döner ve panel bu bölümü açar",()=>{
