@@ -236,6 +236,12 @@ const hbMoney = (value: unknown, currency: string) => {
   const code = text(money, "currency") === "TL" ? "TRY" : text(money, "currency");
   return code && code !== currency ? null : cents(num(money, "amount"));
 };
+/** Hepsiburada sipariş detayındaki paket numaraları; paket bilgisi bu numaralarla ayrıca okunur. */
+export function hepsiburadaPackageNumbers(raw: unknown): string[] {
+  const o = bag(raw);
+  return [...new Set([...list(o, "items").map(bag).map(l => text(l, "packageNumber")),
+    ...list(o, "shipments").map(bag).map(s => text(s, "packageNumber"))].filter((n): n is string => !!n))];
+}
 /** Hepsiburada OMS sipariş detayı ve paket numarasına göre okunan paket bilgileri. */
 export function hepsiburadaOrderDetail(raw: unknown, packageInfo: Record<string, unknown>, order: OrderRef): OrderDetailData {
   const o = bag(raw);
@@ -247,10 +253,9 @@ export function hepsiburadaOrderDetail(raw: unknown, packageInfo: Record<string,
       sku: text(l, "merchantSku") ?? text(l, "sku") ?? "", barcode: text(l, "productBarcode"), quantity,
       unitPrice: hbMoney(pick(l, "unitPrice"), currency), total: hbMoney(pick(l, "totalPrice"), currency), status: text(l, "status")};
   });
-  const numbers = [...new Set([...items.map(l => text(l, "packageNumber")), ...list(o, "shipments").map(bag).map(s => text(s, "packageNumber"))]
-    .filter((n): n is string => !!n))];
-  const packages: DetailPackage[] = numbers.map(number => {
-    const info = bag(packageInfo[number]);
+  const packages: DetailPackage[] = hepsiburadaPackageNumbers(raw).map(number => {
+    const reply = packageInfo[number];
+    const info = bag(Array.isArray(reply) ? reply[0] : reply);
     const own = items.filter(l => text(l, "packageNumber") === number);
     const model = nested(own[0] ?? null, "cargoCompanyModel");
     const status = text(info, "status") ?? text(own[0] ?? null, "status") ?? "";

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { invalidReply, PanelError, providerJson } from "./provider-http";
-import { loadHepsiburada, loadN11 } from "./marketplaces";
+import { loadHepsiburada, loadHepsiburadaOrderDetail, loadN11, loadN11OrderDetail } from "./marketplaces";
+import { shopifyOrderDetail, trendyolOrderDetail, type OrderDetailData } from "./order-detail";
 export { PanelError } from "./provider-http";
 import { minor, type SalesLine } from "./management";
 import { type Channel, type Credentials, type Order, type Product, type Snapshot, type Status, since } from "./model";
@@ -341,6 +342,47 @@ export async function loadChannel(channel: Channel, credentials: Credentials, no
       case "shopify": return await loadShopify(c,now);
       case "hepsiburada": return await loadHepsiburada(c,now);
       case "n11": return await loadN11(c,now);
+    }
+  }
+  catch (e) { if (e instanceof PanelError) throw e; throw invalidReply(); }
+}
+
+async function trendyolDetail(c:Credentials, order:Pick<Order,"number"|"currency">) {
+  const url=new URL(trendApi+"order/sellers/"+c.account+"/v2/orders");
+  url.search=new URLSearchParams({orderNumber:order.number,page:"0",size:"50"}).toString();
+  const res=z.object({content:z.array(z.unknown())}).parse(await providerJson(url,{headers:{...trendHeaders(c),storeFrontCode:"TR"}}));
+  return trendyolOrderDetail(res.content,order);
+}
+const detailLineFields="id title variantTitle sku quantity currentQuantity originalUnitPriceSet"+shopMoneyFields+" discountedTotalSet"+shopMoneyFields;
+const queryOrderDetail="query OrderDetail($id:ID!){order(id:$id){id name cancelledAt cancelReason subtotalPriceSet"+shopMoneyFields+
+  " totalDiscountsSet"+shopMoneyFields+" totalTaxSet"+shopMoneyFields+" totalShippingPriceSet"+shopMoneyFields+" currentTotalPriceSet"+shopMoneyFields+
+  " lineItems(first:100){nodes{"+detailLineFields+"} pageInfo{hasNextPage}}"+
+  " fulfillments(first:20){id name status displayStatus createdAt inTransitAt deliveredAt estimatedDeliveryAt trackingInfo(first:5){company number url}"+
+  " fulfillmentLineItems(first:100){nodes{quantity lineItem{title sku}}} events(first:25){nodes{status happenedAt}}}"+
+  " refunds(first:10){createdAt totalRefundedSet"+shopMoneyFields+"}}}";
+const addressFields="{name company address1 address2 city province zip country phone}";
+// Adres ve iletişim alanları Shopify'da ayrıca korunan müşteri verisi izni ister; izin yoksa sipariş detayı yine açılır.
+const queryOrderContact="query OrderContact($id:ID!){order(id:$id){email phone shippingAddress"+addressFields+" billingAddress"+addressFields+"}}";
+async function shopifyDetail(c:Credentials, order:Pick<Order,"id"|"number"|"currency">) {
+  const query=await shopifyGraphQL(c);
+  const found=z.object({order:z.object({lineItems:z.object({pageInfo:z.object({hasNextPage:z.boolean()})}).passthrough()}).passthrough().nullable()})
+    .parse(await query(queryOrderDetail,{id:order.id})).order;
+  if(!found)throw new PanelError("Sipariş kanalda bulunamadı.",404);
+  const contact=await query(queryOrderContact,{id:order.id}).then(reply=>
+    z.object({order:z.unknown()}).parse(reply).order).catch(()=>null);
+  const detail=shopifyOrderDetail(found,contact,order);
+  if(found.lineItems.pageInfo.hasNextPage)detail.notes.push("Ürün listesinin ilk 100 kalemi gösteriliyor.");
+  return detail;
+}
+/** Salt okunur sipariş detayı. Sipariş, sunucudaki mağaza aktarımından doğrulanmış kayıt olmalıdır. */
+export async function loadOrderDetail(channel:Channel, credentials:Credentials, order:Pick<Order,"id"|"number"|"currency">):Promise<OrderDetailData> {
+  const c=validateCredentials(channel,credentials);
+  try {
+    switch(channel) {
+      case "trendyol": return await trendyolDetail(c,order);
+      case "shopify": return await shopifyDetail(c,order);
+      case "hepsiburada": return await loadHepsiburadaOrderDetail(c,order);
+      case "n11": return await loadN11OrderDetail(c,order);
     }
   }
   catch (e) { if (e instanceof PanelError) throw e; throw invalidReply(); }

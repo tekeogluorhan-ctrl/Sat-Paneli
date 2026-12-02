@@ -23,6 +23,14 @@ export async function stockWriteCredentials(owner:string, channel:Channel, accou
   if(!row)throw changed();
   return channelCredentials(owner,channel,row);
 }
+/** Siparişi yalnızca oturumdaki kullanıcının bu kanal ve mağazasına ait son aktarımda arar. */
+export async function readStoreOrder(owner:string, channel:Channel, account:string, id:string) {
+  const row=await getDb().select({secret:channels.secret,label:channels.label,snapshot:channels.snapshot}).from(channels)
+    .where(owned(owner,channel,account)).get();
+  const order=row?(JSON.parse(row.snapshot) as Snapshot).orders.find(o=>o.id===id):undefined;
+  if(!row||!order)throw new PanelError("Sipariş bu mağazada bulunamadı.",404);
+  return {order:{...order,account:row.label},credentials:await channelCredentials(owner,channel,row)};
+}
 export async function listChannels(owner: string): Promise<Connected[]> {
   const rows = await getDb().select({
     channel:channels.channel,label:channels.label,syncedAt:channels.syncedAt,revision:channels.revision,error:channels.error,snapshot:channels.snapshot,
