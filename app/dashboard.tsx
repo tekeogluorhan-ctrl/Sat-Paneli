@@ -5,7 +5,7 @@ import { type Connected, type Order, type SalesChannel, names, dateTime, since, 
 import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { demoData } from "@/lib/commerce/demo";
-import { siteName } from "@/lib/site-name";
+import { siteName, viewFromLocation } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { OrderDetail, Orders, Recent } from "./records";
@@ -35,9 +35,9 @@ const headings: Record<View,[string,string]> = {
   komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
   kanallar:["Mağaza bağlantıları","Pazaryerinizi ve e-ticaret mağazanızı panele bağlayın."],
 };
-export default function Dashboard({initial,initialError,initialDirect,initialDirectError,directSignInUrl,signedIn,initialTime}:{
+export default function Dashboard({initial,initialError,initialDirect,initialDirectError,directSignInUrl,marketSignInUrl,signedIn,initialTime}:{
   initial:Connected[];initialError:string;initialDirect:DirectPanel;initialDirectError:string;
-  directSignInUrl:string;signedIn:boolean;initialTime:number;
+  directSignInUrl:string;marketSignInUrl:string;signedIn:boolean;initialTime:number;
 }) {
   const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
   const [direct,setDirect]=useState(initialDirect),[directProblem,setDirectProblem]=useState(initialDirectError);
@@ -50,8 +50,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   useEffect(()=>{
     const read=()=>{
       const {hash,search}=window.location;
-      const v=hash.slice(1)||new URLSearchParams(search).get("view");
-      setPage(nav.some(n=>n.id===v)?v as View:"ozet");setDetail(null);
+      setPage((viewFromLocation(hash,search,nav.map(n=>n.id))??"ozet") as View);setDetail(null);
     };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[]);
@@ -155,7 +154,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="urunler"&&!loadFailed&&<Inventory connections={stocked} example={demo?exampleCatalog:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
-    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={directSignInUrl}/>}
+    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={marketSignInUrl}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}

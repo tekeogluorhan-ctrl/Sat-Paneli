@@ -82,3 +82,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Anahtar `SERPAPI_API_KEY` yalnızca Sites üretim sırrı olarak tutuluyor. Türkiye ve Türkçe parametreleri sunucuda sabit, istek süresi 12 sn. Fiyat yalnızca sağlayıcıdan geliyor, üretilmiyor. Bilinmeyen ve koşullu kargo sıfır sayılmıyor. Kesin eşleşme için model, depolama, paket adedi ve durum gerekiyor. Kazanan yalnızca doğrulanmış TRY toplamından seçiliyor. Google Shopping ve satıcı bağlantısı ayrı tutuluyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Canlıda `SERPAPI_API_KEY` tanımlanmalı. Google Shopping yanıtı çoğu zaman doğrudan satıcı bağlantısı ve yapılandırılmış kargo tutarı içermiyor; mağaza bazında bağlantı ve kargo için Immersive Product API ek kredi harcar ve bu sürüme alınmadı. Bu oturumda `npm test` çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı.
+
+## 2026-12-02 · #20 PR #22 inceleme düzeltmeleri · PR #22 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 4 satır yorumu düzeltildi.
+  - Model eşleşmesi: başlıkta sorguda olmayan model kodu veya varyant (Pro, Plus, Max…) olan teklif kesin eşleşmiyor; daha ucuz iPhone 15 Pro, iPhone 15 aramasını kazanamıyor. Model kodu olmayan genel aramada ("Kahve makinesi") kazanan seçilmiyor; bulunan modeller daha dar arama düğmesi olarak sunuluyor. Barkod aramasında barkod teklifte geçmiyorsa en sık ürün kaydı seçilmiyor.
+  - Kargo: ücret yalnızca para birimiyle yazılmış tutardan okunuyor; "3 gün içinde teslimat" bilinmiyor, "Üyelere özel ücretsiz kargo" koşullu kalıyor.
+  - Para birimi: fiyat metninde para birimi yoksa (`"1.050,00"`) teklif "Para birimi belirsiz" grubunda özgün metniyle gösteriliyor, ₺ varsayılmıyor ve toplamı boş kalıyor.
+  - Giriş: Piyasa Analizi giriş bağlantısı `/?view=piyasa` adresine dönüyor.
+- Mimari kararlar / yeni kurallar: `MarketResult` içine `modelCheck` ve `alternatives`, `MarketOffer` içine `priceText` ve `barcodes`, `ShippingInfo` içine `currency` eklendi; yeni grup `unknown-currency`. Fiyat, toplam ve kargo metni `offerPriceText`, `offerTotalText`, `shippingText` saf fonksiyonlarında. `signInUrl` ve `viewFromLocation` `lib/site-name.ts` içinde.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Başlıkta üretici parça kodu (ör. MTP43TU/A) olan teklif "Ek model kodu doğrulanamadı" gerekçesiyle ayrılıyor; bu bilinçli olarak temkinli. Bu oturumda `npm test` (87/87) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; tarayıcıda giriş → arama akışı denenemedi.

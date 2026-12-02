@@ -463,6 +463,7 @@ try {
   assert.deepEqual(found.result.result.offers.map(o=>[o.store,o.total,o.group]),[
     ["Hepsiburada",105000,"verified"],["Trendyol",109000,"verified"],["n11.com",null,"missing-shipping"]]);
   assert.equal(found.result.result.winnerId,found.result.result.offers[0].id);
+  assert.deepEqual([found.result.result.modelCheck,found.result.result.alternatives],["verified",[]]);
   assert.ok(!JSON.stringify(found.result).includes(serpApiKey),"anahtar yanıta girmez");
   assert.deepEqual([marketRequests[0].engine,marketRequests[0].gl,marketRequests[0].hl,marketRequests[0].google_domain,marketRequests[0].api_key],
     ["google_shopping","tr","tr","google.com.tr",serpApiKey]);

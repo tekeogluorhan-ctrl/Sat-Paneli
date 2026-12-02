@@ -36,6 +36,10 @@
 .market-missing small{color:var(--muted);font-size:.72rem;font-weight:500}
 .market-links{display:flex;flex-direction:column;gap:3px}
 .market-links a{display:inline-flex;align-items:center;gap:3px;color:var(--purple);font-weight:600;font-size:.8rem;white-space:nowrap}
+.market-models{align-items:flex-start}
+.market-model-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.market-model-list .btn{display:inline-flex;align-items:baseline;gap:6px;font-size:.82rem}
+.market-model-list .btn small{color:var(--muted);font-weight:500}
 
 @media(max-width:720px){
   .market-input{flex-direction:column}

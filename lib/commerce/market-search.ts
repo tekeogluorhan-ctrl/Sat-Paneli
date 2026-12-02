@@ -72,6 +72,7 @@ export async function searchMarket(query: string, kind: "text" | "barcode", opti
   return {
     query, kind, provider: "serpapi-google-shopping", currency: marketCurrency,
     checkedAt: Number.isFinite(processed) ? processed : now(),
-    reference: compared.reference, offers: compared.offers, winnerId: compared.winnerId,
+    reference: compared.reference, modelCheck: compared.modelCheck, alternatives: compared.alternatives,
+    offers: compared.offers, winnerId: compared.winnerId,
   };
 }

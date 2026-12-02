@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucide-react";
-import { conditionLabel, marketQuery, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
+import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
 import { countText, dateTime } from "@/lib/commerce/model";
 import { money } from "@/lib/commerce/profit";
 
@@ -14,14 +14,6 @@ type State =
 
 const sourceNames: Record<MarketSource, string> = {trendyol: "Trendyol", hepsiburada: "Hepsiburada", n11: "n11", other: "Diğer mağaza"};
 const failure = "Arama tamamlanamadı. Bağlantınızı kontrol edip yeniden deneyin.";
-
-function shippingText(o: MarketOffer) {
-  const currency = o.currency ?? "TRY", s = o.shipping;
-  if (s.kind === "free") return s.threshold !== null ? "Ücretsiz (eşik karşılanıyor)" : "Ücretsiz";
-  if (s.kind === "paid") return "+" + money(s.amount ?? 0, currency);
-  if (s.kind === "conditional") return s.threshold !== null ? money(s.threshold, currency) + " üzeri ücretsiz · koşullu" : "Koşullu ücretsiz";
-  return "Kargo bilgisi eksik";
-}
 
 function OfferLinks({o}: {o: MarketOffer}) {
   return <span className="market-links">
@@ -37,7 +29,8 @@ function OfferTable({offers, winnerId, caption}: {offers: MarketOffer[]; winnerI
   return <div className="market-table-wrap"><table className="market-table">
     <caption className="sr-only">{caption}</caption>
     <thead><tr><th>Mağaza</th><th>Ürün</th><th className="num">Fiyat</th><th>Kargo</th><th className="num">Toplam</th><th>Kaynak</th></tr></thead>
-    <tbody>{offers.map(o => <tr key={o.id} className={o.id === winnerId ? "market-winner" : undefined}>
+    <tbody>{offers.map(o => { const price = offerPriceText(o), total = offerTotalText(o);
+      return <tr key={o.id} className={o.id === winnerId ? "market-winner" : undefined}>
       <td data-head="Mağaza"><strong>{o.store}</strong><small className={"market-source s-" + o.source}>{sourceNames[o.source]}</small>
         {o.id === winnerId && <small className="market-best">En düşük doğrulanmış toplam</small>}</td>
       <td data-head="Ürün"><span className="market-title">{o.title || "Ürün adı yok"}</span>
@@ -45,13 +38,15 @@ function OfferTable({offers, winnerId, caption}: {offers: MarketOffer[]; winnerI
           <small>{conditionLabel(o.condition)}</small>{o.storage && <small>{o.storage.replaceAll("+", " · ")}</small>}
           {o.pack > 1 && <small>{countText(o.pack)} adet</small>}{o.reason && <small className="market-reason">{o.reason}</small>}
         </span></td>
-      <td data-head="Fiyat" className="num">{o.price === null ? <span className="market-muted">Fiyat yok</span> : money(o.price, o.currency ?? "TRY")}</td>
+      {/* Para birimi belirsizse özgün metin gösterilir; ₺ varsayılmaz. */}
+      <td data-head="Fiyat" className="num">{!price ? <span className="market-muted">Fiyat yok</span>
+        : price.note ? <span className="market-missing">{price.text}<small>{price.note}</small></span> : price.text}</td>
       <td data-head="Kargo" className={o.shipping.kind === "unknown" || o.shipping.kind === "conditional" ? "market-warn" : undefined}>
-        {shippingText(o)}{o.shipping.text && o.shipping.kind !== "unknown" && <small className="market-muted">{o.shipping.text}</small>}</td>
-      <td data-head="Toplam" className="num">{o.total === null ? <span className="market-missing">—<small>Eksik veri</small></span>
-        : <strong>{money(o.total, o.currency ?? "TRY")}</strong>}</td>
+        {shippingText(o.shipping)}{o.shipping.text && o.shipping.kind !== "unknown" && <small className="market-muted">{o.shipping.text}</small>}</td>
+      <td data-head="Toplam" className="num">{total === null ? <span className="market-missing">—<small>Eksik veri</small></span>
+        : <strong>{total}</strong>}</td>
       <td data-head="Kaynak"><OfferLinks o={o}/></td>
-    </tr>)}</tbody>
+    </tr>; })}</tbody>
   </table></div>;
 }
 
@@ -71,9 +66,8 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
     <a className="btn primary" href={signInUrl} target="_top">ChatGPT ile giriş yap</a>
   </div>;
 
-  async function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const query = marketQuery(text);
+  async function search(raw: string) {
+    const query = marketQuery(raw);
     if (!query) { setState({status: "error", error: "Aramak için 2–120 karakterlik bir ürün adı, marka/model veya 8–14 haneli barkod yazın.", code: "invalid_query"}); return; }
     pending.current?.abort();
     const controller = new AbortController();
@@ -94,13 +88,14 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
   const groups = result ? {
     comparable: result.offers.filter(o => o.group === "verified" || o.group === "missing-shipping"),
     otherCurrency: result.offers.filter(o => o.group === "other-currency"),
+    unknownCurrency: result.offers.filter(o => o.group === "unknown-currency"),
     similar: result.offers.filter(o => o.group === "similar"),
     noPrice: result.offers.filter(o => o.group === "no-price"),
   } : null;
   const winner = result?.offers.find(o => o.id === result.winnerId) ?? null;
 
   return <section className="market" aria-labelledby="market-search-title">
-    <form className="panel market-form" onSubmit={search} role="search">
+    <form className="panel market-form" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void search(text); }} role="search">
       <h2 id="market-search-title" className="sr-only">Ürün ara</h2>
       <label htmlFor="market-query">Ürün adı, marka/model veya barkod</label>
       <div className="market-input">
@@ -130,6 +125,18 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
           <OfferLinks o={winner}/>
         </> : <span>Doğrulanmış toplam yok: aynı varyantta fiyatı ve kargosu birlikte bilinen bir {result.currency} teklifi bulunamadı.</span>}
       </div>}
+      {result.offers.length > 0 && (result.modelCheck !== "verified" || result.alternatives.length > 0) && <div className="notice info market-models">
+        <Info size={17} aria-hidden="true"/>
+        <div>
+          <span>{result.modelCheck === "generic" ? "Ürün adı genel olduğu için farklı marka ve modeller aynı ürün sayılmadı. Bir model seçin veya model kodu ya da barkodla arayın."
+            : result.modelCheck === "barcode-unverified" ? "Barkod tekliflerde doğrulanamadı; sonuçlar aynı ürün sayılmadı. Ürünün tam model adıyla arayın."
+            : "Farklı model veya varyanttaki teklifler karşılaştırmadan ayrıldı. Başka bir modeli karşılaştırmak için seçin."}</span>
+          {result.alternatives.length > 0 && <div className="market-model-list" role="group" aria-label="Model seçin">
+            {result.alternatives.map(a => <button key={a.query} type="button" className="btn subtle" disabled={state.status === "loading"}
+              onClick={() => { setText(a.query); void search(a.query); }}>{a.query} <small>{countText(a.count)} teklif</small></button>)}
+          </div>}
+        </div>
+      </div>}
       {groups.comparable.length > 0 && <div className="market-group">
         <h3>Karşılaştırılabilir teklifler <small>{result.currency} · aynı model, varyant, durum ve paket adedi</small></h3>
         <OfferTable offers={groups.comparable} winnerId={result.winnerId} caption="Karşılaştırılabilir teklifler"/>
@@ -137,6 +144,10 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
       {groups.otherCurrency.length > 0 && <div className="market-group">
         <h3>Diğer para birimleri <small>{result.currency} teklifleriyle sıralanmaz</small></h3>
         <OfferTable offers={groups.otherCurrency} winnerId={null} caption="Diğer para birimlerindeki teklifler"/>
+      </div>}
+      {groups.unknownCurrency.length > 0 && <div className="market-group">
+        <h3>Para birimi belirsiz <small>Sağlayıcı para birimini yazmadı; karşılaştırmaya katılmaz</small></h3>
+        <OfferTable offers={groups.unknownCurrency} winnerId={null} caption="Para birimi belirsiz teklifler"/>
       </div>}
       {groups.similar.length > 0 && <div className="market-group">
         <h3>Benzer teklifler <small>Eşleşmesi doğrulanamadı; karşılaştırmaya katılmaz</small></h3>
