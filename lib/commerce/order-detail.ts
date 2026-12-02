@@ -1,5 +1,6 @@
 import { minor } from "./management";
 import { states, type Order, type Status } from "./model";
+import { combineOrderParts, type OrderCharges, type OrderProfit } from "./order-profit";
 
 // Sipariş detayı salt okunurdur. Tutarlar siparişin para biriminde, iki ondalık ölçekte tam sayı (kuruş) olarak tutulur.
 // Kanalın paylaşmadığı tutar null kalır; eksik tutar sıfır kabul edilmez.
@@ -444,4 +445,51 @@ export function chargeScope<T extends Order>(selected: T, siblings: T[], detail:
   const panel = new Set(same.map(channelPackageKey)), channel = new Set(detail.scopeIds);
   const covered = same.includes(selected) && panel.size === same.length && panel.size === channel.size && [...channel].every(id => panel.has(id));
   return covered && same.every(o => o.currency === detail.currency) ? {kind: "order", parts: same} : {kind: "package", parts: [selected]};
+}
+
+export type MoneyPart = { order: Order; profit?: OrderProfit; charges?: OrderCharges };
+export type MoneySummary = {
+  /** Kanal ayrıntısı varsa veya kanal sipariş düzeyindeyse "Sipariş toplamı"; yoksa liste özetindeki "Bu paketin tutarı". */
+  totalLabel: "Sipariş toplamı" | "Bu paketin tutarı";
+  /** Kuruş; null ise "Eksik veri". Kanal toplamı bilinmiyorsa liste tutarına düşülmez. */
+  total: number | null;
+  currency: string;
+  /** Kanal toplamının kapsadığı paket sayısı. */
+  totalPackages: number;
+  scope: "order" | "package";
+  scopeLabel: string;
+  charges?: OrderCharges;
+  profit?: OrderProfit;
+  note: string | null;
+};
+const perPackageChannels = new Set(["trendyol", "n11", "hepsiburada"]);
+
+/**
+ * Ticari dökümün tutar, kapsam ve gider satırları. Sipariş toplamı ile satıcı giderleri ve net kâr her zaman
+ * aynı kapsamı anlatır: kanal ayrıntısı geldiyse toplam yalnızca kanaldan gelir (bilinmiyorsa eksik veri);
+ * kanal ayrıntısı yoksa paket bazlı kanallarda liste özetindeki seçili paketin tutarı ve aynı paketin giderleri gösterilir.
+ */
+export function orderMoneySummary(order: Order, parts: MoneyPart[], detail: OrderDetailData | null): MoneySummary {
+  const perPackage = perPackageChannels.has(order.channel);
+  const infos = parts.some(part => part.order === order) ? parts : [{order}];
+  const scope = chargeScope(order, infos.map(part => part.order), detail);
+  const whole = combineOrderParts(infos.filter(part => scope.parts.includes(part.order))
+    .map(part => ({currency: part.order.currency, profit: part.profit, charges: part.charges})));
+  const fromChannel = !!detail;
+  const listAmount = order.amount === null || !Number.isFinite(order.amount) ? null : minor(order.amount);
+  const totalPackages = detail?.scopeIds.length ?? 0;
+  const own = channelPackageKey(order).replace(/^gid:\/\/shopify\/\w+\//, "");
+  const scopeLabel = scope.kind === "order"
+    ? scope.parts.length > 1 ? "Sipariş geneli · " + scope.parts.length + " paket" : "Sipariş geneli"
+    : "Yalnızca bu paket" + (own ? " · " + own : "");
+  const note = scope.kind !== "package" || !perPackage ? null
+    : fromChannel && totalPackages > 1
+      ? "Sipariş toplamı kanaldaki " + totalPackages + " paketi kapsıyor. Panelde bu paketlerin tamamı aynı para birimiyle doğrulanamadığı için satıcı giderleri ve net kâr yalnızca seçilen paket için gösteriliyor."
+      : !fromChannel ? "Kanal ayrıntısı alınamadığı için tutarlar yalnızca seçilen paketi kapsıyor." : null;
+  return {
+    totalLabel: fromChannel || !perPackage ? "Sipariş toplamı" : "Bu paketin tutarı",
+    total: fromChannel ? detail.totals.total : listAmount,
+    currency: detail?.currency || order.currency,
+    totalPackages, scope: scope.kind, scopeLabel, charges: whole.charges, profit: whole.profit, note,
+  };
 }

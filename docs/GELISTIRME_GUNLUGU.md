@@ -70,3 +70,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `OrderDetailData.scopeIds` eklendi; Hepsiburada'da panel anahtarının paket numarası `channelPackageKey` ile okunuyor. `OrderDetail` toplanmış değerler yerine paketleri (`parts`) alıyor ve kapsamı kanal yanıtını gördükten sonra seçiyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (67/67) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; incelemede çalıştırılmalı.
+
+## 2026-12-02 · #18 PR #19 eksik sipariş toplamı · PR #19 · Yazan: Claude
+- Ne değişti: Kanal ayrıntısı geldiği halde sipariş toplamı hesaplanamıyorsa (`totals.total = null`) ticari dökümde artık seçili paketin liste tutarı "Sipariş toplamı" olarak gösterilmiyor; "Eksik veri" gösteriliyor. Toplam, kapsam etiketi, satıcı giderleri, net kâr ve dipnot `orderMoneySummary` saf fonksiyonunda birlikte hesaplanıyor; arayüz yalnızca bu sonucu gösteriyor.
+- Mimari kararlar / yeni kurallar: Kanal ayrıntısı varsa toplam yalnızca kanaldan gelir. Liste tutarı yalnızca kanal ayrıntısı yokken, paket bazlı kanallarda "Bu paketin tutarı" etiketiyle ve aynı paketin giderleriyle gösterilir.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (69/69) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` proje bağımlılıkları olmadığı için çalıştırılamadı; incelemede çalıştırılmalı.

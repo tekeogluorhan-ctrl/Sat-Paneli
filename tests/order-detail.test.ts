@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  allCursorPages, allPages, cargoCreated, channelPackageKey, chargeScope, hepsiburadaOrderDetail, n11OrderDetail, safeTrackingUrl,
-  shopifyContact, shopifyOrderDetail, summaryOrderDetail, trendyolOrderDetail,
+  allCursorPages, allPages, cargoCreated, channelPackageKey, chargeScope, hepsiburadaOrderDetail, n11OrderDetail, orderMoneySummary,
+  safeTrackingUrl, shopifyContact, shopifyOrderDetail, summaryOrderDetail, trendyolOrderDetail,
 } from "../lib/commerce/order-detail";
 import type { Order } from "../lib/commerce/model";
 
@@ -300,4 +300,62 @@ test("Shopify ve doğrudan satış sipariş düzeyindedir; Hepsiburada paket ana
   assert.deepEqual(detail.scopeIds,["PK1",""]);
   assert.deepEqual(chargeScope(packed,[packed,loose],detail),{kind:"order",parts:[packed,loose]});
   assert.equal(chargeScope(packed,[packed],detail).kind,"package");
+});
+
+test("iki paketli siparişte kanal toplamı bilinmiyorsa Eksik veri; tutar, kapsam etiketi ve giderler aynı kapsamı anlatır",()=>{
+  // Kanal A ve B paketlerini gönderiyor; B'de indirim alanı yok, bu yüzden sipariş toplamı hesaplanamıyor.
+  const raw={...hbOrder([
+    hbItem("1",{packageNumber:"PK-A",totalPrice:{amount:200,currency:"TRY"},totalHBDiscount:{amount:10,currency:"TRY"},totalMerchantDiscount:{amount:0,currency:"TRY"}}),
+    hbItem("2",{packageNumber:"PK-B",totalPrice:{amount:300,currency:"TRY"}}),
+  ]),shipments:[]};
+  const detail=hepsiburadaOrderDetail(raw,{},{number:"HB-1",currency:"TRY"});
+  assert.equal(detail.totals.total,null);
+  assert.deepEqual(detail.scopeIds,["PK-A","PK-B"]);
+
+  const hb=(pkg:string,amount:number)=>row(JSON.stringify(["HB-1",pkg,"TRY"]),{channel:"hepsiburada",account:"m",number:"HB-1",amount});
+  const a=hb("PK-A",200), b=hb("PK-B",300);
+  const partA={order:a,profit:{amount:10000,source:"net" as const},charges:{sellerShipping:2500,commission:1500}};
+  const partB={order:b,profit:{amount:5000,source:"net" as const},charges:{sellerShipping:4000,commission:900}};
+
+  // İki paket de panelde: toplam eksik, giderler sipariş geneli için toplanır; seçili paketin 200 TL'si sipariş toplamı olarak gösterilmez.
+  const both=orderMoneySummary(a,[partA,partB],detail);
+  assert.deepEqual([both.totalLabel,both.total,both.totalPackages],["Sipariş toplamı",null,2]);
+  assert.deepEqual([both.scope,both.scopeLabel],["order","Sipariş geneli · 2 paket"]);
+  assert.deepEqual(both.charges,{sellerShipping:6500,commission:2400});
+  assert.deepEqual(both.profit,{amount:15000,source:"net"});
+  assert.equal(both.note,null);
+
+  // Panelde yalnız A var: toplam yine eksik; giderler yalnız A için ve paket etiketiyle.
+  const onlyA=orderMoneySummary(a,[partA],detail);
+  assert.deepEqual([onlyA.totalLabel,onlyA.total,onlyA.totalPackages],["Sipariş toplamı",null,2]);
+  assert.deepEqual([onlyA.scope,onlyA.scopeLabel],["package","Yalnızca bu paket · PK-A"]);
+  assert.deepEqual(onlyA.charges,{sellerShipping:2500,commission:1500});
+  assert.match(onlyA.note??"",/kanaldaki 2 paketi kapsıyor/);
+
+  // Kanal isteği başarısız: liste tutarı yalnızca "Bu paketin tutarı" olarak, aynı paketin giderleriyle.
+  const failed=orderMoneySummary(a,[partA,partB],null);
+  assert.deepEqual([failed.totalLabel,failed.total,failed.totalPackages],["Bu paketin tutarı",20000,0]);
+  assert.deepEqual([failed.scope,failed.scopeLabel],["package","Yalnızca bu paket · PK-A"]);
+  assert.deepEqual(failed.charges,{sellerShipping:2500,commission:1500});
+  assert.deepEqual(failed.profit,{amount:10000,source:"net"});
+  assert.match(failed.note??"",/Kanal ayrıntısı alınamadığı/);
+
+  // Toplam biliniyorsa kanaldan gelir ve sipariş geneli giderlerle aynı kapsamdadır.
+  const known=hepsiburadaOrderDetail({...hbOrder([
+    hbItem("1",{packageNumber:"PK-A",totalPrice:{amount:200,currency:"TRY"},totalHBDiscount:{amount:10,currency:"TRY"},totalMerchantDiscount:{amount:0,currency:"TRY"}}),
+    hbItem("2",{packageNumber:"PK-B",totalPrice:{amount:300,currency:"TRY"},totalHBDiscount:{amount:0,currency:"TRY"},totalMerchantDiscount:{amount:0,currency:"TRY"}}),
+  ]),shipments:[]},{},{number:"HB-1",currency:"TRY"});
+  const full=orderMoneySummary(b,[partA,partB],known);
+  assert.deepEqual([full.totalLabel,full.total,full.scope,full.charges?.sellerShipping],["Sipariş toplamı",49000,"order",6500]);
+});
+
+test("sipariş düzeyindeki kanallarda liste tutarı sipariş toplamıdır; tutar bilinmiyorsa Eksik veri",()=>{
+  const shop=row("gid://shopify/Order/1",{channel:"shopify",account:"test.myshopify.com",amount:530});
+  const charges={sellerShipping:3000,commission:500};
+  const summary=orderMoneySummary(shop,[{order:shop,charges}],null);
+  assert.deepEqual([summary.totalLabel,summary.total,summary.scope,summary.scopeLabel,summary.charges],["Sipariş toplamı",53000,"order","Sipariş geneli",charges]);
+  assert.equal(orderMoneySummary({...shop,amount:null},[],null).total,null);
+  // Kanal ayrıntısı geldi ama toplamı yoksa liste tutarına düşülmez.
+  const loaded=shopifyOrderDetail({...shopifyOrder("TRY"),currentTotalPriceSet:null,subtotalPriceSet:null},null,{number:"#1001",currency:"TRY"});
+  assert.equal(orderMoneySummary(shop,[{order:shop,charges}],loaded).total,null);
 });
