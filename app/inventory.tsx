@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronRight, Clock3, Download, GitCompareArrows, Layers, PackageX, RefreshCw, Search } from "lucide-react";
 import {
   inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals,
-  minorText, physicalStatusLabels, physicalTotals, physicalValue, stockFilterLabels, stockState, stockStateLabels,
+  minorText, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, stockFilterLabels, stockState, stockStateLabels,
   type InventoryRow, type InventoryStore, type PhysicalTotal, type StockFilter,
 } from "@/lib/commerce/inventory";
 import { directStock } from "@/lib/commerce/direct-sale";
@@ -173,7 +173,7 @@ function InventoryDetail({row,stores,onClose,onAnalyze}:{
 }) {
   return <Dialog title={row.name} onClose={onClose} className="inventory-dialog">
     <p className="inventory-dialog-code"><span>SKU</span><b className="mono">{row.sku||"Belirtilmedi"}</b></p>
-    {physicalValue(row.entries).status==="no-physical"&&<p className="inventory-note">Fiziki değer: {physicalStatusLabels["no-physical"]}</p>}
+    {physicalUnlinked(row.entries)&&<p className="inventory-note">Fiziki değer: {physicalStatusLabels["no-physical"]}</p>}
     <ul className="inventory-detail-list">
       {row.entries.map(product => {
         const connection=stores.find(store=>store.key===storeKey(product.channel,product.account))?.connection;

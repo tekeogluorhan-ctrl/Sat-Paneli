@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, minorText, physicalTotals, physicalValue } from "../lib/commerce/inventory";
+import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, minorText, physicalTotals, physicalUnlinked, physicalValue } from "../lib/commerce/inventory";
 import { recordKey, storeKey, type Connected, type Product } from "../lib/commerce/model";
 import { applySharedStock, directAccount, directStock, type DirectProduct } from "../lib/commerce/direct-sale";
 import { maxMoney } from "../lib/commerce/profit";
@@ -149,16 +149,52 @@ test("FIZ-01: 10 fiziki adet × 600,00 TL = 6.000,00 TL; mağaza sütunları kor
   assert.deepEqual([totals.get(storeKey("trendyol","1001"))?.quantity,totals.get(storeKey("shopify","global"))?.quantity],[7,4]);
   const value=physicalValue(rows[0].entries);
   assert.equal(value.status,"valued");
-  assert.equal(value.value,600000n);
+  assert.equal(value.value,BigInt(600000));
   assert.equal(minorText(value.value!),"₺6.000,00");
   const total=physicalTotals(rows);
-  assert.deepEqual([total.value,total.valued,total.complete,total.missingSkus],[600000n,1,true,0]);
+  assert.deepEqual([total.value,total.valued,total.complete,total.missingSkus],[BigInt(600000),1,true,0]);
   // Fiziki envanter görünümünde ve ürün detayında aynı değer.
   const own=inventoryRows(stores,stores.find(s=>s.channel==="manual"));
-  assert.equal(physicalValue(own[0].entries).value,600000n);
-  assert.equal(physicalValue([fiz]).value,600000n);
+  assert.equal(physicalValue(own[0].entries).value,BigInt(600000));
+  assert.equal(physicalValue([fiz]).value,BigInt(600000));
   // USD satış fiyatı fiziki maliyet sayılmaz; değer TRY.
   assert.equal(physicalValue([usd]).status,"no-physical");
+});
+
+test("mağaza görünümü detayı: fiziki stoğa bağlı ilanda \"Fiziki kayıt yok\" yazmaz, yalnızca bağsız ilanda yazar",()=>{
+  const fiz=physicalItem();
+  const linked=item("1001",{id:"t1",sku:"FIZ-01",quantity:7,price:950});
+  const unlinked=item("1001",{id:"t2",sku:"FIZ-01",name:"Fiziki ürün (ikinci ilan)",quantity:3,price:950});
+  const usd=item("global",{id:"s1",channel:"shopify",sku:"FIZ-01",quantity:4,price:30,currency:"USD"});
+  const raw=[connection("1001",[linked,unlinked]),shopify([usd])];
+  // Sunucunun stok eşitlemesi: aynı SKU'nun iki Trendyol ilanından biri fiziki kayda bağlı, biri bağlanamamış; Shopify bağlı.
+  const stocked=applySharedStock(raw,{
+    [recordKey(linked)]:{quantity:10,linked:true},
+    [recordKey(unlinked)]:{quantity:null,linked:false},
+    [recordKey(usd)]:{quantity:10,linked:true},
+  });
+  const stores=inventoryStores(stocked,[],[fiz]);
+  const trendyol=inventoryRows(stores,stores.find(s=>s.key===storeKey("trendyol","1001")));
+  const byId=(id:string)=>trendyol.find(row=>row.entries[0].id===id)!;
+  assert.equal(trendyol.length,2);
+  // Mağaza satırı yalnızca ilanı taşır; fiziki kayıt satırda yok ama bu, eşleşme yok demek değildir.
+  assert.equal(physicalValue(byId("t1").entries).status,"no-physical");
+  assert.equal(physicalUnlinked(byId("t1").entries),false);
+  assert.equal(physicalUnlinked(byId("t2").entries),true);
+  const shop=inventoryRows(stores,stores.find(s=>s.key===storeKey("shopify","global")));
+  assert.equal(physicalUnlinked(shop[0].entries),false);
+  // Tüm envanter: bağlı ilanlar fiziki kayıtla aynı satırda; değer bir kez, uyarı yok.
+  const all=inventoryRows(stores);
+  for(const row of all)assert.equal(physicalUnlinked(row.entries),false);
+  assert.equal(physicalTotals(all).value,BigInt(600000));
+  // Fiziki kaydı hiç olmayan SKU'nun bağsız ilanı her iki görünümde de uyarı alır.
+  const orphan=item("1001",{id:"t3",sku:"YOK-01",name:"Fiziki kaydı yok"});
+  const lone=inventoryStores(applySharedStock([connection("1001",[orphan])],{[recordKey(orphan)]:{quantity:null,linked:false}}),[],[fiz]);
+  assert.equal(physicalUnlinked(inventoryRows(lone,lone.find(s=>s.channel==="trendyol"))[0].entries),true);
+  assert.equal(physicalUnlinked(inventoryRows(lone).find(row=>row.sku==="YOK-01")!.entries),true);
+  // Bağlantısı bilinmeyen ilan (demo / eşitleme yok) ve fiziki kartın kendisi uyarı almaz.
+  assert.equal(physicalUnlinked([item("demo",{sku:"FIZ-01"})]),false);
+  assert.equal(physicalUnlinked([fiz]),false);
 });
 
 test("FIZ-02: maliyeti eksik ürün kısmi değer ve eksik SKU/adet; dip toplam tüm filtrelenmiş sayfaları kapsar",()=>{
@@ -167,14 +203,14 @@ test("FIZ-02: maliyeti eksik ürün kısmi değer ve eksik SKU/adet; dip toplam 
   const stores=inventoryStores([],[],[fiz,missing]);
   const both=inventoryPivot(inventoryRows(stores),"fiz","all").rows;
   const total=physicalTotals(both);
-  assert.deepEqual([total.value,total.complete,total.missingSkus,total.missingUnits],[600000n,false,1,4]);
+  assert.deepEqual([total.value,total.complete,total.missingSkus,total.missingUnits],[BigInt(600000),false,1,4]);
   assert.equal(physicalValue(both.find(r=>r.sku==="FIZ-02")!.entries).status,"missing-cost");
   const only=physicalTotals(inventoryPivot(inventoryRows(stores),"FIZ-01","all").rows);
-  assert.deepEqual([only.value,only.complete],[600000n,true]);
+  assert.deepEqual([only.value,only.complete],[BigInt(600000),true]);
   // 22 ürün (12'lik sayfalarla iki sayfa): toplam bütün filtrelenmiş kayıtları içerir.
   const many=inventoryPivot(inventoryRows(inventoryStores([],[],[fiz,missing,...extra])),"","all").rows;
   assert.equal(many.length,22);
-  assert.equal(physicalTotals(many).value,600000n+20n*100n);
+  assert.equal(physicalTotals(many).value,BigInt(600000+20*100));
 });
 
 test("satış ve maliyet güncellemesi: 9 adet 5.400,00 TL, 625,25 TL ile 5.627,25 TL",()=>{
@@ -183,8 +219,8 @@ test("satış ve maliyet güncellemesi: 9 adet 5.400,00 TL, 625,25 TL ile 5.627,
 });
 
 test("geçerli sıfırlar ve hesaplanamayan durumlar ayrı gösterilir",()=>{
-  assert.deepEqual([physicalValue([physicalItem({quantity:0})]).status,physicalValue([physicalItem({quantity:0})]).value],["valued",0n]);
-  assert.deepEqual([physicalValue([physicalItem({unitCost:0})]).status,physicalValue([physicalItem({unitCost:0})]).value],["valued",0n]);
+  assert.deepEqual([physicalValue([physicalItem({quantity:0})]).status,physicalValue([physicalItem({quantity:0})]).value],["valued",BigInt(0)]);
+  assert.deepEqual([physicalValue([physicalItem({unitCost:0})]).status,physicalValue([physicalItem({unitCost:0})]).value],["valued",BigInt(0)]);
   const uncounted=physicalValue([physicalItem({countedAt:null})]);
   assert.deepEqual([uncounted.status,uncounted.value],["uncounted",null]);
   const missing=physicalValue([physicalItem({unitCost:null})]);
@@ -200,9 +236,14 @@ test("geçerli sıfırlar ve hesaplanamayan durumlar ayrı gösterilir",()=>{
 
 test("desteklenen en yüksek adet × maliyet kuruş kaybetmez",()=>{
   const big=physicalValue([physicalItem({quantity:1_000_000_000,unitCost:maxMoney})]);
-  assert.equal(big.value,999_999_999_000_000_000n);
+  assert.equal(big.value,BigInt("999999999000000000"));
+  // Güvenli tam sayı sınırının üstünde, float'ta yuvarlanacak tek basamaklı sonuç: son kuruş korunur.
+  const odd=physicalValue([physicalItem({quantity:999_999_999,unitCost:maxMoney})]);
+  assert.ok(odd.value!>BigInt(Number.MAX_SAFE_INTEGER));
+  assert.equal(odd.value,BigInt("999999998000000001"));
+  assert.equal(minorText(odd.value!),"₺9.999.999.980.000.000,01");
   assert.equal(minorText(big.value!),"₺9.999.999.990.000.000,00");
   const sum=physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({id:"a",sku:"A",quantity:1_000_000_000,unitCost:maxMoney}),physicalItem({id:"b",sku:"B",quantity:1_000_000_000,unitCost:maxMoney})])));
-  assert.equal(sum.value,1_999_999_998_000_000_000n);
+  assert.equal(sum.value,BigInt("1999999998000000000"));
   assert.equal(minorText(physicalTotals([]).value),"₺0,00");
 });

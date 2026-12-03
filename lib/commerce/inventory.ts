@@ -143,11 +143,25 @@ export function physicalValue(entries: Product[]): PhysicalValue {
   return {status: "valued", id, quantity, unitCost, value: BigInt(quantity) * BigInt(unitCost)};
 }
 
+/**
+ * "Fiziki kayıt yok" yalnızca kesin bilgiyle gösterilir: satırda fiziki kayıt yoktur ve satırdaki her mağaza ilanı
+ * stok eşitlemesinde fiziki SKU'ya bağlanamamıştır (`physicalLinked === false`). Mağaza görünümünde satır yalnızca
+ * ilanı taşır; fiziki stoğa bağlı ilan (`true`) veya bağlantısı bilinmeyen ilan (demo) için uyarı verilmez.
+ */
+export function physicalUnlinked(entries: Product[]): boolean {
+  if (physicalValue(entries).status !== "no-physical") return false;
+  const listings = entries.filter(p => p.channel !== "manual");
+  return listings.length > 0 && listings.every(p => p.physicalLinked === false);
+}
+
+/** ES2017 hedefinde BigInt sabiti (0n) yazılamaz; değerler BigInt(...) ile üretilir. */
+const zeroMinor = BigInt(0), minorPerUnit = BigInt(100);
+
 export type PhysicalTotal = {value: bigint; valued: number; missingSkus: number; missingUnits: number; uncounted: number; unlinked: number; complete: boolean};
 /** Filtreye uyan bütün satırlar (tüm sayfalar) üzerinden; aynı fiziki kayıt bir kez sayılır. */
 export function physicalTotals(rows: InventoryRow[]): PhysicalTotal {
   const seen = new Set<string>();
-  const total: PhysicalTotal = {value: 0n, valued: 0, missingSkus: 0, missingUnits: 0, uncounted: 0, unlinked: 0, complete: true};
+  const total: PhysicalTotal = {value: zeroMinor, valued: 0, missingSkus: 0, missingUnits: 0, uncounted: 0, unlinked: 0, complete: true};
   for (const row of rows) {
     const v = physicalValue(row.entries);
     if (v.status === "no-physical") { total.unlinked++; continue; }
@@ -163,9 +177,9 @@ export function physicalTotals(rows: InventoryRow[]): PhysicalTotal {
 
 /** Kuruş (BigInt) → "₺6.000,00"; büyük tutarlarda kayıpsız. */
 export function minorText(minor: bigint, currency = physicalCurrency) {
-  const negative = minor < 0n, abs = negative ? -minor : minor;
-  const whole = new Intl.NumberFormat("tr-TR", {style: "currency", currency, maximumFractionDigits: 0, minimumFractionDigits: 0}).format(abs / 100n);
-  const fraction = "," + String(abs % 100n).padStart(2, "0");
+  const negative = minor < zeroMinor, abs = negative ? -minor : minor;
+  const whole = new Intl.NumberFormat("tr-TR", {style: "currency", currency, maximumFractionDigits: 0, minimumFractionDigits: 0}).format(abs / minorPerUnit);
+  const fraction = "," + String(abs % minorPerUnit).padStart(2, "0");
   // Para simgesi başta: "₺6.000" → "₺6.000,00".
   return (negative ? "−" : "") + whole.replace(/(\d)(?!.*\d)/, "$1" + fraction);
 }
