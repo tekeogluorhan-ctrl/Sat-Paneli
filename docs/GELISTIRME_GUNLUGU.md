@@ -243,3 +243,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `react/no-unescaped-entities`: JSX metnindeki "Stok'tan" ve "Ara'ya" ifadelerinde tipografik kesme işareti (’) kullanıldı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: `npm test` 144/144 geçti; kısmi tür denetimi `main` ile aynı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı; tam lint doğrulaması incelemede yapılmalı.
+
+## 2026-12-03 · CLAUDE.md: işin sonunda ChatGPT için devam metni · Yazan: Claude
+- Ne değişti: `CLAUDE.md`'ye kural eklendi. Claude her işin sonunda (PR incelemeye hazır, yorumlar yanıtlandı veya `soru-var`/devir) Orhan'a, ChatGPT'ye yapıştırılacak kopyalanabilir bir metin verir. Metinde depo, issue/PR, dal ve commit SHA'sı, yapılanlar, yanıtlanan yorumlar, kontroller, güncel etiket, ChatGPT'nin adımları ve açık operatör adımları yer alır.
+- Mimari kararlar / yeni kurallar: Orhan'ın isteği; issue'suz küçük süreç değişikliği. Metne sır veya oturum bağlantısı yazılmaz.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Kod değişmedi.
