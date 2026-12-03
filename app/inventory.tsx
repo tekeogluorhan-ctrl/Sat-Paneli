@@ -168,8 +168,8 @@ function PhysicalDetail({product}:{product:Product}) {
   </>;
 }
 
-function InventoryDetail({row,stores,onClose,onAnalyze}:{
-  row:InventoryRow;stores:InventoryStore[];onClose:()=>void;onAnalyze:(product:Product)=>void;
+function InventoryDetail({row,stores,onClose,onAnalyze,onMarket}:{
+  row:InventoryRow;stores:InventoryStore[];onClose:()=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
 }) {
   return <Dialog title={row.name} onClose={onClose} className="inventory-dialog">
     <p className="inventory-dialog-code"><span>SKU</span><b className="mono">{row.sku||"Belirtilmedi"}</b></p>
@@ -189,16 +189,20 @@ function InventoryDetail({row,stores,onClose,onAnalyze}:{
             {product.barcode&&<div><dt>Barkod</dt><dd className="mono">{product.barcode}</dd></div>}
             {product.category&&<div><dt>Kategori</dt><dd>{product.category.name}</dd></div>}
           </dl>
-          <button type="button" className="text-btn" onClick={()=>onAnalyze(product)}>Kârlılığı hesapla</button>
+          <div className="inventory-detail-actions">
+            <button type="button" className="text-btn" onClick={()=>onAnalyze(product)}>Kârlılığı hesapla</button>
+            {/* Ürün kanal, mağaza ve kayıt kimliğiyle taşınır; arama Piyasa Analizi'nde kullanıcı başlatınca yapılır. */}
+            {onMarket&&<button type="button" className="text-btn" onClick={()=>onMarket(product)}>Piyasada ara</button>}
+          </div>
         </li>;
       })}
     </ul>
   </Dialog>;
 }
 
-export function Inventory({connections, example, direct, demo, filter, setFilter, busy, onSync, onAnalyze}:{
+export function Inventory({connections, example, direct, demo, filter, setFilter, busy, onSync, onAnalyze, onMarket}:{
   connections:Connected[];example:Product[];direct:Product[];demo:boolean;filter:StockFilter;setFilter:(filter:StockFilter)=>void;
-  busy:string|null;onSync:(connection:Connected)=>void;onAnalyze:(product:Product)=>void;
+  busy:string|null;onSync:(connection:Connected)=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
 }) {
   const [scope,setScope]=useState("all");
   const [query,setQuery]=useState("");
@@ -286,6 +290,6 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
         {demo?"Mağaza sütunları örnek stok adetlerini gösterir.":"Mağaza sütunları son aktarımda okunan ilan adetlerini gösterir."}
       </p>}
     </section>
-    {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze}/>}
+    {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze} onMarket={onMarket}/>}
   </div>;
 }

@@ -183,3 +183,16 @@ export function minorText(minor: bigint, currency = physicalCurrency) {
   // Para simgesi başta: "₺6.000" → "₺6.000,00".
   return (negative ? "−" : "") + whole.replace(/(\d)(?!.*\d)/, "$1" + fraction);
 }
+
+/**
+ * Seçili ürünün kesin bağlı fiziki kaydı (#27): fiziki kartın kendisi ya da stok eşitlemesinde fiziki SKU'ya bağlanmış
+ * (`physicalLinked === true`) ilanın aynı SKU'lu tek fiziki kaydı (sunucu `physical_stock.sku = catalog.sku` ile bağlar).
+ * Bağlantı bilinmiyor, SKU yok veya birden çok aday varsa null; maliyet tahmin edilmez.
+ */
+export function linkedPhysical(product: Product, physical: Product[]): (Product & {unitCost?: number | null}) | null {
+  const own = physical.filter(p => p.channel === "manual" && typeof (p as {revision?: unknown}).revision === "string");
+  if (product.channel === "manual") return own.find(p => recordKey(p) === recordKey(product)) ?? null;
+  if (product.physicalLinked !== true || !product.sku) return null;
+  const matches = own.filter(p => p.sku === product.sku);
+  return matches.length === 1 ? matches[0] : null;
+}

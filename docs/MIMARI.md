@@ -99,6 +99,23 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - Öneri: hedef, en düşük doğrulanmış teklif toplamıdır; fiyat hedef birim kârın (girilmediyse başabaşın) altına indirilmez (`requiredSale`, komisyon yuvarlaması denetlenir). Fiyat hedeften yüksekse **Düşür** (en düşük teklif ya da hedef kârı koruyan en düşük fiyat; bu fiyat piyasanın üstündeyse gerekçe farkı yazar), inmek hedefi bozuyorsa **Koru**, düşükse en düşük teklife kadar **Yükselt**, eşitse **Koru**. Mevcut fiyat alt sınırı karşılamıyorsa (taban piyasanın üstünde olsa bile) **İncele**; fiyat piyasanın üstüne taşınmaz. Hedef alanı doluysa ama geçersizse hedef düzeltilene kadar sayısal öneri verilmez. Maliyet kaydı yoksa, mağaza fiyatı okunamıyorsa, para birimi farklıysa, model doğrulanmamışsa, en az 3 doğrulanmış teklif yoksa ya da mevcut fiyatta bile hedef karşılanmıyorsa sayısal öneri yerine gerekçeli **İncele** gösterilir.
 - Mağaza fiyatı, müşteriye ek kargo yansıtılmadığı (kargo dahil) varsayımıyla piyasa toplamıyla karşılaştırılır; kart bunu açıkça yazar. Hedef birim kâr ekranda isteğe bağlı girilir ve saklanmaz. Öneri salt okunurdur: mağaza fiyatı yazılmaz, öneri kaydedilmez. Yeni tablo veya migration yok.
 
+## Piyasa istatistiği ve yeniden alım senaryosu
+
+- **İstatistik (`marketStats`, `lib/commerce/profit.ts`):** Her aramada (bağımsız veya Kendi ürünüm) iki ayrı grup gösterilir.
+  - "İlan fiyatı": kesin eşleşen, karşılaştırma para birimindeki geçerli fiyatlar. Kargo boş veya koşullu olabilir.
+  - "Kargo dahil toplam": yalnızca kargosu doğrulanmış toplamlar.
+  - Her grup kendi en düşük değerini, aritmetik ortalamasını ve teklif sayısını gösterir. Ortalama, grubun toplam kuruşunun teklif sayısına bölünüp bir kez kuruşa yuvarlanmasıdır. #21 önerisindeki ortanca ayrı istatistiktir (`marketRange`).
+  - Aynı ilan, `marketRange` ile ortak `offerKey` kuralına göre bir kez sayılır: doğrudan ilan bağlantısı varsa satıcı + bağlantı, farklı Google ürün kimlikleri tek teklif. Farklı model/varyant, yedek parça, farklı durum veya paket, belirsiz barkod ve başka ya da belirsiz para birimi `compareOffers` sonucuyla dışarıda kalır.
+- **Yeniden alım referansı:** En düşük doğrulanmış kargo dahil tekliftir. Satıcı, ilan fiyatı, kargo, toplam, kaynak bağlantısı ve son kontrol saati aynı tekliften gelir. Kargo dahil teklif yoksa referans ve yeniden alım toplamı boş kalır; ilan istatistiği yine gösterilir.
+- **Ürünler ve Stok → Piyasa Analizi:** Ürün detayındaki "Piyasada ara", ürünü kanal, mağaza ve kayıt kimliğiyle (`recordKey`) taşır. Piyasa Analizi katalogdaki aynı kaydı seçer, tam ürün adını arama alanına yazar ve barkod düğmesini gösterir. Arama, kullanıcı Ara'ya basınca yapılır. Demo modunda düğme gösterilmez.
+- **Kesin fiziki kayıt (`linkedPhysical`, `lib/commerce/inventory.ts`):** Fiziki kartın kendisi ya da stok eşitlemesinde bağlanmış (`physicalLinked === true`) ilanın aynı SKU'lu tek fiziki kaydıdır. Sunucu bağlantıyı `physical_stock.sku = catalog.sku` ile kurar. Bağlantı bilinmiyor, SKU yok veya birden çok aday varsa maliyet okunmaz.
+- **Senaryo (`rebuyScenario`):** 1 satış birimi içindir (paketli üründe aynı paketin 1 paketi).
+  - Kullanıcının girdiği senaryo maliyeti, tedarik kargosu dahil ve kârlılık kaydıyla aynı para birimi ve vergi esasındaki varsayımsal edinim tutarıdır.
+  - Birim kâr = mevcut mağaza satış fiyatı − senaryo maliyeti − satıcı satış kargosu − diğer gider − komisyon (`measure`). Başabaş, kârı sıfır yapan en düşük satış fiyatıdır (`requiredSale(…, 0)`). Giderler aynı mağaza, para birimi ve SKU kârlılık kaydından gelir.
+  - Boş/geçersiz girdi, eksik gider kaydı, aynı SKU'lu başka varyant, okunamayan fiyat, belirsiz model, seçili ürüne bağlanamayan arama (`listingLink`) veya uyuşmayan para biriminde sayısal kâr gösterilmez; gerekçe yazılır.
+  - #26 fiziki maliyeti (TRY) ile piyasa referansı yalnızca karşılaştırma içindir. Senaryo maliyetinin fiziki maliyete göre farkı yalnızca para birimleri aynıysa hesaplanır. Otomatik KDV veya kur dönüşümü yoktur.
+  - Senaryo geçicidir ve salt okunurdur: girdi kaydedilmez; kayıtlı alış maliyeti, stok değeri, kârlılık kaydı ve mağaza fiyatı değişmez.
+
 ## Mağaza ve kategori komisyonu
 
 - `commission_rules` mağaza, kategori, para birimi, geçerlilik ve birim fiyat kademesine göre değişmez oranları saklar. Bir dönem sona erdirilebilir. Dönem ve fiyat çakışması SQLite yazma işleminin içinde kontrol edilir. Alt sınırlar dahil, üst fiyat sınırı ve bitiş günü hariçtir.

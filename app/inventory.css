@@ -505,6 +505,12 @@
   padding: 4px 0;
 }
 
+.inventory-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+}
+
 @media (max-width: 700px) {
   .inventory {
     gap: 11px;

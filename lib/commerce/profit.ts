@@ -114,9 +114,7 @@ export function marketRange(result: MarketInput): PriceMarket {
   const unique = new Map<string, MarketInput["offers"][number]>();
   for (const o of result.offers) {
     if (o.group !== "verified" || o.match !== "exact" || o.currency !== result.currency || o.total === null) continue;
-    const store = o.store.trim().toLocaleLowerCase("tr");
-    const key = JSON.stringify(o.links.merchant ? [store, o.links.merchant] : [store, o.productId, o.links.google]);
-    const seen = unique.get(key);
+    const key = offerKey(o), seen = unique.get(key);
     if (!seen || o.total < seen.total!) unique.set(key, o);
   }
   const verified = [...unique.values()];
@@ -202,4 +200,83 @@ export function priceAdvice({listing, record, result, target: rawTarget, link = 
     return done("raise", goal, `${goalText}; fiyatınız bunun ${fmt(goal - current!)} altında. ${fmt(goal)} fiyatında en düşük doğrulanmış teklifle aynı fiyatta olursunuz.`);
   }
   return done("keep", current, `${goalText}; fiyatınız en düşük doğrulanmış teklifle aynı.`);
+}
+
+// ── Piyasa istatistiği ve yeniden alım senaryosu (#27) ─────────────────────────────────────────
+// İki ayrı grup: "İlan fiyatı" (kesin eşleşen, aynı para birimindeki geçerli fiyat; kargo boş/koşullu olabilir) ve
+// "Kargo dahil toplam" (yalnızca kargosu doğrulanmış toplam). Ortalama, grubun benzersiz tekliflerinin aritmetik
+// ortalamasıdır: toplam kuruş teklif sayısına bölünür ve bir kez kuruşa yuvarlanır. Ortanca #21 önerisinin ayrı istatistiğidir.
+type Offer = MarketInput["offers"][number];
+/** Aynı satıcının aynı ilanı: doğrudan ilan bağlantısı varsa satıcı + bağlantı, yoksa satıcı + Google kimliği + Google bağlantısı. */
+export const offerKey = (o: Pick<Offer, "store" | "links" | "productId">) => {
+  const store = o.store.trim().toLocaleLowerCase("tr");
+  return JSON.stringify(o.links.merchant ? [store, o.links.merchant] : [store, o.productId, o.links.google]);
+};
+export type MarketStat = { count: number; min: number | null; average: number | null };
+/** Yeniden alım referansı: satıcı, ilan fiyatı, kargo, toplam ve bağlantı aynı tekliften gelir. */
+export type RebuyReference = { id: string; store: string; price: number; shipping: number; total: number; link: string | null; checkedAt: number };
+export type MarketStats = { currency: string; checkedAt: number; listing: MarketStat; delivery: MarketStat; reference: RebuyReference | null };
+
+function stat(values: number[]): MarketStat {
+  if (!values.length) return {count: 0, min: null, average: null};
+  const sum = values.reduce((a, b) => a + b, 0);
+  return {count: values.length, min: Math.min(...values), average: Math.round(sum / values.length)};
+}
+/** Her grupta aynı ilan bir kez sayılır; ilanın en düşük değeri kalır (sıra eşitse sağlayıcı sırası). */
+function uniqueBy(offers: Offer[], amount: (o: Offer) => number) {
+  const unique = new Map<string, Offer>();
+  for (const o of offers) {
+    const key = offerKey(o), seen = unique.get(key);
+    if (!seen || amount(o) < amount(seen)) unique.set(key, o);
+  }
+  return [...unique.values()];
+}
+
+export function marketStats(result: MarketInput): MarketStats {
+  const exact = result.offers.filter(o => o.match === "exact" && o.currency === result.currency && o.price !== null
+    && (o.group === "verified" || o.group === "missing-shipping"));
+  const listing = uniqueBy(exact, o => o.price!);
+  const delivery = uniqueBy(exact.filter(o => o.group === "verified" && o.total !== null), o => o.total!);
+  const best = delivery.reduce<Offer | null>((a, o) => !a || o.total! < a.total! ? o : a, null);
+  return {currency: result.currency, checkedAt: result.checkedAt,
+    listing: stat(listing.map(o => o.price!)), delivery: stat(delivery.map(o => o.total!)),
+    reference: best && {id: best.id, store: best.store, price: best.price!, shipping: best.total! - best.price!, total: best.total!,
+      link: best.links.merchant ?? best.links.google, checkedAt: result.checkedAt}};
+}
+
+/**
+ * 1 satış birimi için geçici yeniden alım senaryosu. cost: kullanıcının girdiği, tedarik kargosu dahil ve kâr kaydıyla aynı
+ * para birimi/vergi esasındaki edinim tutarı ("invalid": dolu ama geçersiz). Satış kargosu, diğer gider ve komisyon
+ * aynı mağaza/para birimi/SKU kârlılık kaydından gelir; satış fiyatı mağazanın mevcut fiyatıdır. Hiçbir kayıt yazılmaz.
+ * physicalCost: kesin bağlı fiziki kaydın birim alış maliyeti (#26, TRY); yalnızca para birimi uyuşursa farkı hesaplanır.
+ */
+export type RebuyScenario = {
+  current: number | null; currentProfit: number | null; cost: number | null;
+  profit: number | null; breakEven: number | null; physicalCost: number | null; physicalDiff: number | null; reasons: string[];
+};
+export function rebuyScenario({listing, record, result, cost: rawCost, link = null, shared = false, physicalCost = null, physicalCurrency = "TRY"}: {
+  listing: PriceListing; record: ProfitInputs | null; result: Pick<MarketInput, "currency" | "modelCheck">; cost: number | null | "invalid";
+  link?: string | null; shared?: boolean; physicalCost?: number | null; physicalCurrency?: string;
+}): RebuyScenario {
+  const usable = record && !shared && sameListing(record, listing) ? record : null, current = listing.price, reasons: string[] = [];
+  const cost = rawCost === "invalid" ? null : rawCost;
+  const physical = physicalCost !== null && physicalCurrency === listing.currency ? physicalCost : null;
+  const currentProfit = usable && current !== null ? measure({...usable, sale: current}).profit : null;
+  if (rawCost === "invalid") reasons.push("Senaryo maliyeti geçersiz: tutarı 750,00 biçiminde yazın.");
+  else if (rawCost === null) reasons.push("Senaryo alış maliyetini girin (1 satış birimi, tedarik kargosu dahil).");
+  if (!usable && !shared) reasons.push("Satış gideri kaydı yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için satıcı kargosu, diğer gider ve komisyonu kaydedin.");
+  if (shared) reasons.push("Bu mağazada aynı SKU'yu taşıyan başka bir ürün veya varyant var; giderlerin hangi varyanta ait olduğu bilinemiyor.");
+  if (current === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
+  if (listing.currency !== result.currency) reasons.push(`Piyasa teklifleri ${result.currency}; ürün ${listing.currency}. Para birimleri karıştırılmaz.`);
+  if (result.modelCheck !== "verified") reasons.push("Ürün eşleşmesi belirsiz: aramayı tam model adı veya barkodla daraltın.");
+  if (link) reasons.push(link);
+  if (physicalCost !== null && physical === null) reasons.push(`Fiziki alış maliyeti ${physicalCurrency}; ürün ${listing.currency}. Maliyet farkı hesaplanmadı.`);
+  const blocked = cost === null || !usable || current === null || listing.currency !== result.currency || result.modelCheck !== "verified" || !!link;
+  if (blocked) return {current, currentProfit, cost, profit: null, breakEven: null, physicalCost: physical, physicalDiff: null, reasons};
+  const costs = {...usable!, purchase: cost!};
+  const breakEven = requiredSale(costs, 0);
+  if (breakEven === null) reasons.push("Komisyon oranıyla başabaş fiyatı hesaplanamıyor.");
+  if (usable!.sale !== current) reasons.push(`Kârlılık kaydındaki satış fiyatı ${money(usable!.sale, listing.currency)}; hesapta mağaza fiyatı ${money(current!, listing.currency)} kullanıldı.`);
+  return {current, currentProfit, cost, profit: measure({...costs, sale: current!}).profit, breakEven,
+    physicalCost: physical, physicalDiff: physical === null ? null : cost! - physical, reasons};
 }

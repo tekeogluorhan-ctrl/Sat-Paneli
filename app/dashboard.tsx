@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
-import { type Connected, type Order, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
+import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { demoData } from "@/lib/commerce/demo";
@@ -46,6 +46,8 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   const [busy,setBusy]=useState<string|null>(null), lock=useRef(false);
   const [analysisRequest,setAnalysisRequest]=useState<AnalyzeRequest|null>(null);
   const clearAnalysisRequest=useCallback(()=>setAnalysisRequest(null),[]);
+  const [marketRequest,setMarketRequest]=useState<Product|null>(null);
+  const clearMarketRequest=useCallback(()=>setMarketRequest(null),[]);
   const demo=!initialProblem&&!directProblem&&connected.length===0&&direct.products.length===0&&direct.orders.length===0;
   useEffect(()=>{
     const read=()=>{
@@ -152,9 +154,11 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
     {page==="urunler"&&!loadFailed&&<Inventory connections={stocked} example={demo?exampleCatalog:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
-      onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
+      onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
+      onMarket={demo?undefined:p=>{setMarketRequest(p);go("piyasa");}}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
-    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={marketSignInUrl} catalog={demo?[]:data.products}/>}
+    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={marketSignInUrl} catalog={demo?[]:data.products} physical={demo?[]:direct.products}
+      request={marketRequest} clearRequest={clearMarketRequest}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
