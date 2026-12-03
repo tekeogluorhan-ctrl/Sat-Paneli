@@ -109,11 +109,13 @@ export const priceMinor = (price: number | null) => price === null || !Number.is
 
 /** Kesin eşleşen ve toplamı doğrulanmış tekliflerden en düşük ve ortanca toplam. */
 export function marketRange(result: MarketInput): PriceMarket {
-  // Aynı satıcının aynı ilanı (ürün kimliği ve bağlantısı aynı, yalnızca sırası farklı) bir kez sayılır; en düşük toplamı kalır.
+  // Aynı satıcının aynı ilanı bir kez sayılır; en düşük toplamı kalır. Kimlik, doğrudan ilan bağlantısı varsa satıcı +
+  // bağlantıdır (Google ürün kimliği değişse de aynı ilan); yoksa satıcı + Google ürün kimliği + Google bağlantısı.
   const unique = new Map<string, MarketInput["offers"][number]>();
   for (const o of result.offers) {
     if (o.group !== "verified" || o.match !== "exact" || o.currency !== result.currency || o.total === null) continue;
-    const key = JSON.stringify([o.store.trim().toLocaleLowerCase("tr"), o.productId, o.links.merchant ?? o.links.google]);
+    const store = o.store.trim().toLocaleLowerCase("tr");
+    const key = JSON.stringify(o.links.merchant ? [store, o.links.merchant] : [store, o.productId, o.links.google]);
     const seen = unique.get(key);
     if (!seen || o.total < seen.total!) unique.set(key, o);
   }
@@ -148,17 +150,20 @@ export function priceAdvice({listing, record, result, target: rawTarget, link = 
   listing: PriceListing; record: ProfitInputs | null; result: MarketInput; target: number | null | "invalid"; link?: string | null; shared?: boolean;
 }): PriceAdvice {
   const target = rawTarget === "invalid" ? null : rawTarget;
-  const market = marketRange(result), current = listing.price, reasons: string[] = [];
+  // Seçili ürüne bağlanamayan aramanın piyasa değerleri, farkları ve kaynakları karta taşınmaz.
+  const range = marketRange(result), current = listing.price, reasons: string[] = [];
+  const market: PriceMarket = link ? {currency: range.currency, checkedAt: range.checkedAt, count: 0, min: null, median: null, sources: []} : range;
   const base = {current, target, market, suggested: null, floor: null, suggestedProfit: null,
     diffMin: current !== null && market.min !== null && listing.currency === market.currency ? current - market.min : null,
     diffMedian: current !== null && market.median !== null && listing.currency === market.currency ? current - market.median : null};
-  const usable = record && sameListing(record, listing) ? record : null;
+  // Aynı SKU başka varyantta da varsa kayıt hiçbir kâr hesabına ve gerekçeye katılmaz.
+  const usable = record && !shared && sameListing(record, listing) ? record : null;
   const currentProfit = usable && current !== null ? measure({...usable, sale: current}).profit : null;
-  if (!usable) reasons.push("Maliyet girdisi yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için alış, kargo, diğer maliyet ve komisyonu kaydedin.");
+  if (!usable && !shared) reasons.push("Maliyet girdisi yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için alış, kargo, diğer maliyet ve komisyonu kaydedin.");
   if (current === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
   if (listing.currency !== market.currency) reasons.push(`Piyasa teklifleri ${market.currency}; ürün ${listing.currency}. Para birimleri karıştırılmaz.`);
   if (result.modelCheck !== "verified") reasons.push("Ürün eşleşmesi belirsiz: aramayı tam model adı veya barkodla daraltın.");
-  else if (market.count < minVerifiedOffers) reasons.push(`Yeterli doğrulanmış teklif yok: ${market.count} / ${minVerifiedOffers}. Farklı varyant, uyumlu parça ve kargosu bilinmeyen teklifler sayılmaz.`);
+  else if (!link && market.count < minVerifiedOffers) reasons.push(`Yeterli doğrulanmış teklif yok: ${market.count} / ${minVerifiedOffers}. Farklı varyant, uyumlu parça ve kargosu bilinmeyen teklifler sayılmaz.`);
   if (link) reasons.push(link);
   if (shared) reasons.push("Bu mağazada aynı SKU'yu taşıyan başka bir ürün veya varyant var; kârlılık kaydı hangi varyanta ait olduğu bilinemediği için kullanılmadı.");
   if (rawTarget === "invalid") reasons.push("Hedef birim kâr geçersiz: tutarı 150,00 biçiminde yazın veya alanı boşaltın.");

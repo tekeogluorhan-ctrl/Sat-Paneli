@@ -173,3 +173,37 @@ test("inceleme: geçersiz dolu hedef alanı başabaş sayılmaz; düzeltilene ka
   assert.equal(priceAdvice({listing, record, result: devices(900, 960, 990), target: 15000}).suggested, 94444);
   assert.equal(priceAdvice({listing, record, result: devices(900, 960, 990), target: null}).suggested, 90000, "boş alan başabaş");
 });
+
+// ── PR #25 ikinci inceleme regresyonları ──
+test("inceleme 2: seçili ürüne bağlanamayan aramada piyasa değerleri, farklar ve kaynaklar boş", () => {
+  const arcelik = {...listing, name: "Arçelik TKM 3341"};
+  const samsung = full("Samsung Galaxy S24", [1, 2, 3].map(i => row(i, "S" + i, 20000 + (i - 1) * 1000, "Samsung Galaxy S24 Akıllı Telefon")));
+  const other = priceAdvice({listing: arcelik, record, result: samsung, target: null, link: listingLink(arcelik, samsung)});
+  assert.deepEqual([other.action, other.current, other.market.count, other.market.min, other.market.median, other.market.sources, other.diffMin, other.diffMedian, other.suggested],
+    ["review", 100000, 0, null, null, [], null, null, null]);
+  assert.ok(!other.reasons.some(r => r.includes("Yeterli doğrulanmış teklif")), "gerekçe bağ kurulamamasıdır");
+  // Alternatif varyant araması da aynı şekilde boş kalır.
+  const phone = {...listing, sku: "IP15", name: "Apple iPhone 15 128GB"};
+  const plus = full("Apple iPhone 15 128GB Plus", [1, 2, 3].map(i => row(i, "P" + i, 40000 + i, "Apple iPhone 15 Plus 128GB")));
+  const alt = priceAdvice({listing: phone, record: {...record, sku: "IP15"}, result: plus, target: null, link: listingLink(phone, plus)});
+  assert.deepEqual([alt.market.min, alt.market.median, alt.market.sources.length, alt.diffMin, alt.diffMedian], [null, null, 0, null, null]);
+});
+
+test("inceleme 2: ortak SKU'da maliyet kaydı hiçbir kâr hesabına katılmaz; katalog fiyatı görünür", () => {
+  const advice = priceAdvice({listing: {...listing, id: "a"}, record: {...record, sale: 99000}, result: devices(950, 960, 990), target: null, shared: true});
+  assert.deepEqual([advice.action, advice.current, advice.currentProfit, advice.suggestedProfit, advice.suggested], ["review", 100000, null, null, null]);
+  assert.ok(!advice.reasons.some(r => r.includes("Kârlılık kaydındaki satış fiyatı")), "kayıttaki satış fiyatı gerekçesi yok");
+  assert.ok(!advice.reasons.some(r => r.includes("Maliyet girdisi yok")));
+  assert.match(advice.reasons.join(" "), /aynı SKU'yu taşıyan başka bir ürün veya varyant/);
+});
+
+test("inceleme 2: aynı satıcı bağlantısı farklı Google ürün kimlikleriyle gelse de tek teklif", () => {
+  const same = (position: number) => ({...row(position, "Mağaza A", 950), product_id: "g" + position, link: "https://example.com/ayni-ilan"});
+  const repeated = market("Arçelik TKM 3341", [same(1), same(2), same(3)]);
+  assert.deepEqual([marketRange(repeated).count, marketRange(repeated).sources.length], [1, 1]);
+  const advice = priceAdvice({listing, record, result: repeated, target: 15000});
+  assert.deepEqual([advice.action, advice.suggested], ["review", null]);
+  // Doğrudan bağlantı yoksa Google ürün kimliği yedek kimliktir: farklı kimlikler ayrı teklif.
+  const noLink = market("Arçelik TKM 3341", [1, 2, 3].map(i => ({...row(i, "Mağaza A", 950), product_id: "g" + i})));
+  assert.equal(marketRange(noLink).count, 3);
+});

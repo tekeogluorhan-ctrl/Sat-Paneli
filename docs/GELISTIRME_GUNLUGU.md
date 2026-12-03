@@ -199,3 +199,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Kart, mağaza fiyatının kargo dahil varsayımıyla karşılaştırıldığını açıkça yazıyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Ürün adında kapasite veya ölçü yoksa ve teklifler bir varyant seçerse öneri İncele kalır; barkodla arama önerilir. Bu oturumda `npm test` (125/125) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-03 · #21 PR #25 ikinci inceleme düzeltmeleri · PR #25 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 3 satır yorumu düzeltildi.
+  - Seçili ürüne bağlanamayan aramada kartın piyasa en düşük/ortanca, fark ve kaynak alanları boş; arama tablosu görünmeye devam ediyor.
+  - Ortak SKU'da maliyet kaydı mevcut veya önerilen kâra ve kayıttaki satış fiyatı gerekçesine katılmıyor; katalog fiyatı görünüyor.
+  - Teklif tekilleştirme kimliği: doğrudan ilan bağlantısı varsa mağaza + bağlantı; yoksa mağaza + Google ürün kimliği. Aynı bağlantı farklı Google kimlikleriyle gelse de tek teklif.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (128/128) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
