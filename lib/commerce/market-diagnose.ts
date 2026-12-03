@@ -106,7 +106,15 @@ function stripLinks(s: string) {
 }
 
 /**
- * Bağlantıları (Markdown bağlantı hedefi, şemalı adres, www., alan adı), anahtar/belirteç parametrelerini ve verilen
+ * E-posta adreslerini "[e-posta]" yapar: önce "mailto:" bağlantısının tamamı (adres, ?subject= vb. parametreler
+ * dahil), sonra düz adres (yerel kısım ve noktalı alan adı birlikte; Unicode harfler dahil). Mağaza adı ve alan adı
+ * maskelemesinden önce çalışır; böylece adresin bir parçası açıkta kalmaz.
+ */
+const maskEmails = (s: string) => s.replace(/\bmailto:[^\s<>()[\]]*/giu, "[e-posta]")
+  .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)+/gu, "[e-posta]");
+
+/**
+ * Bağlantıları (Markdown bağlantı hedefi, şemalı adres, www., alan adı), e-posta adreslerini, anahtar/belirteç parametrelerini ve verilen
  * gizli değerleri (anahtar, mağaza adları; büyük/küçük harf duyarsız) maskeler; kontrol karakterlerini ve aşırı
  * uzunluğu temizler. Metin ve gizli değerler önce aynı Unicode/boşluk biçimine getirilir (normalize).
  * secrets içindeki değerler (anahtar) "[gizli]", stores içindekiler (mağaza adları) "[mağaza]" olur.
@@ -115,7 +123,7 @@ export function scrub(value: unknown, secrets: string[] = [], max = 200, stores:
   const raw = text(value);
   if (raw === null) return null;
   // Bağlantılar maskelemeden önce düz metne iner: "[Örnek Mağaza](/x)" içindeki ad da maskelenir.
-  let s = stripLinks(normalize(raw));
+  let s = maskEmails(stripLinks(normalize(raw)));
   const hidden = [...secrets.map(v => [v, "[gizli]"] as const), ...stores.map(v => [v, "[mağaza]"] as const)]
     .map(([v, label]) => [normalize(v), label] as const)
     // Anahtar en az 3 karakter; harf/rakam içeren kısa mağaza adı (3 karakterden az) yalnızca bağımsız kelime olarak.

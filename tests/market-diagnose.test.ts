@@ -352,3 +352,30 @@ test("yorum 10: kısa mağaza adı bağımsız kelime olarak maskelenir; daha uz
   for (const code of ["XY-200", "XYZ", "AB/XY-3", "aXY", "M17"]) assert.ok(markdown.includes(code), `${code} korunmalı`);
   assert.equal(scrub("İŞ teslimatı, iş, işler", [], 200, ["iş"]), "[mağaza] teslimatı, [mağaza], işler");
 });
+
+test("yorum 11: düz e-posta adresi ve mailto: bağlantısı tam Markdown raporunda yok; ürün kodu ve fiyat korunur", () => {
+  const q = "Mipo M17 128 GB";
+  const mail = "destek.ekibi+tr@ornek-satici.com.tr", other = "Satış@örnek-mağaza.net";
+  const d = diagnoseMarket(q, response(q, [
+    item(1, `Mipo M17 128 GB Gri M17-128GB sorular: ${mail}`, "₺7.050,00",
+      {delivery: `Ücretsiz kargo; iletişim mailto:${mail}?subject=Sipari%C5%9F ve <mailto:${other}>`}),
+    item(2, "Mipo M17 128 GB Siyah AB-12@2x", "₺7.100,00",
+      {delivery: `Ücretsiz kargo [E-posta gönder](mailto:${mail}) <a href="MAILTO:${other}">Yaz</a> ${other.toUpperCase()}`}),
+  ]), [key]);
+  assert.deepEqual(d.rows.map(r => [r.title, r.price, r.delivery]), [
+    ["Mipo M17 128 GB Gri M17-128GB sorular: [e-posta]", "₺7.050,00", "Ücretsiz kargo; iletişim [e-posta] ve"],
+    ["Mipo M17 128 GB Siyah AB-12@2x", "₺7.100,00", "Ücretsiz kargo E-posta gönder Yaz [e-posta]"],
+  ]);
+  // Hesap özgün metinle: hedef ve kapasite bulunur, kargo metni panelce okunur.
+  assert.deepEqual(d.rows.map(r => [r.target, r.capacity]), Array(2).fill([true, "yes"]));
+  assert.ok(d.rows.every(r => r.shipping && r.shipping !== "Kargo bilgisi eksik"));
+  const markdown = diagnosisMarkdown(d);
+  assert.deepEqual(markdown.split("\n").filter(l => l.startsWith("| shopping\\_results |")).map(l => l.split(" | ").slice(2, 5).join(" | ")), [
+    "Mipo M17 128 GB Gri M17-128GB sorular: \\[e-posta\\] | ₺7.050,00 | Ücretsiz kargo; iletişim \\[e-posta\\] ve",
+    "Mipo M17 128 GB Siyah AB-12@2x | ₺7.100,00 | Ücretsiz kargo E-posta gönder Yaz \\[e-posta\\]",
+  ]);
+  for (const bit of ["destek", "ekibi", "ornek-satici", "örnek-mağaza", "Satış@", "SATIŞ", "mailto", "MAILTO", "subject", "%C5", "@ornek", "satici.com", "mağaza.net", "href", "<", ">"])
+    assert.ok(!markdown.toLowerCase().includes(bit.toLowerCase()), `${bit} raporda geçmemeli`);
+  for (const kept of ["M17-128GB", "AB-12@2x", "₺7.050,00", "₺7.100,00"]) assert.ok(markdown.includes(kept), `${kept} korunmalı`);
+  assert.deepEqual(leaks(allText(d)), []);
+});
