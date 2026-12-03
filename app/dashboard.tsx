@@ -154,7 +154,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="urunler"&&!loadFailed&&<Inventory connections={stocked} example={demo?exampleCatalog:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
-    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={marketSignInUrl}/>}
+    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={marketSignInUrl} catalog={demo?[]:data.products}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}

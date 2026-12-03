@@ -2,8 +2,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucide-react";
 import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
-import { countText, dateTime } from "@/lib/commerce/model";
-import { money } from "@/lib/commerce/profit";
+import { countText, dateTime, type Product } from "@/lib/commerce/model";
+import { money, type ProfitRecord } from "@/lib/commerce/profit";
+import { CatalogPicker, PriceAdviceCard, productQuery } from "./market-advice";
 
 type Reply = { result?: MarketResult; error?: string; code?: string };
 type State =
@@ -50,9 +51,12 @@ function OfferTable({offers, winnerId, caption}: {offers: MarketOffer[]; winnerI
   </table></div>;
 }
 
-export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean; signInUrl: string}) {
+export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn: boolean; signInUrl: string; catalog: Product[]}) {
   const [text, setText] = useState("");
   const [state, setState] = useState<State>({status: "idle"});
+  // Kendi ürünüm: kârlılık kayıtları ilk seçimde bir kez okunur (oturumdaki kullanıcıya ait kayıtlar).
+  const [product, setProduct] = useState<Product | null>(null);
+  const [records, setRecords] = useState<ProfitRecord[] | null>(null), [recordsError, setRecordsError] = useState("");
   const pending = useRef<AbortController | null>(null);
   // Sayfadan çıkınca süren arama iptal edilir.
   useEffect(() => {
@@ -84,6 +88,23 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
     }
   }
 
+  async function loadRecords() {
+    if (records !== null) return;
+    try {
+      const response = await fetch("/api/profits", {cache: "no-store"});
+      const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string} | null;
+      if (!response.ok || !Array.isArray(reply?.records)) throw new Error(reply?.error || "Kârlılık kayıtları yüklenemedi.");
+      setRecords(reply.records); setRecordsError("");
+    } catch (e) { setRecordsError(e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi."); }
+  }
+  function choose(next: Product | null) {
+    setProduct(next);
+    if (!next) return;
+    void loadRecords();
+    const query = productQuery(next);
+    setText(query); void search(query);
+  }
+
   const result = state.status === "done" ? state.result : null;
   const groups = result ? {
     comparable: result.offers.filter(o => o.group === "verified" || o.group === "missing-shipping"),
@@ -97,6 +118,7 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
   return <section className="market" aria-labelledby="market-search-title">
     <form className="panel market-form" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void search(text); }} role="search">
       <h2 id="market-search-title" className="sr-only">Ürün ara</h2>
+      <CatalogPicker catalog={catalog} selected={product} onSelect={choose} disabled={state.status === "loading"}/>
       <label htmlFor="market-query">Ürün adı, marka/model veya barkod</label>
       <div className="market-input">
         <input id="market-query" type="search" value={text} onChange={e => setText(e.target.value)} maxLength={120}
@@ -104,6 +126,8 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
         <button className="btn primary" type="submit" disabled={state.status === "loading"}>
           {state.status === "loading" ? <RefreshCw className="spin" size={16} aria-hidden="true"/> : <Search size={16} aria-hidden="true"/>} Ara</button>
       </div>
+      {product?.barcode && /^\d{8,14}$/.test(product.barcode) && <button type="button" className="text-btn" disabled={state.status === "loading"}
+        onClick={() => { setText(product.barcode!); void search(product.barcode!); }}>Barkodla ara ({product.barcode})</button>}
       <p className="market-hint">Arama yalnızca siz başlattığınızda yapılır. Sonuçlar kaydedilmez; mağaza fiyatı veya stok değiştirilmez.</p>
     </form>
 
@@ -125,6 +149,7 @@ export default function MarketAnalysis({signedIn, signInUrl}: {signedIn: boolean
           <OfferLinks o={winner}/>
         </> : <span>Doğrulanmış toplam yok: aynı varyantta fiyatı ve kargosu birlikte bilinen bir {result.currency} teklifi bulunamadı.</span>}
       </div>}
+      {product && <PriceAdviceCard product={product} catalog={catalog} records={records} recordsError={recordsError} result={result}/>}
       {result.offers.length > 0 && (result.modelCheck !== "verified" || result.alternatives.length > 0) && <div className="notice info market-models">
         <Info size={17} aria-hidden="true"/>
         <div>

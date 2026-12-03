@@ -623,3 +623,26 @@ export function shippingText(s: ShippingInfo): string {
   if (s.kind === "conditional") return s.threshold !== null && s.currency ? money(s.threshold, s.currency) + " üzeri ücretsiz · koşullu" : "Koşullu ücretsiz";
   return "Kargo bilgisi eksik";
 }
+
+/**
+ * Arama sonucunun seçili ürüne bağlı olup olmadığını denetler; bağlanamıyorsa gerekçeyi, bağlıysa null döner (#21).
+ * - Barkod araması: sorgu ürünün barkodu olmalı ve barkod tekliflerde doğrulanmış olmalı.
+ * - Metin araması: sorgu ürünün adı olmalı (kullanıcının yazdığı başka sorgu veya model seçeneği bağımsız aramadır).
+ *   Karşılaştırılan varyant (kapasite, ölçü, paket adedi) ürün adından gelmeli; ad bunları içermiyorsa ve arama
+ *   tekliflerden bir varyant seçtiyse ürünün varyantı doğrulanamaz.
+ */
+export function listingLink(listing: { name: string; barcode?: string },
+  result: Pick<MarketResult, "query" | "kind" | "modelCheck" | "reference">): string | null {
+  if (result.kind === "barcode") {
+    if (!listing.barcode || listing.barcode !== result.query) return "Bu arama seçili ürünün barkoduyla yapılmadı; öneri seçili ürüne bağlanamıyor.";
+    return result.modelCheck === "verified" ? null : "Ürünün barkodu tekliflerde doğrulanamadı.";
+  }
+  const own = marketQuery(listing.name.trim().slice(0, 120));
+  if (!own || own.query !== result.query) return "Bu arama seçili ürünün adıyla yapılmadı; bağımsız arama sonuçları öneriye kullanılmaz. Ürünü yeniden seçin.";
+  const storage = storageOf(listing.name), measures = new Set(measuresOf(listing.name).map(m => m.dim + ":" + m.key));
+  const missing: string[] = [];
+  if (result.reference.storage && result.reference.storage !== storage) missing.push(result.reference.storage.replaceAll("+", " · "));
+  for (const m of measuresOf(result.reference.measures.join(" "))) if (!measures.has(m.dim + ":" + m.key)) missing.push(m.text);
+  if (result.reference.pack !== packOf(listing.name)) missing.push(result.reference.pack + " adet");
+  return missing.length ? `Ürün adında varyant bilgisi yok veya farklı: arama ${missing.join(", ")} tekliflerini karşılaştırdı. Ürün adına kapasite, ölçü veya paket adedini ekleyin ya da barkodla arayın.` : null;
+}

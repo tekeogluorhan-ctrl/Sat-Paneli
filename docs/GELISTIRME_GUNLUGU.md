@@ -182,3 +182,28 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Ne değişti: Cihaz bileşeni listesi başlıktan çıkarılan adla aynı biçimde (kökle) karşılaştırılıyor; "koruyucu" artık eşleşiyor. `Samsung Galaxy S24` aramasında 199,00 TL'lik "Temperli Cam Ekran Koruyucu" ayrılıyor, telefon kazanıyor. Ölçü desenleri sözcüğün içindeki sayıyı okumuyor: "S24 Ekran" ekran ölçüsü değil; `Samsung Galaxy S24 ekran koruyucu` aramasında koruyucular karşılaştırılıyor. TV ekran ölçüsü senaryoları geçiyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (113/113) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-03 · #21 Kendi ürünlerim için fiyat ve kâr önerisi · PR #25 · Yazan: Claude
+- Ne değişti: Piyasa Analizi'nde katalogdan ürün seçimi ve salt okunur "Fiyat ve kâr önerisi" kartı (`app/market-advice.tsx`). Seçilen ürünün adı aramaya taşınıyor (barkod varsa ayrı düğme). Kart mevcut fiyatı, doğrulanmış tekliflerden en düşük/ortanca toplamı, farkları, kontrol zamanını, kaynakları, mevcut ve önerilen birim kârı ve Düşür/Koru/Yükselt/İncele önerisini gerekçesiyle gösteriyor. Hedef birim kâr isteğe bağlı giriliyor, saklanmıyor.
+- Mimari kararlar / yeni kurallar: Hesaplar `lib/commerce/profit.ts` içinde (`priceAdvice`, `marketRange`, `requiredSale`, `findRecord`). Maliyetler aynı kanal, mağaza, para birimi ve SKU kârlılık kaydından (`sameListing`). Piyasa aralığı yalnızca kesin eşleşen, toplamı doğrulanmış, aynı para birimindeki tekliflerden. Ölçüt en düşük doğrulanmış teklif; fiyat hedef kârın (yoksa başabaşın) altına inmiyor. Eksik maliyet, okunamayan fiyat, farklı para birimi, belirsiz model, 3'ten az doğrulanmış teklif veya mevcut fiyatta hedefin karşılanmaması → İncele. Mağaza fiyatı yazılmıyor, öneri kaydedilmiyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Piyasa toplamı müşteri kargosunu içeriyor; mağaza fiyatı satıcının kargoyu ödediği varsayımıyla karşılaştırılıyor. Bu oturumda `npm test` (120/120) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-03 · #21 PR #25 inceleme düzeltmeleri · PR #25 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 5 satır yorumu düzeltildi.
+  - Öneri seçili ürünün kendi aramasına ve varyantına bağlı (`listingLink`): başka sorgu, model seçeneği veya ürün adında olmayan kapasite/ölçü/paket seçimi İncele.
+  - Aynı mağaza ve para biriminde aynı SKU'lu başka katalog kaydı varsa (`sharedSku`) İncele.
+  - Aynı ilanın tekrarlanan satırları tek teklif sayılıyor; sayı, ortanca ve kaynaklar tekilleştirilmiş kümeden.
+  - Mevcut fiyat hedef kâr tabanını karşılamıyorsa İncele; taban piyasanın üstündeyse gerekçe farkı yazıyor. Yükselt yalnızca en düşük teklife kadar.
+  - Geçersiz dolu hedef alanı başabaş sayılmıyor; sayısal öneri gösterilmiyor.
+  - Kart, mağaza fiyatının kargo dahil varsayımıyla karşılaştırıldığını açıkça yazıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Ürün adında kapasite veya ölçü yoksa ve teklifler bir varyant seçerse öneri İncele kalır; barkodla arama önerilir. Bu oturumda `npm test` (125/125) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-03 · #21 PR #25 ikinci inceleme düzeltmeleri · PR #25 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 3 satır yorumu düzeltildi.
+  - Seçili ürüne bağlanamayan aramada kartın piyasa en düşük/ortanca, fark ve kaynak alanları boş; arama tablosu görünmeye devam ediyor.
+  - Ortak SKU'da maliyet kaydı mevcut veya önerilen kâra ve kayıttaki satış fiyatı gerekçesine katılmıyor; katalog fiyatı görünüyor.
+  - Teklif tekilleştirme kimliği: doğrudan ilan bağlantısı varsa mağaza + bağlantı; yoksa mağaza + Google ürün kimliği. Aynı bağlantı farklı Google kimlikleriyle gelse de tek teklif.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bu oturumda `npm test` (128/128) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
