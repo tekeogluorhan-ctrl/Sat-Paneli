@@ -38,7 +38,7 @@ export type Diagnosis = {
   echoed: Record<string, string> | "doğrulanamadı";
   information: Record<string, string> | "doğrulanamadı";
   status: string;
-  /** Yanıttaki her ürün dizisinin uzunluğu (adlar gizli değildir). */
+  /** Yanıttaki her ürün dizisinin uzunluğu; güvenilir şema adları korunur, bilinmeyen adlar "bilinmeyen-dizi-N" olur. */
   lists: Record<string, number>;
   counts: {provider: number; normalized: number; groups: Record<string, number>; targetProvider: number; targetOther: number; targetCompared: number};
   /** Hedef modelin kaybolduğu veya kaldığı aşama. */
@@ -51,22 +51,46 @@ const text = (v: unknown) => typeof v === "string" ? v : typeof v === "number" &
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Bağlantıları (şemalı adres, www., alan adı), anahtar/belirteç parametrelerini ve verilen gizli değerleri
- * (anahtar, mağaza adları; büyük/küçük harf duyarsız) maskeler; kontrol karakterlerini ve aşırı uzunluğu temizler.
- * secrets içindeki ilk değer (anahtar) "[gizli]", diğerleri (mağaza adları) "[mağaza]" olur.
+ * Maskelemeden önce metin ve gizli değerler aynı biçime getirilir: Unicode NFKC (bölünemez ve dar boşluk normal
+ * boşluğa, ayrışık harfler birleşik biçime döner), biçim karakterleri (sıfır genişlikli boşluk, yön işaretleri)
+ * atılır, kontrol karakterleri ve her tür boşluk tek boşluğa iner.
+ */
+const normalize = (s: string) => s.normalize("NFKC").replace(/\p{Cf}+/gu, "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/gu, " ").trim();
+
+/**
+ * Sağlayıcı metnindeki Markdown bağlantılarını düz metne indirir; bağlantı hedefi (göreli dahil) çıktıya taşınmaz:
+ * [metin](hedef), ![alt](hedef) ve [metin][ref] → metin; [ref]: hedef tanımı ve <otomatik-bağlantı> silinir.
+ * İç içe bağlantılar için birkaç tur; kalan "](hedef)" parçalarının hedefi de atılır.
+ */
+function stripLinks(s: string) {
+  for (let i = 0; i < 5; i++) {
+    const next = s.replace(/!?\[([^[\]]*)\]\s?\((?:[^()]|\([^()]*\))*\)/g, "$1").replace(/!?\[([^[\]]*)\]\s?\[[^[\]]*\]/g, "$1");
+    if (next === s) break;
+    s = next;
+  }
+  return s.replace(/\]\s?\((?:[^()]|\([^()]*\))*\)/g, "]").replace(/\[[^[\]]+\]:\s*\S+/g, "").replace(/<[^<>\s]+>/g, "");
+}
+
+/**
+ * Bağlantıları (Markdown bağlantı hedefi, şemalı adres, www., alan adı), anahtar/belirteç parametrelerini ve verilen
+ * gizli değerleri (anahtar, mağaza adları; büyük/küçük harf duyarsız) maskeler; kontrol karakterlerini ve aşırı
+ * uzunluğu temizler. Metin ve gizli değerler önce aynı Unicode/boşluk biçimine getirilir (normalize).
+ * secrets içindeki değerler (anahtar) "[gizli]", stores içindekiler (mağaza adları) "[mağaza]" olur.
  */
 export function scrub(value: unknown, secrets: string[] = [], max = 200, stores: string[] = []): string | null {
-  let s = text(value);
-  if (s === null) return null;
+  const raw = text(value);
+  if (raw === null) return null;
+  // Bağlantılar maskelemeden önce düz metne iner: "[Örnek Mağaza](/x)" içindeki ad da maskelenir.
+  let s = stripLinks(normalize(raw));
   const hidden = [...secrets.map(v => [v, "[gizli]"] as const), ...stores.map(v => [v, "[mağaza]"] as const)]
-    .map(([v, label]) => [v.trim(), label] as const).filter(([v]) => v.length >= 3)
+    .map(([v, label]) => [normalize(v), label] as const).filter(([v]) => v.length >= 3)
     // Uzun değer önce: "Gizli Mağaza A.Ş." ondan kısa "Gizli Mağaza"dan önce maskelenir.
     .sort((a, b) => b[0].length - a[0].length);
   for (const [secret, label] of hidden) s = maskAll(s, secret, label);
   s = s.replace(/\b(?:https?|ftp):\/\/\S+/gi, "[bağlantı]").replace(/\bwww\.\S+/gi, "[bağlantı]")
     .replace(/(?<![\p{L}\p{N}@])(?:[\p{L}\p{N}-]+\.)+(?:com|net|org|info|biz|io|co|shop|store|app|example|tr|de|it|uk|fr|es|nl|eu)(?![\p{L}\p{N}-])(?:\/\S*)?/giu, "[bağlantı]")
     .replace(/\b(?:api_key|apikey|key|token|session|sid)=\S+/gi, "[gizli]")
-    .replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+    .replace(/\s+/g, " ").trim();
   return s ? s.slice(0, max) : null;
 }
 
@@ -112,13 +136,20 @@ function capacityOf(title: string, query: string): DiagnosisRow["capacity"] {
   return has.split("+").includes(want) ? "yes" : "different";
 }
 
+/** Rapora adıyla yazılan güvenilir şema dizileri; categorized_shopping_results[i].shopping_results indeksiyle yazılır. */
+const knownLists = new Set(["shopping_results", "inline_shopping_results"]);
+/** Sağlayıcının bilinmeyen dizi adı rapora yazılmaz (anahtar, mağaza adı veya bağlantı taşıyabilir); yanıttaki sırayla numaralanır. */
+export const unknownListName = (n: number) => `bilinmeyen-dizi-${n}`;
+
 /**
- * Yanıttaki ürün dizileri. shopping_results panelin okuduğu dizidir ve öğelerinde fiyat olmasa da her zaman alınır;
- * diğer üst düzey diziler ve categorized_shopping_results[].shopping_results başlıklı ürün öğesi taşıyorsa alınır.
+ * Yanıttaki ürün dizileri, rapor adlarıyla. shopping_results panelin okuduğu dizidir ve öğelerinde fiyat olmasa da her
+ * zaman alınır; diğer üst düzey diziler ve categorized_shopping_results[].shopping_results başlıklı ürün öğesi taşıyorsa
+ * alınır. Dizi özeti ve teklif tablosu bu adı kullanır.
  */
 function productLists(body: Record<string, unknown>) {
   const lists: [string, Record<string, unknown>[]][] = [];
   const product = (item: Record<string, unknown>) => typeof item.title === "string" && ["price", "extracted_price", "product_id", "source"].some(k => k in item);
+  let unknown = 0;
   for (const [key, value] of Object.entries(body)) {
     if (!Array.isArray(value)) continue;
     const items = value.filter(isBag);
@@ -127,7 +158,7 @@ function productLists(body: Record<string, unknown>) {
       items.forEach((group, i) => {
         if (Array.isArray(group.shopping_results)) lists.push([`${key}[${i}].shopping_results`, group.shopping_results.filter(isBag)]);
       });
-    } else if (items.some(product)) lists.push([key, items]);
+    } else if (items.some(product)) lists.push([knownLists.has(key) ? key : unknownListName(++unknown), items]);
   }
   return lists;
 }
@@ -229,15 +260,20 @@ export function diagnoseMarket(rawQuery: string, body: unknown, secrets: string[
   };
 }
 
-const cell = (v: string | number | boolean | null) => v === null ? "—" : typeof v === "boolean" ? (v ? "evet" : "hayır") : String(v).replace(/\|/g, "/");
-/** İnsan okunur Markdown raporu; yalnızca maskelenmiş Diagnosis alanlarından üretilir. */
+/**
+ * Raporlanan değer Markdown'da düz metin olarak yazılır: tablo ayıracı "/" olur, bağlantı, vurgu, HTML ve kod
+ * oluşturabilen işaretler kaçışlanır (bağlantı hedefleri scrub'da zaten atılır).
+ */
+const cell = (v: string | number | boolean | null) => v === null ? "—" : typeof v === "boolean" ? (v ? "evet" : "hayır")
+  : String(v).replace(/\|/g, "/").replace(/[\\`*_[\]()<>!#&~]/g, "\\$&");
+/** İnsan okunur Markdown raporu; yalnızca maskelenmiş Diagnosis alanlarından, düz metin olarak üretilir. */
 export function diagnosisMarkdown(d: Diagnosis): string {
-  const kv = (o: Record<string, string | number> | string) => typeof o === "string" ? o : Object.entries(o).map(([k, v]) => `${k}=${v}`).join(", ") || "—";
+  const kv = (o: Record<string, string | number> | string) => typeof o === "string" ? cell(o) : Object.entries(o).map(([k, v]) => `${cell(k)}=${cell(v)}`).join(", ") || "—";
   return [
     `## ${cell(d.query)}`, "",
     `- Gönderilen: ${kv(d.sent)}`,
     `- Sağlayıcının yankıladığı: ${kv(d.echoed)}`,
-    `- Arama bilgisi: ${kv(d.information)} · durum: ${d.status}`,
+    `- Arama bilgisi: ${kv(d.information)} · durum: ${cell(d.status)}`,
     `- Yanıttaki ürün dizileri: ${kv(d.lists)}`,
     `- shopping_results: ${d.counts.provider} · panel teklifi: ${d.counts.normalized} · gruplar: ${kv(d.counts.groups)}`,
     `- Hedef "${cell(d.target)}": shopping_results içinde ${d.counts.targetProvider}, diğer dizilerde ${d.counts.targetOther}, karşılaştırılabilir ${d.counts.targetCompared}`,

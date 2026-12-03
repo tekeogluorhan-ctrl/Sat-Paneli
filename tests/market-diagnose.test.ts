@@ -228,3 +228,69 @@ test("yorum 5: CLI --input çıktısı ağsız çalışır ve maskelidir", () =>
     assert.deepEqual(leaks(out), []);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
+
+// ── PR #31 ikinci inceleme regresyonları ──
+
+test("yorum 6: bölünemez/dar boşluk ve ayrışık harfle yazılan bilinen mağaza adı başlıkta ve kargo metninde maskelenir", () => {
+  const q = "Apple iPhone 15 128GB";
+  const nbsp = "Örnek Mağaza", narrow = "Örnek Mağaza", decomposed = "Örnek Mağaza";
+  const d = diagnoseMarket(q, response(q, [
+    item(1, `Apple iPhone 15 128 GB Siyah ${nbsp}`, "₺47.679,00", {source: "Örnek Mağaza", delivery: `${narrow} ile ücretsiz kargo`}),
+    item(2, `Apple iPhone 15 Pro 128 GB ${decomposed}`, "₺60.000,00", {source: "Başka Satıcı", delivery: "Başka  Satıcı​ teslimatı"}),
+  ]), [key]);
+  const out = allText(d);
+  for (const bit of ["Örnek", "Örnek", "Mağaza", "Mağaza", "Başka", " ", " ", "​"]) assert.ok(!out.includes(bit), `${JSON.stringify(bit)} çıktıda geçmemeli`);
+  assert.deepEqual(d.rows.map(r => [r.title, r.delivery]), [
+    ["Apple iPhone 15 128 GB Siyah [mağaza]", "[mağaza] ile ücretsiz kargo"],
+    ["Apple iPhone 15 Pro 128 GB [mağaza]", "[mağaza] teslimatı"],
+  ]);
+  // Hesap özgün metinle: panel kargoyu okudu, hedef ve kapasite doğru.
+  assert.deepEqual([d.rows[0].group, d.rows[0].shipping, d.rows[0].target, d.rows[0].capacity], ["Karşılaştırılabilir", "Ücretsiz", true, "yes"]);
+  // Mağaza adı source alanında bölünemez boşlukla, metinde normal boşlukla da eşleşir.
+  assert.equal(scrub("Satıcı: Örnek Mağaza", [], 200, [nbsp]), "Satıcı: [mağaza]");
+});
+
+test("yorum 7: bilinmeyen dizi adı güvenli rapor adı alır; dizi özeti ve teklif tablosu aynı adı kullanır, anahtar iki yerde de yok", () => {
+  const q = "Mipo M17 128 GB";
+  const d = diagnoseMarket(q, response(q, [item(1, "Omix X5 128 Gb", "₺10.996,00")], {
+    [`${key}_results`]: [item(1, "Mipo M17 128 GB Gri", "₺7.050,00")],
+    "Gizli Mağaza https://evil.example/x": [item(2, "Mipo M17 128 GB Siyah", "₺7.100,00")],
+    inline_shopping_results: [item(3, "Mipo M17 128 GB Mavi", "₺7.200,00")],
+    categorized_shopping_results: [{title: "Telefonlar", shopping_results: [item(4, "Mipo M17 128 GB Beyaz", "₺7.300,00")]}],
+  }), [key]);
+  // Güvenilir şema adları ve iç içe indeks korunur; bilinmeyen adlar yanıttaki sırayla numaralanır.
+  assert.deepEqual(d.lists, {
+    shopping_results: 1, "bilinmeyen-dizi-1": 1, "bilinmeyen-dizi-2": 1, inline_shopping_results: 1,
+    "categorized_shopping_results[0].shopping_results": 1,
+  });
+  assert.deepEqual(d.rows.map(r => r.list), Object.keys(d.lists), "teklif tablosu dizi özetiyle aynı adı kullanır");
+  assert.equal(d.counts.targetOther, 4);
+  const markdown = diagnosisMarkdown(d);
+  assert.deepEqual(leaks(allText(d)), []);
+  // Markdown'da dizi özeti satırı ve teklif tablosu satırı aynı güvenli adı taşır; temsili anahtar ikisinde de yok.
+  const summary = markdown.split("\n").find(l => l.startsWith("- Yanıttaki ürün dizileri:"))!;
+  const tableRows = markdown.split("\n").filter(l => l.startsWith("| bilinmeyen-dizi-"));
+  assert.ok(summary.includes("bilinmeyen-dizi-1=1") && summary.includes("bilinmeyen-dizi-2=1"));
+  assert.deepEqual(tableRows.map(l => l.split(" | ")[0]), ["| bilinmeyen-dizi-1", "| bilinmeyen-dizi-2"]);
+  for (const line of [summary, ...tableRows]) assert.ok(!line.includes(key) && !line.includes("sk_test"), "anahtar dizi adında geçmemeli");
+});
+
+test("yorum 8: kargo metnindeki göreli Markdown bağlantısının hedefi rapora taşınmaz ve bağlantı etkin kalmaz", () => {
+  const q = "Apple iPhone 15 128GB";
+  const d = diagnoseMarket(q, response(q, [
+    item(1, "Apple iPhone 15 128 GB Siyah", "₺47.679,00", {delivery: "Ücretsiz kargo [Kargo bilgisi](/kargo)"}),
+    item(2, "Apple iPhone 15 128 GB Mavi [Gizli Mağaza](/magaza \"başlık\")", "₺47.999,00",
+      {delivery: "Teslimat ![simge](./i.png) [ayrıntı][r] <kargo/takip> [r]: /takip"}),
+  ]), [key]);
+  assert.deepEqual(d.rows.map(r => [r.title, r.delivery]), [
+    ["Apple iPhone 15 128 GB Siyah", "Ücretsiz kargo Kargo bilgisi"],
+    ["Apple iPhone 15 128 GB Mavi [mağaza]", "Teslimat simge ayrıntı"],
+  ]);
+  const markdown = diagnosisMarkdown(d);
+  for (const bit of ["/kargo", "/magaza", "./i.png", "/takip", "kargo/takip", "](", "<"]) assert.ok(!markdown.includes(bit), `${bit} raporda geçmemeli`);
+  // Kalan köşeli parantezler ve Markdown işaretleri düz metin olarak kaçışlanır.
+  assert.ok(markdown.includes("Apple iPhone 15 128 GB Mavi \\[mağaza\\]"));
+  assert.ok(markdown.includes("| Ücretsiz kargo Kargo bilgisi |"));
+  assert.equal(scrub("[a [b](/y) c](/x) d](/z)"), "a b c d]");
+  assert.deepEqual(leaks(allText(d)), []);
+});
