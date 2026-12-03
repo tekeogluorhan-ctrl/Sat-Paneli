@@ -307,3 +307,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Dikkat / açık kalan:
   - `demo/site.json` içindeki `projectId` boş: demo Site'ı Orhan'ın onayıyla oluşturulup kimliği ayrı PR ile yazılana kadar demo yayın kapısı yayını reddediyor; yerel geliştirme ve testler çalışıyor.
   - Gerçek Sites statik yüklemesi ve canlı demo doğrulaması yapılmadı.
+
+## 2026-12-03 · #35 PR #36 inceleme düzeltmeleri: Sites TAR arşivi ve boş arşiv reddi · PR #36 · Yazan: Claude
+- Ne değişti:
+  - `pack:demo` artık Sites'ın kabul ettiği belirlenimci, sıkıştırmasız TAR (ustar) üretiyor. Yayın kapısı doğrudan yüklenecek bu dosyayı denetliyor: SHA-256, izinli dosya ve klasörler, manifestler, hedef ve kaynak commit. ZIP kodu kaldırıldı.
+  - Okunan her arşivde, boş olsa da, zorunlu dosyalar koşulsuz aranıyor. Boş arşiv "Arşiv boş" ve eksik dosya hatalarıyla reddediliyor; regresyon testi eklendi.
+  - E2E arşivi `scripts/pack-demo.mjs` ile üretiyor, aynı dosyayı kapıdan geçiriyor, sistem `tar` ile açıp sunuyor; sonda SHA-256'nın değişmediğini doğruluyor.
+- Mimari kararlar / yeni kurallar: Bağlantı, pax/GNU uzantısı, bozuk sağlama toplamı, kesik arşiv ve sonda veri reddedilir. Ayrıntı `MIMARI.md` → "Statik demo (#35)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek Sites yüklemesi yapılmadı; Sites'ın sıkıştırmasız TAR'ı kabul ettiği canlı yükleme adımında doğrulanmalı. `test:demo-e2e` temiz çalışma ağacı istiyor.

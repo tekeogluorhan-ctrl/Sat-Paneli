@@ -157,11 +157,11 @@ ChatGPT yayında veya canlı doğrulamada hata görürse yayını önceki sürü
 Girişsiz demo, üretim panelinden ayrı bir Sites projesine (**Ticaret Entegre Paneli Demo**) statik arşiv olarak yayımlanır. Demo Site'ının oluşturulması, adresi, Herkese açık erişimi ve her yayın Orhan'ın ayrı onayıyla ChatGPT tarafından yapılır. Üretim Site'ının erişimi ve sürümü bu akışta değişmez.
 
 1. **Kimlik:** Orhan demo Site'ını onayladıktan sonra proje kimliği bir PR ile `demo/site.json` dosyasına (`projectId`) yazılır. Kimlik boşken `npm run pack:demo` arşiv üretmez ve yayın kapısı demo yayınını reddeder.
-2. **Paket:** Temiz çalışma ağacında, Sites'ın kaynak dalına gönderilen commit üzerinde `npm run pack:demo` çalıştırılır. Çıktı `demo-paketi/ticaret-paneli-demo-<commit>.zip` arşivini, SHA-256 özetini, proje kimliğini ve kaynak commit'i yazar.
+2. **Paket:** Temiz çalışma ağacında, Sites'ın kaynak dalına gönderilen commit üzerinde `npm run pack:demo` çalıştırılır. Çıktı `demo-paketi/ticaret-paneli-demo-<commit>.tar` arşivini (Sites'ın kabul ettiği sıkıştırmasız TAR), SHA-256 özetini, proje kimliğini ve kaynak commit'i yazar. Bu dosya Sites'a yüklenecek son arşivdir; yeniden paketlenmez, sıkıştırılmaz veya başka biçime çevrilmez.
 3. **Kapı:** Yüklemeden önce aynı arşivle şu komut çalıştırılır:
-   `npm run guard:publish -- demo --archive <zip> --target <demo proje kimliği> --commit <kaynak commit> --sha256 <özet> --reviewed <GitHub'da incelenen commit>`
+   `npm run guard:publish -- demo --archive <tar> --target <demo proje kimliği> --commit <kaynak commit> --sha256 <özet> --reviewed <GitHub'da incelenen commit>`
    Çıktı issue'ya yazılır. **`GEÇTİ` yoksa yükleme ve yayın yapılmaz.** İncelenen commit ile kaynak commit farklıysa çıktı ikisini ayrı kaydeder.
-4. **Yükleme ve yayın:** Sites'a tam olarak denetlenen arşiv yüklenir. Yayımlamadan önce Sites'ta kaydedilen sürümün proje kimliği ve kaynak commit'i kapı çıktısıyla karşılaştırılır; farklıysa yayımlanmaz. Yalnızca demo projesi yayımlanır.
+4. **Yükleme ve yayın:** Sites'a tam olarak denetlenen `.tar` dosyası, SHA-256'sı kapı çıktısıyla aynıyken yüklenir. Yayımlamadan önce Sites'ta kaydedilen sürümün proje kimliği ve kaynak commit'i kapı çıktısıyla karşılaştırılır; farklıysa yayımlanmaz. Yalnızca demo projesi yayımlanır.
 5. **Üretim yayını:** Üretim paketi kendi hedefiyle ayrıca doğrulanabilir: `npm run build` sonrasında `npm run guard:publish -- production --target <üretim proje kimliği>`. Demo kimliği boş olsa da bu doğrulama çalışır.
 6. **Geri dönüş:** Demo yayınında veya doğrulamasında hata çıkarsa yalnızca demo projesi önceki sürümüne alınır (ilk yayınsa demo yayını kaldırılır). Üretim Site'ına dokunulmaz. Ardından "Canlıda sorun çıkarsa" adımları uygulanır.
 

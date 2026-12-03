@@ -42,8 +42,8 @@ Girişsiz, salt okunur demo (Ürünler ve stok, Piyasa Analizi, Ürün kârlıl�
 
 ```bash
 npm run build:demo        # dist-demo/
-npm run test:demo-e2e     # derleme + arşiv denetimi + Playwright (1280 px ve 360 px)
-npm run pack:demo         # Sites arşivi; demo/site.json kimliği gerekir
+npm run test:demo-e2e     # derleme + son TAR arşivi + kapı + Playwright (1280 px ve 360 px); temiz çalışma ağacı ister
+npm run pack:demo         # Sites'a yüklenecek .tar arşivi; demo/site.json kimliği gerekir
 ```
 
 Yayın kapısı ve adımları [iş akışında](docs/IS_AKISI.md#statik-demo-yayını-ve-yayın-kapısı-35), ayrıntılar [mimaride](docs/MIMARI.md#statik-demo-35).
