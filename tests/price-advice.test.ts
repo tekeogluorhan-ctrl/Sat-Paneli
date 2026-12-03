@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compareOffers, serpOffers } from "../lib/commerce/market";
-import { findRecord, marketRange, measure, priceAdvice, requiredSale, type PriceListing, type ProfitRecord } from "../lib/commerce/profit";
+import { compareOffers, listingLink, serpOffers } from "../lib/commerce/market";
+import { findRecord, marketRange, measure, priceAdvice, requiredSale, sharedSku, type PriceListing, type ProfitRecord } from "../lib/commerce/profit";
 
 // Issue #21 senaryosu: satış 1.000,00 TL, alış 600,00, satıcı kargosu 60,00, diğer 40,00, komisyon %10 (tutarlar kuruş).
 const record: ProfitRecord = {id: "r1", revision: "v1", sku: "TKM-3341", name: "Arçelik TKM 3341", channel: "trendyol", account: "Mağazam",
@@ -97,4 +97,79 @@ test("aynı SKU farklı kanal ve para biriminde: kayıtlar, adetler ve para biri
   assert.match(usd.reasons.join(" "), /Piyasa teklifleri TRY; ürün USD/);
   // Başka kanalın kaydı verilirse kullanılmaz.
   assert.match(priceAdvice({listing, record: us, result: devices(950, 960, 990), target: null}).reasons.join(" "), /Maliyet girdisi yok/);
+});
+
+// ── PR #25 inceleme regresyonları ──
+const full = (query: string, rows: ReturnType<typeof row>[], kind: "text" | "barcode" = "text") => {
+  const r = compareOffers(query, kind, serpOffers(rows));
+  return {query, kind, currency: "TRY" as const, checkedAt: 1, ...r};
+};
+
+test("inceleme: öneri seçili ürünün kendi aramasına ve varyantına bağlı; bağımsız arama ve model seçeneği İncele", () => {
+  const arcelik = {...listing, name: "Arçelik TKM 3341"};
+  const own = full("Arçelik TKM 3341", [row(1, "A", 950), row(2, "B", 960), row(3, "C", 990)]);
+  assert.equal(listingLink(arcelik, own), null);
+  assert.equal(priceAdvice({listing: arcelik, record, result: own, target: 15000, link: listingLink(arcelik, own)}).action, "lower");
+  // Arçelik seçiliyken Samsung Galaxy S24 araması üç doğrulanmış teklif döndürse de öneri verilmez.
+  const samsung = full("Samsung Galaxy S24", [1, 2, 3].map(i => row(i, "S" + i, 35000 + i, "Samsung Galaxy S24 Akıllı Telefon")));
+  const other = priceAdvice({listing: arcelik, record, result: samsung, target: 15000, link: listingLink(arcelik, samsung)});
+  assert.deepEqual([other.action, other.suggested], ["review", null]);
+  assert.match(other.reasons.join(" "), /seçili ürünün adıyla yapılmadı/);
+  // Ürün "iPhone 15 128GB" iken Plus/Pro seçeneğine geçilirse sorgu değişir: İncele.
+  const phone = {...listing, sku: "IP15", name: "Apple iPhone 15 128GB"};
+  const plus = full("Apple iPhone 15 128GB Plus", [1, 2, 3].map(i => row(i, "P" + i, 40000 + i, "Apple iPhone 15 Plus 128GB")));
+  assert.match(listingLink(phone, plus)!, /adıyla yapılmadı/);
+  // Ürün adında kapasite yokken arama tekliflerden 256GB seçtiyse varyant doğrulanamaz.
+  const bare = {...listing, sku: "IP15", name: "Apple iPhone 15"};
+  const picked = full("Apple iPhone 15", [1, 2, 3].map(i => row(i, "T" + i, 40000 + i, "Apple iPhone 15 256GB Siyah")));
+  assert.match(listingLink(bare, picked)!, /arama 256GB tekliflerini karşılaştırdı/);
+  // Barkod araması yalnızca ürünün barkoduyla ve doğrulanmış barkodla bağlanır.
+  const coded = {...listing, barcode: "8690000000013"};
+  const barcode = full("8690000000013", [row(1, "A", 950, "Arçelik TKM 3341 8690000000013"), row(2, "B", 960, "Arçelik TKM 3341 8690000000013")], "barcode");
+  assert.equal(listingLink(coded, barcode), null);
+  assert.match(listingLink({...coded, barcode: "8690000000020"}, barcode)!, /barkoduyla yapılmadı/);
+});
+
+test("inceleme: aynı mağazada aynı SKU'lu farklı varyantlar tek maliyete bağlanmaz; farklı mağaza ayrımı korunur", () => {
+  const a = {...listing, id: "a", barcode: "111"}, b = {...listing, id: "b", barcode: "222", name: "Arçelik TKM 3341 Kırmızı"};
+  const other = {...listing, id: "c", account: "Başka mağaza"}, usd = {...listing, id: "d", currency: "USD"};
+  assert.equal(sharedSku([a, b, other, usd], a), true);
+  assert.equal(sharedSku([a, other, usd], a), false, "farklı mağaza ve para birimi aynı SKU sayılmaz");
+  const advice = priceAdvice({listing: a, record, result: devices(950, 960, 990), target: 15000, shared: true});
+  assert.deepEqual([advice.action, advice.suggested], ["review", null]);
+  assert.match(advice.reasons.join(" "), /aynı SKU'yu taşıyan başka bir ürün veya varyant/);
+});
+
+test("inceleme: aynı ilanın tekrarlanan satırları tek teklif sayılır", () => {
+  const same = (position: number) => ({...row(position, "Mağaza A", 950), product_id: "g1", link: "https://magaza.example/urun/1"});
+  const repeated = market("Arçelik TKM 3341", [same(1), same(2), same(3)]);
+  const range = marketRange(repeated);
+  assert.deepEqual([range.count, range.min, range.median, range.sources.length], [1, 95000, 95000, 1]);
+  const advice = priceAdvice({listing, record, result: repeated, target: 15000});
+  assert.deepEqual([advice.action, advice.suggested], ["review", null]);
+  assert.match(advice.reasons.join(" "), /1 \/ 3/);
+  // Farklı satıcılar ayrı sayılır.
+  assert.equal(marketRange(market("Arçelik TKM 3341", [same(1), {...same(2), source: "Mağaza B", link: "https://b.example/1"}, {...same(3), source: "Mağaza C", link: "https://c.example/1"}])).count, 3);
+});
+
+test("inceleme: hedef kâr tabanı piyasanın üstündeyse fiyat piyasa dışına taşınmaz; İncele ve açık gerekçe", () => {
+  // Mevcut 1.000,00 TL, kâr 200,00 TL; 300,00 TL hedef 1.111,11 TL ister. Piyasa 1.050,00 / 1.075,00 / 1.100,00 TL.
+  const advice = priceAdvice({listing, record, result: devices(1050, 1075, 1100), target: 30000});
+  assert.equal(requiredSale(record, 30000), 111111);
+  assert.deepEqual([advice.action, advice.suggested, advice.currentProfit, advice.floor], ["review", null, 20000, 111111]);
+  assert.match(advice.reasons[0], /₺1\.111,11 gerekir.*₺1\.050,00.*₺61,11 üzerinde/);
+  assert.ok(!advice.reasons.join(" ").includes("en düşük teklif olarak kalırsınız"));
+  // Taban piyasanın altındaysa Yükselt piyasanın en düşüğüne kadar.
+  const raise = priceAdvice({listing, record, result: devices(1050, 1075, 1100), target: 15000});
+  assert.deepEqual([raise.action, raise.suggested, raise.suggestedProfit], ["raise", 105000, 24500]);
+  // Düşür dalında taban piyasanın üstündeyse gerekçe bunu söyler.
+  assert.match(priceAdvice({listing, record, result: devices(900, 960, 990), target: 15000}).reasons[0], /₺944,44.*₺44,44 yüksektir/);
+});
+
+test("inceleme: geçersiz dolu hedef alanı başabaş sayılmaz; düzeltilene kadar sayısal öneri yok", () => {
+  const invalid = priceAdvice({listing, record, result: devices(900, 960, 990), target: "invalid"});
+  assert.deepEqual([invalid.action, invalid.suggested, invalid.currentProfit], ["review", null, 20000]);
+  assert.match(invalid.reasons.join(" "), /Hedef birim kâr geçersiz/);
+  assert.equal(priceAdvice({listing, record, result: devices(900, 960, 990), target: 15000}).suggested, 94444);
+  assert.equal(priceAdvice({listing, record, result: devices(900, 960, 990), target: null}).suggested, 90000, "boş alan başabaş");
 });

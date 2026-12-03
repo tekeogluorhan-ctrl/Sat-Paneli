@@ -188,3 +188,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Hesaplar `lib/commerce/profit.ts` içinde (`priceAdvice`, `marketRange`, `requiredSale`, `findRecord`). Maliyetler aynı kanal, mağaza, para birimi ve SKU kârlılık kaydından (`sameListing`). Piyasa aralığı yalnızca kesin eşleşen, toplamı doğrulanmış, aynı para birimindeki tekliflerden. Ölçüt en düşük doğrulanmış teklif; fiyat hedef kârın (yoksa başabaşın) altına inmiyor. Eksik maliyet, okunamayan fiyat, farklı para birimi, belirsiz model, 3'ten az doğrulanmış teklif veya mevcut fiyatta hedefin karşılanmaması → İncele. Mağaza fiyatı yazılmıyor, öneri kaydedilmiyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Piyasa toplamı müşteri kargosunu içeriyor; mağaza fiyatı satıcının kargoyu ödediği varsayımıyla karşılaştırılıyor. Bu oturumda `npm test` (120/120) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-03 · #21 PR #25 inceleme düzeltmeleri · PR #25 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 5 satır yorumu düzeltildi.
+  - Öneri seçili ürünün kendi aramasına ve varyantına bağlı (`listingLink`): başka sorgu, model seçeneği veya ürün adında olmayan kapasite/ölçü/paket seçimi İncele.
+  - Aynı mağaza ve para biriminde aynı SKU'lu başka katalog kaydı varsa (`sharedSku`) İncele.
+  - Aynı ilanın tekrarlanan satırları tek teklif sayılıyor; sayı, ortanca ve kaynaklar tekilleştirilmiş kümeden.
+  - Mevcut fiyat hedef kâr tabanını karşılamıyorsa İncele; taban piyasanın üstündeyse gerekçe farkı yazıyor. Yükselt yalnızca en düşük teklife kadar.
+  - Geçersiz dolu hedef alanı başabaş sayılmıyor; sayısal öneri gösterilmiyor.
+  - Kart, mağaza fiyatının kargo dahil varsayımıyla karşılaştırıldığını açıkça yazıyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Ürün adında kapasite veya ölçü yoksa ve teklifler bir varyant seçerse öneri İncele kalır; barkodla arama önerilir. Bu oturumda `npm test` (125/125) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.

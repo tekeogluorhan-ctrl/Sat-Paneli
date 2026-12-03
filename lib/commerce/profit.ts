@@ -85,7 +85,7 @@ export type PriceAction = "lower" | "keep" | "raise" | "review";
 export const priceActionNames: Record<PriceAction, string> = {lower: "Düşür", keep: "Koru", raise: "Yükselt", review: "İncele"};
 /** Önerinin dayandığı en az doğrulanmış teklif sayısı. */
 export const minVerifiedOffers = 3;
-export type PriceListing = Pick<ProfitInputs, "sku" | "channel" | "account" | "currency"> & { name: string; price: number | null };
+export type PriceListing = Pick<ProfitInputs, "sku" | "channel" | "account" | "currency"> & { id?: string; name: string; barcode?: string; price: number | null };
 export type PriceSource = { store: string; total: number; link: string | null };
 export type PriceMarket = { currency: string; checkedAt: number; count: number; min: number | null; median: number | null; sources: PriceSource[] };
 export type PriceAdvice = {
@@ -98,12 +98,26 @@ type MarketInput = Pick<import("./market").MarketResult, "currency" | "checkedAt
 /** Ürünle aynı kanal, mağaza, para birimi ve SKU'daki kârlılık kaydı; SKU yoksa eşleşme yapılmaz. */
 export const findRecord = <T extends ProfitInputs>(records: T[], listing: PriceListing) =>
   listing.sku ? records.find(r => sameListing(r, listing)) ?? null : null;
+/**
+ * Aynı kanal, mağaza ve para biriminde aynı SKU'yu taşıyan birden çok katalog kaydı (ör. farklı barkodlu varyantlar)
+ * varsa kârlılık kaydı hangi varyanta ait bilinemez.
+ */
+export const sharedSku = (catalog: PriceListing[], listing: PriceListing) =>
+  !!listing.sku && catalog.some(p => p.id !== listing.id && sameListing(p, listing));
 /** Ürün fiyatı (ana birim) → kuruş. */
 export const priceMinor = (price: number | null) => price === null || !Number.isFinite(price) || price < 0 ? null : Math.round(price * 100);
 
 /** Kesin eşleşen ve toplamı doğrulanmış tekliflerden en düşük ve ortanca toplam. */
 export function marketRange(result: MarketInput): PriceMarket {
-  const verified = result.offers.filter(o => o.group === "verified" && o.match === "exact" && o.currency === result.currency && o.total !== null);
+  // Aynı satıcının aynı ilanı (ürün kimliği ve bağlantısı aynı, yalnızca sırası farklı) bir kez sayılır; en düşük toplamı kalır.
+  const unique = new Map<string, MarketInput["offers"][number]>();
+  for (const o of result.offers) {
+    if (o.group !== "verified" || o.match !== "exact" || o.currency !== result.currency || o.total === null) continue;
+    const key = JSON.stringify([o.store.trim().toLocaleLowerCase("tr"), o.productId, o.links.merchant ?? o.links.google]);
+    const seen = unique.get(key);
+    if (!seen || o.total < seen.total!) unique.set(key, o);
+  }
+  const verified = [...unique.values()];
   const totals = verified.map(o => o.total!).sort((a, b) => a - b);
   const mid = totals.length >> 1;
   const median = !totals.length ? null : totals.length % 2 ? totals[mid] : Math.round((totals[mid - 1] + totals[mid]) / 2);
@@ -126,9 +140,14 @@ export function requiredSale(costs: Pick<ProfitInputs, "purchase" | "shipping" |
  * başabaşın) altına indirilmez. Maliyet kaydı, mağaza fiyatı, aynı para birimi, doğrulanmış model ve en az
  * `minVerifiedOffers` teklif yoksa sayısal öneri yerine gerekçeli İncele döner.
  */
-export function priceAdvice({listing, record, result, target}: {
-  listing: PriceListing; record: ProfitInputs | null; result: MarketInput; target: number | null;
+/**
+ * link: aramanın seçili ürüne bağlanamama gerekçesi (`listingLink`, market.ts) ya da null. shared: aynı SKU başka
+ * varyantta da var (`sharedSku`). target: "invalid" geçersiz dolu hedef alanıdır; düzeltilene kadar sayısal öneri yok.
+ */
+export function priceAdvice({listing, record, result, target: rawTarget, link = null, shared = false}: {
+  listing: PriceListing; record: ProfitInputs | null; result: MarketInput; target: number | null | "invalid"; link?: string | null; shared?: boolean;
 }): PriceAdvice {
+  const target = rawTarget === "invalid" ? null : rawTarget;
   const market = marketRange(result), current = listing.price, reasons: string[] = [];
   const base = {current, target, market, suggested: null, floor: null, suggestedProfit: null,
     diffMin: current !== null && market.min !== null && listing.currency === market.currency ? current - market.min : null,
@@ -140,8 +159,12 @@ export function priceAdvice({listing, record, result, target}: {
   if (listing.currency !== market.currency) reasons.push(`Piyasa teklifleri ${market.currency}; ürün ${listing.currency}. Para birimleri karıştırılmaz.`);
   if (result.modelCheck !== "verified") reasons.push("Ürün eşleşmesi belirsiz: aramayı tam model adı veya barkodla daraltın.");
   else if (market.count < minVerifiedOffers) reasons.push(`Yeterli doğrulanmış teklif yok: ${market.count} / ${minVerifiedOffers}. Farklı varyant, uyumlu parça ve kargosu bilinmeyen teklifler sayılmaz.`);
+  if (link) reasons.push(link);
+  if (shared) reasons.push("Bu mağazada aynı SKU'yu taşıyan başka bir ürün veya varyant var; kârlılık kaydı hangi varyanta ait olduğu bilinemediği için kullanılmadı.");
+  if (rawTarget === "invalid") reasons.push("Hedef birim kâr geçersiz: tutarı 150,00 biçiminde yazın veya alanı boşaltın.");
   if (usable && current !== null && usable.sale !== current) reasons.push(`Kârlılık kaydındaki satış fiyatı ${money(usable.sale, listing.currency)}; hesapta mağaza fiyatı ${money(current, listing.currency)} kullanıldı.`);
-  const blocked = !usable || current === null || listing.currency !== market.currency || result.modelCheck !== "verified" || market.count < minVerifiedOffers;
+  const blocked = !usable || current === null || listing.currency !== market.currency || result.modelCheck !== "verified" || market.count < minVerifiedOffers
+    || !!link || shared || rawTarget === "invalid";
   if (blocked) return {...base, action: "review", currentProfit, reasons};
 
   const goal = market.min!, floor = requiredSale(usable!, target ?? 0);
@@ -152,20 +175,26 @@ export function priceAdvice({listing, record, result, target}: {
     ({...base, action, suggested, floor, currentProfit, suggestedProfit: suggested === null ? null : at(suggested), reasons: [why, ...reasons]});
   if (floor === null) return done("review", null, "Komisyon oranıyla kâr eden bir satış fiyatı hesaplanamıyor.");
   const goalText = "En düşük doğrulanmış teklif " + money(goal, listing.currency) + " (kargo dahil)";
+  const fmt = (n: number) => money(n, listing.currency);
+  const Limit = limit[0].toUpperCase() + limit.slice(1);
+  // Mevcut fiyatta bile alt sınır karşılanmıyorsa fiyatı piyasanın üstüne taşıyan sayısal öneri verilmez.
+  if (floor > current!) {
+    return done("review", null, floor > goal
+      ? `${Limit} için en az ${fmt(floor)} gerekir; bu, en düşük doğrulanmış teklifin (${fmt(goal)}, kargo dahil) ${fmt(floor - goal)} üzerinde. Mevcut fiyatta birim kâr ${fmt(at(current!))}. Maliyetleri veya hedefi gözden geçirin.`
+      : `${goalText}; mevcut fiyatta ${limit} karşılanmıyor. Maliyetleri veya hedefi gözden geçirin.`);
+  }
   if (current! > goal) {
     const next = Math.max(goal, floor);
     if (next < current!) {
       return done("lower", next, next === goal
-        ? `${goalText}; bu fiyatta birim kâr ${money(at(goal), listing.currency)} ve ${limit} karşılanıyor.`
-        : `${goalText}; bu fiyatta birim kâr ${money(at(goal), listing.currency)} olur ve ${limit} altında kalır. ${limit[0].toUpperCase() + limit.slice(1)} korunarak inilebilecek en düşük fiyat ${money(next, listing.currency)}.`);
+        ? `${goalText}; bu fiyatta birim kâr ${fmt(at(goal))} ve ${limit} karşılanıyor.`
+        : `${goalText}; bu fiyatta birim kâr ${fmt(at(goal))} olur ve ${limit} altında kalır. ${Limit} korunarak inilebilecek en düşük fiyat ${fmt(next)}; bu fiyat en düşük doğrulanmış tekliften ${fmt(next - goal)} yüksektir.`);
     }
-    if (floor > current!) return done("review", null, `${goalText}; mevcut fiyatta bile ${limit} karşılanmıyor. Maliyetleri veya hedefi gözden geçirin.`);
     return done("keep", current, `${goalText}; fiyatı indirmek ${limit} altına düşürür.`);
   }
   if (current! < goal) {
-    const next = Math.max(goal, floor);
-    return done("raise", next, `${goalText}; fiyatınız bunun ${money(goal - current!, listing.currency)} altında. ${money(next, listing.currency)} fiyatında en düşük teklif olarak kalırsınız.`);
+    // floor ≤ current < goal: en düşük teklife kadar yükseltmek alt sınırı da karşılar.
+    return done("raise", goal, `${goalText}; fiyatınız bunun ${fmt(goal - current!)} altında. ${fmt(goal)} fiyatında en düşük doğrulanmış teklifle aynı fiyatta olursunuz.`);
   }
-  if (floor > current!) return done("review", null, `${goalText}; aynı fiyatta ${limit} karşılanmıyor. Maliyetleri veya hedefi gözden geçirin.`);
   return done("keep", current, `${goalText}; fiyatınız en düşük doğrulanmış teklifle aynı.`);
 }

@@ -3,11 +3,13 @@
 import { useState } from "react";
 import { CircleAlert, ExternalLink, Info } from "lucide-react";
 import { type Product, dateTime, recordKey, salesChannelIds, salesNames } from "@/lib/commerce/model";
-import type { MarketResult } from "@/lib/commerce/market";
-import { findRecord, money, parseMinor, priceActionNames, priceAdvice, priceMinor, signClass, type ProfitRecord } from "@/lib/commerce/profit";
+import { listingLink, type MarketResult } from "@/lib/commerce/market";
+import { findRecord, money, parseMinor, priceActionNames, priceAdvice, priceMinor, sharedSku, signClass, type ProfitRecord } from "@/lib/commerce/profit";
 
-export const listingOf = (p: Product) => ({sku: p.sku, name: p.name, channel: p.channel, account: p.channel === "manual" ? undefined : p.account,
-  currency: p.currency, price: priceMinor(p.price)});
+export const listingOf = (p: Product) => ({id: recordKey(p), sku: p.sku, name: p.name, barcode: p.barcode,
+  channel: p.channel, account: p.channel === "manual" ? undefined : p.account, currency: p.currency, price: priceMinor(p.price)});
+/** Seçili ürünün kendi aramasının sorgusu (ürün adı, 120 karakter). */
+export const productQuery = (p: Product) => p.name.trim().slice(0, 120);
 const storeName = (p: Product) => salesNames[p.channel] + (p.account && p.channel !== "manual" ? " · " + p.account : "");
 
 /** Katalogdan ürün seçimi; seçilen ürünün adı (barkodu varsa barkod düğmesiyle) aramaya taşınır. */
@@ -31,14 +33,16 @@ export function CatalogPicker({catalog, selected, onSelect, disabled}: {
   </div>;
 }
 
-export function PriceAdviceCard({product, records, recordsError, result}: {
-  product: Product; records: ProfitRecord[] | null; recordsError: string; result: MarketResult;
+export function PriceAdviceCard({product, catalog, records, recordsError, result}: {
+  product: Product; catalog: Product[]; records: ProfitRecord[] | null; recordsError: string; result: MarketResult;
 }) {
   const [targetText, setTargetText] = useState("");
   const listing = listingOf(product);
-  const target = targetText.trim() ? parseMinor(targetText) : null;
+  // Boş alan: hedef yok (başabaş). Dolu ama geçersiz alan: hedef düzeltilene kadar sayısal öneri yok.
+  const parsed = targetText.trim() ? parseMinor(targetText) : null;
+  const target = targetText.trim() && parsed === null ? "invalid" as const : parsed;
   const record = records ? findRecord(records, listing) : null;
-  const advice = priceAdvice({listing, record, result, target});
+  const advice = priceAdvice({listing, record, result, target, link: listingLink(listing, result), shared: sharedSku(catalog.map(listingOf), listing)});
   const c = listing.currency, m = advice.market;
   const value = (n: number | null, code = c) => n === null ? "—" : money(n, code);
   const diff = (n: number | null) => n === null ? "—" : (n > 0 ? "+" : n < 0 ? "−" : "") + money(Math.abs(n), c);
@@ -59,13 +63,13 @@ export function PriceAdviceCard({product, records, recordsError, result}: {
       <div><dt>Önerilen fiyat</dt><dd>{advice.action === "review" ? "—" : value(advice.suggested)}</dd></div>
       <div><dt>Önerilen fiyatta birim kâr</dt><dd className={advice.suggestedProfit === null ? undefined : signClass(advice.suggestedProfit)}>{advice.action === "review" ? "—" : value(advice.suggestedProfit)}</dd></div>
       <div><dt><label htmlFor="market-target">Hedef birim kâr (isteğe bağlı)</label></dt>
-        <dd><input id="market-target" inputMode="decimal" value={targetText} onChange={e => setTargetText(e.target.value)} placeholder="ör. 150,00" aria-invalid={target === null && !!targetText.trim()}/>
-          {target === null && !!targetText.trim() && <small className="market-reason">Tutarı 150,00 biçiminde yazın.</small>}</dd></div>
+        <dd><input id="market-target" inputMode="decimal" value={targetText} onChange={e => setTargetText(e.target.value)} placeholder="ör. 150,00" aria-invalid={target === "invalid"}/>
+          {target === "invalid" && <small className="market-reason">Tutarı 150,00 biçiminde yazın.</small>}</dd></div>
     </dl>
     <ul className="market-advice-reasons">{advice.reasons.map(r => <li key={r}>{r}</li>)}</ul>
     {m.sources.length > 0 && <details className="market-advice-sources"><summary>Kaynaklar · {m.count} doğrulanmış teklif · kontrol {dateTime(m.checkedAt, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}</summary>
       <ul>{m.sources.map((s, i) => <li key={i}>{s.store} · {money(s.total, m.currency)} (kargo dahil){s.link && <> · <a href={s.link} target="_blank" rel="noopener noreferrer">Teklif<ExternalLink size={12} aria-hidden="true"/><span className="sr-only"> (yeni sekmede açılır)</span></a></>}</li>)}</ul>
     </details>}
-    <p className="market-hint"><Info size={13} aria-hidden="true"/> Salt okunur öneri: mağaza fiyatı değiştirilmez. Maliyetler Ürün kârlılığındaki aynı mağaza, para birimi ve SKU kaydından alınır; piyasa toplamı müşterinin ödediği kargoyu içerir, satıcı kargo maliyeti kayıttan gelir.</p>
+    <p className="market-hint"><Info size={13} aria-hidden="true"/> Salt okunur öneri: mağaza fiyatı değiştirilmez. Piyasa toplamı müşterinin ödediği kargoyu içerir; mağaza fiyatınız müşteriye ek kargo yansıtmadığınız (kargo dahil) varsayımıyla bu toplamla karşılaştırılır. Satıcı kargo maliyeti ve diğer maliyetler Ürün kârlılığındaki aynı mağaza, para birimi ve SKU kaydından gelir.</p>
   </section>;
 }

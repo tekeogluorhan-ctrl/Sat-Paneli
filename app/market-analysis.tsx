@@ -4,7 +4,7 @@ import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucid
 import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
 import { countText, dateTime, type Product } from "@/lib/commerce/model";
 import { money, type ProfitRecord } from "@/lib/commerce/profit";
-import { CatalogPicker, PriceAdviceCard } from "./market-advice";
+import { CatalogPicker, PriceAdviceCard, productQuery } from "./market-advice";
 
 type Reply = { result?: MarketResult; error?: string; code?: string };
 type State =
@@ -101,7 +101,7 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn
     setProduct(next);
     if (!next) return;
     void loadRecords();
-    const query = next.name.trim().slice(0, 120);
+    const query = productQuery(next);
     setText(query); void search(query);
   }
 
@@ -149,7 +149,7 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn
           <OfferLinks o={winner}/>
         </> : <span>Doğrulanmış toplam yok: aynı varyantta fiyatı ve kargosu birlikte bilinen bir {result.currency} teklifi bulunamadı.</span>}
       </div>}
-      {product && <PriceAdviceCard product={product} records={records} recordsError={recordsError} result={result}/>}
+      {product && <PriceAdviceCard product={product} catalog={catalog} records={records} recordsError={recordsError} result={result}/>}
       {result.offers.length > 0 && (result.modelCheck !== "verified" || result.alternatives.length > 0) && <div className="notice info market-models">
         <Info size={17} aria-hidden="true"/>
         <div>
