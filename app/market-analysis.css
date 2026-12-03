@@ -71,3 +71,18 @@
 .market-advice-grid input{width:100%;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit}
 .market-advice-reasons{margin:0;padding-left:18px;display:grid;gap:4px;font-size:.88rem}
 .market-advice-sources summary{cursor:pointer;font-size:.85rem}.market-advice-sources ul{margin:6px 0 0;padding-left:18px;font-size:.85rem}
+/* Piyasa özeti ve yeniden alım senaryosu (#27) */
+.market-stats{padding:14px 18px;display:grid;gap:10px}
+.market-stats h3{font-size:1rem;margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.market-stats h3 small{color:var(--muted);font-weight:500;font-size:.78rem}
+.market-stats-table tbody th{color:inherit;font-size:.86rem;white-space:normal;padding:10px;border-bottom:1px solid var(--line)}
+.market-stats-table tbody tr:last-child th{border-bottom:0}
+.market-stats-table tbody th small{display:block;color:var(--muted);font-weight:500;font-size:.74rem}
+.market-stats .market-best-card{padding:4px 0 4px 14px}
+.market-stats .market-links{flex-direction:row;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.market-rebuy{border-left-color:#2f8a57}
+@media(max-width:720px){
+  .market-stats-table tr{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .market-stats-table tbody th{display:block;grid-column:1/-1;border:0;padding:0}
+  .market-stats-table td::before{content:attr(data-head);display:block;color:var(--muted);font-size:.72rem;font-weight:500}
+}

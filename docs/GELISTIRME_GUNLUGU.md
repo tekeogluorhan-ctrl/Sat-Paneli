@@ -221,3 +221,18 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: BigInt değerleri `BigInt(...)` ile üretilir (hedef ES2017 korunur). "Fiziki kayıt yok" kesin bağsızlık (`physicalLinked === false`) ister.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: `npm test` 134/134. ES2017 hedefli kısmi tür denetiminde TS2737 sıfır, kalan bulgular `main` ile aynı. `npx tsc --noEmit`, `npm run build`, `npm run lint`, `npm run test:api` ağ kapalı olduğu için çalıştırılamadı; ekran tarayıcıda denenmedi.
+
+## 2026-12-03 · #27 Piyasa Analizi: en düşük fiyat, ortalama ve yeniden alım senaryosu · PR #29 · Yazan: Claude
+- Ne değişti:
+  - Piyasa Analizi'nde her aramaya "Piyasa özeti" eklendi: ilan fiyatı ve kargo dahil toplam için ayrı en düşük, ortalama ve teklif sayısı, ayrıca yeniden alım referansı (satıcı, ilan fiyatı, kargo, toplam, kaynak, son kontrol).
+  - Kendi ürünüm akışına "Yeniden alım senaryosu" kartı eklendi: mevcut birim kâr, kayıtlı fiziki alış maliyeti, geçici senaryo maliyetiyle birim kâr ve başabaş.
+  - Ürünler ve Stok detayına "Piyasada ara" eklendi.
+- Mimari kararlar / yeni kurallar:
+  - Ortalama aritmetik ve tek yuvarlamalıdır. Aynı ilan, `marketRange` ile ortak `offerKey` kuralına göre bir kez sayılır.
+  - Fiziki maliyet yalnızca kesin bağlı tek fiziki kayıttan okunur (`linkedPhysical`).
+  - Senaryo salt okunur ve 1 satış birimi içindir.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan:
+  - Bu oturumda `npm test` 144/144 geçti. Kısmi tür denetimi `main` ile aynı sonucu verdi.
+  - `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+  - Ekran tarayıcıda denenmedi. Canlı doğrulama için gerçek SKU ve kârlılık kaydı gerekiyor.

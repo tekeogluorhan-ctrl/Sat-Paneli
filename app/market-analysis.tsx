@@ -1,10 +1,10 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucide-react";
 import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
-import { countText, dateTime, type Product } from "@/lib/commerce/model";
-import { money, type ProfitRecord } from "@/lib/commerce/profit";
-import { CatalogPicker, PriceAdviceCard, productQuery } from "./market-advice";
+import { countText, dateTime, recordKey, type Product } from "@/lib/commerce/model";
+import { marketStats, type ProfitRecord } from "@/lib/commerce/profit";
+import { CatalogPicker, MarketStatsPanel, PriceAdviceCard, RebuyCard, productQuery } from "./market-advice";
 
 type Reply = { result?: MarketResult; error?: string; code?: string };
 type State =
@@ -51,13 +51,41 @@ function OfferTable({offers, winnerId, caption}: {offers: MarketOffer[]; winnerI
   </table></div>;
 }
 
-export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn: boolean; signInUrl: string; catalog: Product[]}) {
-  const [text, setText] = useState("");
+/**
+ * request: Ürünler ve Stok detayındaki "Piyasada ara" ile gelen ürün. Katalogdaki aynı kayıt (kanal, mağaza, kayıt kimliği)
+ * seçilir, tam ürün adı arama alanına yazılır; arama kullanıcı başlatana kadar yapılmaz.
+ */
+export default function MarketAnalysis({signedIn, signInUrl, catalog, physical, request, clearRequest}: {
+  signedIn: boolean; signInUrl: string; catalog: Product[]; physical: Product[]; request: Product | null; clearRequest: () => void;
+}) {
+  // Sekme her açılışta yeniden kurulur; gelen ürün ilk değerden okunur.
+  const [incoming] = useState(() => request ? {product: catalog.find(p => recordKey(p) === recordKey(request)) ?? null, name: request.name} : null);
+  const [text, setText] = useState(() => incoming?.product ? productQuery(incoming.product) : "");
   const [state, setState] = useState<State>({status: "idle"});
   // Kendi ürünüm: kârlılık kayıtları ilk seçimde bir kez okunur (oturumdaki kullanıcıya ait kayıtlar).
-  const [product, setProduct] = useState<Product | null>(null);
+  const [product, setProduct] = useState<Product | null>(() => incoming?.product ?? null);
   const [records, setRecords] = useState<ProfitRecord[] | null>(null), [recordsError, setRecordsError] = useState("");
   const pending = useRef<AbortController | null>(null);
+  const recordsLoaded = useRef(false);
+  const loadRecords = useCallback(async () => {
+    if (recordsLoaded.current) return;
+    recordsLoaded.current = true;
+    try {
+      const response = await fetch("/api/profits", {cache: "no-store"});
+      const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string} | null;
+      if (!response.ok || !Array.isArray(reply?.records)) throw new Error(reply?.error || "Kârlılık kayıtları yüklenemedi.");
+      setRecords(reply.records); setRecordsError("");
+    } catch (e) {
+      recordsLoaded.current = false;
+      setRecordsError(e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi.");
+    }
+  }, []);
+  // Gelen istek bir kez işlenir; ürün katalogda bulunduysa kârlılık kayıtları okunur (arama yapılmaz).
+  useEffect(() => {
+    if (!request) return;
+    clearRequest();
+    if (incoming?.product && signedIn) void loadRecords();
+  }, [request, clearRequest, incoming, signedIn, loadRecords]);
   // Sayfadan çıkınca süren arama iptal edilir.
   useEffect(() => {
     const request = pending;
@@ -88,15 +116,6 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn
     }
   }
 
-  async function loadRecords() {
-    if (records !== null) return;
-    try {
-      const response = await fetch("/api/profits", {cache: "no-store"});
-      const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string} | null;
-      if (!response.ok || !Array.isArray(reply?.records)) throw new Error(reply?.error || "Kârlılık kayıtları yüklenemedi.");
-      setRecords(reply.records); setRecordsError("");
-    } catch (e) { setRecordsError(e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi."); }
-  }
   function choose(next: Product | null) {
     setProduct(next);
     if (!next) return;
@@ -113,7 +132,7 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn
     similar: result.offers.filter(o => o.group === "similar"),
     noPrice: result.offers.filter(o => o.group === "no-price"),
   } : null;
-  const winner = result?.offers.find(o => o.id === result.winnerId) ?? null;
+  const stats = result ? marketStats(result) : null;
 
   return <section className="market" aria-labelledby="market-search-title">
     <form className="panel market-form" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void search(text); }} role="search">
@@ -131,6 +150,9 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn
       <p className="market-hint">Arama yalnızca siz başlattığınızda yapılır. Sonuçlar kaydedilmez; mağaza fiyatı veya stok değiştirilmez.</p>
     </form>
 
+    {incoming && state.status === "idle" && (!incoming.product || product === incoming.product) && (incoming.product
+      ? <p className="notice info market-incoming" role="status"><Info size={17} aria-hidden="true"/><span>Ürünler ve Stok'tan “{incoming.name}” seçildi. Aramayı başlatmak için Ara'ya basın{incoming.product.barcode && /^\d{8,14}$/.test(incoming.product.barcode) ? " veya barkodla arayın" : ""}.</span></p>
+      : <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/><span>“{incoming.name}” Piyasa Analizi kataloğunda bulunamadı; ürünü listeden seçin.</span></p>)}
     {state.status === "loading" && <p className="market-status" role="status"><RefreshCw className="spin" size={15} aria-hidden="true"/>“{state.query}” için teklifler aranıyor…</p>}
     {state.status === "error" && <div className={"notice " + (state.code === "not_configured" ? "info" : "warning")} role="alert">
       {state.code === "not_configured" ? <Info size={17}/> : <CircleAlert size={17}/>}<span>{state.error}</span></div>}
@@ -141,15 +163,9 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog}: {signedIn
         <div className="market-muted">Son kontrol {dateTime(result.checkedAt, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})} · Kaynak: Google Shopping (SerpApi)</div>
       </div>
       {!result.offers.length && <div className="panel empty">Bu arama için teklif bulunamadı. Farklı bir ürün adı, model veya barkod deneyin.</div>}
-      {result.offers.length > 0 && <div className={"panel market-best-card" + (winner ? "" : " market-none")} role="status">
-        {winner ? <>
-          <span className="market-muted">En düşük doğrulanmış toplam ({result.currency}, kargo dahil)</span>
-          <strong className="market-best-total">{money(winner.total!, result.currency)}</strong>
-          <span>{winner.store} · {money(winner.price!, result.currency)} + {winner.shipping.amount ? money(winner.shipping.amount, result.currency) : "ücretsiz kargo"}</span>
-          <OfferLinks o={winner}/>
-        </> : <span>Doğrulanmış toplam yok: aynı varyantta fiyatı ve kargosu birlikte bilinen bir {result.currency} teklifi bulunamadı.</span>}
-      </div>}
+      {result.offers.length > 0 && stats && <MarketStatsPanel stats={stats}/>}
       {product && <PriceAdviceCard product={product} catalog={catalog} records={records} recordsError={recordsError} result={result}/>}
+      {product && stats && <RebuyCard product={product} physical={physical} catalog={catalog} records={records} result={result} stats={stats}/>}
       {result.offers.length > 0 && (result.modelCheck !== "verified" || result.alternatives.length > 0) && <div className="notice info market-models">
         <Info size={17} aria-hidden="true"/>
         <div>

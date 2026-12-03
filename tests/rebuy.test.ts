@@ -100,7 +100,7 @@ test("yeniden alım: mevcut kâr 200,00; 750,00 TL senaryoda kâr 50,00, başaba
 
 test("boş/geçersiz girdi, eksik gider, belirsiz model, başka arama ve uyuşmayan para biriminde sayısal kâr yok", () => {
   const result = run("Arçelik TKM 3341", issueRows);
-  const base = {listing, record, result, cost: 75000 as number | null | "invalid", link: null as string | null};
+  const base = {listing, record: record as ProfitRecord | null, result, cost: 75000 as number | null | "invalid", link: null as string | null};
   const empty = (over: Partial<typeof base> & {shared?: boolean}) => {
     const s = rebuyScenario({...base, ...over});
     return [s.profit, s.breakEven];

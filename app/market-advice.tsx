@@ -4,7 +4,9 @@ import { useState } from "react";
 import { CircleAlert, ExternalLink, Info } from "lucide-react";
 import { type Product, dateTime, recordKey, salesChannelIds, salesNames } from "@/lib/commerce/model";
 import { listingLink, type MarketResult } from "@/lib/commerce/market";
-import { findRecord, money, parseMinor, priceActionNames, priceAdvice, priceMinor, sharedSku, signClass, type ProfitRecord } from "@/lib/commerce/profit";
+import { linkedPhysical, physicalCurrency } from "@/lib/commerce/inventory";
+import { findRecord, money, parseMinor, priceActionNames, priceAdvice, priceMinor, rebuyScenario, sharedSku, signClass,
+  type MarketStats, type ProfitRecord } from "@/lib/commerce/profit";
 
 export const listingOf = (p: Product) => ({id: recordKey(p), sku: p.sku, name: p.name, barcode: p.barcode,
   channel: p.channel, account: p.channel === "manual" ? undefined : p.account, currency: p.currency, price: priceMinor(p.price)});
@@ -71,5 +73,82 @@ export function PriceAdviceCard({product, catalog, records, recordsError, result
       <ul>{m.sources.map((s, i) => <li key={i}>{s.store} · {money(s.total, m.currency)} (kargo dahil){s.link && <> · <a href={s.link} target="_blank" rel="noopener noreferrer">Teklif<ExternalLink size={12} aria-hidden="true"/><span className="sr-only"> (yeni sekmede açılır)</span></a></>}</li>)}</ul>
     </details>}
     <p className="market-hint"><Info size={13} aria-hidden="true"/> Salt okunur öneri: mağaza fiyatı değiştirilmez. Piyasa toplamı müşterinin ödediği kargoyu içerir; mağaza fiyatınız müşteriye ek kargo yansıtmadığınız (kargo dahil) varsayımıyla bu toplamla karşılaştırılır. Satıcı kargo maliyeti ve diğer maliyetler Ürün kârlılığındaki aynı mağaza, para birimi ve SKU kaydından gelir.</p>
+  </section>;
+}
+
+const checked = (at: number) => dateTime(at, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
+
+/** İlan fiyatı ve kargo dahil toplam için ayrı en düşük, aritmetik ortalama ve teklif sayısı; yeniden alım referansı (#27). */
+export function MarketStatsPanel({stats}: {stats: MarketStats}) {
+  const c = stats.currency, r = stats.reference;
+  const value = (n: number | null) => n === null ? "—" : money(n, c);
+  return <section className="panel market-stats" aria-labelledby="market-stats-title">
+    <h3 id="market-stats-title">Piyasa özeti <small>{c} · aynı model, varyant, durum ve paket adedi · aynı ilan bir kez sayılır</small></h3>
+    <div className="market-table-wrap"><table className="market-table market-stats-table">
+      <caption className="sr-only">İlan fiyatı ve kargo dahil toplam istatistikleri</caption>
+      <thead><tr><th scope="col">Grup</th><th scope="col" className="num">En düşük</th><th scope="col" className="num">Ortalama</th><th scope="col" className="num">Teklif</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" data-head="Grup">İlan fiyatı<small>Kargo bilgisi boş veya koşullu olabilir</small></th>
+          <td data-head="En düşük" className="num">{value(stats.listing.min)}</td><td data-head="Ortalama" className="num">{value(stats.listing.average)}</td>
+          <td data-head="Teklif" className="num">{stats.listing.count}</td></tr>
+        <tr><th scope="row" data-head="Grup">Kargo dahil toplam<small>Yalnızca kargosu doğrulanmış teklifler</small></th>
+          <td data-head="En düşük" className="num">{value(stats.delivery.min)}</td><td data-head="Ortalama" className="num">{value(stats.delivery.average)}</td>
+          <td data-head="Teklif" className="num">{stats.delivery.count}</td></tr>
+      </tbody>
+    </table></div>
+    <div className={"market-best-card" + (r ? "" : " market-none")} role="status">
+      {r ? <>
+        <span className="market-muted">Yeniden alım referansı · en düşük doğrulanmış toplam ({c}, kargo dahil)</span>
+        <strong className="market-best-total">{money(r.total, c)}</strong>
+        <span>{r.store} · ilan {money(r.price, c)} + {r.shipping ? "kargo " + money(r.shipping, c) : "ücretsiz kargo"}</span>
+        <span className="market-links">{r.link ? <a href={r.link} target="_blank" rel="noopener noreferrer">Kaynak teklif<ExternalLink size={12} aria-hidden="true"/>
+          <span className="sr-only"> (yeni sekmede açılır)</span></a> : <span className="market-muted">Bağlantı yok</span>}
+          <span className="market-muted">Son kontrol {checked(r.checkedAt)}</span></span>
+        <small className="market-muted">Bulunabilirlik ve teslimat tutarını kaynak sayfasında teyit edin.</small>
+      </> : <span>Doğrulanmış teslimat toplamı yok: aynı varyantta fiyatı ve kargosu birlikte bilinen bir {c} teklifi bulunamadı; yeniden alım toplamı boş.{stats.listing.count > 0 ? " İlan fiyatı istatistiği kargo hariçtir." : ""}</span>}
+    </div>
+  </section>;
+}
+
+/**
+ * Yeniden alım senaryosu (#27): 1 satış birimi için geçici alış maliyetiyle mevcut satış fiyatındaki birim kâr ve başabaş.
+ * Salt okunur ve geçici: girdi kaydedilmez; kayıtlı alış maliyeti, kârlılık kaydı ve mağaza fiyatı değişmez.
+ */
+export function RebuyCard({product, physical, catalog, records, result, stats}: {
+  product: Product; physical: Product[]; catalog: Product[]; records: ProfitRecord[] | null; result: MarketResult; stats: MarketStats;
+}) {
+  const [costText, setCostText] = useState("");
+  const listing = listingOf(product);
+  const parsed = costText.trim() ? parseMinor(costText) : null;
+  const cost = costText.trim() && parsed === null ? "invalid" as const : parsed;
+  const link = listingLink(listing, result);
+  const own = linkedPhysical(product, physical);
+  const ownCost = own && typeof own.unitCost === "number" ? own.unitCost : null;
+  const s = rebuyScenario({listing, record: records ? findRecord(records, listing) : null, result, cost, link,
+    shared: sharedSku(catalog.map(listingOf), listing), physicalCost: ownCost, physicalCurrency});
+  const c = listing.currency, ref = link ? null : stats.reference;
+  const value = (n: number | null, code = c) => n === null ? "—" : money(n, code);
+  const diff = (n: number | null) => n === null ? "—" : (n > 0 ? "+" : n < 0 ? "−" : "") + money(Math.abs(n), c);
+  return <section className="panel market-advice market-rebuy" aria-labelledby="market-rebuy-title">
+    <div className="market-advice-head">
+      <div><h3 id="market-rebuy-title">Yeniden alım senaryosu</h3>
+        <span className="market-muted">1 satış birimi · {product.name} · {storeName(product)}{product.sku ? " · " + product.sku : ""}</span></div>
+    </div>
+    <dl className="market-advice-grid">
+      <div><dt>Mevcut satış fiyatı</dt><dd>{value(s.current)}</dd></div>
+      <div><dt>Mevcut birim kâr</dt><dd className={s.currentProfit === null ? undefined : signClass(s.currentProfit)}>{value(s.currentProfit)}</dd></div>
+      <div><dt>Kayıtlı fiziki alış maliyeti</dt><dd>{!own ? <span className="market-muted">Kesin bağlı fiziki kayıt yok</span>
+        : ownCost === null ? <span className="market-muted">Maliyet girilmedi</span> : <>{money(ownCost, physicalCurrency)} <small>KDV hariç, {physicalCurrency}</small></>}</dd></div>
+      <div><dt>Piyasa referansı (kargo dahil)</dt><dd>{ref ? <>{money(ref.total, stats.currency)} <small>{ref.store}</small></> : "—"}</dd></div>
+      <div><dt><label htmlFor="market-rebuy-cost">Senaryo alış maliyeti</label></dt>
+        <dd><input id="market-rebuy-cost" inputMode="decimal" value={costText} onChange={e => setCostText(e.target.value)} placeholder="ör. 750,00" aria-invalid={cost === "invalid"}
+          aria-describedby="market-rebuy-basis"/>
+          {cost === "invalid" && <small className="market-reason">Tutarı 750,00 biçiminde yazın.</small>}</dd></div>
+      <div><dt>Senaryoda birim kâr</dt><dd className={s.profit === null ? undefined : signClass(s.profit)}>{value(s.profit)}</dd></div>
+      <div><dt>Başabaş satış fiyatı</dt><dd>{value(s.breakEven)}</dd></div>
+      <div><dt>Kayıtlı maliyete göre fark</dt><dd>{diff(s.physicalDiff)}</dd></div>
+    </dl>
+    {s.reasons.length > 0 && <ul className="market-advice-reasons">{s.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
+    <p className="market-hint" id="market-rebuy-basis"><Info size={13} aria-hidden="true"/> Senaryo maliyetini {c} olarak, 1 satış biriminin (paketli üründe aynı paketin 1 paketi) tedarik kargosu dahil, Ürün kârlılığı kaydıyla aynı vergi esasında girin. Piyasa referansı ve fiziki alış maliyeti yalnızca karşılaştırma içindir; otomatik KDV veya kur dönüşümü yapılmaz. Satıcı satış kargosu, diğer gider ve komisyon aynı mağaza, para birimi ve SKU kaydından gelir. Hesap geçicidir; kayıtlı maliyet, stok değeri ve mağaza fiyatı değişmez.</p>
   </section>;
 }
