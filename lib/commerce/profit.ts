@@ -75,3 +75,97 @@ export function parseMinor(input: string, optional = false): number | null {
   return Number.isSafeInteger(result)&&result<=maxMoney ? result : null;
 }
 export const inputMinor = (n:number) => (n/100).toLocaleString("tr-TR",{useGrouping:false,maximumFractionDigits:2});
+
+// ── Fiyat ve kâr önerisi (#21) ──────────────────────────────────────────────────────────────────
+// Öneri salt okunurdur; mağaza fiyatı değiştirilmez. Tutarlar kuruştur. Piyasa aralığı yalnızca kesin eşleşen,
+// fiyatı ve kargosu bilinen, ürünle aynı para birimindeki tekliflerden (kargo dahil toplam) kurulur; benzer teklifler
+// (farklı varyant, uyumlu yedek parça…) aralığa ve hesaba girmez. Satıcının kargo maliyeti kârlılık kaydından gelir;
+// teklifteki müşteri kargosu satıcı maliyeti sayılmaz.
+export type PriceAction = "lower" | "keep" | "raise" | "review";
+export const priceActionNames: Record<PriceAction, string> = {lower: "Düşür", keep: "Koru", raise: "Yükselt", review: "İncele"};
+/** Önerinin dayandığı en az doğrulanmış teklif sayısı. */
+export const minVerifiedOffers = 3;
+export type PriceListing = Pick<ProfitInputs, "sku" | "channel" | "account" | "currency"> & { name: string; price: number | null };
+export type PriceSource = { store: string; total: number; link: string | null };
+export type PriceMarket = { currency: string; checkedAt: number; count: number; min: number | null; median: number | null; sources: PriceSource[] };
+export type PriceAdvice = {
+  action: PriceAction; current: number | null; suggested: number | null; target: number | null;
+  market: PriceMarket; diffMin: number | null; diffMedian: number | null;
+  currentProfit: number | null; suggestedProfit: number | null; floor: number | null; reasons: string[];
+};
+type MarketInput = Pick<import("./market").MarketResult, "currency" | "checkedAt" | "modelCheck" | "offers">;
+
+/** Ürünle aynı kanal, mağaza, para birimi ve SKU'daki kârlılık kaydı; SKU yoksa eşleşme yapılmaz. */
+export const findRecord = <T extends ProfitInputs>(records: T[], listing: PriceListing) =>
+  listing.sku ? records.find(r => sameListing(r, listing)) ?? null : null;
+/** Ürün fiyatı (ana birim) → kuruş. */
+export const priceMinor = (price: number | null) => price === null || !Number.isFinite(price) || price < 0 ? null : Math.round(price * 100);
+
+/** Kesin eşleşen ve toplamı doğrulanmış tekliflerden en düşük ve ortanca toplam. */
+export function marketRange(result: MarketInput): PriceMarket {
+  const verified = result.offers.filter(o => o.group === "verified" && o.match === "exact" && o.currency === result.currency && o.total !== null);
+  const totals = verified.map(o => o.total!).sort((a, b) => a - b);
+  const mid = totals.length >> 1;
+  const median = !totals.length ? null : totals.length % 2 ? totals[mid] : Math.round((totals[mid - 1] + totals[mid]) / 2);
+  return {currency: result.currency, checkedAt: result.checkedAt, count: totals.length, min: totals[0] ?? null, median,
+    sources: verified.map(o => ({store: o.store, total: o.total!, link: o.links.merchant ?? o.links.google})).sort((a, b) => a.total - b.total)};
+}
+
+/** Birim kârı hedefe (yoksa başabaşa) taşıyan en düşük satış fiyatı; komisyon yuvarlaması denetlenir. */
+export function requiredSale(costs: Pick<ProfitInputs, "purchase" | "shipping" | "extra" | "commissionBp">, target: number): number | null {
+  if (costs.commissionBp >= 10_000) return null;
+  const fixed = costs.purchase + costs.shipping + costs.extra + target;
+  let sale = Math.max(0, Math.ceil(fixed * 10_000 / (10_000 - costs.commissionBp)));
+  while (sale > 0 && measure({...costs, sale: sale - 1}).profit >= target) sale--;
+  while (measure({...costs, sale}).profit < target) sale++;
+  return sale <= maxMoney ? sale : null;
+}
+
+/**
+ * Düşür / Koru / Yükselt / İncele önerisi. Hedef, en düşük doğrulanmış teklif toplamıdır; fiyat hedef kârın (girilmediyse
+ * başabaşın) altına indirilmez. Maliyet kaydı, mağaza fiyatı, aynı para birimi, doğrulanmış model ve en az
+ * `minVerifiedOffers` teklif yoksa sayısal öneri yerine gerekçeli İncele döner.
+ */
+export function priceAdvice({listing, record, result, target}: {
+  listing: PriceListing; record: ProfitInputs | null; result: MarketInput; target: number | null;
+}): PriceAdvice {
+  const market = marketRange(result), current = listing.price, reasons: string[] = [];
+  const base = {current, target, market, suggested: null, floor: null, suggestedProfit: null,
+    diffMin: current !== null && market.min !== null && listing.currency === market.currency ? current - market.min : null,
+    diffMedian: current !== null && market.median !== null && listing.currency === market.currency ? current - market.median : null};
+  const usable = record && sameListing(record, listing) ? record : null;
+  const currentProfit = usable && current !== null ? measure({...usable, sale: current}).profit : null;
+  if (!usable) reasons.push("Maliyet girdisi yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için alış, kargo, diğer maliyet ve komisyonu kaydedin.");
+  if (current === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
+  if (listing.currency !== market.currency) reasons.push(`Piyasa teklifleri ${market.currency}; ürün ${listing.currency}. Para birimleri karıştırılmaz.`);
+  if (result.modelCheck !== "verified") reasons.push("Ürün eşleşmesi belirsiz: aramayı tam model adı veya barkodla daraltın.");
+  else if (market.count < minVerifiedOffers) reasons.push(`Yeterli doğrulanmış teklif yok: ${market.count} / ${minVerifiedOffers}. Farklı varyant, uyumlu parça ve kargosu bilinmeyen teklifler sayılmaz.`);
+  if (usable && current !== null && usable.sale !== current) reasons.push(`Kârlılık kaydındaki satış fiyatı ${money(usable.sale, listing.currency)}; hesapta mağaza fiyatı ${money(current, listing.currency)} kullanıldı.`);
+  const blocked = !usable || current === null || listing.currency !== market.currency || result.modelCheck !== "verified" || market.count < minVerifiedOffers;
+  if (blocked) return {...base, action: "review", currentProfit, reasons};
+
+  const goal = market.min!, floor = requiredSale(usable!, target ?? 0);
+  const limit = target === null ? "başabaş" : "hedef kâr (" + money(target, listing.currency) + ")";
+  const at = (sale: number) => measure({...usable!, sale}).profit;
+  if (target === null) reasons.push("Hedef kâr girilmedi; alt sınır başabaş fiyatıdır.");
+  const done = (action: PriceAction, suggested: number | null, why: string) =>
+    ({...base, action, suggested, floor, currentProfit, suggestedProfit: suggested === null ? null : at(suggested), reasons: [why, ...reasons]});
+  if (floor === null) return done("review", null, "Komisyon oranıyla kâr eden bir satış fiyatı hesaplanamıyor.");
+  const goalText = "En düşük doğrulanmış teklif " + money(goal, listing.currency) + " (kargo dahil)";
+  if (current! > goal) {
+    const next = Math.max(goal, floor);
+    if (next < current!) {
+      return done("lower", next, next === goal
+        ? `${goalText}; bu fiyatta birim kâr ${money(at(goal), listing.currency)} ve ${limit} karşılanıyor.`
+        : `${goalText}; bu fiyatta birim kâr ${money(at(goal), listing.currency)} olur ve ${limit} altında kalır. ${limit[0].toUpperCase() + limit.slice(1)} korunarak inilebilecek en düşük fiyat ${money(next, listing.currency)}.`);
+    }
+    if (floor > current!) return done("review", null, `${goalText}; mevcut fiyatta bile ${limit} karşılanmıyor. Maliyetleri veya hedefi gözden geçirin.`);
+    return done("keep", current, `${goalText}; fiyatı indirmek ${limit} altına düşürür.`);
+  }
+  if (current! < goal) {
+    const next = Math.max(goal, floor);
+    return done("raise", next, `${goalText}; fiyatınız bunun ${money(goal - current!, listing.currency)} altında. ${money(next, listing.currency)} fiyatında en düşük teklif olarak kalırsınız.`);
+  }
+  if (floor > current!) return done("review", null, `${goalText}; aynı fiyatta ${limit} karşılanmıyor. Maliyetleri veya hedefi gözden geçirin.`);
+  return done("keep", current, `${goalText}; fiyatınız en düşük doğrulanmış teklifle aynı.`);
+}
