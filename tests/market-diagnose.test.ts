@@ -294,3 +294,61 @@ test("yorum 8: kargo metnindeki göreli Markdown bağlantısının hedefi rapora
   assert.equal(scrub("[a [b](/y) c](/x) d](/z)"), "a b c d]");
   assert.deepEqual(leaks(allText(d)), []);
 });
+
+test("yorum 9: iç içe dengeli parantezli Markdown ve göreli href'li HTML bağlantısında etiket kalır, hedef yol tam Markdown raporunda yok", () => {
+  const q = "Apple iPhone 15 128GB";
+  const d = diagnoseMarket(q, response(q, [
+    item(1, "Apple iPhone 15 128 GB Siyah [Ürün sayfası](/urun/(renk(siyah)(128))/detay)", "₺47.679,00",
+      {delivery: "Ücretsiz kargo [Kargo bilgisi](/kargo/(bolge(ic(anadolu)))/sure \"başlık\")"}),
+    item(2, "Apple iPhone 15 128 GB Mavi", "₺47.999,00",
+      {delivery: "Ücretsiz kargo <a href=\"/kargo/takip?no=1\">Kargo takibi</a> ve <A HREF='./iade'>İade koşulları</A> <img src=\"../g/i.png\">"}),
+    item(3, "Apple iPhone 15 128 GB Beyaz <a href=/magaza/gizli>Satıcı sayfası</a>", "₺48.100,00",
+      {delivery: "Ücretsiz kargo [Detay] (/a(b)c) [yarım](/kapanmayan(yol"}),
+  ]), [key]);
+  assert.deepEqual(d.rows.map(r => [r.title, r.delivery]), [
+    ["Apple iPhone 15 128 GB Siyah Ürün sayfası", "Ücretsiz kargo Kargo bilgisi"],
+    ["Apple iPhone 15 128 GB Mavi", "Ücretsiz kargo Kargo takibi ve İade koşulları"],
+    ["Apple iPhone 15 128 GB Beyaz Satıcı sayfası", "Ücretsiz kargo Detay yarım"],
+  ]);
+  // Hesap özgün metinle: hedef ve kapasite bulunur, kargo metni panelce okunur.
+  assert.deepEqual(d.rows.map(r => [r.target, r.capacity]), Array(3).fill([true, "yes"]));
+  assert.deepEqual(d.rows.map(r => r.shipping), ["Ücretsiz", "Koşullu ücretsiz", "Ücretsiz"]);
+  const markdown = diagnosisMarkdown(d);
+  for (const bit of ["/urun", "renk", "siyah)", "/kargo", "bolge", "anadolu", "/sure", "takip?no", "./iade", "../g", "i.png", "/magaza", "gizli",
+    "/a(", "kapanmayan", "href", "HREF", "src", "<", ">", "](", "\\]\\("]) assert.ok(!markdown.includes(bit), `${bit} raporda geçmemeli`);
+  // Tam tablo satırları: görünür etiketler var, hedef yollar yok.
+  assert.deepEqual(markdown.split("\n").filter(l => l.startsWith("| shopping\\_results |")), [
+    "| shopping\\_results | 1 | Apple iPhone 15 128 GB Siyah Ürün sayfası | ₺47.679,00 | Ücretsiz kargo Kargo bilgisi | Ücretsiz | Benzer | Ek model kodu doğrulanamadı | evet | yes |",
+    "| shopping\\_results | 2 | Apple iPhone 15 128 GB Mavi | ₺47.999,00 | Ücretsiz kargo Kargo takibi ve İade koşulları | Koşullu ücretsiz | Karşılaştırılabilir \\(kargo eksik\\) | — | evet | yes |",
+    "| shopping\\_results | 3 | Apple iPhone 15 128 GB Beyaz Satıcı sayfası | ₺48.100,00 | Ücretsiz kargo Detay yarım | Ücretsiz | Karşılaştırılabilir | — | evet | yes |",
+  ]);
+  assert.deepEqual(leaks(allText(d)), []);
+});
+
+test("yorum 10: kısa mağaza adı bağımsız kelime olarak maskelenir; daha uzun kelime ve ürün kodu içindeki eşleşme korunur", () => {
+  const q = "Mipo M17 128 GB";
+  const d = diagnoseMarket(q, response(q, [
+    item(1, "Mipo M17 128 GB Gri XY-200 uyumlu", "₺7.050,00", {source: "XY", delivery: "XY ile ücretsiz kargo; xy. teslimat (XY)"}),
+    item(2, "Mipo M17 128 GB Siyah XYZ kılıf", "₺7.100,00", {source: "Ab", delivery: "AB/XY-3 kod, aXY ve AB teslimatı"}),
+    item(3, "Mipo M17 128 GB Mavi", "₺7.200,00", {source: "M1", delivery: "M1 kargo, M17 değil"}),
+  ]), [key]);
+  assert.deepEqual(d.rows.map(r => [r.title, r.delivery]), [
+    ["Mipo M17 128 GB Gri XY-200 uyumlu", "[mağaza] ile ücretsiz kargo; [mağaza]. teslimat ([mağaza])"],
+    ["Mipo M17 128 GB Siyah XYZ kılıf", "AB/XY-3 kod, aXY ve [mağaza] teslimatı"],
+    ["Mipo M17 128 GB Mavi", "[mağaza] kargo, M17 değil"],
+  ]);
+  // Hesap özgün metinle: hedef model ve kapasite bulunur.
+  assert.deepEqual(d.rows.map(r => [r.target, r.capacity]), Array(3).fill([true, "yes"]));
+  const markdown = diagnosisMarkdown(d);
+  // Tam tablo satırları: kısa ad maskeli, ürün kodu ve uzun kelime yerinde.
+  assert.deepEqual(markdown.split("\n").filter(l => l.startsWith("| shopping\\_results |")), [
+    "| shopping\\_results | 1 | Mipo M17 128 GB Gri XY-200 uyumlu | ₺7.050,00 | \\[mağaza\\] ile ücretsiz kargo; \\[mağaza\\]. teslimat \\(\\[mağaza\\]\\) | Ücretsiz | Benzer | Uyumlu yedek parça veya aksesuar | evet | yes |",
+    "| shopping\\_results | 2 | Mipo M17 128 GB Siyah XYZ kılıf | ₺7.100,00 | AB/XY-3 kod, aXY ve \\[mağaza\\] teslimatı | Kargo bilgisi eksik | Benzer | Ürün türü doğrulanamadı | evet | yes |",
+    "| shopping\\_results | 3 | Mipo M17 128 GB Mavi | ₺7.200,00 | \\[mağaza\\] kargo, M17 değil | Kargo bilgisi eksik | Karşılaştırılabilir \\(kargo eksik\\) | — | evet | yes |",
+  ]);
+  // Tam raporda kısa mağaza adları bağımsız kelime olarak geçmez; ürün kodları ve uzun kelimeler yerinde.
+  const standalone = (w: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?<![\\p{L}\\p{N}][-_/.+])${w}(?![\\p{L}\\p{N}])(?![-_/.+][\\p{L}\\p{N}])`, "iu");
+  for (const word of ["XY", "AB", "M1"]) assert.ok(!standalone(word).test(markdown), `${word} raporda bağımsız geçmemeli`);
+  for (const code of ["XY-200", "XYZ", "AB/XY-3", "aXY", "M17"]) assert.ok(markdown.includes(code), `${code} korunmalı`);
+  assert.equal(scrub("İŞ teslimatı, iş, işler", [], 200, ["iş"]), "[mağaza] teslimatı, [mağaza], işler");
+});

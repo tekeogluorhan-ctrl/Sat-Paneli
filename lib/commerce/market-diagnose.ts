@@ -58,17 +58,51 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const normalize = (s: string) => s.normalize("NFKC").replace(/\p{Cf}+/gu, "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/gu, " ").trim();
 
 /**
- * Sağlayıcı metnindeki Markdown bağlantılarını düz metne indirir; bağlantı hedefi (göreli dahil) çıktıya taşınmaz:
- * [metin](hedef), ![alt](hedef) ve [metin][ref] → metin; [ref]: hedef tanımı ve <otomatik-bağlantı> silinir.
- * İç içe bağlantılar için birkaç tur; kalan "](hedef)" parçalarının hedefi de atılır.
+ * s[open] "(" ise bağlantı hedefinin bittiği konumu (kapanış ")" sonrası) döndürür. Parantez derinliği sayılır
+ * (hedefte istenen sayıda dengeli parantez olabilir), "\" sonraki karakteri kaçışlar. Parantez kapanmıyorsa hedef
+ * ilk boşlukta (yoksa metin sonunda) biter: yol yine çıktıya taşınmaz.
+ */
+function destinationEnd(s: string, open: number) {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === "\\") { i++; continue; }
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")" && --depth === 0) return i + 1;
+  }
+  const space = s.slice(open).search(/\s/);
+  return space < 0 ? s.length : open + space;
+}
+
+/**
+ * Sağlayıcı metnindeki Markdown ve HTML bağlantılarını düz metne indirir; görünür etiket kalır, bağlantı hedefi
+ * (göreli dahil) çıktıya taşınmaz:
+ * - [metin](hedef), ![alt](hedef) → metin; hedefte iç içe dengeli parantez olabilir. [metin][ref] → metin.
+ * - [ref]: hedef tanımı ve <otomatik-bağlantı> silinir.
+ * - HTML etiketleri (<a href="/x">, <img src="...">, </a>) silinir, aradaki metin kalır; kapanmamış etiketteki
+ *   href/src/srcset/action değeri de atılır.
+ * İç içe bağlantılar için önce bütün hedefler atılır, sonra yalnızca hedefi olan köşeli parantezler açılır.
  */
 function stripLinks(s: string) {
-  for (let i = 0; i < 5; i++) {
-    const next = s.replace(/!?\[([^[\]]*)\]\s?\((?:[^()]|\([^()]*\))*\)/g, "$1").replace(/!?\[([^[\]]*)\]\s?\[[^[\]]*\]/g, "$1");
+  s = s.replace(/<\/?[a-z][^<>]*>/gi, " ").replace(/<[^<>\s]+>/g, "")
+    .replace(/\b(?:href|src|srcset|action|formaction)\s*=\s*(?:"[^"]*"?|'[^']*'?|[^\s>]+)>?/gi, " ").replace(/<\/?[a-z]+\b/gi, " ");
+  // Hedefi olan köşeli parantezler işaretlenir; işaretli olanlar en içten dışa doğru açılır.
+  const mark = "\u0000";
+  let out = "", from = 0;
+  for (let i = s.indexOf("]"); i >= 0; i = s.indexOf("]", from)) {
+    const after = s.slice(i + 1);
+    const ref = /^\s?\[[^[\]]*\]/.exec(after);
+    const open = after[0] === "(" ? i + 1 : /^\s\(/.test(after) ? i + 2 : -1;
+    if (open >= 0) { out += s.slice(from, i) + mark + "]"; from = destinationEnd(s, open); }
+    else if (ref) { out += s.slice(from, i) + mark + "]"; from = i + 1 + ref[0].length; }
+    else { out += s.slice(from, i + 1); from = i + 1; }
+  }
+  s = out + s.slice(from);
+  for (let i = 0; i < 20; i++) {
+    const next = s.replace(/!?\[([^[\]]*)\u0000\]/g, "$1");
     if (next === s) break;
     s = next;
   }
-  return s.replace(/\]\s?\((?:[^()]|\([^()]*\))*\)/g, "]").replace(/\[[^[\]]+\]:\s*\S+/g, "").replace(/<[^<>\s]+>/g, "");
+  return s.replace(/\u0000/g, "").replace(/\[[^[\]]+\]:\s*\S+/g, "").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -83,10 +117,12 @@ export function scrub(value: unknown, secrets: string[] = [], max = 200, stores:
   // Bağlantılar maskelemeden önce düz metne iner: "[Örnek Mağaza](/x)" içindeki ad da maskelenir.
   let s = stripLinks(normalize(raw));
   const hidden = [...secrets.map(v => [v, "[gizli]"] as const), ...stores.map(v => [v, "[mağaza]"] as const)]
-    .map(([v, label]) => [normalize(v), label] as const).filter(([v]) => v.length >= 3)
+    .map(([v, label]) => [normalize(v), label] as const)
+    // Anahtar en az 3 karakter; harf/rakam içeren kısa mağaza adı (3 karakterden az) yalnızca bağımsız kelime olarak.
+    .filter(([v, label]) => v.length >= 3 || label === "[mağaza]" && /[\p{L}\p{N}]/u.test(v))
     // Uzun değer önce: "Gizli Mağaza A.Ş." ondan kısa "Gizli Mağaza"dan önce maskelenir.
     .sort((a, b) => b[0].length - a[0].length);
-  for (const [secret, label] of hidden) s = maskAll(s, secret, label);
+  for (const [secret, label] of hidden) s = secret.length >= 3 ? maskAll(s, secret, label) : maskWord(s, secret, label);
   s = s.replace(/\b(?:https?|ftp):\/\/\S+/gi, "[bağlantı]").replace(/\bwww\.\S+/gi, "[bağlantı]")
     .replace(/(?<![\p{L}\p{N}@])(?:[\p{L}\p{N}-]+\.)+(?:com|net|org|info|biz|io|co|shop|store|app|example|tr|de|it|uk|fr|es|nl|eu)(?![\p{L}\p{N}-])(?:\/\S*)?/giu, "[bağlantı]")
     .replace(/\b(?:api_key|apikey|key|token|session|sid)=\S+/gi, "[gizli]")
@@ -107,6 +143,24 @@ function maskAll(s: string, secret: string, label: string) {
     s = out + s.slice(from);
   }
   return s.replace(new RegExp(escape(secret), "giu"), label);
+}
+
+/**
+ * Kısa değeri yalnızca bağımsız kelime olarak maskeler (Türkçe ve genel harf duyarsız). Önünde/arkasında harf veya
+ * rakam, ya da ürün kodu bağlacıyla (- _ / . + ve ardından harf/rakam) devam eden bir kod parçası varsa dokunmaz:
+ * "XY" maskelenir; "XYZ", "aXY", "XY-200", "AB/XY", "XY.5" korunur. Cümle sonundaki "XY." maskelenir.
+ */
+function maskWord(s: string, word: string, label: string) {
+  const pattern = (w: string) => new RegExp(
+    `(?<![\\p{L}\\p{N}])(?<![\\p{L}\\p{N}][-_/.+])${escape(w)}(?![\\p{L}\\p{N}])(?![-_/.+][\\p{L}\\p{N}])`, "gu");
+  for (const lower of [(v: string) => v.toLocaleLowerCase("tr-TR"), (v: string) => v.toLowerCase()]) {
+    const hay = lower(s), needle = lower(word);
+    if (hay.length !== s.length || !needle) continue;
+    let out = "", from = 0;
+    for (const m of hay.matchAll(pattern(needle))) { out += s.slice(from, m.index) + label; from = m.index + needle.length; }
+    s = out + s.slice(from);
+  }
+  return s;
 }
 
 /** Hedef model: sorgudaki marka sonrası ilk model kodunu taşıyan kelimeler ("TKM 3341", "iPhone 15", "M17"). */
