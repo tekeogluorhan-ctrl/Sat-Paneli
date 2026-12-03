@@ -99,6 +99,15 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - Öneri: hedef, en düşük doğrulanmış teklif toplamıdır; fiyat hedef birim kârın (girilmediyse başabaşın) altına indirilmez (`requiredSale`, komisyon yuvarlaması denetlenir). Fiyat hedeften yüksekse **Düşür** (en düşük teklif ya da hedef kârı koruyan en düşük fiyat; bu fiyat piyasanın üstündeyse gerekçe farkı yazar), inmek hedefi bozuyorsa **Koru**, düşükse en düşük teklife kadar **Yükselt**, eşitse **Koru**. Mevcut fiyat alt sınırı karşılamıyorsa (taban piyasanın üstünde olsa bile) **İncele**; fiyat piyasanın üstüne taşınmaz. Hedef alanı doluysa ama geçersizse hedef düzeltilene kadar sayısal öneri verilmez. Maliyet kaydı yoksa, mağaza fiyatı okunamıyorsa, para birimi farklıysa, model doğrulanmamışsa, en az 3 doğrulanmış teklif yoksa ya da mevcut fiyatta bile hedef karşılanmıyorsa sayısal öneri yerine gerekçeli **İncele** gösterilir.
 - Mağaza fiyatı, müşteriye ek kargo yansıtılmadığı (kargo dahil) varsayımıyla piyasa toplamıyla karşılaştırılır; kart bunu açıkça yazar. Hedef birim kâr ekranda isteğe bağlı girilir ve saklanmaz. Öneri salt okunurdur: mağaza fiyatı yazılmaz, öneri kaydedilmez. Yeni tablo veya migration yok.
 
+## Piyasa araması teşhis aracı
+
+- `scripts/market-diagnose.ts` yetkili operatörün yerelde tek sefer çalıştırdığı, salt okunur bir araçtır.
+  - `--live`, `SERPAPI_API_KEY` ortam değişkeniyle sorgu başına 1 arama yapar.
+  - `--input`, kaydedilmiş ham yanıtı ağsız inceler.
+- İstek panelle aynıdır (`serpApiUrl`). Yanıt panelin adımlarından geçer (`shopping_results → serpOffers → compareOffers`; `lib/commerce/market-diagnose.ts`).
+- Çıktı yalnızca beyaz listedeki alanları içerir: gönderilen ve yankılanan gizli olmayan parametreler, arama bilgisi, ürün dizilerinin sayıları, başlık, fiyat metni, sağlayıcının kargo metni, panelin kargo yorumu, grup, gerekçe, hedef model ve kapasite işaretleri ile kaybolma aşaması.
+- Anahtar, URL, bağlantı, ürün kimliği, belirteç, görsel ve mağaza adı çıktıya yazılmaz. Metindeki bağlantılar ve anahtar maskelenir. Ham yanıt diske veya loga yazılmaz; panelde canlı teşhis uç noktası yoktur.
+
 ## Piyasa istatistiği ve yeniden alım senaryosu
 
 - **İstatistik (`marketStats`, `lib/commerce/profit.ts`):** Her aramada (bağımsız veya Kendi ürünüm) iki ayrı grup gösterilir.

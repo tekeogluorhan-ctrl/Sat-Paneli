@@ -243,3 +243,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `react/no-unescaped-entities`: JSX metnindeki "Stok'tan" ve "Ara'ya" ifadelerinde tipografik kesme işareti (’) kullanıldı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: `npm test` 144/144 geçti; kısmi tür denetimi `main` ile aynı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı; tam lint doğrulaması incelemede yapılmalı.
+
+## 2026-12-03 · #30 Piyasa Analizi canlı 0 eşleşme teşhisi · PR #31 · Yazan: Claude
+- Ne değişti: Salt okunur teşhis aracı eklendi (`lib/commerce/market-diagnose.ts`, `scripts/market-diagnose.ts`, `tests/market-diagnose.test.ts`). Eşleşme kuralları, sağlayıcı ve üretim ayarları değişmedi.
+- Bulgu (#27'deki 120 satırlık canlı panel tablosuna göre; ham JSON görülemedi):
+  - Arçelik TKM 3341 ve Mipo M17 sorgularında hedef model sağlayıcının `shopping_results` başlıklarında yok.
+  - Apple iPhone 15 128GB sorgusunda tek "Apple iPhone 15" başlığı kapasite taşımıyor.
+  - Panelin elemeleri doğru. Sonuçlar sorguyla büyük ölçüde ilgisiz; aynı başlıklar farklı sorgularda tekrar ediyor.
+- Mimari kararlar / yeni kurallar: Teşhis yalnızca yerel araçla yapılır; çıktı beyaz listeyle sınırlıdır.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan:
+  - Ham yanıttaki diğer ürün dizileri, arama bilgisi, sağlayıcının kullandığı konum ve kargo metni ancak operatörün `--live` çalıştırmasıyla doğrulanır.
+  - Bu oturumda `npm test` 150/150 geçti. `tsc`, `build`, `lint` ve `test:api` ağ kapalı olduğu için çalıştırılamadı.
