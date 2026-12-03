@@ -4,7 +4,7 @@ import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable,
 import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
-import { carriedRequest, demoData, demoMode, exampleWorkspace } from "@/lib/commerce/demo";
+import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleWorkspace } from "@/lib/commerce/demo";
 import { siteName, viewFromLocation } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
@@ -72,6 +72,8 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   // Örnek ilanlar ve fiziki kartlar yalnızca bellekte; kayıt, sayım, maliyet veya stok senkronu akışlarına verilmez.
   const example=useMemo(()=>exampleWorkspace(now),[now]);
   const exampleCatalog=example.listings;
+  // Piyasa Analizi gerçek hesaptaki gibi mağaza ilanlarını ve fiziki kartları birlikte seçtirir.
+  const marketExamples=useMemo(()=>exampleMarketCatalog(example),[example]);
   const currencies=[...new Set([...data.orders.map(o=>o.currency),...data.products.map(p=>p.currency)])].sort();
   const code=currencies.includes(chosenCode)?chosenCode:(currencies[0]||"TRY");
   const rows=useMemo(()=>data.orders.filter(o=>o.at>=since(now,period)&&o.at<=now&&o.currency===code).sort((a,b)=>b.at-a.at),[data,now,period,code]);
@@ -163,7 +165,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
     {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl}
-      catalog={demo?example.listings:data.products} physical={demo?example.physical:direct.products}
+      catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
       request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}

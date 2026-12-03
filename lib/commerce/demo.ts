@@ -1,6 +1,8 @@
 import { type Channel, type Connected, type Snapshot, type Order, type Product, type Status, day, startOfDay } from "./model";
 import { compareOffers, marketCurrency, serpOffers, type MarketResult } from "./market";
 import { directAccount, type DirectPanel, type DirectProduct } from "./direct-sale";
+import { sameListing, type ProfitRecord } from "./profit";
+import { exampleAnalyses } from "./profit-demo";
 
 const items: [string,string,number,number,number][] = [
   ["Keten masa örtüsü · Kum","EV-104",849,24,24],
@@ -127,3 +129,51 @@ export function exampleMarket(product: Product, checkedAt: number): MarketResult
   ]).map(d => ({...d, id: "example:" + product.sku + ":" + d.position}));
   return {query: code, kind: "barcode", provider: "example", currency: marketCurrency, checkedAt, ...compareOffers(code, "barcode", drafts)};
 }
+
+/**
+ * Piyasa Analizi'nde seçilebilen örnek ürünler: mağaza ilanları ve fiziki kartlar. Gerçek hesapta katalog mağaza ilanlarını
+ * ve fiziki ürünleri birlikte içerdiği için fiziki örnek karttan gelen "Piyasada ara" da aynı kaydı (kanal, mağaza,
+ * kayıt kimliği) bulur.
+ */
+export const exampleCatalog = (w: {listings: Product[]; physical: Product[]}): Product[] => [...w.listings, ...w.physical];
+
+/** Kanal başına örnek satış gideri (kuruş / baz puan). Fiziki (doğrudan) satışta komisyon yoktur. */
+const exampleCosts: Record<"trendyol" | "shopify" | "manual", {shipping: number; extra: number; commissionBp: number}> = {
+  trendyol: {shipping: 5900, extra: 1500, commissionBp: 1000},
+  shopify: {shipping: 4900, extra: 1500, commissionBp: 300},
+  manual: {shipping: 6000, extra: 1900, commissionBp: 0},
+};
+/**
+ * Örnek katalogdaki her seçilebilir ürün için kanal, mağaza, SKU ve para birimiyle eşleşen bellek içi kârlılık girdisi.
+ * `exampleAnalyses` içinde aynı ilana ait girdi varsa o kullanılır; yoksa satış fiyatı ilanın fiyatından, alış maliyeti
+ * örnek fiziki karttan, giderler kanalın örnek giderinden türetilir. Hiçbir kayıt yazılmaz.
+ */
+export function exampleProfitRecords(catalog: Product[], spec: ExamplePhysicalSpec = examplePhysicalSpec): ProfitRecord[] {
+  const out: ProfitRecord[] = [];
+  for (const p of catalog) {
+    const s = spec[p.sku], costs = exampleCosts[p.channel as keyof typeof exampleCosts];
+    if (!isExample(p) || !s || !costs || p.price === null) continue;
+    const listing = {sku: p.sku, channel: p.channel, account: p.channel === "manual" ? undefined : p.account, currency: p.currency};
+    if (out.some(r => sameListing(r, listing))) continue;
+    const known = exampleAnalyses.find(r => sameListing(r, listing));
+    out.push(known ?? {id: "example-market-" + p.channel + "-" + p.sku, revision: "example-initial", sku: p.sku, name: p.name,
+      channel: p.channel as ProfitRecord["channel"], ...(listing.account ? {account: listing.account} : {}), currency: p.currency,
+      sale: Math.round(p.price * 100), purchase: s.unitCost, ...costs, units: Math.max(1, p.quantity ?? 0)});
+  }
+  return out;
+}
+
+/** Arama metni karşılaştırması: Unicode biçimi, büyük/küçük harf, noktalama ve boşluk farkları yok sayılır. */
+export const exampleText = (s: string) => s.normalize("NFKC").toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Arama metni bu örnek ürünün kendi araması mı: normalleştirilmiş ad veya barkod. */
+export function exampleQueryOf(product: Product | null | undefined, raw: string): boolean {
+  if (!isExample(product)) return false;
+  const text = exampleText(raw);
+  return !!text && (text === exampleText(product.name) || (!!product.barcode && text === product.barcode));
+}
+/**
+ * Örnek hesapta aramanın ait olduğu örnek ürün: önce seçili ürün, yoksa katalogda adı veya barkodu eşleşen ilk örnek.
+ * Eşleşme yoksa null (bağımsız arama).
+ */
+export const exampleFor = (raw: string, selected: Product | null, catalog: Product[]): Product | null =>
+  exampleQueryOf(selected, raw) ? selected : catalog.find(p => exampleQueryOf(p, raw)) ?? null;

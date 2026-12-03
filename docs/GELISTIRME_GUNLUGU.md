@@ -284,3 +284,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Kontroller: `npm test`, `tsc`, `build`, `test:api` geçti. `lint` sonucu `main` ile aynı (6 hata + 8 uyarı, dokunulmayan dosyalarda).
   - Yerel tarayıcı denetiminde iki geçiş ve başarısız kayıt/bağlantı doğrulandı. Mağaza bağlantısı geçişinde sunucu yanıtı taklit edildi; gerçek mağaza bağlantısı ve yenileme sonrası kalıcılığı canlıda doğrulanmalı.
   - Piyasa Analizi sekmesi örnek hesapta da ChatGPT oturumu istiyor (mevcut oturum kontrolü korundu).
+
+## 2026-12-03 · #33 PR #34 inceleme düzeltmeleri ve oturum kararı · PR #34 · Yazan: Claude
+- Ne değişti:
+  - Fiziki örnek kartın "Piyasada ara" düğmesi aynı fiziki kaydı seçiyor: Piyasa Analizi'nin örnek kataloğu mağaza ilanları ile fiziki kartları birlikte içeriyor (`exampleCatalog`).
+  - Örnek ürün araması harf, boşluk ve noktalama farkını yok sayıyor; ad veya barkod eşleşince yerel örnek teklifler (`exampleFor`). Bağımsız canlı aramada örnek maliyet ve senaryo kartları gösterilmiyor.
+  - Seçilebilen 36 örnek ürünün hepsi için kanal, mağaza, SKU ve para birimiyle eşleşen bellek içi kârlılık girdisi (`exampleProfitRecords`).
+  - Orhan'ın oturum kararı: örnek teklifler, fiyat ve kâr kartı ve yeniden alım senaryosu oturumsuz açılıyor. Bağımsız canlı arama ve gerçek hesap oturum istemeye devam ediyor.
+- Mimari kararlar / yeni kurallar: Ayrıntı `MIMARI.md` → "Örnek hesap ve gerçek kayda geçiş". Yeni uç nokta, ayar veya şema yok.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Örnek katalogda Trendyol MT-116 ve EV-118 ilanları zararlı örnek; bu ikisinde öneri gerekçeli "İncele". Gerçek mağaza bağlantısıyla geçiş canlıda doğrulanmalı.
