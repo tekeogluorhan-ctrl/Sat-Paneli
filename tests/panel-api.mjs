@@ -313,6 +313,40 @@ try {
   assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:3}]})).status,409);
   assert.deepEqual((await direct("beta")).result.panel,{products:[],orders:[],deductions:{},storeStock:{}});
 
+  // #26: fiziki ürünün birim alış maliyeti yalnızca oturum sahibinin kaydında ve aynı revizyonda güncellenir.
+  const costUser="cost-qa";
+  const fiz={action:"add-product",id:crypto.randomUUID(),sku:"FIZ-01",name:"Fiziki ürün",barcode:"",quantity:10,price:90000,unitCost:60000};
+  assert.equal((await direct(costUser,fiz)).status,200);
+  const fizProduct=()=>direct(costUser).then(r=>r.result.panel.products.find(p=>p.id===fiz.id));
+  const before=await fizProduct();
+  assert.deepEqual([before.quantity,before.unitCost,before.countedAt!==null],[10,60000,true]);
+  const fizSale={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,
+    lines:[{productId:fiz.id,units:1,price:90000,vatBp:2000,unitCost:60000}]};
+  assert.equal((await direct(costUser,fizSale)).status,200);
+  const sold=await fizProduct();
+  assert.equal(sold.quantity,9);
+  const setCost={action:"set-cost",id:fiz.id,revision:sold.revision,unitCost:62525};
+  assert.equal((await direct(null,setCost)).status,401);
+  assert.equal((await direct(costUser,setCost,"http://wrong.example")).status,403);
+  assert.equal((await direct("beta",setCost)).status,409,"başka kullanıcının kaydı");
+  assert.equal((await direct(costUser,{...setCost,unitCost:1_000_000_000})).status,400,"sınır dışı tutar");
+  assert.equal((await direct(costUser,{...setCost,unitCost:-1})).status,400);
+  assert.equal((await direct(costUser,{...setCost,unitCost:625.25})).status,400,"kuruş tam sayı olmalı");
+  assert.equal((await fizProduct()).unitCost,60000,"reddedilen istekler değer yazmaz");
+  const costed=await direct(costUser,setCost);
+  assert.equal(costed.status,200,JSON.stringify(costed.result));
+  const after=await fizProduct();
+  assert.deepEqual([after.unitCost,after.quantity,after.countedAt],[62525,9,sold.countedAt],"adet ve sayım değişmez");
+  assert.notEqual(after.revision,sold.revision);
+  assert.equal((await direct(costUser,setCost)).status,409,"eski revizyon");
+  assert.equal((await fizProduct()).unitCost,62525,"yenilemede kalıcı");
+  const fizOrder=(await direct(costUser)).result.panel.orders.find(o=>o.id===fizSale.id);
+  assert.equal(fizOrder.lines[0].unitCost,60000,"kayıtlı satış maliyeti değişmez");
+  assert.equal((await direct(costUser,{action:"set-cost",id:fiz.id,revision:after.revision,unitCost:null})).status,200);
+  assert.equal((await fizProduct()).unitCost,null);
+  assert.equal((await direct(costUser,{action:"set-cost",id:fiz.id,revision:(await fizProduct()).revision,unitCost:0})).status,200);
+  assert.equal((await fizProduct()).unitCost,0,"açıkça kaydedilen 0,00 TL");
+
   const stockUser="inventory-qa";
   async function connectShop(account){
     const response=await links(stockUser,{action:"connect",channel:"trendyol",values:{account,key:"fixture-key",secret:"fixture-secret"}});

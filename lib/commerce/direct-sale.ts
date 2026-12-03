@@ -24,7 +24,8 @@ export type DirectCommand =
   | (DirectSaleInput & {action:"sell"})
   | (DirectProductInput & {action:"add-product"})
   | {action:"add-stock"; id:string; revision:string; units:number}
-  | {action:"count-stock"; id:string; revision:string; balance:number; quantity:number};
+  | {action:"count-stock"; id:string; revision:string; balance:number; quantity:number}
+  | {action:"set-cost"; id:string; revision:string; unitCost:number|null};
 
 export type StoreStock = {quantity:number|null; linked:boolean};
 export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>};

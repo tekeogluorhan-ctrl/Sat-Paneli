@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals } from "../lib/commerce/inventory";
+import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, minorText, physicalTotals, physicalValue } from "../lib/commerce/inventory";
 import { recordKey, storeKey, type Connected, type Product } from "../lib/commerce/model";
-import { applySharedStock, directStock } from "../lib/commerce/direct-sale";
+import { applySharedStock, directAccount, directStock, type DirectProduct } from "../lib/commerce/direct-sale";
+import { maxMoney } from "../lib/commerce/profit";
 
 function item(account:string, fields:Partial<Product>={}):Product {
   return {id:"1",channel:"trendyol",account,name:"İnce fincan",sku:"INC-01",barcode:"868123",
@@ -127,4 +128,81 @@ test("#16: aynı SKU tek satırda; fiziki ve mağaza dip toplamları filtreye uy
   const all=inventoryTotals(many,inventoryQuantity), firstPage=inventoryTotals(many.slice(0,12),inventoryQuantity);
   assert.equal(all.get(keys[0])?.quantity,5+7*31);
   assert.notEqual(firstPage.get(keys[0])?.quantity,all.get(keys[0])?.quantity);
+});
+
+// ── #26 Fiziki envanter değeri ──
+
+function physicalItem(fields:Partial<DirectProduct>={}):DirectProduct {
+  return {id:"p-fiz-01",channel:"manual",account:directAccount,name:"Fiziki ürün",sku:"FIZ-01",barcode:"",quantity:10,price:900,
+    currency:"TRY",revision:"r1",unitCost:60000,countedAt:1,shortage:0,...fields};
+}
+const shopify=(products:Product[]):Connected=>({channel:"shopify",label:"global",products,orders:[],partial:false,syncedAt:0,revision:"qa",error:null});
+
+test("FIZ-01: 10 fiziki adet × 600,00 TL = 6.000,00 TL; mağaza sütunları korunur, değer çoğalmaz",()=>{
+  const fiz=physicalItem();
+  const trendyol=item("1001",{id:"t1",sku:"FIZ-01",quantity:7,price:950});
+  const usd=item("global",{id:"s1",channel:"shopify",sku:"FIZ-01",quantity:4,price:30,currency:"USD"});
+  const stores=inventoryStores([connection("1001",[trendyol]),shopify([usd])],[],[fiz]);
+  const rows=inventoryRows(stores);
+  assert.equal(rows.length,1);
+  const totals=inventoryTotals(rows,inventoryQuantity);
+  assert.deepEqual([totals.get(storeKey("trendyol","1001"))?.quantity,totals.get(storeKey("shopify","global"))?.quantity],[7,4]);
+  const value=physicalValue(rows[0].entries);
+  assert.equal(value.status,"valued");
+  assert.equal(value.value,600000n);
+  assert.equal(minorText(value.value!),"₺6.000,00");
+  const total=physicalTotals(rows);
+  assert.deepEqual([total.value,total.valued,total.complete,total.missingSkus],[600000n,1,true,0]);
+  // Fiziki envanter görünümünde ve ürün detayında aynı değer.
+  const own=inventoryRows(stores,stores.find(s=>s.channel==="manual"));
+  assert.equal(physicalValue(own[0].entries).value,600000n);
+  assert.equal(physicalValue([fiz]).value,600000n);
+  // USD satış fiyatı fiziki maliyet sayılmaz; değer TRY.
+  assert.equal(physicalValue([usd]).status,"no-physical");
+});
+
+test("FIZ-02: maliyeti eksik ürün kısmi değer ve eksik SKU/adet; dip toplam tüm filtrelenmiş sayfaları kapsar",()=>{
+  const fiz=physicalItem(), missing=physicalItem({id:"p-fiz-02",sku:"FIZ-02",name:"Maliyetsiz ürün",quantity:4,unitCost:null});
+  const extra=Array.from({length:20},(_,i)=>physicalItem({id:"p-x"+i,sku:"FIZ-X"+String(i).padStart(2,"0"),name:"Fiziki ürün ek "+i,quantity:1,unitCost:100}));
+  const stores=inventoryStores([],[],[fiz,missing]);
+  const both=inventoryPivot(inventoryRows(stores),"fiz","all").rows;
+  const total=physicalTotals(both);
+  assert.deepEqual([total.value,total.complete,total.missingSkus,total.missingUnits],[600000n,false,1,4]);
+  assert.equal(physicalValue(both.find(r=>r.sku==="FIZ-02")!.entries).status,"missing-cost");
+  const only=physicalTotals(inventoryPivot(inventoryRows(stores),"FIZ-01","all").rows);
+  assert.deepEqual([only.value,only.complete],[600000n,true]);
+  // 22 ürün (12'lik sayfalarla iki sayfa): toplam bütün filtrelenmiş kayıtları içerir.
+  const many=inventoryPivot(inventoryRows(inventoryStores([],[],[fiz,missing,...extra])),"","all").rows;
+  assert.equal(many.length,22);
+  assert.equal(physicalTotals(many).value,600000n+20n*100n);
+});
+
+test("satış ve maliyet güncellemesi: 9 adet 5.400,00 TL, 625,25 TL ile 5.627,25 TL",()=>{
+  assert.equal(minorText(physicalValue([physicalItem({quantity:9})]).value!),"₺5.400,00");
+  assert.equal(minorText(physicalValue([physicalItem({quantity:9,unitCost:62525})]).value!),"₺5.627,25");
+});
+
+test("geçerli sıfırlar ve hesaplanamayan durumlar ayrı gösterilir",()=>{
+  assert.deepEqual([physicalValue([physicalItem({quantity:0})]).status,physicalValue([physicalItem({quantity:0})]).value],["valued",0n]);
+  assert.deepEqual([physicalValue([physicalItem({unitCost:0})]).status,physicalValue([physicalItem({unitCost:0})]).value],["valued",0n]);
+  const uncounted=physicalValue([physicalItem({countedAt:null})]);
+  assert.deepEqual([uncounted.status,uncounted.value],["uncounted",null]);
+  const missing=physicalValue([physicalItem({unitCost:null})]);
+  assert.deepEqual([missing.status,missing.value],["missing-cost",null]);
+  const listing=physicalValue([item("1001")]);
+  assert.deepEqual([listing.status,listing.value],["no-physical",null]);
+  // Demo/örnek "manual" kaydı fiziki kayıt değildir; satış fiyatı maliyet olarak kullanılmaz.
+  assert.equal(physicalValue([item("örnek",{channel:"manual",price:600})]).status,"no-physical");
+  // Sayılmış 0 adet ve maliyeti eksik ürün eksik adet sayısına girmez; sayım bekleyen ayrıca sayılır.
+  const total=physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({id:"a",sku:"A",quantity:0,unitCost:null}),physicalItem({id:"b",sku:"B",countedAt:null})])));
+  assert.deepEqual([total.missingSkus,total.uncounted,total.complete,total.valued],[0,1,false,0]);
+});
+
+test("desteklenen en yüksek adet × maliyet kuruş kaybetmez",()=>{
+  const big=physicalValue([physicalItem({quantity:1_000_000_000,unitCost:maxMoney})]);
+  assert.equal(big.value,999_999_999_000_000_000n);
+  assert.equal(minorText(big.value!),"₺9.999.999.990.000.000,00");
+  const sum=physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({id:"a",sku:"A",quantity:1_000_000_000,unitCost:maxMoney}),physicalItem({id:"b",sku:"B",quantity:1_000_000_000,unitCost:maxMoney})])));
+  assert.equal(sum.value,1_999_999_998_000_000_000n);
+  assert.equal(minorText(physicalTotals([]).value),"₺0,00");
 });

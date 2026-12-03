@@ -93,6 +93,17 @@ export async function addDirectStock(owner:string,id:string,revision:string,unit
   if(!changed)throw new PanelError("Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.",409);
 }
 
+/**
+ * Fiziki ürünün birim alış maliyetini (KDV hariç, TRY, kuruş) günceller. Yalnızca oturum sahibinin kaydında ve aynı
+ * revizyonda yazar; adet, satış kayıtlarındaki maliyetler ve mağaza fiyat/stoku değişmez (#26).
+ */
+export async function setDirectProductCost(owner:string,id:string,revision:string,unitCost:number|null) {
+  const changed=await getDb().update(directProducts).set({unitCost,revision:crypto.randomUUID()})
+    .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
+    .returning({id:directProducts.id}).get();
+  if(!changed)throw new PanelError("Ürün kaydı değişti veya bulunamadı. Güncel maliyeti kontrol edip yeniden kaydedin.",409);
+}
+
 export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {
   const changed=await getDb().get<{id:string}>(sql`
     WITH ${physicalStock(owner)}

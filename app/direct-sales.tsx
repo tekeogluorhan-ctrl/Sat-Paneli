@@ -9,6 +9,7 @@ import {
 import { amountText, countText, storeKey, type Connected, type Order, type Product } from "@/lib/commerce/model";
 import { istanbulDate, minor } from "@/lib/commerce/management";
 import { inputMinor, maxUnits, money, parseMinor } from "@/lib/commerce/profit";
+import { minorText } from "@/lib/commerce/inventory";
 import { Dialog } from "./panel-ui";
 import { Pagination, SearchBox } from "./records";
 
@@ -177,7 +178,7 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
           <label className="field">Ürün kodu (SKU)<input name="sku" required maxLength={150}/></label>
           <label className="field">Barkod<input name="barcode" inputMode="numeric" maxLength={100}/></label>
           <label className="field">Birim satış fiyatı (TRY)<input name="price" inputMode="decimal" required/></label>
-          <label className="field">Birim maliyet (KDV hariç, TRY)<input name="cost" inputMode="decimal"/></label>
+          <label className="field">Birim alış maliyeti (KDV hariç, TRY)<input name="cost" inputMode="decimal"/></label>
         </>}
         <label className="field">{counting?"Sayılan fiziki adet":product?"Eklenecek adet":"Başlangıçtaki fiziki adet"}
           <input name="quantity" type="number" min={product&&!counting?1:0}
@@ -190,8 +191,38 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
   </Dialog>;
 }
 
+/** Önceden açılmış fiziki ürünün birim alış maliyetini düzenler; adet ve mağaza stoku değişmez (#26). */
+function CostDialog({product,close,save}:{product:DirectProduct;close:()=>void;save:Save}) {
+  const [error,setError]=useState(""),[saving,setSaving]=useState(false),lock=useRef(false);
+  async function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if(lock.current)return;
+    const text=String(new FormData(event.currentTarget).get("cost")??"").trim();
+    const unitCost=text?parseMinor(text):null;
+    if(text&&unitCost===null){setError("Birim alış maliyetini 600,00 biçiminde girin veya alanı boşaltın.");return;}
+    lock.current=true;setSaving(true);setError("");
+    try{await save({action:"set-cost",id:product.id,revision:product.revision,unitCost});close();}
+    catch(e){setError(e instanceof Error?e.message:"Maliyet kaydedilemedi.");}
+    finally{lock.current=false;setSaving(false);}
+  }
+  return <Dialog title="Birim alış maliyetini düzenle" onClose={close} freeze={saving}>
+    <form onSubmit={submit}>
+      <fieldset className="direct-fields" disabled={saving}>
+        <p className="dialog-help">{product.name} · {product.sku} · Mevcut stok {countText(product.quantity)} adet</p>
+        <label className="field">Birim alış maliyeti (KDV hariç, TRY)
+          <input name="cost" inputMode="decimal" defaultValue={product.unitCost===null?"":(product.unitCost/100).toLocaleString("tr-TR",{minimumFractionDigits:2,useGrouping:false})}/></label>
+        <p className="dialog-help">Son kaydedilen maliyet elde kalan bütün adede uygulanır. Kayıtlı satışların maliyeti, adet ve mağaza fiyatı değişmez.</p>
+        <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
+          <button className="btn primary" type="submit">{saving?"Kaydediliyor…":"Kaydet"}</button></div>
+      </fieldset>
+      {error&&<p className="inline-error" role="alert">{error}</p>}
+    </form>
+  </Dialog>;
+}
+
 export function PhysicalInventory({products,connections,save}:{products:DirectProduct[];connections:Connected[];save:Save}) {
   const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
+  const [costing,setCosting]=useState<DirectProduct|null>(null);
   const [query,setQuery]=useState(""),[page,setPage]=useState(1);
   const matches=products.filter(product=>match(product,query));
   const size=6, current=Math.min(page,Math.max(1,Math.ceil(matches.length/size)));
@@ -211,16 +242,21 @@ export function PhysicalInventory({products,connections,save}:{products:DirectPr
         <small>{countText(listings.get(product.sku)??0)} bağlı ilan</small>
         {product.shortage>0&&<small className="negative-amount">{countText(product.shortage)} adet stok açığı</small>}
         {product.countedAt===null&&<small>Mağaza düşümü için fiziki sayımı kaydedin.</small>}
+        <small>Birim alış maliyeti {product.unitCost===null?"girilmedi":money(product.unitCost,"TRY")+" (KDV hariç)"}
+          {product.unitCost!==null&&product.countedAt!==null&&" · Fiziki değer "+minorText(BigInt(product.quantity)*BigInt(product.unitCost))}</small>
       </div>
       <div className="direct-stock-actions"><b>{countText(product.quantity)} adet</b>
         <button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
           onClick={()=>setEditing({product,counting:false})}>Stok ekle</button>
         <button className="text-btn" type="button" aria-label={product.name+" için fiziki sayımı kaydet"}
           onClick={()=>setEditing({product,counting:true})}>Sayım gir</button>
+        <button className="text-btn" type="button" aria-label={product.name+" için birim alış maliyetini düzenle"}
+          onClick={()=>setCosting(product)}>Maliyeti düzenle</button>
       </div>
     </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Ürünlerinizi ve saydığınız başlangıç adetlerini ekleyin."}</p>}
     <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
+    {costing&&<CostDialog product={costing} close={()=>setCosting(null)} save={save}/>}
   </section>;
 }
 

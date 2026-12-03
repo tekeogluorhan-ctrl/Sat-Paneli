@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { addDirectProduct, addDirectStock, countPhysicalStock, readDirectPanel, recordDirectSale } from "@/lib/commerce/direct-store";
+import { addDirectProduct, addDirectStock, countPhysicalStock, readDirectPanel, recordDirectSale, setDirectProductCost } from "@/lib/commerce/direct-store";
 import { maxDirectLines, maxDirectStock } from "@/lib/commerce/direct-sale";
 import { salesChannelIds } from "@/lib/commerce/model";
 import { maxMoney, maxUnits } from "@/lib/commerce/profit";
@@ -19,6 +19,7 @@ const command=z.discriminatedUnion("action",[
     name:z.string().trim().min(1).max(180),barcode:z.string().trim().max(100),
     quantity:z.number().int().nonnegative().max(maxDirectStock),price:amount,unitCost:amount.nullable()}).strict(),
   z.object({action:z.literal("add-stock"),id:uuid,revision:uuid,units}).strict(),
+  z.object({action:z.literal("set-cost"),id:uuid,revision:uuid,unitCost:amount.nullable()}).strict(),
   z.object({action:z.literal("count-stock"),id:uuid,revision:uuid,balance:z.number().int().safe(),
     quantity:z.number().int().nonnegative().max(maxDirectStock)}).strict(),
   z.object({action:z.literal("sell"),id:uuid,
@@ -55,8 +56,10 @@ export async function POST(request:Request) {
     if(input.action==="sell")saleId=await recordDirectSale(owner,input);
     else if(input.action==="add-stock")await addDirectStock(owner,input.id,input.revision,input.units);
     else if(input.action==="count-stock")await countPhysicalStock(owner,input.id,input.revision,input.balance,input.quantity);
+    else if(input.action==="set-cost")await setDirectProductCost(owner,input.id,input.revision,input.unitCost);
     else await addDirectProduct(owner,input);
-    triggerStockSync(owner);
+    // Maliyet güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.
+    if(input.action!=="set-cost")triggerStockSync(owner);
     return json({panel:await readDirectPanel(owner),saleId});
   }catch(e){
     if(e instanceof PanelError)return json({error:e.message},e.status);

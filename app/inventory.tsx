@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronRight, Clock3, Download, GitCompareArrows, Layers, PackageX, RefreshCw, Search } from "lucide-react";
 import {
   inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals,
-  stockFilterLabels, stockState, stockStateLabels,
-  type InventoryRow, type InventoryStore, type StockFilter,
+  minorText, physicalStatusLabels, physicalTotals, physicalValue, stockFilterLabels, stockState, stockStateLabels,
+  type InventoryRow, type InventoryStore, type PhysicalTotal, type StockFilter,
 } from "@/lib/commerce/inventory";
 import { directStock } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, salesNames, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
@@ -73,9 +73,31 @@ function StoreQuantities({products}:{products:Product[]}) {
   });
 }
 
-function InventoryTable({rows, columns, totals, combined, filtered, onDetail}:{
-  rows:InventoryRow[]; columns:InventoryStore[]; totals:ReturnType<typeof inventoryTotals>;
-  combined:boolean; filtered:boolean; onDetail:(key:string)=>void;
+/** Fiziki değer: güncel fiziki adet × birim alış maliyeti (KDV hariç, TRY). Hesaplanamazsa tutar boş, durum yazılı. */
+function PhysicalValueCell({entries}:{entries:Product[]}) {
+  const v=physicalValue(entries);
+  if(v.status!=="valued")return <div className="inventory-value inventory-value-missing">
+    <b aria-hidden="true">—</b><small>{physicalStatusLabels[v.status]}</small>
+    {v.status!=="no-physical"&&v.unitCost!==null&&<small>Birim {minorText(BigInt(v.unitCost))}</small>}
+  </div>;
+  return <div className="inventory-value">
+    <b>{minorText(v.value)}</b>
+    <small>{countText(v.quantity)} × {minorText(BigInt(v.unitCost))} · KDV hariç</small>
+  </div>;
+}
+
+function PhysicalTotalCell({total}:{total:PhysicalTotal}) {
+  return <div className="inventory-value">
+    <b>{total.valued?minorText(total.value):"—"}</b>
+    <small>{total.complete?"Tüm fiziki ürünler dahil":"Kısmi değer"}</small>
+    {total.missingSkus>0&&<small className="inventory-value-gap">Maliyet eksik: {countText(total.missingSkus)} SKU · {countText(total.missingUnits)} adet</small>}
+    {total.uncounted>0&&<small className="inventory-value-gap">Sayım bekliyor: {countText(total.uncounted)} SKU</small>}
+  </div>;
+}
+
+function InventoryTable({rows, columns, totals, physical, valued, combined, filtered, onDetail}:{
+  rows:InventoryRow[]; columns:InventoryStore[]; totals:ReturnType<typeof inventoryTotals>; physical:PhysicalTotal;
+  valued:boolean; combined:boolean; filtered:boolean; onDetail:(key:string)=>void;
 }) {
   const table = <table className={"inventory-table"+(combined?" inventory-matrix":"")} role="table" aria-label="Envanter kayıtları">
     <thead role="rowgroup"><tr role="row">
@@ -90,6 +112,7 @@ function InventoryTable({rows, columns, totals, combined, filtered, onDetail}:{
         <th scope="col" role="columnheader">Stok</th>
         <th scope="col" role="columnheader">Satış fiyatı</th>
       </>}
+      {valued&&<th scope="col" role="columnheader" className="inventory-column" data-physical>Fiziki değer<small>Alış maliyeti · TRY</small></th>}
     </tr></thead>
     <tbody role="rowgroup">{rows.map(row => {
       const product = row.entries[0];
@@ -116,6 +139,7 @@ function InventoryTable({rows, columns, totals, combined, filtered, onDetail}:{
             <small>{product.price===null?"Fiyat belirtilmedi":product.currency}</small>
           </td>
         </>}
+        {valued&&<td className="inventory-stock" role="cell" data-physical><PhysicalValueCell entries={row.entries}/></td>}
       </tr>;
     })}</tbody>
     <tfoot role="rowgroup"><tr role="row">
@@ -129,10 +153,19 @@ function InventoryTable({rows, columns, totals, combined, filtered, onDetail}:{
         </td>;
       })}
       {!combined&&<td role="cell"/>}
+      {valued&&<td className="inventory-stock" role="cell" data-physical><PhysicalTotalCell total={physical}/></td>}
     </tr></tfoot>
   </table>;
   return combined ? <div className="inventory-matrix-scroll" role="region"
     aria-label="Mağaza stok karşılaştırması" tabIndex={0}>{table}</div> : table;
+}
+
+function PhysicalDetail({product}:{product:Product}) {
+  const v=physicalValue([product]);
+  return <>
+    <div><dt>Birim alış maliyeti</dt><dd>{v.unitCost===null?physicalStatusLabels["missing-cost"]:minorText(BigInt(v.unitCost))} <small>KDV hariç, TRY</small></dd></div>
+    <div><dt>Fiziki değer</dt><dd><PhysicalValueCell entries={[product]}/></dd></div>
+  </>;
 }
 
 function InventoryDetail({row,stores,onClose,onAnalyze}:{
@@ -140,6 +173,7 @@ function InventoryDetail({row,stores,onClose,onAnalyze}:{
 }) {
   return <Dialog title={row.name} onClose={onClose} className="inventory-dialog">
     <p className="inventory-dialog-code"><span>SKU</span><b className="mono">{row.sku||"Belirtilmedi"}</b></p>
+    {physicalValue(row.entries).status==="no-physical"&&<p className="inventory-note">Fiziki değer: {physicalStatusLabels["no-physical"]}</p>}
     <ul className="inventory-detail-list">
       {row.entries.map(product => {
         const connection=stores.find(store=>store.key===storeKey(product.channel,product.account))?.connection;
@@ -151,6 +185,7 @@ function InventoryDetail({row,stores,onClose,onAnalyze}:{
           <dl className="inventory-detail-values">
             <div><dt>Stok</dt><dd><StockQuantity product={product}/></dd></div>
             <div><dt>Satış fiyatı</dt><dd>{amountText(product.price,product.currency,true)} {product.price!==null&&<small>{product.currency}</small>}</dd></div>
+            {product.channel==="manual"&&<PhysicalDetail product={product}/>}
             {product.barcode&&<div><dt>Barkod</dt><dd className="mono">{product.barcode}</dd></div>}
             {product.category&&<div><dt>Kategori</dt><dd>{product.category.name}</dd></div>}
           </dl>
@@ -177,6 +212,9 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
   const source=useMemo(()=>inventoryRows(stores,selected),[stores,selected]);
   const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter,quantityOf),[source,query,filter,quantityOf]);
   const totals=useMemo(()=>inventoryTotals(rows,quantityOf),[rows,quantityOf]);
+  // Fiziki değer yalnızca Tüm envanter ve Fiziki envanter görünümlerinde; dip toplam filtreye uyan bütün sayfaları kapsar.
+  const valued=!demo&&(!selected||selected.channel==="manual");
+  const physicalTotal=useMemo(()=>physicalTotals(rows),[rows]);
   const current=Math.min(page,Math.max(1,Math.ceil(rows.length/pageSize)));
   const detail=detailKey ? source.find(row=>row.key===detailKey) : undefined;
   const connection=selected?.connection;
@@ -238,7 +276,7 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
       <span className="sr-only" role="status">{countText(rows.length)} envanter kaydı</span>
       {rows.length
         ? <InventoryTable rows={rows.slice((current-1)*pageSize,current*pageSize)} columns={columns} totals={totals}
-            combined={!selected} filtered={activeFilters} onDetail={setDetailKey}/>
+            physical={physicalTotal} valued={valued} combined={!selected} filtered={activeFilters} onDetail={setDetailKey}/>
         : <div className="empty inventory-empty"><Search size={25} aria-hidden="true"/>
           <h3>{activeFilters?"Eşleşen ürün bulunamadı":"Envanterde ürün yok"}</h3>
           <p>{activeFilters?"Aramayı veya stok filtresini değiştirin.":"Mağazanın son aktarımında ürün kaydı bulunmuyor."}</p>
