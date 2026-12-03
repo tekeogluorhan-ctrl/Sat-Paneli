@@ -2,7 +2,7 @@
 
 ## Kapsam
 
-Ticaret Entegre Paneli satıcı için bir operasyon ve analiz panelidir. Trendyol, Shopify, Hepsiburada ve n11 üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Mağaza bağlantısı olmayan oturumlar örnek katalog ve siparişlerle çalışır. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Yönetim raporu sipariş satırlarına tarihsel maliyet ve satıcı kargo giderini bağlar.
+Ticaret Entegre Paneli satıcı için bir operasyon ve analiz panelidir. Trendyol, Shopify, Hepsiburada ve n11 üzerinden sipariş, katalog fiyatı ve stok okunur. Kullanıcı güncellemeyi panelden başlatır. Kayıtları başarıyla okunmuş ve hiç gerçek kaydı (bağlı mağaza, fiziki ürün, doğrudan satış) olmayan oturumlar örnek katalog, siparişler, fiziki kayıtlar ve tekliflerle çalışır; ilk gerçek kayıtla örnekler anında kalkar. Ürün kârlılığı, kayıtlı senaryo girdilerinden hesaplanır. Yönetim raporu sipariş satırlarına tarihsel maliyet ve satıcı kargo giderini bağlar.
 
 ## Veri akışı
 
@@ -71,7 +71,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 
 ## Fiziki envanter değeri
 
-- Ürünler ve Stok ekranında Tüm envanter ve Fiziki envanter görünümleri ile ürün detayı fiziki adedi, birim alış maliyetini ve fiziki stok değerini gösterir. Mağaza görünümlerinde değer gösterilmez; demo modunda gösterilmez.
+- Ürünler ve Stok ekranında Tüm envanter ve Fiziki envanter görünümleri ile ürün detayı fiziki adedi, birim alış maliyetini ve fiziki stok değerini gösterir. Mağaza görünümlerinde değer gösterilmez. Örnek hesapta değerler bellekteki örnek fiziki kartlardan gelir ve "Örnek veriler" olarak işaretlenir.
 - Kaynak yalnızca fiziki ürün kartındaki birim alış maliyetidir (`DirectProduct.unitCost`, `direct_products.cost_minor`, KDV hariç, TRY, kuruş). Ürün kârlılığı senaryoları, satış kayıtlarındaki maliyetler ve mağaza/demo satış fiyatları değerlemeye girmez.
 - Yöntem: son kaydedilen birim maliyet, aynı fiziki SKU'nun güncel fiziki adedinin (`readDirectPanel`, satış ve sayım sonrası) tamamına uygulanır. Satır değeri = adet × birim maliyet; çarpım ve toplam `BigInt` ile kuruş hassasiyetinde (proje hedefi ES2017 olduğundan `0n` gibi sabitler yerine `BigInt(...)`; güvenli tam sayı sınırını aşan değerler metinle verilir), sunum iki ondalık (`physicalValue`, `physicalTotals`, `minorText`, `lib/commerce/inventory.ts`).
 - Fiziki kayıt satırdaki `manual` girişten alınır ve kimliğiyle bir kez sayılır; aynı SKU'nun mağaza sütunları adetlerini korur, değeri çoğaltmaz.
@@ -122,7 +122,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Her grup kendi en düşük değerini, aritmetik ortalamasını ve teklif sayısını gösterir. Ortalama, grubun toplam kuruşunun teklif sayısına bölünüp bir kez kuruşa yuvarlanmasıdır. #21 önerisindeki ortanca ayrı istatistiktir (`marketRange`).
   - Aynı ilan, `marketRange` ile ortak `offerKey` kuralına göre bir kez sayılır: doğrudan ilan bağlantısı varsa satıcı + bağlantı, farklı Google ürün kimlikleri tek teklif. Farklı model/varyant, yedek parça, farklı durum veya paket, belirsiz barkod ve başka ya da belirsiz para birimi `compareOffers` sonucuyla dışarıda kalır.
 - **Yeniden alım referansı:** En düşük doğrulanmış kargo dahil tekliftir. Satıcı, ilan fiyatı, kargo, toplam, kaynak bağlantısı ve son kontrol saati aynı tekliften gelir. Kargo dahil teklif yoksa referans ve yeniden alım toplamı boş kalır; ilan istatistiği yine gösterilir.
-- **Ürünler ve Stok → Piyasa Analizi:** Ürün detayındaki "Piyasada ara", ürünü kanal, mağaza ve kayıt kimliğiyle (`recordKey`) taşır. Piyasa Analizi katalogdaki aynı kaydı seçer, tam ürün adını arama alanına yazar ve barkod düğmesini gösterir. Arama, kullanıcı Ara'ya basınca yapılır. Demo modunda düğme gösterilmez.
+- **Ürünler ve Stok → Piyasa Analizi:** Ürün detayındaki "Piyasada ara", ürünü kanal, mağaza ve kayıt kimliğiyle (`recordKey`) taşır. Piyasa Analizi katalogdaki aynı kaydı seçer, tam ürün adını arama alanına yazar ve barkod düğmesini gösterir. Arama, kullanıcı Ara'ya basınca yapılır. Örnek hesapta örnek ürün de aynı şekilde seçili açılır; Ara, yerel ve sabit örnek teklifleri gösterir (aşağıda).
 - **Kesin fiziki kayıt (`linkedPhysical`, `lib/commerce/inventory.ts`):** Fiziki kartın kendisi ya da stok eşitlemesinde bağlanmış (`physicalLinked === true`) ilanın aynı SKU'lu tek fiziki kaydıdır. Sunucu bağlantıyı `physical_stock.sku = catalog.sku` ile kurar. Bağlantı bilinmiyor, SKU yok veya birden çok aday varsa maliyet okunmaz.
 - **Senaryo (`rebuyScenario`):** 1 satış birimi içindir (paketli üründe aynı paketin 1 paketi).
   - Kullanıcının girdiği senaryo maliyeti, tedarik kargosu dahil ve kârlılık kaydıyla aynı para birimi ve vergi esasındaki varsayımsal edinim tutarıdır.
@@ -137,3 +137,10 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - Kategori sipariş satırından veya tekil katalog eşleşmesinden gelir. `commission_categories` kullanıcı tarafından doğrulanmış ürün eşlemesini tutar. Siparişin işlenme tarihi varsa o tarih, aksi durumda sipariş tarihi kullanılır.
 - `commission_facts` sipariş satırına ilk uygulanan oranı ve varsa KDV hariç doğrulanmış kesintiyi kaydeder. Orandan hesaplanan tutar ve hakedişten doğrulanan tutar raporda etiketlenir. Değişen satışlarda önceki doğrulama tekrar teyit ister. İade sonrası komisyon bilinmiyorsa komisyon sonrası kâr boş kalır.
 - Yönetim Raporu’nda kargo sonrası kâr ve komisyon sonrası kâr ayrı ölçülerdir. Ürün Kârlılığı senaryosu bakım oranını öneri olarak kullanabilir.
+
+## Örnek hesap ve gerçek kayda geçiş (#33)
+
+- **Ne zaman:** `demoMode` (`lib/commerce/demo.ts`) yalnızca mağaza ve doğrudan satış kayıtları başarıyla okunduğunda ve bağlı mağaza, fiziki ürün veya doğrudan satış yoksa örnekleri açar. Kayıt sorgusu başarısızsa hesap boş sayılmaz. Başarılı bağlantı yanıtı (katalog boş olsa da), ilk fiziki ürün kaydı veya doğrudan satış panel durumunu günceller ve örnekler aynı ekranda kalkar. Sayfa yenilendiğinde sunucudaki gerçek kayıtlar okunduğu için örnekler dönmez. Başarısız bağlantı veya kayıt durumu değiştirmez.
+- **Örnek veriler bellekte:** `exampleWorkspace` demo kataloğundan örnek ilanları (örnek `2…` barkodu, fiziki SKU bağı ve `example: true` işareti) ve SKU başına tek örnek fiziki kartı (sayım adedi, KDV hariç TRY birim alış maliyeti; maliyetler `exampleAnalyses` alış tutarlarıyla aynı) türetir. Bu kayıtlar satış, sayım, maliyet kaydı veya stok senkronu akışlarına verilmez; fiziki değer mevcut `physicalValue`/`physicalTotals` ile hesaplanır.
+- **Örnek teklifler:** `exampleMarket` yalnızca örnek ürün için, sağlayıcı satırı biçiminde sabit teklifler kurar ve bunları panelin `serpOffers` + `compareOffers` adımlarından barkodla geçirir (`provider: "example"`). Satıcı/Google bağlantısı yoktur. Piyasa Analizi, örnek ürün seçiliyken ve arama metni ürün adı veya barkoduysa bu sonucu gösterir; `/api/market`, `/api/profits` veya yazma ucuna istek gitmez. Kâr kartları `exampleAnalyses` girdileriyle hesaplanır ve "Örnek" etiketi taşır. Başka metinle yapılan arama, oturum kontrolü dahil canlı arama akışıdır.
+- **Geçişte sıfırlama:** Ürünler ve Stok ile Piyasa Analizi örnek/gerçek görünüme göre yeniden kurulur (`key`); örnek ürün seçimi, sonuç ve senaryo alanı taşınmaz. Kalmış örnek ürün isteği gerçek görünümde düşer (`carriedRequest`).

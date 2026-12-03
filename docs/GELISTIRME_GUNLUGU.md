@@ -272,3 +272,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Orhan'ın isteği; issue'suz küçük süreç değişikliği. Metne sır veya oturum bağlantısı yazılmaz.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Kod değişmedi.
+
+## 2026-12-03 · #33 Örnek ürünlerde fiziki değer ve kârlılık, gerçek kayıtla demo geçişi · PR #34 · Yazan: Claude
+- Ne değişti:
+  - Örnek hesapta Tüm envanter, Fiziki envanter ve ürün detayında örnek fiziki adet, birim alış maliyeti, fiziki değer ve dip toplam; "Örnek veriler" notu.
+  - Örnek ürün detayındaki "Piyasada ara" örnek ürünü seçili açıyor; Ara yerel, sabit ve "Örnek teklifler" diye işaretli verilerle Piyasa özeti, Fiyat ve kâr önerisi ve Yeniden alım senaryosunu gösteriyor.
+  - İlk başarılı mağaza bağlantısı veya ilk fiziki ürün kaydı örnekleri aynı ekranda kaldırıyor; açık seçim, sonuç ve senaryo sıfırlanıyor.
+- Mimari kararlar / yeni kurallar: `demoMode`, `exampleWorkspace`, `exampleMarket`, `carriedRequest` (`lib/commerce/demo.ts`). Örnek kayıtlar yalnızca bellekte; `MarketResult.provider` için `"example"` eklendi. Ayrıntı: `MIMARI.md` → "Örnek hesap ve gerçek kayda geçiş".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan:
+  - Kontroller: `npm test`, `tsc`, `build`, `test:api` geçti. `lint` sonucu `main` ile aynı (6 hata + 8 uyarı, dokunulmayan dosyalarda).
+  - Yerel tarayıcı denetiminde iki geçiş ve başarısız kayıt/bağlantı doğrulandı. Mağaza bağlantısı geçişinde sunucu yanıtı taklit edildi; gerçek mağaza bağlantısı ve yenileme sonrası kalıcılığı canlıda doğrulanmalı.
+  - Piyasa Analizi sekmesi örnek hesapta da ChatGPT oturumu istiyor (mevcut oturum kontrolü korundu).
