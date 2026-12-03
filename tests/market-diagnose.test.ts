@@ -379,3 +379,29 @@ test("yorum 11: düz e-posta adresi ve mailto: bağlantısı tam Markdown raporu
   for (const kept of ["M17-128GB", "AB-12@2x", "₺7.050,00", "₺7.100,00"]) assert.ok(markdown.includes(kept), `${kept} korunmalı`);
   assert.deepEqual(leaks(allText(d)), []);
 });
+
+test("yorum 12: parantezli parametreli mailto: bağlantısının ve kesme işaretli e-posta adresinin tamamı tam Markdown raporunda yok", () => {
+  const q = "Mipo M17 128 GB";
+  const d = diagnoseMarket(q, response(q, [
+    item(1, "Mipo M17 128 GB Gri AB-12@2x", "₺7.050,00",
+      {delivery: "Ücretsiz kargo; mailto:destek@ornek-satici.com.tr?subject=Takip(No(TAKIP-7781))&body=Gizli%20not(ek) bitti."}),
+    item(2, "Mipo M17 128 GB Siyah M17-128GB", "₺7.100,00",
+      {delivery: "Ücretsiz kargo; o'brien.destek@ornek-satici.com.tr veya D’Angelo@örnek-mağaza.net'e yazın (mailto:x@y.co?cc=gizli(1))."}),
+  ]), [key]);
+  assert.deepEqual(d.rows.map(r => [r.title, r.price, r.delivery]), [
+    ["Mipo M17 128 GB Gri AB-12@2x", "₺7.050,00", "Ücretsiz kargo; [e-posta] bitti."],
+    ["Mipo M17 128 GB Siyah M17-128GB", "₺7.100,00", "Ücretsiz kargo; [e-posta] veya [e-posta]'e yazın ([e-posta])."],
+  ]);
+  assert.deepEqual(d.rows.map(r => [r.target, r.capacity]), Array(2).fill([true, "yes"]));
+  const markdown = diagnosisMarkdown(d);
+  // Tam tablo sütunları: bağlantı dışındaki metin, ürün kodu ve fiyat yerinde.
+  assert.deepEqual(markdown.split("\n").filter(l => l.startsWith("| shopping\\_results |")).map(l => l.split(" | ").slice(2, 5).join(" | ")), [
+    "Mipo M17 128 GB Gri AB-12@2x | ₺7.050,00 | Ücretsiz kargo; \\[e-posta\\] bitti.",
+    "Mipo M17 128 GB Siyah M17-128GB | ₺7.100,00 | Ücretsiz kargo; \\[e-posta\\] veya \\[e-posta\\]'e yazın \\(\\[e-posta\\]\\).",
+  ]);
+  for (const bit of ["mailto", "subject", "Takip", "TAKIP-7781", "No(", "body", "Gizli%20", "not(ek", "(ek)", "o'brien", "brien", "destek",
+    "D’Angelo", "Angelo", "ornek-satici", "örnek-mağaza", "x@y", "cc=", "gizli(1"])
+    assert.ok(!markdown.toLowerCase().includes(bit.toLowerCase()), `${bit} raporda geçmemeli`);
+  for (const kept of ["AB-12@2x", "M17-128GB", "₺7.050,00", "₺7.100,00", "bitti.", "veya", "yazın"]) assert.ok(markdown.includes(kept), `${kept} korunmalı`);
+  assert.deepEqual(leaks(allText(d)), []);
+});

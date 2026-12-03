@@ -106,12 +106,38 @@ function stripLinks(s: string) {
 }
 
 /**
- * E-posta adreslerini "[e-posta]" yapar: önce "mailto:" bağlantısının tamamı (adres, ?subject= vb. parametreler
- * dahil), sonra düz adres (yerel kısım ve noktalı alan adı birlikte; Unicode harfler dahil). Mağaza adı ve alan adı
- * maskelemesinden önce çalışır; böylece adresin bir parçası açıkta kalmaz.
+ * "mailto:" bağlantısının bittiği konum: boşluk, <, >, [ veya ] gelene kadar sürer; parametre değerlerindeki dengeli
+ * parantezler (ör. ?subject=Takip(No(5))) bağlantıya dahildir, eşi olmayan ")" (ör. "(mailto:x@y.com)") dahil değildir.
+ * Sondaki noktalama (. , ; : ! ? tırnak) bağlantı dışındaki metin sayılır.
  */
-const maskEmails = (s: string) => s.replace(/\bmailto:[^\s<>()[\]]*/giu, "[e-posta]")
-  .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)+/gu, "[e-posta]");
+function mailtoEnd(s: string, start: number) {
+  let i = start, depth = 0;
+  for (; i < s.length && !/[\s<>[\]]/.test(s[i]); i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")" && depth-- === 0) break;
+  }
+  while (i > start && /[.,;:!?'"’]/.test(s[i - 1])) i--;
+  return i;
+}
+
+/** Düz e-posta adresi: harf/rakamla başlayan yerel kısım (kesme işareti ve RFC 5322 işaretleri dahil) ve noktalı alan adı. */
+const emailPattern = /[\p{L}\p{N}][\p{L}\p{N}._%+'’!#$&*=?^`{|}~-]*@[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)+/gu;
+
+/**
+ * E-posta adreslerini "[e-posta]" yapar: önce "mailto:" bağlantısının tamamı (adres ve parantezli değerler dahil bütün
+ * parametreler), sonra düz adresin tamamı (kesme işaretli yerel kısım ve noktalı alan adı birlikte; Unicode dahil).
+ * Mağaza adı ve alan adı maskelemesinden önce çalışır; böylece adresin bir parçası açıkta kalmaz. Noktasız alanlı
+ * ürün kodları (AB-12@2x) e-posta sayılmaz.
+ */
+function maskEmails(s: string) {
+  let out = "", from = 0;
+  for (const m of s.matchAll(/\bmailto:/giu)) {
+    if (m.index < from) continue;
+    out += s.slice(from, m.index) + "[e-posta]";
+    from = mailtoEnd(s, m.index + m[0].length);
+  }
+  return (out + s.slice(from)).replace(emailPattern, "[e-posta]");
+}
 
 /**
  * Bağlantıları (Markdown bağlantı hedefi, şemalı adres, www., alan adı), e-posta adreslerini, anahtar/belirteç parametrelerini ve verilen
