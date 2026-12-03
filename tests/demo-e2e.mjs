@@ -1,18 +1,20 @@
 // Statik demo uçtan uca denetimi (#35): npm run test:demo-e2e
-// 1. Demo derlenir ve Sites'a gidecek biçimde arşivlenir (yerel deneme kimliğiyle); arşiv yayın kapısının içerik
-//    denetiminden geçirilir. Gerçek demo/site.json boşken aynı arşiv kapıda reddedilmelidir.
-// 2. Arşivdeki dist/ yalnızca dosya sunan yerel bir sunucudan (bilinmeyen yol 404) açılır.
+// 1. Demo derlenir ve Sites'a yüklenecek son TAR arşivi belgelerdeki komutla (scripts/pack-demo.mjs) yerel deneme
+//    kimliğiyle üretilir. Arşiv dosyası yayın kapısının denetiminden geçirilir; gerçek demo/site.json boşken aynı
+//    dosya kapı komutunda (scripts/publish-guard.mjs) reddedilmelidir. Çalışma ağacı temiz olmalıdır (kaynak commit).
+// 2. Aynı arşiv sistemin tar aracıyla açılır; açılan dist/ yalnızca dosya sunan yerel bir sunucudan (bilinmeyen yol 404) sunulur.
 // 3. Playwright, çerez ve kimlik başlığı olmadan 1280 px masaüstü ve 360 px mobilde üç ekranı dolaşır. Tüm istekler
 //    kaydedilir: yalnızca aynı kaynaktan, arşivde bulunan dosyalara GET izinlidir; CSP ihlali sayılır.
+// 4. Sonda arşiv dosyasının SHA-256'sı yeniden ölçülür: denetlenen dosya değişmemiş olmalıdır.
 // Ağ dışına çıkmaz. Playwright ortamda kurulu olmalıdır (require("playwright")).
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkDemoArchive, demoEntries, readZip, sha256, writeZip } from "../scripts/demo-package.mjs";
+import { checkDemoArchive, manifestName, readTar, sha256 } from "../scripts/demo-package.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const testId = "appgprj_0123456789abcdef0123456789abcdef";
@@ -22,25 +24,37 @@ const results = [];
 const log = (ok, message) => results.push((ok ? "PASS " : "FAIL ") + message);
 const shotDir = process.env.DEMO_E2E_SHOTS || mkdtempSync(path.join(tmpdir(), "demo-e2e-shots-"));
 
-// ── 1. Derleme ve arşiv ──────────────────────────────────────────────────────────────────────────────────────
+// ── 1. Derleme ve son arşiv (belgelerdeki paketleme komutu) ───────────────────────────────────────────────────
 execFileSync(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "build", "--config", "vite.demo.config.ts", "--logLevel", "warn"], {cwd: root, stdio: "inherit"});
 const commit = execFileSync("git", ["rev-parse", "HEAD"], {cwd: root, encoding: "utf8"}).trim();
-const distDir = path.join(root, "dist-demo");
-const walk = (d) => execFileSync("find", [d, "-type", "f"], {encoding: "utf8"}).trim().split("\n");
-const dist = walk(distDir).map(p => ({name: path.relative(distDir, p), data: readFileSync(p)}));
-const archive = writeZip(demoEntries({dist, projectId: testId, commit}));
-const archivePath = path.join(mkdtempSync(path.join(tmpdir(), "demo-arsiv-")), "demo.zip");
-writeFileSync(archivePath, archive);
+const workDir = mkdtempSync(path.join(tmpdir(), "demo-arsiv-"));
+const packed = spawnSync(process.execPath, [path.join(root, "scripts/pack-demo.mjs"), "--project-id", testId, "--out-dir", workDir], {cwd: root, encoding: "utf8"});
+if (packed.status !== 0) { console.error(packed.stderr || packed.stdout); console.error("Arşiv üretilemedi (çalışma ağacı temiz olmalı)."); process.exit(1); }
+const info = JSON.parse(packed.stdout);
+const archivePath = path.resolve(root, info.archive);
+const archive = readFileSync(archivePath);
 const hash = sha256(archive);
+log(archivePath.endsWith(".tar") && hash === info.sha256 && info.sourceCommit === commit, "pack-demo TAR üretti; özet ve kaynak commit çıktıyla aynı: " + path.basename(archivePath));
 const gate = checkDemoArchive(archive, {target: testId, commit, expectedSha256: hash, approvedDemoId: testId, productionId});
-log(gate.ok, "son arşiv içerik denetimi (deneme kimliğiyle): " + (gate.ok ? hash : gate.errors.join(" | ")));
+log(gate.ok && gate.summary.format === "tar", "son TAR arşivi kapı denetimi (deneme kimliğiyle): " + (gate.ok ? hash : gate.errors.join(" | ")));
 if (!approvedDemoId) {
-  const real = checkDemoArchive(archive, {target: testId, commit, expectedSha256: hash, approvedDemoId, productionId});
-  log(!real.ok && real.errors.some(e => /Onaylı demo kimliği yok/.test(e)), "demo/site.json boşken aynı arşiv yayın kapısında reddedilir");
+  const cli = spawnSync(process.execPath, [path.join(root, "scripts/publish-guard.mjs"), "demo", "--archive", archivePath, "--target", testId, "--commit", commit, "--sha256", hash], {cwd: root, encoding: "utf8"});
+  log(cli.status === 1 && /Onaylı demo kimliği yok/.test(cli.stdout) && /YAYINLAMA: kapı geçmedi/.test(cli.stdout), "demo/site.json boşken aynı dosya kapı komutunda reddedilir");
 }
 
-// ── 2. Yalnızca arşivdeki dosyaları sunan yerel sunucu ───────────────────────────────────────────────────────
-const served = new Map(readZip(archive).filter(e => e.name.startsWith("dist/")).map(e => ["/" + e.name.slice(5), e.data]));
+// ── 2. Aynı arşivi sistemin tar aracıyla aç ve yalnızca açılan dosyaları sun ─────────────────────────────────
+const listing = execFileSync("tar", ["-tf", archivePath], {encoding: "utf8"}).trim().split("\n").sort();
+const ours = readTar(archive);
+log(listing.join("\n") === [...ours.dirs, ...ours.files.map(f => f.name)].sort().join("\n"), "sistem tar listesi kapının okuduğu girdilerle aynı (" + listing.length + " girdi)");
+const extractDir = path.join(workDir, "acilan");
+execFileSync("mkdir", ["-p", extractDir]);
+execFileSync("tar", ["-xf", archivePath, "-C", extractDir]);
+const manifest = JSON.parse(readFileSync(path.join(extractDir, manifestName), "utf8"));
+const extracted = execFileSync("find", [extractDir, "-type", "f"], {encoding: "utf8"}).trim().split("\n")
+  .map(p => path.relative(extractDir, p).split(path.sep).join("/")).filter(n => n !== manifestName).sort();
+log(extracted.join("\n") === Object.keys(manifest.files).sort().join("\n") && extracted.every(n => sha256(readFileSync(path.join(extractDir, n))) === manifest.files[n]),
+  "tar ile açılan dosyalar demo manifestindeki özetlerle aynı");
+const served = new Map(extracted.filter(n => n.startsWith("dist/")).map(n => ["/" + n.slice(5), readFileSync(path.join(extractDir, n))]));
 served.set("/", served.get("/index.html"));
 const types = {html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml"};
 const serverLog = [];
@@ -161,8 +175,9 @@ try {
   await browser.close();
   server.close();
 }
+log(sha256(readFileSync(archivePath)) === hash, "test sonunda arşiv dosyası değişmemiş (SHA-256 aynı)");
 console.log(results.join("\n"));
-console.log("Arşiv SHA-256 (deneme kimliği): " + hash + " · ekran görüntüleri: " + shotDir);
+console.log("Arşiv: " + archivePath + " · SHA-256 (deneme kimliği): " + hash + " · ekran görüntüleri: " + shotDir);
 const failed = results.filter(r => r.startsWith("FAIL")).length;
 console.log(failed ? failed + " denetim başarısız." : results.length + "/" + results.length + " denetim geçti.");
 process.exit(failed ? 1 : 0);

@@ -1,8 +1,7 @@
 // Statik demo paketi (#35): Sites'a yüklenecek arşivin üretimi ve yayın öncesi denetimi.
-// Bağımlılıksızdır (yalnızca Node yerleşikleri) ve ağ kullanmaz. Arşiv belirlenimci ZIP'tir: dosya sırası, zaman
-// damgası ve izinler sabit olduğundan aynı girdiler aynı SHA-256 özetini verir.
+// Bağımlılıksızdır (yalnızca Node yerleşikleri) ve ağ kullanmaz. Arşiv, Sites'ın kabul ettiği sıkıştırmasız TAR'dır (ustar)
+// ve belirlenimcidir: dosya sırası, zaman damgası, sahip ve izinler sabit olduğundan aynı girdiler aynı SHA-256 özetini verir.
 import { createHash } from "node:crypto";
-import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 
 export const demoKind = "sat-paneli-static-demo";
 export const manifestName = "demo-manifest.json";
@@ -13,6 +12,7 @@ export const sha256Pattern = /^[0-9a-f]{64}$/;
 
 /** Arşivde bulunabilecek dosyalar: Sites manifesti, demo manifesti, dist/index.html ve dist/assets altındaki statik varlıklar. */
 const assetPattern = /^dist\/assets\/[A-Za-z0-9._-]+\.(js|css|woff2?|svg|png|webp|ico)$/;
+export const requiredFiles = [hostingName, manifestName, "dist/index.html"];
 export const isAllowedEntry = (name) => name === hostingName || name === manifestName || name === "dist/index.html" || assetPattern.test(name);
 const textPattern = /\.(html|js|css|svg|json)$/;
 
@@ -29,72 +29,94 @@ export const allowedUrls = new Set([
 
 export const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
-// ── ZIP (yalnızca "stored" ve "deflate", ZIP64 yok) ─────────────────────────────────────────────────────────
-const dosDate = (1 << 5) | 1; // 1980-01-01, saat 00:00
+// ── TAR (POSIX ustar, sıkıştırmasız) ────────────────────────────────────────────────────────────────────────
+// Sites'a doğrudan yüklenen biçim budur; kapı da aynı baytları denetler. Girdiler ada göre sıralı, mtime 0, uid/gid 0,
+// dosyalar 0644, klasörler 0755; arşiv 10240 baytlık kayıt sınırına sıfırla tamamlanır.
+const block = 512, record = 10240;
 const maxEntries = 200, maxTotal = 20 * 1024 * 1024;
+/** Arşivde bulunabilecek klasör girdileri (dosyaların üst klasörleri). */
+export const allowedDirs = new Set([".openai/", "dist/", "dist/assets/"]);
 
-/** entries: [{name, data: Buffer}] — ada göre sıralanır, sabit zaman ve 0644 izinle yazılır. */
-export function writeZip(entries) {
-  const sorted = [...entries].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  const locals = [], centrals = [];
-  let offset = 0;
-  for (const {name, data} of sorted) {
-    const nameBuf = Buffer.from(name, "utf8"), packed = deflateRawSync(data, {level: 9}), crc = crc32(data);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
-    local.writeUInt16LE(0, 10); local.writeUInt16LE(dosDate, 12); local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBuf.length, 26); local.writeUInt16LE(0, 28);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE((3 << 8) | 20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(8, 10); central.writeUInt16LE(0, 12); central.writeUInt16LE(dosDate, 14); central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(packed.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(nameBuf.length, 28);
-    central.writeUInt32LE((0o100644 << 16) >>> 0, 38); central.writeUInt32LE(offset, 42);
-    locals.push(local, nameBuf, packed);
-    centrals.push(central, nameBuf);
-    offset += 30 + nameBuf.length + packed.length;
-  }
-  const dir = Buffer.concat(centrals), end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(sorted.length, 8); end.writeUInt16LE(sorted.length, 10);
-  end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, dir, end]);
+const octal = (value, width) => value.toString(8).padStart(width - 1, "0") + "\0";
+function tarHeader(name, size, dir) {
+  const nameBuf = Buffer.from(name, "utf8");
+  if (nameBuf.length > 100) throw new Error(name + ": ad 100 baytı aşıyor");
+  const h = Buffer.alloc(block);
+  nameBuf.copy(h, 0);
+  h.write(octal(dir ? 0o755 : 0o644, 8), 100, "latin1");
+  h.write(octal(0, 8), 108, "latin1"); h.write(octal(0, 8), 116, "latin1");
+  h.write(octal(size, 12), 124, "latin1"); h.write(octal(0, 12), 136, "latin1");
+  h.fill(0x20, 148, 156);
+  h.write(dir ? "5" : "0", 156, "latin1");
+  h.write("ustar\0", 257, "latin1"); h.write("00", 263, "latin1");
+  h.write("root", 265, "latin1"); h.write("root", 297, "latin1");
+  let sum = 0; for (const b of h) sum += b;
+  h.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, "latin1");
+  return h;
 }
 
-/** ZIP okur; şifreli, ZIP64, çok parçalı, bağlantı (symlink), yinelenen veya güvensiz adlı girdide hata fırlatır. */
-export function readZip(buf) {
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new Error("ZIP dizin sonu bulunamadı");
-  if (buf.readUInt16LE(eocd + 4) !== 0 || buf.readUInt16LE(eocd + 6) !== 0) throw new Error("Çok parçalı ZIP desteklenmez");
-  const count = buf.readUInt16LE(eocd + 10), size = buf.readUInt32LE(eocd + 12), start = buf.readUInt32LE(eocd + 16);
-  if (count > maxEntries) throw new Error("Arşivde çok fazla girdi var");
-  if (start + size > eocd) throw new Error("ZIP merkezi dizini geçersiz");
-  const entries = [], seen = new Set();
-  let pos = start, total = 0;
-  for (let n = 0; n < count; n++) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error("ZIP merkezi dizin kaydı geçersiz");
-    const madeBy = buf.readUInt16LE(pos + 4), flags = buf.readUInt16LE(pos + 8), method = buf.readUInt16LE(pos + 10);
-    const crc = buf.readUInt32LE(pos + 16), csize = buf.readUInt32LE(pos + 20), usize = buf.readUInt32LE(pos + 24);
-    const nameLen = buf.readUInt16LE(pos + 28), extraLen = buf.readUInt16LE(pos + 30), commentLen = buf.readUInt16LE(pos + 32);
-    const external = buf.readUInt32LE(pos + 38), localAt = buf.readUInt32LE(pos + 42);
-    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
-    pos += 46 + nameLen + extraLen + commentLen;
-    if (flags & 0x1) throw new Error(name + ": şifreli girdi");
-    if (csize === 0xffffffff || usize === 0xffffffff || localAt === 0xffffffff) throw new Error(name + ": ZIP64 desteklenmez");
-    if (method !== 0 && method !== 8) throw new Error(name + ": desteklenmeyen sıkıştırma");
-    if (madeBy >> 8 === 3 && ((external >>> 16) & 0o170000) === 0o120000) throw new Error(name + ": sembolik bağlantı");
-    if (!name || name.startsWith("/") || name.includes("\\") || name.split("/").some(p => p === ".." || p === "." || p === "")) throw new Error(name + ": güvensiz yol");
-    if (seen.has(name)) throw new Error(name + ": yinelenen girdi");
-    seen.add(name);
-    if (buf.readUInt32LE(localAt) !== 0x04034b50) throw new Error(name + ": yerel başlık geçersiz");
-    const dataAt = localAt + 30 + buf.readUInt16LE(localAt + 26) + buf.readUInt16LE(localAt + 28);
-    total += usize;
-    if (total > maxTotal) throw new Error("Arşiv açılmış boyutu sınırı aşıyor");
-    const raw = buf.subarray(dataAt, dataAt + csize);
-    const data = method === 0 ? Buffer.from(raw) : inflateRawSync(raw, {maxOutputLength: usize + 1});
-    if (data.length !== usize || crc32(data) !== crc) throw new Error(name + ": boyut veya CRC tutmuyor");
-    entries.push({name, data});
+/** entries: [{name, data: Buffer}] → belirlenimci tar; dosyaların üst klasörleri klasör girdisi olarak eklenir. */
+export function writeTar(entries) {
+  const dirs = new Set();
+  for (const {name} of entries) { const parts = name.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/") + "/"); }
+  const all = [...[...dirs].map(name => ({name, data: null})), ...entries].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const parts = [];
+  for (const {name, data} of all) {
+    parts.push(tarHeader(name, data ? data.length : 0, !data));
+    if (data) { parts.push(data); const pad = (block - (data.length % block)) % block; if (pad) parts.push(Buffer.alloc(pad)); }
   }
-  return entries;
+  parts.push(Buffer.alloc(2 * block));
+  const size = parts.reduce((n, b) => n + b.length, 0);
+  if (size % record) parts.push(Buffer.alloc(record - (size % record)));
+  return Buffer.concat(parts);
+}
+
+const cstr = (buf, from, len) => { const s = buf.subarray(from, from + len); const z = s.indexOf(0); return (z < 0 ? s : s.subarray(0, z)).toString("utf8"); };
+function readOctal(buf, from, len, label) {
+  const text = cstr(buf, from, len).trim();
+  if (!/^[0-7]+$/.test(text)) throw new Error(label + " geçersiz");
+  return parseInt(text, 8);
+}
+
+/**
+ * ustar okur ve {files: [{name, data}], dirs: [ad/]} döndürür. Bağlantı, aygıt, pax/GNU uzantısı, güvensiz veya yinelenen ad,
+ * bozuk sağlama toplamı, eksik arşiv sonu ve sondaki sıfır olmayan veri hata fırlatır.
+ */
+export function readTar(buf) {
+  if (!buf.length) throw new Error("arşiv boş (0 bayt)");
+  if (buf.length % block) throw new Error("tar boyutu 512 baytın katı değil");
+  const files = [], dirs = [], seen = new Set();
+  let pos = 0, total = 0, ended = false;
+  while (pos + block <= buf.length) {
+    const h = buf.subarray(pos, pos + block);
+    if (h.every(b => b === 0)) {
+      if (pos + 2 * block > buf.length || !buf.subarray(pos + block, pos + 2 * block).every(b => b === 0)) throw new Error("tar sonu eksik");
+      if (!buf.subarray(pos + 2 * block).every(b => b === 0)) throw new Error("tar sonundan sonra veri var");
+      ended = true; break;
+    }
+    if (cstr(h, 257, 6) !== "ustar" || h.subarray(263, 265).toString("latin1") !== "00") throw new Error("ustar başlığı değil");
+    let sum = 0; for (let i = 0; i < block; i++) sum += i >= 148 && i < 156 ? 0x20 : h[i];
+    if (readOctal(h, 148, 8, "sağlama toplamı") !== sum) throw new Error("tar başlığı sağlama toplamı tutmuyor");
+    const type = String.fromCharCode(h[156] || 0x30);
+    const prefix = cstr(h, 345, 155), name = (prefix ? prefix + "/" : "") + cstr(h, 0, 100);
+    const size = readOctal(h, 124, 12, name + ": boyut");
+    if (type !== "0" && type !== "5") throw new Error(name + ": desteklenmeyen girdi türü " + JSON.stringify(type) + " (bağlantı veya uzantı)");
+    const bare = type === "5" ? name.replace(/\/$/, "") : name;
+    if (!bare || name.startsWith("/") || name.includes("\\") || bare.split("/").some(p => p === ".." || p === "." || p === "")) throw new Error(name + ": güvensiz yol");
+    const key = type === "5" ? bare + "/" : bare;
+    if (seen.has(key)) throw new Error(key + ": yinelenen girdi");
+    seen.add(key);
+    if (seen.size > maxEntries) throw new Error("Arşivde çok fazla girdi var");
+    pos += block;
+    if (type === "5") { if (size) throw new Error(key + ": klasör girdisinde veri var"); dirs.push(key); continue; }
+    total += size;
+    if (total > maxTotal) throw new Error("Arşiv açılmış boyutu sınırı aşıyor");
+    if (pos + size > buf.length) throw new Error(name + ": veri kesik");
+    files.push({name, data: Buffer.from(buf.subarray(pos, pos + size))});
+    pos += Math.ceil(size / block) * block;
+  }
+  if (!ended) throw new Error("tar sonu eksik");
+  return {files, dirs};
 }
 
 // ── Manifestler ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -160,12 +182,17 @@ export function checkDemoArchive(archive, {target, commit, expectedSha256, appro
   if (!sha256Pattern.test(expectedSha256 ?? "")) fail("Beklenen arşiv SHA-256 özeti eksik veya geçersiz");
   else if (actual !== expectedSha256) fail("Arşiv değişmiş: SHA-256 beklenen özetle aynı değil");
 
-  let entries = [];
-  try { entries = readZip(archive); } catch (e) { fail("Arşiv okunamadı: " + e.message); }
+  let entries = [], dirs = [], readOk = false;
+  try { ({files: entries, dirs} = readTar(archive)); readOk = true; } catch (e) { fail("Arşiv okunamadı: " + e.message); }
   const byName = new Map(entries.map(e => [e.name, e.data]));
+  for (const dir of dirs) if (!allowedDirs.has(dir)) fail("İzin verilmeyen klasör: " + dir);
   for (const {name} of entries) if (!isAllowedEntry(name)) fail("İzin verilmeyen dosya: " + name);
-  for (const required of [hostingName, manifestName, "dist/index.html"]) if (entries.length && !byName.has(required)) fail("Eksik dosya: " + required);
-  if (entries.length && !entries.some(e => /^dist\/assets\/.+\.js$/.test(e.name))) fail("Eksik dosya: dist/assets/*.js");
+  // Okunabilen her arşivde (boş olsa da) zorunlu dosyalar koşulsuz aranır.
+  if (readOk) {
+    if (!entries.length) fail("Arşiv boş: hiç dosya yok");
+    for (const required of requiredFiles) if (!byName.has(required)) fail("Eksik dosya: " + required);
+    if (!entries.some(e => /^dist\/assets\/.+\.js$/.test(e.name))) fail("Eksik dosya: dist/assets/*.js");
+  }
 
   const hosting = byName.has(hostingName) ? parseJson(byName.get(hostingName)) : undefined;
   if (byName.has(hostingName)) {
@@ -189,7 +216,7 @@ export function checkDemoArchive(archive, {target, commit, expectedSha256, appro
   for (const {name, data} of entries) if (textPattern.test(name) && name !== manifestName && name !== hostingName) for (const p of textProblems(name, data.toString("utf8"))) fail(p);
 
   return {ok: errors.length === 0, errors, summary: {kind: manifest?.kind ?? null, projectId: hosting?.project_id ?? null, sourceCommit: manifest?.sourceCommit ?? null,
-    sha256: actual, files: entries.length}};
+    sha256: actual, files: entries.length, format: readOk ? "tar" : null}};
 }
 
 /**

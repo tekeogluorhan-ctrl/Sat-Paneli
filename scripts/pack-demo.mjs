@@ -1,12 +1,13 @@
-// Statik demo arşivini üretir (#35): npm run pack:demo [-- --project-id <id>] [--allow-dirty]
-// dist-demo/ (npm run build:demo çıktısı) + demo Sites manifesti + demo manifesti → demo-paketi/<ad>.zip
+// Statik demo arşivini üretir (#35): npm run pack:demo [-- --project-id <id>] [--out-dir <klasör>] [--allow-dirty]
+// dist-demo/ (npm run build:demo çıktısı) + demo Sites manifesti + demo manifesti → demo-paketi/<ad>.tar
+// Çıktı, Sites'a olduğu gibi yüklenecek son TAR arşividir; kapı bu dosyayı denetler, sonradan biçimi değiştirilmez.
 // Proje kimliği verilmezse demo/site.json okunur; kimlik yoksa arşiv üretilmez. Çalışma ağacı temiz olmalıdır, çünkü
 // manifest kaynak commit'i taşır. Yayın kapısı: node scripts/publish-guard.mjs demo …
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { demoEntries, projectIdPattern, sha256, writeZip } from "./demo-package.mjs";
+import { demoEntries, projectIdPattern, sha256, writeTar } from "./demo-package.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
@@ -30,11 +31,11 @@ let files;
 try { files = walk(distDir); } catch { die("dist-demo/ yok; önce npm run build:demo."); }
 const dist = files.map(p => ({name: path.relative(distDir, p).split(path.sep).join("/"), data: readFileSync(p)}));
 // Kirli ağaçtan üretilen arşiv kaynak commit'i olarak işaretli bir değer taşır; yayın kapısı bunu hiçbir commit'le eşleştirmez.
-const archive = writeZip(demoEntries({dist, projectId, commit: dirty ? commit + "-kirli" : commit}));
-const outDir = path.join(root, "demo-paketi");
+const archive = writeTar(demoEntries({dist, projectId, commit: dirty ? commit + "-kirli" : commit}));
+const outDir = path.resolve(root, option("--out-dir") ?? "demo-paketi");
 mkdirSync(outDir, {recursive: true});
-const file = path.join(outDir, `ticaret-paneli-demo-${commit.slice(0, 12)}${dirty ? "-kirli" : ""}.zip`);
+const file = path.join(outDir, `ticaret-paneli-demo-${commit.slice(0, 12)}${dirty ? "-kirli" : ""}.tar`);
 writeFileSync(file, archive);
-console.log(JSON.stringify({archive: path.relative(root, file), sha256: sha256(archive), projectId, sourceCommit: dirty ? commit + "-kirli" : commit,
+console.log(JSON.stringify({archive: path.relative(root, file), format: "tar (ustar, sıkıştırmasız)", sha256: sha256(archive), projectId, sourceCommit: dirty ? commit + "-kirli" : commit,
   dirty: !!dirty, files: dist.length + 2}, null, 2));
 if (dirty) console.error("UYARI: --allow-dirty ile üretildi; yayın kapısı bu arşivi kabul etmemelidir.");

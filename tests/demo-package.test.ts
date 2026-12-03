@@ -1,8 +1,12 @@
 // Statik demo paketi ve yayın kapısı (#35): ağsız, sahte paketlerle.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
-  checkDemoArchive, checkProductionPackage, demoEntries, hostingName, manifestName, readZip, sha256, writeZip,
+  checkDemoArchive, checkProductionPackage, demoEntries, hostingName, manifestName, readTar, requiredFiles, sha256, writeTar,
 } from "../scripts/demo-package.mjs";
 
 const demoId = "appgprj_0123456789abcdef0123456789abcdef";
@@ -21,7 +25,7 @@ const dist = (over: Partial<Record<string, string>> = {}): File[] => Object.entr
 function pack({files = dist(), projectId = demoId, sourceCommit = commit, edit}: {files?: File[]; projectId?: string; sourceCommit?: string; edit?: (entries: File[]) => File[]} = {}) {
   let entries: File[] = demoEntries({dist: files, projectId, commit: sourceCommit});
   if (edit) entries = edit(entries);
-  const archive: Buffer = writeZip(entries);
+  const archive: Buffer = writeTar(entries);
   return {archive, hash: sha256(archive)};
 }
 const check = (archive: Buffer, over: Partial<{target: string; commit: string; expectedSha256: string; approvedDemoId: string; productionId: string}> = {}) =>
@@ -38,9 +42,12 @@ test("geçerli demo arşivi kabul edilir; arşiv belirlenimcidir ve Sites manife
   assert.equal(result.ok, true);
   assert.equal(result.summary.sha256, hash);
   assert.equal(pack().hash, hash, "aynı girdiler aynı SHA-256");
-  const names = readZip(archive).map(e => e.name);
-  assert.deepEqual(names, [hostingName, manifestName, "dist/assets/index-abc.css", "dist/assets/index-abc.js", "dist/index.html"]);
-  const hosting = JSON.parse(readZip(archive).find(e => e.name === hostingName)!.data.toString());
+  assert.equal(result.summary.format, "tar");
+  assert.equal(archive.length % 10240, 0, "tar kayıt sınırına tamamlanır");
+  const {files, dirs} = readTar(archive);
+  assert.deepEqual(files.map(e => e.name), [hostingName, manifestName, "dist/assets/index-abc.css", "dist/assets/index-abc.js", "dist/index.html"]);
+  assert.deepEqual(dirs, [".openai/", "dist/", "dist/assets/"]);
+  const hosting = JSON.parse(files.find(e => e.name === hostingName)!.data.toString());
   assert.deepEqual(hosting, {project_id: demoId, static: {directory: "dist"}});
 });
 
@@ -80,8 +87,9 @@ test("eksik veya geçersiz manifest, yanlış commit ve değişen arşiv reddedi
   rejects(check(pack().archive, {commit: "abc"}), /40 haneli/);
   // Arşiv değişti: beklenen özet tutmuyor.
   const {archive, hash} = pack();
-  const changed = Buffer.from(archive); changed[changed.length - 30] ^= 1;
-  rejects(check(changed, {expectedSha256: hash}), /Arşiv değişmiş|Arşiv okunamadı/);
+  const changed = Buffer.from(archive); changed[archive.indexOf("<div id=\"root\">")] ^= 1;
+  rejects(check(changed, {expectedSha256: hash}), /Arşiv değişmiş/);
+  rejects(check(changed, {expectedSha256: hash}), /index\.html özeti tutmuyor/);
   rejects(check(archive, {expectedSha256: ""}), /SHA-256 özeti eksik/);
   // İçerik değiştirilip arşiv yeniden kurulmuş: manifestteki dosya özeti tutmaz.
   const tampered = pack({edit: e => e.map(f => f.name === "dist/assets/index-abc.js" ? {...f, data: Buffer.from(js + "/*x*/")} : f)});
@@ -127,10 +135,61 @@ test("index.html: CSP connect-src ve form-action 'none', meta CSP'de frame-ances
   rejects(check(pack({files: dist({"index.html": html(csp, "<script>fetch('x')</script>")})}).archive), /satır içi betik/);
 });
 
-test("güvensiz ZIP girdileri reddedilir: yol aşımı, yinelenen ad", () => {
-  const traversal = writeZip([{name: "dist/../../etc/passwd", data: Buffer.from("x")}]);
-  rejects(check(traversal), /güvensiz yol/);
-  const dup = writeZip([{name: "dist/index.html", data: Buffer.from("a")}, {name: "dist/index.html", data: Buffer.from("b")}]);
+test("boş veya zorunlu dosyaları eksik arşiv reddedilir", () => {
+  // Geçerli ama girdisiz tar (yalnızca arşiv sonu): okunur, zorunlu dosyaların hepsi eksik raporlanır.
+  const empty = writeTar([]);
+  assert.deepEqual(readTar(empty), {files: [], dirs: []});
+  const result = check(empty);
+  rejects(result, /Arşiv boş: hiç dosya yok/);
+  for (const name of requiredFiles) rejects(result, new RegExp("Eksik dosya: " + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  rejects(result, /Eksik dosya: dist\/assets\/\*\.js/);
+  // Sıfır baytlık dosya.
+  rejects(check(Buffer.alloc(0)), /Arşiv okunamadı: arşiv boş/);
+  // Zorunlu dosyalar tek tek eksik (manifest de buna göre yeniden üretilmiş, yani tutarlı).
+  for (const name of ["index.html", "assets/index-abc.js"]) {
+    const files = dist().filter(f => f.name !== name);
+    rejects(check(pack({files}).archive), name === "index.html" ? /Eksik dosya: dist\/index\.html/ : /Eksik dosya: dist\/assets\/\*\.js/);
+  }
+});
+
+test("güvensiz veya desteklenmeyen TAR girdileri reddedilir", () => {
+  rejects(check(writeTar([{name: "dist/../../etc/passwd", data: Buffer.from("x")}])), /güvensiz yol/);
+  const one = writeTar([{name: "dist/index.html", data: Buffer.from("a")}]);
+  const header = (buf: Buffer, at: number) => buf.subarray(at, at + 512);
+  // İki aynı dosya girdisi: ikinci başlığı kopyala.
+  const fileAt = one.indexOf("dist/index.html");
+  const dup = Buffer.concat([one.subarray(0, fileAt + 1024), header(one, fileAt), one.subarray(fileAt + 512, fileAt + 1024), Buffer.alloc(10240)]);
   rejects(check(dup), /yinelenen girdi/);
-  rejects(check(Buffer.from("zip değil")), /Arşiv okunamadı/);
+  // Girdi türünü sembolik bağlantı, pax ve GNU uzun ad yap (sağlama toplamı yeniden hesaplanır).
+  const retype = (type: string) => {
+    const b = Buffer.from(one); const h = header(b, fileAt);
+    h.write(type, 156, "latin1"); h.fill(0x20, 148, 156);
+    let sum = 0; for (const x of h) sum += x;
+    h.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, "latin1");
+    return b;
+  };
+  for (const type of ["2", "1", "x", "g", "L"]) rejects(check(retype(type)), /desteklenmeyen girdi türü/);
+  // Bozuk sağlama toplamı, ustar olmayan başlık, kesik arşiv, sonda veri.
+  const bad = Buffer.from(one); bad[fileAt] ^= 1;
+  rejects(check(bad), /sağlama toplamı tutmuyor/);
+  const notUstar = Buffer.from(one); notUstar.write("gnu  ", fileAt + 257, "latin1");
+  rejects(check(notUstar), /ustar başlığı değil/);
+  rejects(check(one.subarray(0, fileAt + 1024)), /tar sonu eksik/);
+  const trailing = Buffer.from(one); trailing[trailing.length - 1] = 1;
+  rejects(check(trailing), /tar sonundan sonra veri var/);
+  rejects(check(Buffer.from("x".repeat(512))), /Arşiv okunamadı/);
+  // İzin listesi dışında klasör.
+  rejects(check(pack({edit: e => [...e, {name: "dist/server/x.css", data: Buffer.from("a{}")}]}).archive), /İzin verilmeyen klasör: dist\/server\//);
+});
+
+test("üretilen TAR sistemin tar aracıyla aynı girdilerle açılır", () => {
+  const {archive} = pack();
+  const dir = mkdtempSync(path.join(tmpdir(), "demo-tar-test-"));
+  const file = path.join(dir, "demo.tar");
+  writeFileSync(file, archive);
+  const listing = execFileSync("tar", ["-tf", file], {encoding: "utf8"}).trim().split("\n").sort();
+  const {files, dirs} = readTar(archive);
+  assert.deepEqual(listing, [...dirs, ...files.map(f => f.name)].sort());
+  execFileSync("tar", ["-xf", file, "-C", dir]);
+  for (const f of files) assert.equal(sha256(readFileSync(path.join(dir, f.name))), sha256(f.data), f.name);
 });

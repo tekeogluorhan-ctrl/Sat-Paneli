@@ -1,5 +1,5 @@
 // Yayın kapısı (#35). Sites'a yüklemeden ve yayımlamadan önce çalıştırılır; "GEÇTİ" yazmazsa yayın yapılmaz.
-//   Demo:    node scripts/publish-guard.mjs demo --archive <zip> --target <proje> --commit <kaynak sha> --sha256 <özet> [--reviewed <incelenen sha>]
+//   Demo:    node scripts/publish-guard.mjs demo --archive <tar> --target <proje> --commit <kaynak sha> --sha256 <özet> [--reviewed <incelenen sha>]
 //   Üretim:  node scripts/publish-guard.mjs production --target <proje> [--dir dist]
 // Onaylı demo kimliği demo/site.json'dan, üretim kimliği depodaki .openai/hosting.json'dan okunur. Ağ kullanılmaz.
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -36,7 +36,7 @@ if (mode === "demo") {
     "Paket: demo · " + (s.kind ?? "—"), "Hedef proje: " + (target ?? "—"), "Arşivdeki proje: " + (s.projectId ?? "—"),
     "Kaynak commit (Sites'a gönderilen): " + (s.sourceCommit ?? "—"),
     "İncelenen commit (GitHub): " + (reviewed ?? "verilmedi") + (reviewed && reviewed !== commit ? " (kaynak commit'ten farklı; ikisi ayrı kaydedildi)" : ""),
-    "Arşiv SHA-256: " + s.sha256, "Dosya sayısı: " + s.files,
+    "Arşiv: " + (archivePath ?? "—") + " · biçim: " + (s.format ?? "okunamadı"), "Arşiv SHA-256: " + s.sha256, "Dosya sayısı: " + s.files,
   ]);
 } else if (mode === "production") {
   const dir = path.resolve(root, option("--dir") ?? "dist"), target = option("--target");
