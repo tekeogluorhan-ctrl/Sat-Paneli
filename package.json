@@ -9,11 +9,15 @@
     "install:ci": "node scripts/install-ci.mjs",
     "dev": "node scripts/run-framework.mjs dev",
     "build": "node scripts/run-framework.mjs build",
+    "build:demo": "vite build --config vite.demo.config.ts",
+    "pack:demo": "npm run build:demo && node scripts/pack-demo.mjs",
+    "guard:publish": "node scripts/publish-guard.mjs",
     "start": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
-    "test": "node --import tsx --test tests/profit.test.ts tests/management.test.ts tests/commission.test.ts tests/order-filters.test.ts tests/marketplaces.test.ts tests/inventory.test.ts tests/order-profit.test.ts tests/order-detail.test.ts tests/market.test.ts tests/market-search.test.ts tests/price-advice.test.ts tests/rebuy.test.ts tests/market-diagnose.test.ts tests/demo-workspace.test.ts",
-    "test:api": "node tests/panel-api.mjs"
+    "test": "node --import tsx --test tests/profit.test.ts tests/management.test.ts tests/commission.test.ts tests/order-filters.test.ts tests/marketplaces.test.ts tests/inventory.test.ts tests/order-profit.test.ts tests/order-detail.test.ts tests/market.test.ts tests/market-search.test.ts tests/price-advice.test.ts tests/rebuy.test.ts tests/market-diagnose.test.ts tests/demo-workspace.test.ts tests/demo-package.test.ts",
+    "test:api": "node tests/panel-api.mjs",
+    "test:demo-e2e": "node tests/demo-e2e.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

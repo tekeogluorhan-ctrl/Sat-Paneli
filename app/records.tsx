@@ -1,26 +1,19 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Search, Download, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, ShoppingBag } from "lucide-react";
+import { Search, Download, ExternalLink, RefreshCw, ShoppingBag } from "lucide-react";
 import { salesNames, recordKey, storeKey, amountText, countText, states, dateTime, type SalesChannel, type Order, type Connected } from "@/lib/commerce/model";
 import { orderPivot } from "@/lib/commerce/order-filters";
 import { directOrderCharges, directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderCharges, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
 import { cargoCreated, orderMoneySummary, packageLabel, packageStatus, summaryOrderDetail, type DetailAddress, type DetailPackage, type OrderDetailData } from "@/lib/commerce/order-detail";
 import { money } from "@/lib/commerce/profit";
 import { ChannelMark, ChannelName, StatusTag, Dialog, saveCsv, type OrderFilter } from "./panel-ui";
+import { Pagination, SearchBox } from "./list-controls";
+// Ortak liste denetimleri ağ kodu içermeyen ayrı modülde (statik demo bu modülü kullanır, #35).
+export { Pagination, SearchBox };
 
 const stamp=(at:number)=> dateTime(at,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
 function Empty({onClear,kind="sipariş"}:{onClear?:()=>void;kind?:string}) {
   return <div className="empty"><Search size={25}/><h3>Gösterilecek {kind} yok</h3><p>Seçili dönemi veya filtreleri kontrol edin.</p>{onClear&&<button className="text-btn" onClick={onClear}>Filtreleri temizle</button>}</div>;
-}
-export function SearchBox({q,setQ,placeholder}:{q:string;setQ:(s:string)=>void;placeholder:string}) {
-  return <label className="search-box"><Search size={17}/><input aria-label={placeholder} placeholder={placeholder} value={q} onChange={e=>setQ(e.target.value)}/></label>;
-}
-export function Pagination({page,setPage,total,size=12}:{page:number;setPage:(n:number)=>void;total:number;size?:number}) {
-  const pages=Math.max(1,Math.ceil(total/size));
-  if (!total) return null;
-  return <div className="paging"><span>{countText(total)} kayıttan {Math.min(total,(page-1)*size+1)}–{Math.min(total,page*size)} gösteriliyor</span>
-    <div><button className="icon-btn" aria-label="Önceki sayfa" disabled={page<=1} onClick={()=>setPage(page-1)}><ChevronLeft size={17}/></button>
-    <span>{page} / {pages}</span><button className="icon-btn" aria-label="Sonraki sayfa" disabled={page>=pages} onClick={()=>setPage(page+1)}><ChevronRight size={17}/></button></div></div>;
 }
 function NetProfit({profit,currency}:{profit:OrderProfit;currency:string}) {
   const amount=profit.amount;

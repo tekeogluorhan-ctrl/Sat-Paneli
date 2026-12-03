@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Statik demo (#35): ağ isteği ve form gönderimi tarayıcı düzeyinde kapalı. frame-ancestors meta CSP'de uygulanmaz. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>Ticaret Entegre Paneli Demo</title>
+    <meta name="description" content="Örnek verilerle salt okunur demo: Ürünler ve stok, Piyasa Analizi ve Ürün kârlılığı. Kayıt yapılmaz." />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

@@ -10,7 +10,7 @@ import {
 import { directStock } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, salesNames, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
 import { ChannelMark, ChannelName, Dialog, saveCsv } from "./panel-ui";
-import { Pagination, SearchBox } from "./records";
+import { Pagination, SearchBox } from "./list-controls";
 
 const pageSize = 12;
 const stockFilters = [
@@ -200,8 +200,8 @@ function InventoryDetail({row,stores,onClose,onAnalyze,onMarket}:{
   </Dialog>;
 }
 
-export function Inventory({connections, example, direct, demo, filter, setFilter, busy, onSync, onAnalyze, onMarket}:{
-  connections:Connected[];example:Product[];direct:Product[];demo:boolean;filter:StockFilter;setFilter:(filter:StockFilter)=>void;
+export function Inventory({connections, example, direct, demo, exampleNote, filter, setFilter, busy, onSync, onAnalyze, onMarket}:{
+  connections:Connected[];example:Product[];direct:Product[];demo:boolean;exampleNote?:string;filter:StockFilter;setFilter:(filter:StockFilter)=>void;
   busy:string|null;onSync:(connection:Connected)=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
 }) {
   const [scope,setScope]=useState("all");
@@ -290,7 +290,7 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
       {!selected&&rows.length>0&&<p className="inventory-note">
         {demo?"Mağaza sütunları örnek stok adetlerini gösterir.":"Mağaza sütunları son aktarımda okunan ilan adetlerini gösterir."}
       </p>}
-      {demo&&<p className="inventory-note inventory-example" role="note"><b>Örnek veriler</b> Fiziki sayım, birim alış maliyeti ve stok değeri temsilidir; kaydedilmez. İlk mağaza bağlantısı veya ilk fiziki ürün kaydıyla gerçek kayıtlar gösterilir.</p>}
+      {demo&&<p className="inventory-note inventory-example" role="note"><b>Örnek veriler</b> {exampleNote??"Fiziki sayım, birim alış maliyeti ve stok değeri temsilidir; kaydedilmez. İlk mağaza bağlantısı veya ilk fiziki ürün kaydıyla gerçek kayıtlar gösterilir."}</p>}
     </section>
     {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze} onMarket={onMarket}/>}
   </div>;

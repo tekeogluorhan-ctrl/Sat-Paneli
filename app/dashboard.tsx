@@ -16,6 +16,7 @@ import ManagementTab from "./management/tab";
 import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
+import { marketClient } from "./market-client";
 
 type ChannelReply = { channels?: Connected[]; panel?: DirectPanel; signedIn?: boolean; error?: string };
 type DirectReply = { panel?: DirectPanel; saleId?: string; error?: string };
@@ -164,7 +165,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       onMarket={p=>{setMarketRequest(p);go("piyasa");}}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
-    {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl}
+    {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl} client={marketClient}
       catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
       request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}

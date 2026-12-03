@@ -20,7 +20,7 @@ export function ChannelMark({channel,small=false}:{channel:SalesChannel;small?:b
     if(channel!=="manual"&&image?.complete&&image.naturalWidth===0)setUnavailable(channel);
   },[channel]);
   return <span className={"channel-mark "+channel+(small?" small":"")} aria-hidden="true">
-    {channel==="manual" ? <Store size={small?13:18}/> : unavailable===channel ? channelInitials[channel] :
+    {channel==="manual" ? <Store size={small?13:18}/> : unavailable===channel||!channelLogos[channel] ? channelInitials[channel] :
       <img ref={checkImage} src={channelLogos[channel]} alt="" width={small?25:36} height={small?25:36}
         referrerPolicy="no-referrer" decoding="async" onError={()=>setUnavailable(channel)}/>}
   </span>;

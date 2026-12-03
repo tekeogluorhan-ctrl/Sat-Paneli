@@ -36,6 +36,18 @@ npm run build
 npm run test:api
 ```
 
+## Statik demo
+
+Girişsiz, salt okunur demo (Ürünler ve stok, Piyasa Analizi, Ürün kârlılığı) üretim panelinden ayrı derlenir:
+
+```bash
+npm run build:demo        # dist-demo/
+npm run test:demo-e2e     # derleme + son TAR arşivi + kapı + Playwright (1280 px ve 360 px); temiz çalışma ağacı ister
+npm run pack:demo         # Sites'a yüklenecek .tar arşivi; demo/site.json kimliği gerekir
+```
+
+Yayın kapısı ve adımları [iş akışında](docs/IS_AKISI.md#statik-demo-yayını-ve-yayın-kapısı-35), ayrıntılar [mimaride](docs/MIMARI.md#statik-demo-35).
+
 ## GitHub ve canlı yayın
 
 İşler [ChatGPT ve Claude iş akışıyla](docs/IS_AKISI.md) yürür. ChatGPT mimariyi tasarlar ve [görev şablonuyla](.github/ISSUE_TEMPLATE/gorev.md) issue açar, hazır olunca `claude-hazir` etiketini ekler. Claude değişikliği bir dalda uygular ve inceleme için pull request açar. ChatGPT inceler, birleştirir ve yayımlar. ChatGPT'nin proje talimatı [burada](docs/CHATGPT_TALIMATLARI.md). Sürüm gözden geçirildikten sonra seçilen commit, mevcut özel ChatGPT Sites paneline yayımlanabilir. GitHub’a push, tek başına canlı site sürümünü değiştirmez.

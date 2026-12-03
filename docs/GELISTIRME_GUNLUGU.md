@@ -294,3 +294,25 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Ayrıntı `MIMARI.md` → "Örnek hesap ve gerçek kayda geçiş". Yeni uç nokta, ayar veya şema yok.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Örnek katalogda Trendyol MT-116 ve EV-118 ilanları zararlı örnek; bu ikisinde öneri gerekçeli "İncele". Gerçek mağaza bağlantısıyla geçiş canlıda doğrulanmalı.
+
+## 2026-12-03 · #35 Girişsiz, salt okunur statik demo ve yayın kapısı · PR #36 · Yazan: Claude
+- Ne değişti:
+  - `demo/` altında ayrı Vite derlemesi (`npm run build:demo` → `dist-demo/`): Ürünler ve Stok, Piyasa Analizi ve Ürün Kârlılığı ekranları PR #34'ün örnek verileriyle, girişsiz ve salt okunur. "Demo · örnek veriler · kayıt yapılmaz" rozeti görünür.
+  - Örnek arama (ad, yazım farkı, barkod) ve yeniden alım hesabı tarayıcıda çalışıyor. Bağımsız canlı arama "kapalı" mesajı gösteriyor ve istek göndermiyor (`MarketClient` yalnızca panelden veriliyor).
+  - Meta CSP `connect-src 'none'`, `form-action 'none'`; noindex; kanal logoları demoda baş harf.
+  - `npm run pack:demo`: belirlenimci ZIP (`.openai/hosting.json` yalnızca demo `project_id` + `static.directory: "dist"`, `demo-manifest.json`, `dist/`).
+  - `npm run guard:publish -- demo|production`: arşiv SHA-256, proje kimliği, hedef ve kaynak commit denetimi; üretim paketinde demo manifesti ve demo hedefi reddi.
+- Mimari kararlar / yeni kurallar: Ayrıntı `MIMARI.md` → "Statik demo (#35)", yayın adımları `IS_AKISI.md` → "Statik demo yayını ve yayın kapısı (#35)". Demo Worker, `PANEL_DEMO_ONLY`, yeni bağımlılık veya çalışma zamanı değişkeni yok.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan:
+  - `demo/site.json` içindeki `projectId` boş: demo Site'ı Orhan'ın onayıyla oluşturulup kimliği ayrı PR ile yazılana kadar demo yayın kapısı yayını reddediyor; yerel geliştirme ve testler çalışıyor.
+  - Gerçek Sites statik yüklemesi ve canlı demo doğrulaması yapılmadı.
+
+## 2026-12-03 · #35 PR #36 inceleme düzeltmeleri: Sites TAR arşivi ve boş arşiv reddi · PR #36 · Yazan: Claude
+- Ne değişti:
+  - `pack:demo` artık Sites'ın kabul ettiği belirlenimci, sıkıştırmasız TAR (ustar) üretiyor. Yayın kapısı doğrudan yüklenecek bu dosyayı denetliyor: SHA-256, izinli dosya ve klasörler, manifestler, hedef ve kaynak commit. ZIP kodu kaldırıldı.
+  - Okunan her arşivde, boş olsa da, zorunlu dosyalar koşulsuz aranıyor. Boş arşiv "Arşiv boş" ve eksik dosya hatalarıyla reddediliyor; regresyon testi eklendi.
+  - E2E arşivi `scripts/pack-demo.mjs` ile üretiyor, aynı dosyayı kapıdan geçiriyor, sistem `tar` ile açıp sunuyor; sonda SHA-256'nın değişmediğini doğruluyor.
+- Mimari kararlar / yeni kurallar: Bağlantı, pax/GNU uzantısı, bozuk sağlama toplamı, kesik arşiv ve sonda veri reddedilir. Ayrıntı `MIMARI.md` → "Statik demo (#35)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek Sites yüklemesi yapılmadı; Sites'ın sıkıştırmasız TAR'ı kabul ettiği canlı yükleme adımında doğrulanmalı. `test:demo-e2e` temiz çalışma ağacı istiyor.
