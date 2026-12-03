@@ -6,14 +6,15 @@ import { countText, dateTime, recordKey, type Product } from "@/lib/commerce/mod
 import { marketStats, type ProfitRecord } from "@/lib/commerce/profit";
 import { exampleFor, exampleMarket, exampleProfitRecords, isExample } from "@/lib/commerce/demo";
 import { CatalogPicker, MarketStatsPanel, PriceAdviceCard, RebuyCard, productQuery } from "./market-advice";
+import type { MarketClient } from "./market-client";
 
-type Reply = { result?: MarketResult; error?: string; code?: string };
 type State =
   | { status: "idle" }
   | { status: "loading"; query: string }
   | { status: "done"; result: MarketResult }
   | { status: "error"; error: string; code?: string }
-  | { status: "sign-in" };
+  | { status: "sign-in" }
+  | { status: "offline" };
 
 const sourceNames: Record<MarketSource, string> = {trendyol: "Trendyol", hepsiburada: "Hepsiburada", n11: "n11", other: "Diğer mağaza"};
 const failure = "Arama tamamlanamadı. Bağlantınızı kontrol edip yeniden deneyin.";
@@ -59,22 +60,18 @@ function OfferTable({offers, winnerId, caption, sample = false}: {offers: Market
  * seçilir, tam ürün adı arama alanına yazılır; arama kullanıcı başlatana kadar yapılmaz.
  */
 const recordsFailure = (e: unknown) => e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi.";
-/** Oturumdaki kullanıcının kârlılık kayıtları; yanıt geçersizse hata mesajıyla reddeder. */
-async function fetchProfitRecords(): Promise<ProfitRecord[]> {
-  const response = await fetch("/api/profits", {cache: "no-store"});
-  const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string} | null;
-  if (!response.ok || !Array.isArray(reply?.records)) throw new Error(reply?.error || "Kârlılık kayıtları yüklenemedi.");
-  return reply.records;
-}
 
 /**
  * example: örnek hesap (#33). Arama metni seçili örnek ürünün (seçim yoksa katalogdaki bir örneğin) adı — harf, boşluk ve
  * noktalama farkları yok sayılarak — veya barkoduyken Ara, yerel ve sabit örnek teklifleri gösterir; sağlayıcıya, kârlılık
  * kayıtlarına veya kayıt uçlarına istek gitmez ve oturum gerekmez. Başka metinle yapılan arama bağımsız canlı aramadır:
  * oturum ister, örnek ürünün maliyet ve senaryo kartlarını göstermez.
+ * client: canlı arama ve kârlılık kaydı istemcisi (`app/market-client.ts`). Verilmezse (statik demo, #35) canlı arama
+ * kapalıdır: bağımsız sorgu "Canlı arama bu demoda kapalı" uyarısı verir ve hiçbir istek gönderilmez.
  */
-export default function MarketAnalysis({example = false, signedIn, signInUrl, catalog, physical, request, clearRequest}: {
-  example?: boolean; signedIn: boolean; signInUrl: string; catalog: Product[]; physical: Product[]; request: Product | null; clearRequest: () => void;
+export default function MarketAnalysis({example = false, signedIn, signInUrl = "", client, catalog, physical, request, clearRequest}: {
+  example?: boolean; signedIn: boolean; signInUrl?: string; client?: MarketClient; catalog: Product[]; physical: Product[];
+  request: Product | null; clearRequest: () => void;
 }) {
   // Sekme her açılışta yeniden kurulur; gelen ürün ilk değerden okunur.
   const [incoming] = useState(() => request ? {product: catalog.find(p => recordKey(p) === recordKey(request)) ?? null, name: request.name} : null);
@@ -90,13 +87,13 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl, ca
   const recordsLoaded = useRef(false);
   /** Kayıt isteği; state yalnızca yanıt geldiğinde (promise geri çağrısında) yazılır. */
   const requestRecords = useCallback(() => {
-    if (recordsLoaded.current) return null;
+    if (recordsLoaded.current || !client) return null;
     recordsLoaded.current = true;
-    return fetchProfitRecords().catch((e: unknown) => {
+    return client.records().catch((e: unknown) => {
       recordsLoaded.current = false;
       throw e;
     });
-  }, []);
+  }, [client]);
   // Ürünler ve Stok'tan gelen istek dashboard'da bir kez temizlenir; seçim `incoming` ilk değerinde kalır.
   useEffect(() => {
     if (request) clearRequest();
@@ -134,6 +131,8 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl, ca
     }
     const query = marketQuery(raw);
     if (!query) { setState({status: "error", error: "Aramak için 2–120 karakterlik bir ürün adı, marka/model veya 8–14 haneli barkod yazın.", code: "invalid_query"}); return; }
+    // Canlı istemci yoksa (statik demo) bağımsız arama kapalıdır; istek gönderilmez.
+    if (!client) { pending.current?.abort(); setState({status: "offline"}); return; }
     // Bağımsız canlı arama mevcut oturum denetiminden geçer; oturum yoksa sağlayıcıya istek gönderilmez.
     if (!signedIn) { pending.current?.abort(); setState({status: "sign-in"}); return; }
     pending.current?.abort();
@@ -141,11 +140,9 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl, ca
     pending.current = controller;
     setState({status: "loading", query: query.query});
     try {
-      const response = await fetch("/api/market", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({query: query.query}), signal: controller.signal, cache: "no-store"});
-      const reply = await response.json().catch(() => null) as Reply | null;
+      const {ok, reply} = await client.search(query.query, controller.signal);
       if (controller.signal.aborted) return;
-      setState(response.ok && reply?.result ? {status: "done", result: reply.result} : {status: "error", error: reply?.error || failure, code: reply?.code});
+      setState(ok && reply?.result ? {status: "done", result: reply.result} : {status: "error", error: reply?.error || failure, code: reply?.code});
     } catch {
       if (!controller.signal.aborted) setState({status: "error", error: failure});
     }
@@ -190,7 +187,7 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl, ca
       </div>
       {product?.barcode && /^\d{8,14}$/.test(product.barcode) && <button type="button" className="text-btn" disabled={state.status === "loading"}
         onClick={() => { setText(product.barcode!); void search(product.barcode!); }}>Barkodla ara ({product.barcode})</button>}
-      <p className="market-hint">Arama yalnızca siz başlattığınızda yapılır. Sonuçlar kaydedilmez; mağaza fiyatı veya stok değiştirilmez.{example ? " Örnek ürünün adı (harf ve boşluk farkı önemsiz) veya barkoduyla yapılan aramada yerel örnek teklifler gösterilir; fiyat sağlayıcısına istek gönderilmez ve giriş gerekmez. Başka metinle yapılan arama canlıdır ve giriş ister." : ""}</p>
+      <p className="market-hint">Arama yalnızca siz başlattığınızda yapılır. Sonuçlar kaydedilmez; mağaza fiyatı veya stok değiştirilmez.{example ? " Örnek ürünün adı (harf ve boşluk farkı önemsiz) veya barkoduyla yapılan aramada yerel örnek teklifler gösterilir; fiyat sağlayıcısına istek gönderilmez ve giriş gerekmez." + (client ? " Başka metinle yapılan arama canlıdır ve giriş ister." : " Başka metinle canlı arama bu demoda kapalıdır.") : ""}</p>
     </form>
 
     {incoming && state.status === "idle" && (!incoming.product || product === incoming.product) && (incoming.product
@@ -198,6 +195,7 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl, ca
       : <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/><span>“{incoming.name}” Piyasa Analizi kataloğunda bulunamadı; ürünü listeden seçin.</span></p>)}
     {state.status === "loading" && <p className="market-status" role="status"><RefreshCw className="spin" size={15} aria-hidden="true"/>“{state.query}” için teklifler aranıyor…</p>}
     {state.status === "sign-in" && signIn("Bu arama canlı fiyat sağlayıcısına gider; ChatGPT hesabınla giriş yap. Örnek ürünün kendi adıyla veya barkoduyla aramak giriş gerektirmez.")}
+    {state.status === "offline" && <p className="notice info market-offline" role="alert"><Info size={17} aria-hidden="true"/><span><b>Canlı arama bu demoda kapalı.</b> Demo yalnızca örnek ürünlerin yerel tekliflerini gösterir. Bir örnek ürün seçip adını veya barkodunu arayın; fiyat sağlayıcısına istek gönderilmez.</span></p>}
     {state.status === "error" && <div className={"notice " + (state.code === "not_configured" ? "info" : "warning")} role="alert">
       {state.code === "not_configured" ? <Info size={17}/> : <CircleAlert size={17}/>}<span>{state.error}</span></div>}
 

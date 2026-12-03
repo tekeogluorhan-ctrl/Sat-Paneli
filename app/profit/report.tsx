@@ -2,11 +2,11 @@
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight, CircleDollarSign, Coins, Download, FileChartColumn, Pencil, Plus, Search } from "lucide-react";
 import { ChannelName, Select, saveCsv } from "../panel-ui";
-import { Pagination, SearchBox } from "../records";
+import { Pagination, SearchBox } from "../list-controls";
 import { channelIds, countText } from "@/lib/commerce/model";
 import { analysisNames, groupMargin, filteredGroups, measure, money, percent, profitStatus, signClass, statusNames, summarize, type AnalysisChannel, type ProfitFilter, type ProfitGroup, type ProfitRecord } from "@/lib/commerce/profit";
 
-type Props = {records:ProfitRecord[];example:boolean;currency:string;onCurrency:(c:string)=>void;onEdit:(entry:ProfitRecord)=>void;onAdd:()=>void};
+type Props = {records:ProfitRecord[];example:boolean;currency:string;onCurrency:(c:string)=>void;onEdit?:(entry:ProfitRecord)=>void;onAdd?:()=>void};
 const avg=(n:number,units:number)=>n/units/100;
 function reportCsv(groups:ProfitGroup[],example:boolean) {
   const header=["Ürün kodu","Ürün adı","Kanallar","Para birimi","Analiz adedi","Ort. satış fiyatı","Ort. alış fiyatı","Ort. kargo","Ort. diğer maliyet","Ort. komisyon","Ort. birim maliyet","Ort. birim kâr","Toplam satış","Toplam maliyet","Toplam kâr","Kâr marjı (%)","Sonuç"];
@@ -16,7 +16,7 @@ function reportCsv(groups:ProfitGroup[],example:boolean) {
 function ChannelLabel({channel}:{channel:AnalysisChannel}) {
   return channel==="manual"?<span className="direct-channel">Doğrudan satış</span>:<ChannelName channel={channel}/>;
 }
-function ChannelDetails({group,onEdit}:{group:ProfitGroup;onEdit:(entry:ProfitRecord)=>void}) {
+function ChannelDetails({group,onEdit}:{group:ProfitGroup;onEdit?:(entry:ProfitRecord)=>void}) {
   return <div className="entry-details">{group.entries.map(r=>{
     const unit=measure(r);
     const fields:[string,string][]=[
@@ -25,7 +25,7 @@ function ChannelDetails({group,onEdit}:{group:ProfitGroup;onEdit:(entry:ProfitRe
       ["Komisyon ("+percent(r.commissionBp/100)+")",money(unit.commission,r.currency)],
       ["Birim maliyet",money(unit.cost,r.currency)],["Birim kâr",money(unit.profit,r.currency)],["Kâr marjı",percent(unit.margin)],
     ];
-    return <div className="entry-card" key={r.id}><div className="entry-head"><ChannelLabel channel={r.channel}/>{r.account&&<small className="store-identity">{r.account}</small>}<span>{countText(r.units)} adet</span><button className="btn subtle" onClick={()=>onEdit(r)} aria-label={r.sku+" "+analysisNames[r.channel]+" analizini düzenle"}><Pencil size={14}/> Düzenle</button></div>
+    return <div className="entry-card" key={r.id}><div className="entry-head"><ChannelLabel channel={r.channel}/>{r.account&&<small className="store-identity">{r.account}</small>}<span>{countText(r.units)} adet</span>{onEdit&&<button className="btn subtle" onClick={()=>onEdit(r)} aria-label={r.sku+" "+analysisNames[r.channel]+" analizini düzenle"}><Pencil size={14}/> Düzenle</button>}</div>
       <dl>{fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div>;
   })}</div>;
 }
@@ -68,7 +68,7 @@ export function ProfitReport({records,example,currency,onCurrency,onEdit,onAdd}:
       })}</tbody></table></div>:
       <div className="empty profit-empty">{records.length?<Search size={25}/>:<Coins size={27}/>}<h3>{records.length?"Filtreyle eşleşen ürün yok":"İlk ürününüzün kârını hesaplayın"}</h3>
         <p>{records.length?"Başka bir ürün kodunu, kanalı veya para birimini seçebilirsiniz.":"Satış ve alış fiyatını girin. Kargo ve ek maliyetleri eklediğinizde sonuç burada görünür."}</p>
-        {filtered?<button className="text-btn" onClick={reset}>Filtreleri temizle</button>:!records.length&&<button className="btn subtle" onClick={onAdd}><Plus size={15}/> Ürün analizi ekle</button>}</div>}
+        {filtered?<button className="text-btn" onClick={reset}>Filtreleri temizle</button>:!records.length&&onAdd&&<button className="btn subtle" onClick={onAdd}><Plus size={15}/> Ürün analizi ekle</button>}</div>}
     <Pagination total={groups.length} page={current} setPage={setPage} size={10}/>
     <p className="table-note">Aynı ürün kodundaki kanal kayıtları adetle ağırlıklandırılır. Bir ürünün alış, kargo ve komisyon ayrıntıları için ürün adına dokunun.</p>
   </section></>;

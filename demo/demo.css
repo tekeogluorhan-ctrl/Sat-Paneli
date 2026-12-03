@@ -1,0 +1,3 @@
+/* Statik demo (#35): üst çubuktaki demo işareti dar ekranda da görünür kalır. */
+.demo-badge{white-space:normal;text-align:right}
+@media (max-width:760px){.demo-shell .topbar{flex-wrap:wrap;gap:8px}.demo-badge{text-align:left}}
