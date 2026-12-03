@@ -642,3 +642,7 @@
 .inventory-value-missing b { color: var(--muted); }
 .inventory-value .inventory-value-gap { color: #8a5a00; }
 .inventory-table th.inventory-column small { display: block; font-weight: 550; color: var(--muted); font-size: .72rem; }
+
+/* Örnek veriler (#33): örnek hesapta fiziki değer ve sayım alanlarının temsili olduğunu belirtir. */
+.inventory-example { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; overflow-wrap: anywhere; }
+.inventory-example b { color: var(--purple); }

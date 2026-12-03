@@ -56,7 +56,8 @@ export type MarketAlternative = { query: string; count: number };
 export type MarketResult = {
   query: string;
   kind: "text" | "barcode";
-  provider: "serpapi-google-shopping";
+  /** example: yerel, sabit örnek teklifler (#33); sağlayıcıya istek gönderilmez. */
+  provider: "serpapi-google-shopping" | "example";
   checkedAt: number;
   /** Karşılaştırma para birimi: Türkiye sonuçları TRY ile sıralanır. */
   currency: "TRY";

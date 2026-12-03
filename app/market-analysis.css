@@ -86,3 +86,6 @@
   .market-stats-table tbody th{display:block;grid-column:1/-1;border:0;padding:0}
   .market-stats-table td::before{content:attr(data-head);display:block;color:var(--muted);font-size:.72rem;font-weight:500}
 }
+/* Örnek teklifler ve kartları (#33) */
+.market-sample-tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--lav);color:var(--purple);font-size:.72rem;font-weight:650;vertical-align:middle}
+.market-sample{overflow-wrap:anywhere}
