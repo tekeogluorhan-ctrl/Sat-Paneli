@@ -116,3 +116,70 @@ export function inventoryCsvRows(rows: InventoryRow[], quantityOf = stockQuantit
         quantity,product.price,product.currency,stockStateLabels[stockState(quantity)]];
     }))];
 }
+
+// ── Fiziki envanter değeri (#26) ──────────────────────────────────────────────────────────────
+// Kaynak yalnızca fiziki ürün kartındaki birim alış maliyetidir (`DirectProduct.unitCost`, KDV hariç, TRY, kuruş).
+// Son kaydedilen birim maliyet, aynı fiziki SKU'nun güncel fiziki adedinin tamamına uygulanır. Mağaza satış
+// fiyatı ve demo fiyatı maliyet sayılmaz. Çarpım ve toplam BigInt ile kuruş hassasiyetinde tutulur.
+export const physicalCurrency = "TRY";
+export type PhysicalValue =
+  | {status: "valued"; id: string; quantity: number; unitCost: number; value: bigint}
+  | {status: "missing-cost" | "uncounted"; id: string; quantity: number; unitCost: number | null; value: null}
+  | {status: "no-physical"; id: null; quantity: null; unitCost: null; value: null};
+export const physicalStatusLabels = {"missing-cost": "Maliyet girilmedi", uncounted: "Sayım bekliyor", "no-physical": "Fiziki kayıt yok"} as const;
+
+type PhysicalFields = {unitCost?: unknown; countedAt?: unknown; revision?: unknown};
+/** Fiziki kayıt: `readDirectPanel`'den gelen ve sayım/maliyet alanlarını taşıyan "manual" ürün (demo kaydı sayılmaz). */
+const physicalOf = (entries: Product[]) =>
+  entries.find((p): p is Product & PhysicalFields => p.channel === "manual" && typeof (p as PhysicalFields).revision === "string");
+
+export function physicalValue(entries: Product[]): PhysicalValue {
+  const p = physicalOf(entries);
+  if (!p) return {status: "no-physical", id: null, quantity: null, unitCost: null, value: null};
+  const id = recordKey(p), quantity = Math.max(0, p.quantity ?? 0);
+  const unitCost = typeof p.unitCost === "number" && Number.isSafeInteger(p.unitCost) && p.unitCost >= 0 ? p.unitCost : null;
+  if (typeof p.countedAt !== "number" || p.quantity === null) return {status: "uncounted", id, quantity, unitCost, value: null};
+  if (unitCost === null) return {status: "missing-cost", id, quantity, unitCost, value: null};
+  return {status: "valued", id, quantity, unitCost, value: BigInt(quantity) * BigInt(unitCost)};
+}
+
+/**
+ * "Fiziki kayıt yok" yalnızca kesin bilgiyle gösterilir: satırda fiziki kayıt yoktur ve satırdaki her mağaza ilanı
+ * stok eşitlemesinde fiziki SKU'ya bağlanamamıştır (`physicalLinked === false`). Mağaza görünümünde satır yalnızca
+ * ilanı taşır; fiziki stoğa bağlı ilan (`true`) veya bağlantısı bilinmeyen ilan (demo) için uyarı verilmez.
+ */
+export function physicalUnlinked(entries: Product[]): boolean {
+  if (physicalValue(entries).status !== "no-physical") return false;
+  const listings = entries.filter(p => p.channel !== "manual");
+  return listings.length > 0 && listings.every(p => p.physicalLinked === false);
+}
+
+/** ES2017 hedefinde BigInt sabiti (0n) yazılamaz; değerler BigInt(...) ile üretilir. */
+const zeroMinor = BigInt(0), minorPerUnit = BigInt(100);
+
+export type PhysicalTotal = {value: bigint; valued: number; missingSkus: number; missingUnits: number; uncounted: number; unlinked: number; complete: boolean};
+/** Filtreye uyan bütün satırlar (tüm sayfalar) üzerinden; aynı fiziki kayıt bir kez sayılır. */
+export function physicalTotals(rows: InventoryRow[]): PhysicalTotal {
+  const seen = new Set<string>();
+  const total: PhysicalTotal = {value: zeroMinor, valued: 0, missingSkus: 0, missingUnits: 0, uncounted: 0, unlinked: 0, complete: true};
+  for (const row of rows) {
+    const v = physicalValue(row.entries);
+    if (v.status === "no-physical") { total.unlinked++; continue; }
+    if (seen.has(v.id)) continue;
+    seen.add(v.id);
+    if (v.status === "valued") { total.value += v.value; total.valued++; }
+    else if (v.status === "uncounted") total.uncounted++;
+    else if (v.quantity > 0) { total.missingSkus++; total.missingUnits += v.quantity; }
+  }
+  total.complete = total.missingSkus === 0 && total.uncounted === 0;
+  return total;
+}
+
+/** Kuruş (BigInt) → "₺6.000,00"; büyük tutarlarda kayıpsız. */
+export function minorText(minor: bigint, currency = physicalCurrency) {
+  const negative = minor < zeroMinor, abs = negative ? -minor : minor;
+  const whole = new Intl.NumberFormat("tr-TR", {style: "currency", currency, maximumFractionDigits: 0, minimumFractionDigits: 0}).format(abs / minorPerUnit);
+  const fraction = "," + String(abs % minorPerUnit).padStart(2, "0");
+  // Para simgesi başta: "₺6.000" → "₺6.000,00".
+  return (negative ? "−" : "") + whole.replace(/(\d)(?!.*\d)/, "$1" + fraction);
+}

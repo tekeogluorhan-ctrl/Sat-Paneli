@@ -207,3 +207,17 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Teklif tekilleştirme kimliği: doğrudan ilan bağlantısı varsa mağaza + bağlantı; yoksa mağaza + Google ürün kimliği. Aynı bağlantı farklı Google kimlikleriyle gelse de tek teklif.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bu oturumda `npm test` (128/128) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-03 · #26 Alış maliyetiyle fiziki envanter değeri · PR #28 · Yazan: Claude
+- Ne değişti: Ürünler ve Stok'ta Tüm envanter ve Fiziki envanter görünümlerinde ve ürün detayında fiziki adet, birim alış maliyeti ve fiziki değer; filtrelenmiş bütün sayfaları kapsayan dip toplam ve kısmi değer kapsamı. Fiziki ürün kartında birim alış maliyeti gösterimi ve "Maliyeti düzenle" (`set-cost`).
+- Mimari kararlar / yeni kurallar: Kaynak `DirectProduct.unitCost` (KDV hariç, TRY). Son maliyet güncel fiziki adedin tamamına uygulanıyor; çarpım ve toplam `BigInt` kuruş (`physicalValue`, `physicalTotals`, `minorText`). Fiziki kayıt kimliğiyle bir kez sayılıyor. "Maliyet girilmedi", "Sayım bekliyor", "Fiziki kayıt yok" durumlarında tutar boş. `set-cost` oturum sahibi + kimlik + revizyonla yazıyor, 409/400 ile reddediyor, stok senkronunu tetiklemiyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Ekran tarayıcıda denenmedi. Bu oturumda `npm test` (133/133) çalıştı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı. #27 bu PR `main`'e birleştirildikten sonra başlayacak.
+
+## 2026-12-03 · #26 PR #28 inceleme düzeltmeleri · PR #28 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 satır yorumu düzeltildi.
+  - ES2017 hedefindeki 17 TS2737 hatası giderildi: `lib/commerce/inventory.ts` ve `tests/inventory.test.ts` içindeki BigInt sabitleri `BigInt(...)` oldu, güvenli tam sayı sınırını aşan test değerleri metinle veriliyor. Float'ta yuvarlanacak 999.999.999 × 9.999.999,99 TL = 9.999.999.980.000.000,01 TL testi eklendi.
+  - Mağaza görünümünden açılan ürün detayında fiziki stoğa bağlı ilan artık "Fiziki kayıt yok" göstermiyor; uyarı yalnızca açıkça bağlanamamış ilanda (`physicalUnlinked`).
+- Mimari kararlar / yeni kurallar: BigInt değerleri `BigInt(...)` ile üretilir (hedef ES2017 korunur). "Fiziki kayıt yok" kesin bağsızlık (`physicalLinked === false`) ister.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: `npm test` 134/134. ES2017 hedefli kısmi tür denetiminde TS2737 sıfır, kalan bulgular `main` ile aynı. `npx tsc --noEmit`, `npm run build`, `npm run lint`, `npm run test:api` ağ kapalı olduğu için çalıştırılamadı; ekran tarayıcıda denenmedi.

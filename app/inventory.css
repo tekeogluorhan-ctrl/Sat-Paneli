@@ -409,18 +409,21 @@
 }
 
 .inventory-price,
-.inventory-quantity {
+.inventory-quantity,
+.inventory-value {
   font-variant-numeric: tabular-nums;
 }
 
 .inventory-price b,
-.inventory-quantity b {
+.inventory-quantity b,
+.inventory-value b {
   font-size: .88rem;
   font-weight: 660;
 }
 
 .inventory-price small,
-.inventory-quantity small {
+.inventory-quantity small,
+.inventory-value small {
   display: block;
   margin-top: 3px;
   color: var(--muted);
@@ -610,13 +613,16 @@
     border: 0;
   }
 
-  .inventory-table:not(.inventory-matrix) tfoot td:last-child {
+  .inventory-table:not(.inventory-matrix) tfoot td:empty {
     display: none;
   }
 
   .inventory-table:not(.inventory-matrix) :is(.inventory-price, .inventory-stock) {
     text-align: right;
   }
+
+  /* Mobilde fiziki değerin para birimi ve eksik durumu satır içinde okunur. */
+  .inventory-value small { white-space: normal; }
 
   .inventory-table.inventory-matrix thead th:first-child {
     min-width: 9rem;
@@ -626,3 +632,7 @@
     padding-inline: 11px;
   }
 }
+
+.inventory-value-missing b { color: var(--muted); }
+.inventory-value .inventory-value-gap { color: #8a5a00; }
+.inventory-table th.inventory-column small { display: block; font-weight: 550; color: var(--muted); font-size: .72rem; }
