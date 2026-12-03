@@ -266,3 +266,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Panelin eşleşme kuralları, sağlayıcı, üretim ayarları ve uç nokta değişmedi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: `npm test` 158/158 geçti. `tsc`, `build`, `lint` ve `test:api` ağ kapalı olduğu için çalıştırılamadı. Canlı `--live` çalıştırması ChatGPT/operatörde.
+
+## 2026-12-03 · CLAUDE.md: işin sonunda ChatGPT için devam metni · Yazan: Claude
+- Ne değişti: `CLAUDE.md`'ye kural eklendi. Claude her işin sonunda (PR incelemeye hazır, yorumlar yanıtlandı veya `soru-var`/devir) Orhan'a, ChatGPT'ye yapıştırılacak kopyalanabilir bir metin verir. Metinde depo, issue/PR, dal ve commit SHA'sı, yapılanlar, yanıtlanan yorumlar, kontroller, güncel etiket, ChatGPT'nin adımları ve açık operatör adımları yer alır.
+- Mimari kararlar / yeni kurallar: Orhan'ın isteği; issue'suz küçük süreç değişikliği. Metne sır veya oturum bağlantısı yazılmaz.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Kod değişmedi.
