@@ -152,6 +152,19 @@ ChatGPT'nin GitHub bağlantısı bazı oturumlarda yalnızca okuma yapabilir. O 
 
 ChatGPT yayında veya canlı doğrulamada hata görürse yayını önceki sürüme geri alır ve eski issue'ya `canlida` vermez. Kapalı issue'dan `inceleme-bekliyor` etiketini kaldırır, sonucu yorum olarak yazar ve `bug` etiketli yeni bir görev açar (önce görev özeti Orhan'a sunulur, "Tamam" gelince `claude-hazir`). Yeni issue eski issue'ya bağlantı verir. Kapanmış issue yeniden açılmaz.
 
+## Statik demo yayını ve yayın kapısı (#35)
+
+Girişsiz demo, üretim panelinden ayrı bir Sites projesine (**Ticaret Entegre Paneli Demo**) statik arşiv olarak yayımlanır. Demo Site'ının oluşturulması, adresi, Herkese açık erişimi ve her yayın Orhan'ın ayrı onayıyla ChatGPT tarafından yapılır. Üretim Site'ının erişimi ve sürümü bu akışta değişmez.
+
+1. **Kimlik:** Orhan demo Site'ını onayladıktan sonra proje kimliği bir PR ile `demo/site.json` dosyasına (`projectId`) yazılır. Kimlik boşken `npm run pack:demo` arşiv üretmez ve yayın kapısı demo yayınını reddeder.
+2. **Paket:** Temiz çalışma ağacında, Sites'ın kaynak dalına gönderilen commit üzerinde `npm run pack:demo` çalıştırılır. Çıktı `demo-paketi/ticaret-paneli-demo-<commit>.zip` arşivini, SHA-256 özetini, proje kimliğini ve kaynak commit'i yazar.
+3. **Kapı:** Yüklemeden önce aynı arşivle şu komut çalıştırılır:
+   `npm run guard:publish -- demo --archive <zip> --target <demo proje kimliği> --commit <kaynak commit> --sha256 <özet> --reviewed <GitHub'da incelenen commit>`
+   Çıktı issue'ya yazılır. **`GEÇTİ` yoksa yükleme ve yayın yapılmaz.** İncelenen commit ile kaynak commit farklıysa çıktı ikisini ayrı kaydeder.
+4. **Yükleme ve yayın:** Sites'a tam olarak denetlenen arşiv yüklenir. Yayımlamadan önce Sites'ta kaydedilen sürümün proje kimliği ve kaynak commit'i kapı çıktısıyla karşılaştırılır; farklıysa yayımlanmaz. Yalnızca demo projesi yayımlanır.
+5. **Üretim yayını:** Üretim paketi kendi hedefiyle ayrıca doğrulanabilir: `npm run build` sonrasında `npm run guard:publish -- production --target <üretim proje kimliği>`. Demo kimliği boş olsa da bu doğrulama çalışır.
+6. **Geri dönüş:** Demo yayınında veya doğrulamasında hata çıkarsa yalnızca demo projesi önceki sürümüne alınır (ilk yayınsa demo yayını kaldırılır). Üretim Site'ına dokunulmaz. Ardından "Canlıda sorun çıkarsa" adımları uygulanır.
+
 ## Kurallar
 
 - `main` dalına doğrudan commit atılmaz; her değişiklik bir PR'dan geçer ve Orhan'ın onayından sonra **Squash and merge** ile birleştirilir.
