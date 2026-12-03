@@ -236,3 +236,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Bu oturumda `npm test` 144/144 geçti. Kısmi tür denetimi `main` ile aynı sonucu verdi.
   - `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı.
   - Ekran tarayıcıda denenmedi. Canlı doğrulama için gerçek SKU ve kârlılık kaydı gerekiyor.
+
+## 2026-12-03 · #27 PR #29 inceleme düzeltmeleri · PR #29 · Yazan: Claude
+- Ne değişti: ChatGPT incelemesindeki 2 lint yorumu düzeltildi.
+  - `react-hooks/set-state-in-effect`: Kârlılık kayıtları modül düzeyindeki `fetchProfitRecords` ile okunuyor. Effect gövdesi state yazan bir fonksiyonu eşzamanlı çağırmıyor; kayıtlar yalnızca promise geri çağrısında yazılıyor. İstek temizliği ayrı bir effect'te yapılıyor. "Piyasada ara" geçişi doğru kaydı seçiyor ve kârlılık kaydını yüklüyor; piyasa araması Ara'ya basılana kadar başlamıyor.
+  - `react/no-unescaped-entities`: JSX metnindeki "Stok'tan" ve "Ara'ya" ifadelerinde tipografik kesme işareti (’) kullanıldı.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: `npm test` 144/144 geçti; kısmi tür denetimi `main` ile aynı. `npx tsc --noEmit`, `npm run build`, `npm run lint` ve `npm run test:api` ağ kapalı olduğu için çalıştırılamadı; tam lint doğrulaması incelemede yapılmalı.

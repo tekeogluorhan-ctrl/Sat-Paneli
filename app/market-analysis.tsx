@@ -55,6 +55,15 @@ function OfferTable({offers, winnerId, caption}: {offers: MarketOffer[]; winnerI
  * request: Ürünler ve Stok detayındaki "Piyasada ara" ile gelen ürün. Katalogdaki aynı kayıt (kanal, mağaza, kayıt kimliği)
  * seçilir, tam ürün adı arama alanına yazılır; arama kullanıcı başlatana kadar yapılmaz.
  */
+const recordsFailure = (e: unknown) => e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi.";
+/** Oturumdaki kullanıcının kârlılık kayıtları; yanıt geçersizse hata mesajıyla reddeder. */
+async function fetchProfitRecords(): Promise<ProfitRecord[]> {
+  const response = await fetch("/api/profits", {cache: "no-store"});
+  const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string} | null;
+  if (!response.ok || !Array.isArray(reply?.records)) throw new Error(reply?.error || "Kârlılık kayıtları yüklenemedi.");
+  return reply.records;
+}
+
 export default function MarketAnalysis({signedIn, signInUrl, catalog, physical, request, clearRequest}: {
   signedIn: boolean; signInUrl: string; catalog: Product[]; physical: Product[]; request: Product | null; clearRequest: () => void;
 }) {
@@ -66,26 +75,28 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog, physical, 
   const [product, setProduct] = useState<Product | null>(() => incoming?.product ?? null);
   const [records, setRecords] = useState<ProfitRecord[] | null>(null), [recordsError, setRecordsError] = useState("");
   const pending = useRef<AbortController | null>(null);
+  // Kârlılık kayıtları oturumda bir kez okunur; okuma başarısız olursa sonraki seçimde yeniden denenir.
   const recordsLoaded = useRef(false);
-  const loadRecords = useCallback(async () => {
-    if (recordsLoaded.current) return;
+  /** Kayıt isteği; state yalnızca yanıt geldiğinde (promise geri çağrısında) yazılır. */
+  const requestRecords = useCallback(() => {
+    if (recordsLoaded.current) return null;
     recordsLoaded.current = true;
-    try {
-      const response = await fetch("/api/profits", {cache: "no-store"});
-      const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string} | null;
-      if (!response.ok || !Array.isArray(reply?.records)) throw new Error(reply?.error || "Kârlılık kayıtları yüklenemedi.");
-      setRecords(reply.records); setRecordsError("");
-    } catch (e) {
+    return fetchProfitRecords().catch((e: unknown) => {
       recordsLoaded.current = false;
-      setRecordsError(e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi.");
-    }
+      throw e;
+    });
   }, []);
-  // Gelen istek bir kez işlenir; ürün katalogda bulunduysa kârlılık kayıtları okunur (arama yapılmaz).
+  // Ürünler ve Stok'tan gelen istek dashboard'da bir kez temizlenir; seçim `incoming` ilk değerinde kalır.
   useEffect(() => {
-    if (!request) return;
-    clearRequest();
-    if (incoming?.product && signedIn) void loadRecords();
-  }, [request, clearRequest, incoming, signedIn, loadRecords]);
+    if (request) clearRequest();
+  }, [request, clearRequest]);
+  // Gelen ürün katalogda bulunduysa kârlılık kayıtları okunur. Piyasa araması burada başlatılmaz; kullanıcı Ara'ya basar.
+  useEffect(() => {
+    if (!incoming?.product || !signedIn) return;
+    requestRecords()?.then(
+      list => { setRecords(list); setRecordsError(""); },
+      (e: unknown) => setRecordsError(recordsFailure(e)));
+  }, [incoming, signedIn, requestRecords]);
   // Sayfadan çıkınca süren arama iptal edilir.
   useEffect(() => {
     const request = pending;
@@ -119,7 +130,9 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog, physical, 
   function choose(next: Product | null) {
     setProduct(next);
     if (!next) return;
-    void loadRecords();
+    requestRecords()?.then(
+      list => { setRecords(list); setRecordsError(""); },
+      (e: unknown) => setRecordsError(recordsFailure(e)));
     const query = productQuery(next);
     setText(query); void search(query);
   }
@@ -151,7 +164,7 @@ export default function MarketAnalysis({signedIn, signInUrl, catalog, physical, 
     </form>
 
     {incoming && state.status === "idle" && (!incoming.product || product === incoming.product) && (incoming.product
-      ? <p className="notice info market-incoming" role="status"><Info size={17} aria-hidden="true"/><span>Ürünler ve Stok'tan “{incoming.name}” seçildi. Aramayı başlatmak için Ara'ya basın{incoming.product.barcode && /^\d{8,14}$/.test(incoming.product.barcode) ? " veya barkodla arayın" : ""}.</span></p>
+      ? <p className="notice info market-incoming" role="status"><Info size={17} aria-hidden="true"/><span>Ürünler ve Stok’tan “{incoming.name}” seçildi. Aramayı başlatmak için Ara’ya basın{incoming.product.barcode && /^\d{8,14}$/.test(incoming.product.barcode) ? " veya barkodla arayın" : ""}.</span></p>
       : <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/><span>“{incoming.name}” Piyasa Analizi kataloğunda bulunamadı; ürünü listeden seçin.</span></p>)}
     {state.status === "loading" && <p className="market-status" role="status"><RefreshCw className="spin" size={15} aria-hidden="true"/>“{state.query}” için teklifler aranıyor…</p>}
     {state.status === "error" && <div className={"notice " + (state.code === "not_configured" ? "info" : "warning")} role="alert">
