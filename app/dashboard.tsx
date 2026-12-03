@@ -4,7 +4,7 @@ import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable,
 import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
-import { demoData } from "@/lib/commerce/demo";
+import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleWorkspace } from "@/lib/commerce/demo";
 import { siteName, viewFromLocation } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
@@ -48,7 +48,8 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   const clearAnalysisRequest=useCallback(()=>setAnalysisRequest(null),[]);
   const [marketRequest,setMarketRequest]=useState<Product|null>(null);
   const clearMarketRequest=useCallback(()=>setMarketRequest(null),[]);
-  const demo=!initialProblem&&!directProblem&&connected.length===0&&direct.products.length===0&&direct.orders.length===0;
+  // Örnekler yalnızca kayıtları okunmuş ve gerçek kaydı olmayan hesapta; ilk bağlantı veya fiziki ürün kaydıyla anında kalkar.
+  const demo=demoMode({channelsError:initialProblem,directError:directProblem,connected,direct});
   useEffect(()=>{
     const read=()=>{
       const {hash,search}=window.location;
@@ -68,7 +69,11 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     products:[...stocked.flatMap(r=>r.products),...direct.products],
     partial:stocked.some(r=>r.partial),
   },[demo,stocked,direct.orders,direct.products,now]);
-  const exampleCatalog=useMemo(()=>demo?data.products:demoData(now).products,[demo,data,now]);
+  // Örnek ilanlar ve fiziki kartlar yalnızca bellekte; kayıt, sayım, maliyet veya stok senkronu akışlarına verilmez.
+  const example=useMemo(()=>exampleWorkspace(now),[now]);
+  const exampleCatalog=example.listings;
+  // Piyasa Analizi gerçek hesaptaki gibi mağaza ilanlarını ve fiziki kartları birlikte seçtirir.
+  const marketExamples=useMemo(()=>exampleMarketCatalog(example),[example]);
   const currencies=[...new Set([...data.orders.map(o=>o.currency),...data.products.map(p=>p.currency)])].sort();
   const code=currencies.includes(chosenCode)?chosenCode:(currencies[0]||"TRY");
   const rows=useMemo(()=>data.orders.filter(o=>o.at>=since(now,period)&&o.at<=now&&o.currency===code).sort((a,b)=>b.at-a.at),[data,now,period,code]);
@@ -153,12 +158,15 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
-    {page==="urunler"&&!loadFailed&&<Inventory connections={stocked} example={demo?exampleCatalog:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
+    {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
+    {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
-      onMarket={demo?undefined:p=>{setMarketRequest(p);go("piyasa");}}/>}
+      onMarket={p=>{setMarketRequest(p);go("piyasa");}}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
-    {page==="piyasa"&&<MarketAnalysis signedIn={signedIn} signInUrl={marketSignInUrl} catalog={demo?[]:data.products} physical={demo?[]:direct.products}
-      request={marketRequest} clearRequest={clearMarketRequest}/>}
+    {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
+    {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl}
+      catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
+      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}

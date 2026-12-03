@@ -217,7 +217,8 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
   const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter,quantityOf),[source,query,filter,quantityOf]);
   const totals=useMemo(()=>inventoryTotals(rows,quantityOf),[rows,quantityOf]);
   // Fiziki değer yalnızca Tüm envanter ve Fiziki envanter görünümlerinde; dip toplam filtreye uyan bütün sayfaları kapsar.
-  const valued=!demo&&(!selected||selected.channel==="manual");
+  // Örnek hesapta değerler bellekteki örnek fiziki kartlardan gelir.
+  const valued=!selected||selected.channel==="manual";
   const physicalTotal=useMemo(()=>physicalTotals(rows),[rows]);
   const current=Math.min(page,Math.max(1,Math.ceil(rows.length/pageSize)));
   const detail=detailKey ? source.find(row=>row.key===detailKey) : undefined;
@@ -289,6 +290,7 @@ export function Inventory({connections, example, direct, demo, filter, setFilter
       {!selected&&rows.length>0&&<p className="inventory-note">
         {demo?"Mağaza sütunları örnek stok adetlerini gösterir.":"Mağaza sütunları son aktarımda okunan ilan adetlerini gösterir."}
       </p>}
+      {demo&&<p className="inventory-note inventory-example" role="note"><b>Örnek veriler</b> Fiziki sayım, birim alış maliyeti ve stok değeri temsilidir; kaydedilmez. İlk mağaza bağlantısı veya ilk fiziki ürün kaydıyla gerçek kayıtlar gösterilir.</p>}
     </section>
     {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze} onMarket={onMarket}/>}
   </div>;

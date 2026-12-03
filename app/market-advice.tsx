@@ -15,13 +15,13 @@ export const productQuery = (p: Product) => p.name.trim().slice(0, 120);
 const storeName = (p: Product) => salesNames[p.channel] + (p.account && p.channel !== "manual" ? " · " + p.account : "");
 
 /** Katalogdan ürün seçimi; seçilen ürünün adı (barkodu varsa barkod düğmesiyle) aramaya taşınır. */
-export function CatalogPicker({catalog, selected, onSelect, disabled}: {
-  catalog: Product[]; selected: Product | null; onSelect: (p: Product | null) => void; disabled: boolean;
+export function CatalogPicker({catalog, selected, onSelect, disabled, example = false}: {
+  catalog: Product[]; selected: Product | null; onSelect: (p: Product | null) => void; disabled: boolean; example?: boolean;
 }) {
   if (!catalog.length) return null;
   const index = selected ? catalog.findIndex(p => recordKey(p) === recordKey(selected)) : -1;
   return <div className="market-catalog">
-    <label htmlFor="market-product">Kendi ürünüm (isteğe bağlı)</label>
+    <label htmlFor="market-product">{example ? "Örnek ürün (isteğe bağlı)" : "Kendi ürünüm (isteğe bağlı)"}</label>
     <select id="market-product" value={index < 0 ? "" : String(index)} disabled={disabled}
       onChange={e => onSelect(e.target.value === "" ? null : catalog[Number(e.target.value)] ?? null)}>
       <option value="">Ürün seçmeden ara</option>
@@ -35,8 +35,11 @@ export function CatalogPicker({catalog, selected, onSelect, disabled}: {
   </div>;
 }
 
-export function PriceAdviceCard({product, catalog, records, recordsError, result}: {
-  product: Product; catalog: Product[]; records: ProfitRecord[] | null; recordsError: string; result: MarketResult;
+/** Örnek sonuçta kartlar "Örnek" etiketi taşır (#33). */
+const SampleTag = ({sample}: {sample?: boolean}) => sample ? <span className="market-sample-tag">Örnek</span> : null;
+
+export function PriceAdviceCard({product, catalog, records, recordsError, result, sample = false}: {
+  product: Product; catalog: Product[]; records: ProfitRecord[] | null; recordsError: string; result: MarketResult; sample?: boolean;
 }) {
   const [targetText, setTargetText] = useState("");
   const listing = listingOf(product);
@@ -50,7 +53,7 @@ export function PriceAdviceCard({product, catalog, records, recordsError, result
   const diff = (n: number | null) => n === null ? "—" : (n > 0 ? "+" : n < 0 ? "−" : "") + money(Math.abs(n), c);
   return <section className={"panel market-advice a-" + advice.action} aria-labelledby="market-advice-title">
     <div className="market-advice-head">
-      <div><h3 id="market-advice-title">Fiyat ve kâr önerisi</h3>
+      <div><h3 id="market-advice-title">Fiyat ve kâr önerisi <SampleTag sample={sample}/></h3>
         <span className="market-muted">{product.name} · {storeName(product)}{product.sku ? " · " + product.sku : ""}</span></div>
       <strong className={"market-action a-" + advice.action}>{priceActionNames[advice.action]}</strong>
     </div>
@@ -69,7 +72,7 @@ export function PriceAdviceCard({product, catalog, records, recordsError, result
           {target === "invalid" && <small className="market-reason">Tutarı 150,00 biçiminde yazın.</small>}</dd></div>
     </dl>
     <ul className="market-advice-reasons">{advice.reasons.map(r => <li key={r}>{r}</li>)}</ul>
-    {m.sources.length > 0 && <details className="market-advice-sources"><summary>Kaynaklar · {m.count} doğrulanmış teklif · kontrol {dateTime(m.checkedAt, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}</summary>
+    {m.sources.length > 0 && <details className="market-advice-sources"><summary>{sample ? <>Örnek kaynaklar · {m.count} örnek teklif</> : <>Kaynaklar · {m.count} doğrulanmış teklif · kontrol {dateTime(m.checkedAt, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}</>}</summary>
       <ul>{m.sources.map((s, i) => <li key={i}>{s.store} · {money(s.total, m.currency)} (kargo dahil){s.link && <> · <a href={s.link} target="_blank" rel="noopener noreferrer">Teklif<ExternalLink size={12} aria-hidden="true"/><span className="sr-only"> (yeni sekmede açılır)</span></a></>}</li>)}</ul>
     </details>}
     <p className="market-hint"><Info size={13} aria-hidden="true"/> Salt okunur öneri: mağaza fiyatı değiştirilmez. Piyasa toplamı müşterinin ödediği kargoyu içerir; mağaza fiyatınız müşteriye ek kargo yansıtmadığınız (kargo dahil) varsayımıyla bu toplamla karşılaştırılır. Satıcı kargo maliyeti ve diğer maliyetler Ürün kârlılığındaki aynı mağaza, para birimi ve SKU kaydından gelir.</p>
@@ -79,11 +82,11 @@ export function PriceAdviceCard({product, catalog, records, recordsError, result
 const checked = (at: number) => dateTime(at, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
 
 /** İlan fiyatı ve kargo dahil toplam için ayrı en düşük, aritmetik ortalama ve teklif sayısı; yeniden alım referansı (#27). */
-export function MarketStatsPanel({stats}: {stats: MarketStats}) {
+export function MarketStatsPanel({stats, sample = false}: {stats: MarketStats; sample?: boolean}) {
   const c = stats.currency, r = stats.reference;
   const value = (n: number | null) => n === null ? "—" : money(n, c);
   return <section className="panel market-stats" aria-labelledby="market-stats-title">
-    <h3 id="market-stats-title">Piyasa özeti <small>{c} · aynı model, varyant, durum ve paket adedi · aynı ilan bir kez sayılır</small></h3>
+    <h3 id="market-stats-title">Piyasa özeti <SampleTag sample={sample}/> <small>{c} · aynı model, varyant, durum ve paket adedi · aynı ilan bir kez sayılır</small></h3>
     <div className="market-table-wrap"><table className="market-table market-stats-table">
       <caption className="sr-only">İlan fiyatı ve kargo dahil toplam istatistikleri</caption>
       <thead><tr><th scope="col">Grup</th><th scope="col" className="num">En düşük</th><th scope="col" className="num">Ortalama</th><th scope="col" className="num">Teklif</th></tr></thead>
@@ -101,10 +104,10 @@ export function MarketStatsPanel({stats}: {stats: MarketStats}) {
         <span className="market-muted">Yeniden alım referansı · en düşük doğrulanmış toplam ({c}, kargo dahil)</span>
         <strong className="market-best-total">{money(r.total, c)}</strong>
         <span>{r.store} · ilan {money(r.price, c)} + {r.shipping ? "kargo " + money(r.shipping, c) : "ücretsiz kargo"}</span>
-        <span className="market-links">{r.link ? <a href={r.link} target="_blank" rel="noopener noreferrer">Kaynak teklif<ExternalLink size={12} aria-hidden="true"/>
+        <span className="market-links">{sample ? <span className="market-muted">Örnek teklif · bağlantı yok</span> : r.link ? <a href={r.link} target="_blank" rel="noopener noreferrer">Kaynak teklif<ExternalLink size={12} aria-hidden="true"/>
           <span className="sr-only"> (yeni sekmede açılır)</span></a> : <span className="market-muted">Bağlantı yok</span>}
-          <span className="market-muted">Son kontrol {checked(r.checkedAt)}</span></span>
-        <small className="market-muted">Bulunabilirlik ve teslimat tutarını kaynak sayfasında teyit edin.</small>
+          {!sample && <span className="market-muted">Son kontrol {checked(r.checkedAt)}</span>}</span>
+        {!sample && <small className="market-muted">Bulunabilirlik ve teslimat tutarını kaynak sayfasında teyit edin.</small>}
       </> : <span>Doğrulanmış teslimat toplamı yok: aynı varyantta fiyatı ve kargosu birlikte bilinen bir {c} teklifi bulunamadı; yeniden alım toplamı boş.{stats.listing.count > 0 ? " İlan fiyatı istatistiği kargo hariçtir." : ""}</span>}
     </div>
   </section>;
@@ -114,8 +117,8 @@ export function MarketStatsPanel({stats}: {stats: MarketStats}) {
  * Yeniden alım senaryosu (#27): 1 satış birimi için geçici alış maliyetiyle mevcut satış fiyatındaki birim kâr ve başabaş.
  * Salt okunur ve geçici: girdi kaydedilmez; kayıtlı alış maliyeti, kârlılık kaydı ve mağaza fiyatı değişmez.
  */
-export function RebuyCard({product, physical, catalog, records, result, stats}: {
-  product: Product; physical: Product[]; catalog: Product[]; records: ProfitRecord[] | null; result: MarketResult; stats: MarketStats;
+export function RebuyCard({product, physical, catalog, records, result, stats, sample = false}: {
+  product: Product; physical: Product[]; catalog: Product[]; records: ProfitRecord[] | null; result: MarketResult; stats: MarketStats; sample?: boolean;
 }) {
   const [costText, setCostText] = useState("");
   const listing = listingOf(product);
@@ -131,7 +134,7 @@ export function RebuyCard({product, physical, catalog, records, result, stats}: 
   const diff = (n: number | null) => n === null ? "—" : (n > 0 ? "+" : n < 0 ? "−" : "") + money(Math.abs(n), c);
   return <section className="panel market-advice market-rebuy" aria-labelledby="market-rebuy-title">
     <div className="market-advice-head">
-      <div><h3 id="market-rebuy-title">Yeniden alım senaryosu</h3>
+      <div><h3 id="market-rebuy-title">Yeniden alım senaryosu <SampleTag sample={sample}/></h3>
         <span className="market-muted">1 satış birimi · {product.name} · {storeName(product)}{product.sku ? " · " + product.sku : ""}</span></div>
     </div>
     <dl className="market-advice-grid">
