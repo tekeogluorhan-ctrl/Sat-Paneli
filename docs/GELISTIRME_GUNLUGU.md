@@ -255,3 +255,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Dikkat / açık kalan:
   - Ham yanıttaki diğer ürün dizileri, arama bilgisi, sağlayıcının kullandığı konum ve kargo metni ancak operatörün `--live` çalıştırmasıyla doğrulanır.
   - Bu oturumda `npm test` 150/150 geçti. `tsc`, `build`, `lint` ve `test:api` ağ kapalı olduğu için çalıştırılamadı.
+
+## 2026-12-03 · #30 PR #31 inceleme düzeltmeleri · PR #31 · Yazan: Claude
+- Ne değişti: ChatGPT'nin 5 satır yorumu düzeltildi; her biri için regresyon testi eklendi.
+  1. Aşama panelin `match`/`group` kararına dayanıyor: kargo eksik tam eşleşme "ilan fiyatı karşılaştırılabilir"; fiyat ve para birimi sorunları ayrı aşama; kural aşaması yalnızca gerçek retle.
+  2. Ana dizi yokken hedef alternatif dizideyse "yalnızca panelin okumadığı dizide".
+  3. Fiyatsız `shopping_results` okunuyor; "Fiyatsız" grubu görünüyor.
+  4. Ham satır panel teklifine kaynak sırasıyla bağlanıyor (aynı `position`).
+  5. Maskeleme yalnızca çıktıda: anahtar, URL/alan adı ve mağaza adı (Türkçe harf duyarsız) sorgu dahil her alanda. CLI HTTP hata satırı sorgu metni yerine sırasını yazıyor. Canlı yol `diagnoseLive` ile ağsız (sahte fetch), `--input` alt süreçle test ediliyor.
+- Panelin eşleşme kuralları, sağlayıcı, üretim ayarları ve uç nokta değişmedi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: `npm test` 158/158 geçti. `tsc`, `build`, `lint` ve `test:api` ağ kapalı olduğu için çalıştırılamadı. Canlı `--live` çalıştırması ChatGPT/operatörde.

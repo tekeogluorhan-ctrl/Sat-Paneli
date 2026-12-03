@@ -2,14 +2,18 @@
  * Piyasa Analizi teşhisi (#30): tek bir SerpApi yanıtını panelin kullandığı adımlardan geçirir
  * (shopping_results → serpOffers → compareOffers) ve yalnızca beyaz listedeki alanları döndürür.
  *
- * Çıktıda API anahtarı, istek URL'si, satıcı/Google bağlantısı, ürün kimliği, sayfa belirteci, görsel veya
- * mağaza adı bulunmaz. Metin alanlarında geçen bağlantılar ve verilen gizli değerler maskelenir.
- * Salt okunur: kayıt yazmaz, log tutmaz; ağ çağrısı scripts/market-diagnose.ts içindedir.
+ * Teşhis hesabı (hedef model, kapasite, panel grubu, aşama) özgün metinle yapılır; maskeleme yalnızca çıktıya
+ * uygulanır. Çıktıda API anahtarı, URL, bağlantı ve mağaza adı bulunmaz: anahtar ve yanıttaki mağaza adları
+ * (`source`) her dinamik alanda (sorgu dahil) maskelenir; ürün kimliği, belirteç ve görsel alanları hiç okunmaz.
+ * Salt okunur: kayıt yazmaz, log tutmaz.
  */
-import { compareOffers, marketQuery, serpOffers, shippingText, storageOf, type OfferGroup } from "./market";
+import { compareOffers, marketQuery, serpOffers, shippingText, storageOf, type MarketOffer, type OfferGroup } from "./market";
+import { serpApiUrl } from "./market-search";
 
 /** Panelin SerpApi'ye gönderdiği gizli olmayan parametreler (market-search.ts → serpApiUrl ile aynı). */
 export const sentParameters = {engine: "google_shopping", gl: "tr", hl: "tr", google_domain: "google.com.tr"} as const;
+/** serpOffers'ın aldığı en çok öğe (market.ts: slice(0, 60)); testte panelle uyumu denetlenir. */
+export const panelOfferLimit = 60;
 /** Sağlayıcının yankıladığı parametrelerden gösterilebilenler (anahtar, URL ve belirteç içermez). */
 const echoedKeys = ["engine", "q", "gl", "hl", "google_domain", "device", "location_requested", "location_used"] as const;
 const informationKeys = ["query_displayed", "total_results", "shopping_results_state", "organic_results_state"] as const;
@@ -32,28 +36,53 @@ export type DiagnosisRow = {
 export type Diagnosis = {
   query: string; target: string; sent: typeof sentParameters & {q: string};
   echoed: Record<string, string> | "doğrulanamadı";
-  information: Record<string, string | number> | "doğrulanamadı";
-  status: string | "doğrulanamadı";
+  information: Record<string, string> | "doğrulanamadı";
+  status: string;
   /** Yanıttaki her ürün dizisinin uzunluğu (adlar gizli değildir). */
   lists: Record<string, number>;
   counts: {provider: number; normalized: number; groups: Record<string, number>; targetProvider: number; targetOther: number; targetCompared: number};
-  /** Hedef modelin kaybolduğu aşama. */
+  /** Hedef modelin kaybolduğu veya kaldığı aşama. */
   stage: string;
   rows: DiagnosisRow[];
 };
 
 const isBag = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown) => typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : null;
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Bağlantıları ve verilen gizli değerleri maskeler, kontrol karakterlerini ve aşırı uzunluğu temizler. */
-export function scrub(value: unknown, secrets: string[] = [], max = 200): string | null {
+/**
+ * Bağlantıları (şemalı adres, www., alan adı), anahtar/belirteç parametrelerini ve verilen gizli değerleri
+ * (anahtar, mağaza adları; büyük/küçük harf duyarsız) maskeler; kontrol karakterlerini ve aşırı uzunluğu temizler.
+ * secrets içindeki ilk değer (anahtar) "[gizli]", diğerleri (mağaza adları) "[mağaza]" olur.
+ */
+export function scrub(value: unknown, secrets: string[] = [], max = 200, stores: string[] = []): string | null {
   let s = text(value);
   if (s === null) return null;
-  for (const secret of secrets) if (secret && secret.length >= 6) s = s.split(secret).join("[gizli]");
+  const hidden = [...secrets.map(v => [v, "[gizli]"] as const), ...stores.map(v => [v, "[mağaza]"] as const)]
+    .map(([v, label]) => [v.trim(), label] as const).filter(([v]) => v.length >= 3)
+    // Uzun değer önce: "Gizli Mağaza A.Ş." ondan kısa "Gizli Mağaza"dan önce maskelenir.
+    .sort((a, b) => b[0].length - a[0].length);
+  for (const [secret, label] of hidden) s = maskAll(s, secret, label);
   s = s.replace(/\b(?:https?|ftp):\/\/\S+/gi, "[bağlantı]").replace(/\bwww\.\S+/gi, "[bağlantı]")
-    .replace(/\b(?:api_key|apikey|token|session|sid)=\S+/gi, "[gizli]")
+    .replace(/(?<![\p{L}\p{N}@])(?:[\p{L}\p{N}-]+\.)+(?:com|net|org|info|biz|io|co|shop|store|app|example|tr|de|it|uk|fr|es|nl|eu)(?![\p{L}\p{N}-])(?:\/\S*)?/giu, "[bağlantı]")
+    .replace(/\b(?:api_key|apikey|key|token|session|sid)=\S+/gi, "[gizli]")
     .replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
   return s ? s.slice(0, max) : null;
+}
+
+/**
+ * Değerin bütün geçişlerini maskeler: Türkçe (İ/ı) ve genel küçük harf karşılaştırması, ardından harf duyarsız düzenli ifade.
+ * Türkçe küçük harfe çevirme bu harflerde uzunluğu korur; korumazsa yalnızca düzenli ifade kullanılır.
+ */
+function maskAll(s: string, secret: string, label: string) {
+  for (const lower of [(v: string) => v.toLocaleLowerCase("tr-TR"), (v: string) => v.toLowerCase()]) {
+    const hay = lower(s), needle = lower(secret);
+    if (hay.length !== s.length || !needle) continue;
+    let out = "", from = 0;
+    for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) { out += s.slice(from, i) + label; from = i + needle.length; }
+    s = out + s.slice(from);
+  }
+  return s.replace(new RegExp(escape(secret), "giu"), label);
 }
 
 /** Hedef model: sorgudaki marka sonrası ilk model kodunu taşıyan kelimeler ("TKM 3341", "iPhone 15", "M17"). */
@@ -65,7 +94,6 @@ export function targetOf(query: string): string {
   return words.slice(start, code + 1).join(" ");
 }
 const words = (s: string) => s.toLocaleLowerCase("tr-TR").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * Başlıkta hedef model geçiyor mu: kelimeler arasında boşluk/tire olabilir veya bitişik yazılabilir ("TKM3341");
  * hedef kelime ortasında başlamaz ve ardından rakam gelmez (M17 ≠ M170, iPhone 15 ≠ iPhone 150).
@@ -84,82 +112,128 @@ function capacityOf(title: string, query: string): DiagnosisRow["capacity"] {
   return has.split("+").includes(want) ? "yes" : "different";
 }
 
-/** Yanıttaki ürün öğesi içeren diziler: üst düzey diziler ve categorized_shopping_results[].shopping_results. */
+/**
+ * Yanıttaki ürün dizileri. shopping_results panelin okuduğu dizidir ve öğelerinde fiyat olmasa da her zaman alınır;
+ * diğer üst düzey diziler ve categorized_shopping_results[].shopping_results başlıklı ürün öğesi taşıyorsa alınır.
+ */
 function productLists(body: Record<string, unknown>) {
   const lists: [string, Record<string, unknown>[]][] = [];
+  const product = (item: Record<string, unknown>) => typeof item.title === "string" && ["price", "extracted_price", "product_id", "source"].some(k => k in item);
   for (const [key, value] of Object.entries(body)) {
     if (!Array.isArray(value)) continue;
     const items = value.filter(isBag);
-    if (key === "categorized_shopping_results") {
+    if (key === "shopping_results") lists.unshift([key, items]);
+    else if (key === "categorized_shopping_results") {
       items.forEach((group, i) => {
         if (Array.isArray(group.shopping_results)) lists.push([`${key}[${i}].shopping_results`, group.shopping_results.filter(isBag)]);
       });
-    } else if (items.some(item => typeof item.title === "string" && ("price" in item || "extracted_price" in item))) lists.push([key, items]);
+    } else if (items.some(product)) lists.push([key, items]);
   }
   return lists;
 }
 
+/** Teklif ile kaynak satır: serpOffers sırasını izleyen, kurallara katılmayan iç alan. */
+type Tagged = MarketOffer & {diagnosticRow?: number};
+type Evaluated = {list: string; row: DiagnosisRow; offer: Tagged | null};
+
+/** Hedef modelin aşaması; panelin kendi kararına (match, group) ve hedef/kapasite işaretlerine dayanır. */
+function stageOf(hasMain: boolean, main: Evaluated[], targetOther: number, capacityKnown: boolean) {
+  const targets = main.filter(e => e.row.target);
+  if (!targets.length) {
+    if (targetOther) return "Hedef model yalnızca panelin okumadığı dizide";
+    return hasMain ? "Hedef model sağlayıcı yanıtında yok" : "Sağlayıcı yanıtında shopping_results yok";
+  }
+  const offers = targets.map(e => e.offer).filter((o): o is Tagged => !!o);
+  if (!offers.length) return "Hedef model dönüştürmede kayboluyor";
+  const exact = offers.filter(o => o.match === "exact");
+  if (exact.length) {
+    // Panel eşleşmeyi kabul etti; kalan sorun fiyat, para birimi veya kargodur (kural reddi değil).
+    const has = (g: OfferGroup) => exact.some(o => o.group === g);
+    if (has("verified")) return "Hedef model karşılaştırmaya girdi";
+    if (has("missing-shipping")) return "Hedef model eşleşti; kargo bilgisi eksik (ilan fiyatı karşılaştırılabilir)";
+    if (has("other-currency")) return "Hedef model eşleşti; teklif başka para biriminde";
+    if (has("unknown-currency")) return "Hedef model eşleşti; para birimi belirsiz";
+    return "Hedef model eşleşti; teklif fiyatsız";
+  }
+  // Panel eşleşmeyi reddetti (match = similar): kapasite hiçbir hedef başlıkta yoksa varyant bilgisi eksiktir.
+  if (capacityKnown && targets.every(e => e.row.capacity !== "yes")) return "Hedef model var; aranan kapasite başlıkta yok veya farklı";
+  return "Hedef model ve kapasite var; eşleşme kuralı eliyor (gerekçeye bakın)";
+}
+
 /**
  * Tek sorgunun teşhisi. body: SerpApi'nin ham JSON yanıtı (yalnızca bellekte işlenir). secrets: çıktıda
- * kesinlikle geçmemesi gereken değerler (API anahtarı).
+ * kesinlikle geçmemesi gereken değerler (API anahtarı); yanıttaki mağaza adları ayrıca maskelenir.
  */
 export function diagnoseMarket(rawQuery: string, body: unknown, secrets: string[] = [], target?: string): Diagnosis {
   const parsed = marketQuery(rawQuery);
   if (!parsed) throw new Error("Geçersiz sorgu.");
   const query = parsed.query, wanted = target ?? targetOf(query);
   const bag = isBag(body) ? body : {};
-  const pick = (source: unknown, keys: readonly string[]) => {
-    if (!isBag(source)) return "doğrulanamadı" as const;
-    const out: Record<string, string> = {};
-    for (const key of keys) { const v = scrub(source[key], secrets, 120); if (v !== null) out[key] = v; }
-    return out;
-  };
-  const metadata = isBag(bag.search_metadata) ? bag.search_metadata : null;
   const lists = productLists(bag);
-  const shopping = lists.find(([name]) => name === "shopping_results")?.[1] ?? [];
-  // Panelle aynı adımlar: aynı sorgu, aynı tür, aynı dönüştürme ve karşılaştırma.
-  const compared = compareOffers(query, parsed.kind, serpOffers(shopping));
-  const byPosition = new Map(compared.offers.map(o => [o.position, o]));
-  const rows: DiagnosisRow[] = [];
+  const hasMain = Array.isArray(bag.shopping_results);
+  const mainItems: unknown[] = hasMain ? bag.shopping_results as unknown[] : [];
+  // Panelle aynı adımlar, özgün veriyle. Taslağa eklenen kaynak satır numarası compareOffers'ın {...d} kopyasında kalır.
+  const drafts = serpOffers(mainItems).map((d, i) => Object.assign(d, {diagnosticRow: i}));
+  const compared = compareOffers(query, parsed.kind, drafts).offers as Tagged[];
+  const byRow = new Map(compared.map(o => [o.diagnosticRow, o]));
+  // serpOffers yalnızca nesne öğeleri alır ve sınırdan sonrasını bırakır: ham öğe → taslak sırası.
+  const draftIndex = new Map<Record<string, unknown>, number>();
+  mainItems.filter(isBag).slice(0, panelOfferLimit).forEach((item, i) => draftIndex.set(item, i));
+
+  const evaluated: Evaluated[] = [];
   for (const [name, items] of lists) {
     items.forEach((item, i) => {
-      const title = scrub(item.title, secrets) ?? "";
-      const position = typeof item.position === "number" ? item.position : i + 1;
-      const offer = name === "shopping_results" ? byPosition.get(position) ?? null : null;
-      rows.push({list: name, position, title, price: scrub(item.price, secrets, 60), delivery: scrub(item.delivery, secrets, 120),
+      const title = text(item.title) ?? "";
+      const index = name === "shopping_results" ? draftIndex.get(item) : undefined;
+      const offer = index === undefined ? null : byRow.get(index) ?? null;
+      evaluated.push({list: name, offer, row: {
+        list: name, position: typeof item.position === "number" ? item.position : i + 1, title,
+        price: text(item.price), delivery: text(item.delivery),
         shipping: offer ? shippingText(offer.shipping) : null,
-        group: offer ? groupNames[offer.group] : null, reason: offer ? scrub(offer.reason, secrets, 120) : null,
-        target: hasTarget(title, wanted), capacity: capacityOf(title, query)});
+        group: offer ? groupNames[offer.group] : null, reason: offer?.reason ?? null,
+        target: hasTarget(title, wanted), capacity: capacityOf(title, query),
+      }});
     });
   }
+  const main = evaluated.filter(e => e.list === "shopping_results");
   const groups: Record<string, number> = {};
-  for (const o of compared.offers) groups[groupNames[o.group]] = (groups[groupNames[o.group]] ?? 0) + 1;
-  const panelRows = rows.filter(r => r.list === "shopping_results");
-  const targetProvider = panelRows.filter(r => r.target).length;
-  const targetOther = rows.filter(r => r.list !== "shopping_results" && r.target).length;
-  const targetCompared = panelRows.filter(r => r.target && r.group === "Karşılaştırılabilir").length;
-  const capacityKnown = storageOf(query) !== null;
-  const stage = !Array.isArray(bag.shopping_results) ? "Sağlayıcı yanıtında shopping_results yok"
-    : targetProvider === 0 ? (targetOther ? "Hedef model yalnızca panelin okumadığı dizide" : "Hedef model sağlayıcı yanıtında yok")
-    : panelRows.filter(r => r.target).length > compared.offers.filter(o => hasTarget(o.title, wanted)).length ? "Hedef model dönüştürmede kayboluyor"
-    : capacityKnown && panelRows.every(r => !r.target || r.capacity !== "yes") ? "Hedef model var; aranan kapasite başlıkta yok veya farklı"
-    : targetCompared === 0 ? "Hedef model ve kapasite var; eşleşme kuralı eliyor (gerekçeye bakın)"
-    : "Hedef model karşılaştırmaya girdi";
+  for (const o of compared) groups[groupNames[o.group]] = (groups[groupNames[o.group]] ?? 0) + 1;
+  const targetOther = evaluated.filter(e => e.list !== "shopping_results" && e.row.target).length;
+  const stage = stageOf(hasMain, main, targetOther, storageOf(query) !== null);
+
+  // Maskeleme yalnızca çıktıya: anahtar ve yanıttaki bütün mağaza adları, her dinamik alanda.
+  const stores = lists.flatMap(([, items]) => items.map(item => text(item.source))).filter((s): s is string => !!s);
+  const out = (v: unknown, max?: number) => scrub(v, secrets, max, stores);
+  const pick = (source: unknown, keys: readonly string[]) => {
+    if (!isBag(source)) return "doğrulanamadı" as const;
+    const picked: Record<string, string> = {};
+    for (const key of keys) {
+      // Gönderilen sabit alan adı (google.com.tr) gizli değildir; yalnızca birebir aynıysa maskesiz gösterilir.
+      const v = key === "google_domain" && source[key] === sentParameters.google_domain ? sentParameters.google_domain : out(source[key], 120);
+      if (v !== null) picked[key] = v;
+    }
+    return picked;
+  };
+  const metadata = isBag(bag.search_metadata) ? bag.search_metadata : null;
+  const shownQuery = out(query) ?? "";
   return {
-    query, target: wanted, sent: {...sentParameters, q: query},
+    query: shownQuery, target: out(wanted) ?? "", sent: {...sentParameters, q: shownQuery},
     echoed: pick(bag.search_parameters, echoedKeys), information: pick(bag.search_information, informationKeys),
-    status: scrub(metadata?.status, secrets, 40) ?? "doğrulanamadı",
+    status: out(metadata?.status, 40) ?? "doğrulanamadı",
     lists: Object.fromEntries(lists.map(([name, items]) => [name, items.length])),
-    counts: {provider: shopping.length, normalized: compared.offers.length, groups, targetProvider, targetOther, targetCompared},
-    stage, rows,
+    counts: {provider: mainItems.length, normalized: compared.length, groups,
+      targetProvider: main.filter(e => e.row.target).length, targetOther,
+      targetCompared: main.filter(e => e.row.target && e.offer?.match === "exact" && (e.offer.group === "verified" || e.offer.group === "missing-shipping")).length},
+    stage,
+    rows: evaluated.map(({row}) => ({...row, title: out(row.title) ?? "", price: out(row.price, 60), delivery: out(row.delivery, 120), reason: out(row.reason, 120)})),
   };
 }
 
 const cell = (v: string | number | boolean | null) => v === null ? "—" : typeof v === "boolean" ? (v ? "evet" : "hayır") : String(v).replace(/\|/g, "/");
-/** İnsan okunur Markdown raporu; yalnızca Diagnosis alanlarından üretilir. */
+/** İnsan okunur Markdown raporu; yalnızca maskelenmiş Diagnosis alanlarından üretilir. */
 export function diagnosisMarkdown(d: Diagnosis): string {
   const kv = (o: Record<string, string | number> | string) => typeof o === "string" ? o : Object.entries(o).map(([k, v]) => `${k}=${v}`).join(", ") || "—";
-  const lines = [
+  return [
     `## ${cell(d.query)}`, "",
     `- Gönderilen: ${kv(d.sent)}`,
     `- Sağlayıcının yankıladığı: ${kv(d.echoed)}`,
@@ -171,6 +245,26 @@ export function diagnosisMarkdown(d: Diagnosis): string {
     "| Dizi | # | Başlık | Fiyat metni | Kargo metni (sağlayıcı) | Kargo (panel) | Grup | Gerekçe | Hedef | Kapasite |",
     "|---|---:|---|---|---|---|---|---|---|---|",
     ...d.rows.map(r => `| ${cell(r.list)} | ${cell(r.position)} | ${cell(r.title)} | ${cell(r.price)} | ${cell(r.delivery)} | ${cell(r.shipping)} | ${cell(r.group)} | ${cell(r.reason)} | ${cell(r.target)} | ${cell(r.capacity)} |`),
-  ];
-  return lines.join("\n");
+  ].join("\n");
+}
+
+/**
+ * CLI'nin sağlayıcı hata satırı: sorgunun sırası ve HTTP durum kodu. Hata yanıtında mağaza adları bilinemediği için
+ * sorgu metni yazılmaz (operatör sırayı bilir); hata gövdesi okunmaz.
+ */
+export const httpFailureMarkdown = (index: number, total: number, status: number) =>
+  `## Sorgu ${index + 1}/${total}\n\n- Sağlayıcı HTTP ${status} döndürdü; teşhis yapılamadı.`;
+
+/**
+ * Canlı teşhis: her sorgu için panelle aynı istek (serpApiUrl) ve teşhis. fetch dışarıdan verilir (testte ağsız).
+ * Ham yanıt yalnızca bellekte; çıktı maskelenmiş Markdown.
+ */
+export async function diagnoseLive(queries: string[], key: string, request: typeof fetch = fetch, timeoutMs = 20_000): Promise<string[]> {
+  const out: string[] = [];
+  for (const [i, query] of queries.entries()) {
+    const response = await request(serpApiUrl(query, key), {headers: {Accept: "application/json"}, signal: AbortSignal.timeout(timeoutMs)});
+    if (!response.ok) { out.push(httpFailureMarkdown(i, queries.length, response.status)); continue; }
+    out.push(diagnosisMarkdown(diagnoseMarket(query, await response.json(), [key])));
+  }
+  return out;
 }

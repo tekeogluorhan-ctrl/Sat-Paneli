@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diagnoseMarket, diagnosisMarkdown, hasTarget, scrub, targetOf } from "../lib/commerce/market-diagnose";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compareOffers, serpOffers } from "../lib/commerce/market";
+import { diagnoseLive, diagnoseMarket, diagnosisMarkdown, hasTarget, httpFailureMarkdown, panelOfferLimit, scrub, targetOf } from "../lib/commerce/market-diagnose";
 
 // Temsili gizli değerler: çıktıda hiçbiri geçmemeli.
 const key = "sk_test_DIAGNOSE_0123456789abcdef";
@@ -98,4 +103,128 @@ test("çıktıda anahtar, URL, bağlantı, ürün kimliği, belirteç, görsel v
   assert.equal(d.rows[0].title, "Apple iPhone 15 128 GB [bağlantı] [gizli]");
   assert.deepEqual(d.sent, {engine: "google_shopping", gl: "tr", hl: "tr", google_domain: "google.com.tr", q});
   assert.equal(scrub(`a\u0000b ${key}`, [key]), "a b [gizli]");
+});
+
+// ── PR #31 inceleme regresyonları ──
+
+test("yorum 1: tam eşleşmede kargo eksikse ilan fiyatı karşılaştırılabilir; kural aşaması yalnızca gerçek retle; fiyat/para birimi ayrı", () => {
+  const q = "Apple iPhone 15 128GB";
+  const shippingless = diagnoseMarket(q, response(q, [item(1, "Apple iPhone 15 128 GB Siyah", "₺47.679,00")]), [key]);
+  assert.deepEqual([shippingless.rows[0].group, shippingless.rows[0].reason, shippingless.rows[0].shipping],
+    ["Karşılaştırılabilir (kargo eksik)", null, "Kargo bilgisi eksik"]);
+  assert.equal(shippingless.stage, "Hedef model eşleşti; kargo bilgisi eksik (ilan fiyatı karşılaştırılabilir)");
+  assert.equal(shippingless.counts.targetCompared, 1);
+  const usd = diagnoseMarket(q, response(q, [item(1, "Apple iPhone 15 128 GB Siyah", "$799.00")]), [key]);
+  assert.deepEqual([usd.rows[0].group, usd.stage], ["Başka para birimi", "Hedef model eşleşti; teklif başka para biriminde"]);
+  const bare = diagnoseMarket(q, response(q, [item(1, "Apple iPhone 15 128 GB Siyah", "47.679,00")]), [key]);
+  assert.deepEqual([bare.rows[0].group, bare.stage], ["Para birimi belirsiz", "Hedef model eşleşti; para birimi belirsiz"]);
+  const priceless = diagnoseMarket(q, response(q, [{position: 1, title: "Apple iPhone 15 128 GB Siyah"}]), [key]);
+  assert.deepEqual([priceless.rows[0].group, priceless.stage], ["Fiyatsız", "Hedef model eşleşti; teklif fiyatsız"]);
+  // Gerçek ret: panel aynı satırı "Benzer" ve gerekçeyle ayırır.
+  const ruled = diagnoseMarket(q, response(q, [item(1, "Apple iPhone 15 Pro 128 GB", "₺60.000,00", {delivery: "Ücretsiz kargo"})]), [key]);
+  assert.deepEqual([ruled.rows[0].group, ruled.rows[0].reason, ruled.stage],
+    ["Benzer", "Farklı model veya varyant", "Hedef model ve kapasite var; eşleşme kuralı eliyor (gerekçeye bakın)"]);
+});
+
+test("yorum 2: shopping_results yokken hedef alternatif dizideyse 'yalnızca panelin okumadığı dizide'", () => {
+  const q = "Mipo M17 128 GB";
+  const body = {search_metadata: {status: "Success"}, inline_shopping_results: [item(1, "Mipo M17 128 GB Gri", "₺7.050,00")]};
+  const d = diagnoseMarket(q, body, [key]);
+  assert.equal(d.stage, "Hedef model yalnızca panelin okumadığı dizide");
+  assert.deepEqual([d.counts.provider, d.counts.targetOther, d.lists], [0, 1, {inline_shopping_results: 1}]);
+  const none = diagnoseMarket(q, {search_metadata: {status: "Success"}, inline_shopping_results: [item(1, "Omix X5 128 Gb", "₺10.996,00")]});
+  assert.equal(none.stage, "Sağlayıcı yanıtında shopping_results yok");
+});
+
+test("yorum 3: shopping_results yalnızca fiyatsız tekliflerse hedef sayılır ve 'Fiyatsız' grubu görünür", () => {
+  const q = "Mipo M17 128 GB";
+  const d = diagnoseMarket(q, {search_metadata: {status: "Success"}, shopping_results: [{position: 1, title: "Mipo M17 128 GB Gri"}, {position: 2, title: "Omix X5 128 Gb"}]});
+  assert.deepEqual(d.lists, {shopping_results: 2});
+  assert.deepEqual([d.counts.provider, d.counts.normalized, d.counts.targetProvider, d.counts.groups], [2, 2, 1, {Fiyatsız: 2}]);
+  assert.deepEqual([d.rows[0].group, d.rows[0].target], ["Fiyatsız", true]);
+  assert.equal(d.stage, "Hedef model eşleşti; teklif fiyatsız");
+});
+
+test("yorum 4: aynı position'lı iki teklifin grubu ve gerekçesi kendi ham satırına bağlanır", () => {
+  const q = "Apple iPhone 15 128GB";
+  const shopping = [
+    item(7, "Apple iPhone 15 128 GB Siyah", "₺47.679,00", {delivery: "Ücretsiz kargo", product_id: "same"}),
+    item(7, "Apple iPhone 15 Pro 128 GB Siyah", "₺60.000,00", {delivery: "Ücretsiz kargo", product_id: "same"}),
+  ];
+  const d = diagnoseMarket(q, response(q, shopping), [key]);
+  assert.deepEqual(d.rows.map(r => [r.position, r.group, r.reason]), [
+    [7, "Karşılaştırılabilir", null], [7, "Benzer", "Farklı model veya varyant"]]);
+  // Panelin kendi grupları da bir karşılaştırılabilir, bir benzer.
+  const panel = compareOffers(q, "text", serpOffers(shopping)).offers.map(o => o.group).sort();
+  assert.deepEqual(panel, ["similar", "verified"]);
+  assert.deepEqual(d.counts.groups, {Karşılaştırılabilir: 1, Benzer: 1});
+  assert.equal(d.stage, "Hedef model karşılaştırmaya girdi");
+});
+
+test("panel sınırı ve nesne olmayan öğe: ham satır panelle aynı taslağa bağlanır, sınır dışı satır grupsuz kalır", () => {
+  const q = "Mipo M17 128 GB";
+  const filler = Array.from({length: panelOfferLimit}, (_, i) => item(i + 1, "Omix X5 128 Gb", "₺10.996,00"));
+  const d = diagnoseMarket(q, response(q, ["bozuk" as unknown as Row, ...filler, item(61, "Mipo M17 128 GB Gri", "₺7.050,00")]), [key]);
+  assert.equal(serpOffers([...filler, {}]).length, panelOfferLimit, "serpOffers sınırı ile aynı");
+  assert.equal(d.counts.normalized, panelOfferLimit);
+  const last = d.rows.find(r => r.position === 61)!;
+  assert.deepEqual([last.target, last.group], [true, null]);
+  assert.equal(d.stage, "Hedef model dönüştürmede kayboluyor");
+});
+
+// Temsili gizli değerler: sorgu, başlık ve kargo metnine yerleştirilir.
+const leakyQuery = `Apple iPhone 15 128GB ${key} https://evil.example/q?a=1 Gizli Mağaza`;
+const leakyBody = () => response("Apple iPhone 15 128GB", [
+  item(1, "Apple iPhone 15 128 GB Siyah · Gizli Mağaza satici.example.com.tr", "₺47.679,00",
+    {delivery: `GİZLİ MAĞAZA ile ücretsiz kargo www.kargo.example ${key}`}),
+  item(2, "Apple iPhone 15 Pro 128 GB", "₺60.000,00", {source: "Başka Satıcı Ltd", delivery: "Başka Satıcı Ltd teslimatı"}),
+], {search_information: {query_displayed: leakyQuery, total_results: 2}});
+const leaks = (out: string) => [key, "http", "www.", "example", "Gizli Mağaza", "GİZLİ MAĞAZA", "Başka Satıcı", "api_key", "?a=1"].filter(bit => out.includes(bit));
+
+test("yorum 5: başarılı raporda sorgu, başlık ve kargo metnindeki anahtar, URL, bağlantı ve mağaza adı maskelenir; hesap özgün veriyle", () => {
+  // Sızdıran sorgu: her alan maskeli.
+  const leaky = diagnoseMarket(leakyQuery, leakyBody(), [key]);
+  assert.deepEqual(leaks(allText(leaky)), []);
+  assert.equal(leaky.sent.q, "Apple iPhone 15 128GB [gizli] [bağlantı] [mağaza]");
+  assert.equal(leaky.query, leaky.sent.q);
+  assert.equal(leaky.information !== "doğrulanamadı" && leaky.information.query_displayed, leaky.sent.q);
+  // Normal sorgu, sızdıran başlık ve kargo metni: çıktı maskeli, hesap özgün metinle.
+  const d = diagnoseMarket("Apple iPhone 15 128GB", leakyBody(), [key]);
+  assert.deepEqual(leaks(allText(d)), []);
+  assert.equal(d.rows[0].title, "Apple iPhone 15 128 GB Siyah · [mağaza] [bağlantı]");
+  assert.equal(d.rows[0].delivery, "[mağaza] ile ücretsiz kargo [bağlantı] [gizli]");
+  assert.equal(d.rows[1].delivery, "[mağaza] teslimatı");
+  // Panel kargoyu özgün metinden okudu ("ücretsiz kargo"); hedef ve kapasite özgün başlıktan.
+  assert.deepEqual([d.rows[0].target, d.rows[0].capacity, d.rows[0].group, d.rows[0].shipping], [true, "yes", "Karşılaştırılabilir", "Ücretsiz"]);
+  assert.equal(d.stage, "Hedef model karşılaştırmaya girdi");
+  assert.equal(scrub("Gizli Mağaza A.Ş.", [], 200, ["Gizli Mağaza", "Gizli Mağaza A.Ş."]), "[mağaza]");
+  assert.equal(scrub("GİZLİ MAĞAZA ve gizli mağaza", [], 200, ["Gizli Mağaza"]), "[mağaza] ve [mağaza]");
+});
+
+test("yorum 5: CLI HTTP hata çıktısı ve canlı yol ağsız; anahtar, URL ve mağaza adı yok, hata gövdesi okunmaz", async () => {
+  assert.equal(httpFailureMarkdown(0, 3, 500), "## Sorgu 1/3\n\n- Sağlayıcı HTTP 500 döndürdü; teşhis yapılamadı.");
+  const urls: string[] = [];
+  const fake = (async (url: URL | RequestInfo) => {
+    urls.push(String(url));
+    return urls.length === 1 ? Response.json({error: `Invalid api_key ${key} https://serpapi.com/x`}, {status: 401}) : Response.json(leakyBody());
+  }) as typeof fetch;
+  const parts = await diagnoseLive([leakyQuery, leakyQuery], key, fake);
+  assert.equal(parts.length, 2);
+  assert.equal(parts[0], "## Sorgu 1/2\n\n- Sağlayıcı HTTP 401 döndürdü; teşhis yapılamadı.");
+  assert.deepEqual(leaks(parts.join("\n")), []);
+  // İstek panelle aynı parametrelerle gitti (anahtar yalnızca istekte).
+  const sent = new URL(urls[0]);
+  assert.deepEqual([sent.searchParams.get("engine"), sent.searchParams.get("gl"), sent.searchParams.get("hl"), sent.searchParams.get("api_key")], ["google_shopping", "tr", "tr", key]);
+});
+
+test("yorum 5: CLI --input çıktısı ağsız çalışır ve maskelidir", () => {
+  const dir = mkdtempSync(join(tmpdir(), "teshis-"));
+  try {
+    const file = join(dir, "yanit.json");
+    writeFileSync(file, JSON.stringify(leakyBody()));
+    const out = execFileSync(process.execPath, ["--import", "tsx", "scripts/market-diagnose.ts", "--input", file, leakyQuery],
+      {encoding: "utf8", env: {...process.env, SERPAPI_API_KEY: key}});
+    assert.match(out, /\*\*Aşama:\*\* /);
+    assert.deepEqual(leaks(out), []);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 });

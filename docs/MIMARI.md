@@ -106,7 +106,13 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - `--input`, kaydedilmiş ham yanıtı ağsız inceler.
 - İstek panelle aynıdır (`serpApiUrl`). Yanıt panelin adımlarından geçer (`shopping_results → serpOffers → compareOffers`; `lib/commerce/market-diagnose.ts`).
 - Çıktı yalnızca beyaz listedeki alanları içerir: gönderilen ve yankılanan gizli olmayan parametreler, arama bilgisi, ürün dizilerinin sayıları, başlık, fiyat metni, sağlayıcının kargo metni, panelin kargo yorumu, grup, gerekçe, hedef model ve kapasite işaretleri ile kaybolma aşaması.
-- Anahtar, URL, bağlantı, ürün kimliği, belirteç, görsel ve mağaza adı çıktıya yazılmaz. Metindeki bağlantılar ve anahtar maskelenir. Ham yanıt diske veya loga yazılmaz; panelde canlı teşhis uç noktası yoktur.
+- Teşhis hesabı özgün veriyle yapılır; maskeleme yalnızca çıktıya uygulanır. Anahtar, yanıttaki mağaza adları (Türkçe büyük/küçük harf duyarsız), URL'ler, alan adları ve `api_key=`/`token=` değerleri her dinamik alanda (sorgu dahil) maskelenir. Ürün kimliği, belirteç ve görsel alanları okunmaz.
+- HTTP hata çıktısı yalnızca sorgunun sırasını ve durum kodunu verir; hata gövdesi okunmaz. Ham yanıt diske veya loga yazılmaz; panelde canlı teşhis uç noktası yoktur.
+- Ham satır, panelin teklifine kaynak sırasıyla bağlanır (`position` tekrar etse de). `shopping_results` fiyatsız öğe taşısa da okunur. 60 öğe sınırı panelle aynıdır.
+- **Aşama** panelin kararına dayanır:
+  - **Tam eşleşme:** kargo dahil karşılaştırılabilir; kargo eksik ama ilan fiyatı karşılaştırılabilir; başka para birimi; para birimi belirsiz; fiyatsız.
+  - **Ret:** kapasite başlıkta yok veya farklıysa varyant bilgisi eksik; değilse eşleşme kuralı reddi.
+  - **Hedef ana dizide yoksa:** yalnızca panelin okumadığı dizide; sağlayıcıda yok; ya da `shopping_results` yok.
 
 ## Piyasa istatistiği ve yeniden alım senaryosu
 
