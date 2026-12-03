@@ -1,0 +1,168 @@
+// Statik demo uçtan uca denetimi (#35): npm run test:demo-e2e
+// 1. Demo derlenir ve Sites'a gidecek biçimde arşivlenir (yerel deneme kimliğiyle); arşiv yayın kapısının içerik
+//    denetiminden geçirilir. Gerçek demo/site.json boşken aynı arşiv kapıda reddedilmelidir.
+// 2. Arşivdeki dist/ yalnızca dosya sunan yerel bir sunucudan (bilinmeyen yol 404) açılır.
+// 3. Playwright, çerez ve kimlik başlığı olmadan 1280 px masaüstü ve 360 px mobilde üç ekranı dolaşır. Tüm istekler
+//    kaydedilir: yalnızca aynı kaynaktan, arşivde bulunan dosyalara GET izinlidir; CSP ihlali sayılır.
+// Ağ dışına çıkmaz. Playwright ortamda kurulu olmalıdır (require("playwright")).
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkDemoArchive, demoEntries, readZip, sha256, writeZip } from "../scripts/demo-package.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const testId = "appgprj_0123456789abcdef0123456789abcdef";
+const productionId = JSON.parse(readFileSync(path.join(root, ".openai/hosting.json"), "utf8")).project_id;
+const approvedDemoId = JSON.parse(readFileSync(path.join(root, "demo/site.json"), "utf8")).projectId || "";
+const results = [];
+const log = (ok, message) => results.push((ok ? "PASS " : "FAIL ") + message);
+const shotDir = process.env.DEMO_E2E_SHOTS || mkdtempSync(path.join(tmpdir(), "demo-e2e-shots-"));
+
+// ── 1. Derleme ve arşiv ──────────────────────────────────────────────────────────────────────────────────────
+execFileSync(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "build", "--config", "vite.demo.config.ts", "--logLevel", "warn"], {cwd: root, stdio: "inherit"});
+const commit = execFileSync("git", ["rev-parse", "HEAD"], {cwd: root, encoding: "utf8"}).trim();
+const distDir = path.join(root, "dist-demo");
+const walk = (d) => execFileSync("find", [d, "-type", "f"], {encoding: "utf8"}).trim().split("\n");
+const dist = walk(distDir).map(p => ({name: path.relative(distDir, p), data: readFileSync(p)}));
+const archive = writeZip(demoEntries({dist, projectId: testId, commit}));
+const archivePath = path.join(mkdtempSync(path.join(tmpdir(), "demo-arsiv-")), "demo.zip");
+writeFileSync(archivePath, archive);
+const hash = sha256(archive);
+const gate = checkDemoArchive(archive, {target: testId, commit, expectedSha256: hash, approvedDemoId: testId, productionId});
+log(gate.ok, "son arşiv içerik denetimi (deneme kimliğiyle): " + (gate.ok ? hash : gate.errors.join(" | ")));
+if (!approvedDemoId) {
+  const real = checkDemoArchive(archive, {target: testId, commit, expectedSha256: hash, approvedDemoId, productionId});
+  log(!real.ok && real.errors.some(e => /Onaylı demo kimliği yok/.test(e)), "demo/site.json boşken aynı arşiv yayın kapısında reddedilir");
+}
+
+// ── 2. Yalnızca arşivdeki dosyaları sunan yerel sunucu ───────────────────────────────────────────────────────
+const served = new Map(readZip(archive).filter(e => e.name.startsWith("dist/")).map(e => ["/" + e.name.slice(5), e.data]));
+served.set("/", served.get("/index.html"));
+const types = {html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml"};
+const serverLog = [];
+const server = createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  const body = req.method === "GET" || req.method === "HEAD" ? served.get(url.pathname) : undefined;
+  serverLog.push({method: req.method, path: url.pathname, status: body ? 200 : 404});
+  if (!body) { res.writeHead(404, {"content-type": "text/plain"}); res.end("Not found"); return; }
+  res.writeHead(200, {"content-type": types[url.pathname.split(".").pop()] ?? types.html});
+  res.end(req.method === "HEAD" ? undefined : body);
+});
+await new Promise(r => server.listen(0, "127.0.0.1", r));
+const origin = "http://127.0.0.1:" + server.address().port;
+
+// ── 3. Tarayıcı ──────────────────────────────────────────────────────────────────────────────────────────────
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({chromium} = require("playwright")); } catch { console.error("Playwright bulunamadı; bu test kurulu Playwright ister."); process.exit(2); }
+const browser = await chromium.launch();
+const physicalTotal = "89.590,00"; // 12 örnek SKU: Σ fiziki adet × birim alış maliyeti (examplePhysicalSpec)
+const forbiddenButtons = /^(Mağaza bağla|Doğrudan satış|Ürün ekle|Stok ekle|Sayım gir|Maliyeti düzenle|Düzenle|Ürün analizi ekle|Kaydet|Stokları eşitle|Senkronize et|ChatGPT ile giriş yap|Bağlantıları yönet)$/;
+
+async function run(label, options) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  const requests = [];
+  page.on("request", r => requests.push({method: r.method(), url: r.url()}));
+  await page.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + e.blockedURI)); });
+  const consoleCsp = [];
+  page.on("console", m => { if (/Content Security Policy/i.test(m.text())) consoleCsp.push(m.text()); });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const buttons = async () => (await page.$$eval("button, a", els => els.filter(e => e.offsetParent !== null).map(e => (e.textContent || "").trim()))).filter(t => forbiddenButtons.test(t));
+  const text = async (sel) => (await page.locator(sel).first().textContent()) ?? "";
+  const tag = label + ": ";
+
+  // Ürünler ve stok
+  await page.goto(origin + "/");
+  await page.getByRole("heading", {level: 1, name: "Ürünler ve stok"}).waitFor();
+  log(/Demo · örnek veriler · kayıt yapılmaz/.test(await text(".demo-badge")), tag + "demo işareti görünür");
+  log(await page.locator(".inventory-example").count() === 1, tag + "örnek veri notu görünür");
+  log((await text("tfoot")).includes(physicalTotal), tag + "Tüm envanter fiziki dip toplam ₺" + physicalTotal + " (aynı SKU'lu ilanlar çoğaltmaz)");
+  await page.getByRole("button", {name: /Fiziki envanter/}).first().click();
+  log((await text("tfoot")).includes(physicalTotal), tag + "Fiziki envanter dip toplam ₺" + physicalTotal);
+  const forbiddenStock = await buttons();
+  log(forbiddenStock.length === 0, tag + "Ürünler ve stok'ta kayıt/bağlantı/senkron eylemi yok " + JSON.stringify(forbiddenStock));
+  log(await overflow() <= 0, tag + "Ürünler ve stok yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-urunler.png"), fullPage: true});
+  await page.getByRole("button", {name: "Amber kokulu mum"}).first().click();
+  const dialog = page.getByRole("dialog");
+  const detail = (await dialog.textContent()) ?? "";
+  log(/Birim alış maliyeti/.test(detail) && /220,00/.test(detail) && /34/.test(detail), tag + "ürün detayı fiziki adet 34 ve birim maliyet 220,00");
+  await dialog.getByRole("button", {name: "Piyasada ara"}).first().click();
+
+  // Piyasa Analizi
+  await page.waitForSelector("#market-product");
+  const option = await page.$eval("#market-product", s => ({text: s.options[s.selectedIndex].textContent, group: s.options[s.selectedIndex].parentElement.label}));
+  log(/^EV-405 · Amber kokulu mum/.test(option.text) && option.group === "Doğrudan satış", tag + "fiziki kayıttan Piyasada ara doğru SKU: " + option.text + " / " + option.group);
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  await page.waitForSelector(".market-sample");
+  const advice = await text(".market-advice:not(.market-rebuy)");
+  log(/Mevcut birim kâr₺166,00/.test(advice), tag + "fiyat ve kâr önerisi: mevcut birim kâr ₺166,00");
+  await page.fill("#market-rebuy-cost", "250,00");
+  const rebuy = await text(".market-rebuy");
+  log(/Senaryoda birim kâr₺136,00/.test(rebuy) && /Kayıtlı maliyete göre fark\+₺30,00/.test(rebuy), tag + "250,00 TL senaryosu: birim kâr ₺136,00, fark +₺30,00");
+  log(await page.locator(".market-stats").count() === 1, tag + "piyasa özeti görünür");
+  log(await overflow() <= 0, tag + "Piyasa Analizi yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-piyasa.png"), fullPage: true});
+  await page.selectOption("#market-product", "");
+  await page.fill("#market-query", "  taş SERAMİK kupa   adaçayı ");
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  await page.waitForSelector(".market-sample");
+  const cup = await page.$eval("#market-product", s => s.options[s.selectedIndex].textContent);
+  log(/^EV-207/.test(cup), tag + "yazım farkıyla ad araması yerel örnek: " + cup);
+  const barcode = (await page.$eval("#market-product", s => s.options[s.selectedIndex].parentElement.label)) && (await text(".market-catalog .market-hint")).match(/barkod (\d+)/)?.[1];
+  await page.fill("#market-query", barcode ?? "");
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  await page.waitForFunction(b => document.querySelector(".market-summary")?.textContent?.includes(b), barcode);
+  log(!!barcode && await page.locator(".market-sample").count() === 1, tag + "barkodla arama yerel örnek: " + barcode);
+  await page.fill("#market-query", "Apple iPhone 15");
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  await page.waitForSelector(".market-offline");
+  log(/Canlı arama bu demoda kapalı/.test(await text(".market-offline")) && await page.locator(".market-advice").count() === 0, tag + "bağımsız arama: canlı arama kapalı uyarısı, kart yok");
+  const forbiddenMarket = await buttons();
+  log(forbiddenMarket.length === 0, tag + "Piyasa Analizi'nde giriş/kayıt eylemi yok " + JSON.stringify(forbiddenMarket));
+
+  // Ürün kârlılığı
+  await page.getByRole("link", {name: "Ürün kârlılığı"}).click();
+  await page.getByRole("heading", {level: 1, name: "Ürün kârlılığı"}).waitFor();
+  await page.locator(".profit-table tbody tr button, tbody tr button").first().click().catch(() => {});
+  const forbiddenProfit = await buttons();
+  log(await page.locator("table tbody tr").count() > 0, tag + "örnek kârlılık raporu görünür");
+  log(forbiddenProfit.length === 0, tag + "kârlılık raporu salt okunur " + JSON.stringify(forbiddenProfit));
+  log(await overflow() <= 0, tag + "Ürün kârlılığı yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-karlilik.png"), fullPage: true});
+  // Yenileme: adres #karlilik ile doğrudan açılır.
+  await page.reload();
+  await page.getByRole("heading", {level: 1, name: "Ürün kârlılığı"}).waitFor();
+
+  // Ağ ve CSP
+  const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
+  const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });
+  log(bad.length === 0, tag + "istekler yalnızca aynı kaynaktan arşivdeki statik dosyalara GET (" + requests.length + " istek) " + JSON.stringify(bad));
+  log(!requests.some(r => /\/api\/|\/mcp|signin-with-chatgpt|chatgpt\.site/.test(r.url)), tag + "/api/*, /mcp, giriş yolu ve üretim alan adı isteği 0");
+  log(csp.length === 0, tag + "CSP ihlali 0 " + JSON.stringify(csp));
+  const cookies = await context.cookies();
+  log(cookies.length === 0, tag + "çerez yok");
+  await context.close();
+}
+
+try {
+  await run("masaustu-1280", {viewport: {width: 1280, height: 900}});
+  await run("mobil-360", {viewport: {width: 360, height: 780}, isMobile: true, hasTouch: true, deviceScaleFactor: 2});
+  const notFound = serverLog.filter(r => r.status !== 200);
+  log(notFound.length === 0, "sunucu: yalnızca var olan statik dosyalar istendi " + JSON.stringify(notFound));
+} catch (e) {
+  log(false, "beklenmeyen hata: " + (e instanceof Error ? e.message : String(e)));
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(results.join("\n"));
+console.log("Arşiv SHA-256 (deneme kimliği): " + hash + " · ekran görüntüleri: " + shotDir);
+const failed = results.filter(r => r.startsWith("FAIL")).length;
+console.log(failed ? failed + " denetim başarısız." : results.length + "/" + results.length + " denetim geçti.");
+process.exit(failed ? 1 : 0);
