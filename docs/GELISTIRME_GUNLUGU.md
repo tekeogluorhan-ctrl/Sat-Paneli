@@ -378,3 +378,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` ve `IS_AKISI.md` B yolu adımları güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: B yolu gerçek demo Sites kaynak dalıyla ChatGPT'nin yayınında denenecek.
+
+## 2026-12-04 · #42 Fiziki envanter dip toplamına stok elden çıkarma senaryosu · PR #43 · Yazan: Claude
+- Ne değişti:
+  - Ürünler ve stok → Tüm envanter / Fiziki envanter: dip toplamın (filtre toplamının) altında "Stok elden çıkarma senaryosu": fiziki stok değeri, "Maliyetten zarar oranı (%)", tahmini tahsilat ve tahmini zarar; kısmi kapsam ve gider uyarısı.
+  - `lib/commerce/inventory.ts`: `parseDiscountRate` (baz puan) ve `liquidation` (BigInt, toplam üzerinden tek yuvarlama, yarım kuruş yukarı).
+  - Birim testleri (EV-405 %20/%0/%100, ₺1,01 %50, büyük toplam, giriş doğrulaması, tüm sayfalar, ilan çoğaltmama, kısmi/boş/sıfır) ve demo E2E (masaüstü ve 360 px; filtre/görünüm değişiminde oran korunur, yenilemede boşalır).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok elden çıkarma senaryosu (#42)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Üretimde yetkili hesapla canlı doğrulama ChatGPT'de.
