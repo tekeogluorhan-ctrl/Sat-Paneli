@@ -103,7 +103,7 @@ if (approvedDemoId) {
   log(/yok sayıyor/.test(node("prepare-demo-source.mjs", "--source-dir", ignoredDir).stderr), "Sites hazırlığı: Git'in yok saydığı dist/ baştan reddedilir");
   // Operatör dosyaları elle koymuş: manifest commit'te, dist/ yalnız çalışma dizininde; git status temiz görünür.
   const built = readFileSync(path.join(root, "dist-demo/index.html"));
-  mkdirSync(path.join(ignoredDir, ".openai")); mkdirSync(path.join(ignoredDir, "dist/assets"), {recursive: true});
+  rmSync(path.join(ignoredDir, "dist"), {recursive: true, force: true}); mkdirSync(path.join(ignoredDir, ".openai"), {recursive: true});
   writeFileSync(path.join(ignoredDir, hostingName), readFileSync(path.resolve(root, info.hosting)).toString().replace(testId, approvedDemoId));
   cpSync(path.join(root, "dist-demo"), path.join(ignoredDir, "dist"), {recursive: true});
   igit("add", "-A"); igit("commit", "-q", "-m", "yalnız manifest");

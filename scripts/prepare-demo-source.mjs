@@ -37,14 +37,14 @@ if (!dist.length) die("dist-demo/ boş.");
 const foreign = readTree(sourceDir).filter(f => !isSourceEntry(f.name) && !f.name.startsWith("dist/"));
 if (foreign.length) die("Sites ağacında yayımlanmayacak dosya var; Sites kaynak dalından kaldırın: " + foreign.map(f => f.name).join(", "));
 
-// Git'in yok saydığı dist/ commit'e girmez; arşiv yalnızca commit ağacından üretildiği için baştan durdurulur.
-const ignored = spawnSync("git", ["-C", sourceDir, "check-ignore", "-q", "--no-index", "dist/index.html", hostingName]);
-if (ignored.status === 0) die("Sites deposu dist/ veya " + hostingName + " dosyasını yok sayıyor (.gitignore / info/exclude); bu dosyalar commit'e girmeli.");
 rmSync(path.join(sourceDir, "dist"), {recursive: true, force: true});
 for (const f of dist) { const p = path.join(sourceDir, "dist", f.name); mkdirSync(path.dirname(p), {recursive: true}); writeFileSync(p, f.data); }
 const hosting = Buffer.from(hostingJson(projectId));
 mkdirSync(path.join(sourceDir, ".openai"), {recursive: true});
 writeFileSync(path.join(sourceDir, hostingName), hosting);
+// Git'in yok saydığı dosya commit'e girmez; arşiv yalnızca commit ağacından üretildiği için burada durdurulur.
+const ignored = spawnSync("git", ["-C", sourceDir, "ls-files", "--others", "--ignored", "--exclude-standard", "--", "dist", ".openai"], {encoding: "utf8"}).stdout.trim();
+if (ignored) die("Sites deposu yayımlanacak dosyaları yok sayıyor (.gitignore / info/exclude); bunlar commit'e girmeli: " + ignored.split("\n").slice(0, 5).join(", "));
 
 console.log(JSON.stringify({sourceDir, reviewedCommit: github.head, sitesHeadBefore: source.head, projectId, hostingSha256: sha256(hosting),
   files: [hostingName, ...dist.map(f => "dist/" + f.name)].length, changed: !!gitState(sourceDir).dirty}, null, 2));
