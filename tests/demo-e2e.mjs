@@ -88,7 +88,9 @@ if (approvedDemoId) {
     log(/--source-dir ile Sites kaynak ağacı|Sites kaynak ağacı --source-dir/.test(guard("--commit", sitesSha, "--reviewed", commit).stdout), "kapı: SHA'lar farklıyken Sites kaynağı verilmezse reddedilir");
     writeFileSync(path.join(sitesDir, "dist/index.html"), "değişti");
     const dirtyRun = guard("--commit", sitesSha, "--reviewed", commit, "--source-dir", sitesDir);
-    log(dirtyRun.status === 1 && /commit edilmemiş/.test(dirtyRun.stdout) && /index\.html Sites kaynağındakinden farklı/.test(dirtyRun.stdout), "kapı: Sites ağacı arşivden sonra değişirse reddedilir");
+    // Karşılaştırma commit blob'larıyladır (çalışma dizini değil); commit'lenmemiş değişiklik ayrıca reddedilir.
+    log(dirtyRun.status === 1 && /commit edilmemiş/.test(dirtyRun.stdout) && /blob'ları arşivle bayt bayt aynı/.test(dirtyRun.stdout),
+      "kapı: Sites ağacı arşivden sonra değişirse (commit'lenmemiş) reddedilir; commit blob'ları arşivle aynı");
     sgit("commit", "-q", "-am", "sonradan değişiklik");
     log(/HEAD'i .* --commit ile aynı değil/.test(guard("--commit", sitesSha, "--reviewed", commit, "--source-dir", sitesDir).stdout), "kapı: Sites HEAD'i arşivin SHA'sından farklıysa reddedilir");
     log(sha256(readFileSync(siteTar)) === siteHash, "Sites SHA'lı son TAR denetimlerden sonra değişmedi");
