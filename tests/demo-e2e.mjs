@@ -16,7 +16,7 @@
 //    dist/ ve sembolik bağ reddedilir.
 // Ağ dışına çıkmaz. Playwright ortamda kurulu olmalıdır (require("playwright")).
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -105,7 +105,7 @@ if (approvedDemoId) {
   const built = readFileSync(path.join(root, "dist-demo/index.html"));
   mkdirSync(path.join(ignoredDir, ".openai")); mkdirSync(path.join(ignoredDir, "dist/assets"), {recursive: true});
   writeFileSync(path.join(ignoredDir, hostingName), readFileSync(path.resolve(root, info.hosting)).toString().replace(testId, approvedDemoId));
-  execFileSync("cp", ["-R", path.join(root, "dist-demo/."), path.join(ignoredDir, "dist")]);
+  cpSync(path.join(root, "dist-demo"), path.join(ignoredDir, "dist"), {recursive: true});
   igit("add", "-A"); igit("commit", "-q", "-m", "yalnız manifest");
   const headOnly = igit("rev-parse", "HEAD");
   log(igit("ls-tree", "-r", "--name-only", "HEAD") === hostingName && igit("status", "--porcelain") === "" && readFileSync(path.join(ignoredDir, "dist/index.html")).equals(built),
