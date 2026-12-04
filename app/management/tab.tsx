@@ -201,11 +201,14 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
   const [view,setView]=useState<"karlilik"|"satirlar">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
   const {load}=report;
-  // Mevcut Yönetim Raporu açılışı: kayıtlar ve komisyon raporu (kural sabitleme dahil) ortak veriye okunur.
+  // Menüden açılış: mevcut Yönetim Raporu akışı (komisyon raporu, kural sabitleme dahil).
+  // Kokpit kartından açılış (#46, PR #47 4801604141): ilk yükleme, yeniden deneme ve mağaza yenilemesi sonrası okuma
+  // kokpitle aynı salt okunur yoldan (`GET /api/management?view=cockpit`) yapılır; komisyon kuralı sabitlenmez.
+  const mode=target?"read":"pin";
   useEffect(()=>{
     if(!signedIn||demo||!connections.length)return;
-    load("pin");
-  },[signedIn,demo,attempt,connections,load]);
+    load(mode);
+  },[signedIn,demo,attempt,connections,load,mode]);
   // Kokpit ile aynı rapor girdisi ve komisyon sonuçları (lib/commerce/sales-lines.ts → panelReportInput).
   const salesInput=useMemo(()=>panelReportInput({demo,now,connections,direct,entries,commissions:report.commissions}),
     [demo,now,connections,direct,entries,report.commissions]);

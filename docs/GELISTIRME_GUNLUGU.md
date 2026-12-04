@@ -444,3 +444,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Regresyon: `tests/cockpit.test.ts` (arıza + tek “Yeniden dene”, tutar yok); yerel üretim tarayıcı denetimi (iki 503 → arıza, erişim gelince aynı filtrelerle ₺32,00; 1280 ve 360 px).
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #46 PR #47 inceleme düzeltmesi: karttan açılan liste salt okunur · PR #47 · Yazan: Claude
+- Ne değişti:
+  - 4801604141: Kokpit kartından açılan Yönetim Raporu (Satış Satırları) ilk yükleme, “Yeniden dene” ve mağaza yenilemesi sonrası okumada `GET /api/management?view=cockpit` kullanıyor; `POST /api/commissions` (report) çalışmıyor, `commission_facts` artmıyor. Menüden açılış ayrı bileşen örneği (key) ile mevcut sabitlemeli akışı kullanıyor; yetkili gider düzenleme değişmedi.
+  - Regresyon: yerel üretim tarayıcı denetimi (1280 ve 360 px): ilk açılış, iki 503 sonrası yeniden deneme, yeni sipariş sonrası yenileme yalnız GET, facts 0, filtre ve dip toplam kokpitle aynı; menüden Kârlılık sabitlemeye devam ediyor. Önceki head derlemesinde başarısız.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
