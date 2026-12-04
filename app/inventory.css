@@ -646,3 +646,45 @@
 /* Örnek veriler (#33): örnek hesapta fiziki değer ve sayım alanlarının temsili olduğunu belirtir. */
 .inventory-example { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; overflow-wrap: anywhere; }
 .inventory-example b { color: var(--purple); }
+
+/* ── Stok satış senaryosu (#38) ───────────────────────────────────────────────────────────── */
+.scenario { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.scenario-summary { margin: 16px 20px 6px; }
+.scenario-title { font-size: 1rem; font-weight: 700; margin: 0 0 6px; }
+.scenario-help { display: flex; gap: 7px; align-items: flex-start; margin: 0 0 11px; font-size: .82rem; color: var(--muted); line-height: 1.45; }
+.scenario-help svg { flex: none; margin-top: 2px; }
+.scenario-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.scenario-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 12px 13px; min-width: 0; }
+.scenario-best { border-color: var(--purple); box-shadow: inset 0 0 0 1px var(--purple); }
+.scenario-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; margin-bottom: 8px; }
+.scenario-best-tag { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 2px 8px; border-radius: 999px;
+  background: var(--lav); color: var(--purple); font-size: .74rem; font-weight: 700; }
+.scenario-values { display: grid; gap: 7px; margin: 0; }
+.scenario-values > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
+.scenario-values > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.scenario-values dt { font-size: .8rem; color: var(--muted); flex: 0 1 auto; }
+.scenario-values dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.scenario-values dd b { font-size: .9rem; font-weight: 680; font-variant-numeric: tabular-nums; }
+.scenario-values dd small { display: block; font-size: .74rem; color: var(--muted); margin-top: 2px; }
+.scenario-profit dt { color: var(--ink); font-weight: 700; }
+.scenario-profit dd b { font-size: 1.02rem; }
+.scenario-values b.positive { color: #13795b; }
+.scenario-values b.loss { color: #b42318; }
+.scenario-reasons { margin: 9px 0 0; padding: 8px 10px 8px 26px; border-radius: 9px; background: var(--bg); font-size: .79rem; line-height: 1.45; color: var(--muted); }
+.scenario-reasons.scenario-missing { background: #fff6e8; color: #7a4b00; }
+.scenario-reasons li + li { margin-top: 3px; }
+.scenario-inputs { margin: 10px 0 0; padding: 9px 10px 10px; border: 1px dashed var(--line); border-radius: 9px; display: grid; gap: 8px; min-width: 0; }
+.scenario-inputs legend { font-size: .8rem; font-weight: 700; padding: 0 4px; }
+.scenario-inputs legend small { font-weight: 500; color: var(--muted); }
+.scenario-inputs label { display: grid; gap: 4px; font-size: .78rem; color: var(--muted); }
+.scenario-inputs input, .scenario-inputs select { min-height: 38px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font: inherit; font-size: .88rem; color: var(--ink); background: var(--surface); width: 100%; }
+.scenario-inputs input:disabled { background: var(--bg); color: var(--muted); cursor: not-allowed; }
+.scenario-inputs .scenario-check { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); line-height: 1.4; }
+.scenario-inputs .scenario-check input { width: 18px; min-height: 18px; height: 18px; margin: 1px 0 0; flex: none; padding: 0; }
+.scenario-input-help { font-size: .74rem; color: var(--muted); margin-top: -4px; }
+.scenario-invalid { font-size: .78rem; color: #b42318; margin: 0; }
+@media (max-width: 700px) {
+  .scenario-summary { margin: 14px 12px 6px; }
+  .scenario-values > div { flex-wrap: wrap; }
+  .scenario-values dd { flex: 1 1 auto; }
+}

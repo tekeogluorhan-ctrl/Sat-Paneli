@@ -1,7 +1,8 @@
 import { type Channel, type Connected, type Snapshot, type Order, type Product, type Status, day, startOfDay } from "./model";
 import { compareOffers, marketCurrency, serpOffers, type MarketResult } from "./market";
+import type { CategoryMapping, CommissionRule } from "./commission";
 import { directAccount, type DirectPanel, type DirectProduct } from "./direct-sale";
-import { sameListing, type ProfitRecord } from "./profit";
+import { sameListing, type PriceBasis, type ProfitCommissionBasis, type ProfitRecord } from "./profit";
 import { exampleAnalyses } from "./profit-demo";
 
 const items: [string,string,number,number,number][] = [
@@ -52,7 +53,8 @@ export function demoData(now: number): Snapshot {
 // panel örnekleri hiç göstermez (`demoMode`).
 
 /** Örnek ürün işareti: sunucudan gelen kayıtlarda bu alan yoktur. */
-export type ExampleProduct = Product & { example: true };
+/** Örnek fiyatlar KDV hariç kabul edilir (#38); gerçek katalog kayıtlarında KDV esası yoktur. */
+export type ExampleProduct = Product & { example: true; priceBasis: PriceBasis };
 export const isExample = (p: Product | null | undefined): p is ExampleProduct => (p as {example?: unknown} | null | undefined)?.example === true;
 /** Örnek fiziki kartların revizyonu; gerçek kayıtlar sunucudan rastgele revizyon alır. */
 export const exampleRevision = "example";
@@ -73,10 +75,10 @@ const exampleBarcode = (sku: string) => "2000000" + String(items.findIndex(i => 
  * değerdir; fiziki stok ayrı sütunda gösterilir.
  */
 export function exampleListings(products: Product[], spec: ExamplePhysicalSpec = examplePhysicalSpec): ExampleProduct[] {
-  return products.map(p => ({...p, barcode: p.barcode ?? exampleBarcode(p.sku), physicalLinked: !!spec[p.sku], example: true}));
+  return products.map(p => ({...p, barcode: p.barcode ?? exampleBarcode(p.sku), physicalLinked: !!spec[p.sku], example: true, priceBasis: "net" as const}));
 }
 /** SKU başına tek örnek fiziki kart (aynı SKU'lu mağaza ilanları bu karta bağlıdır). */
-export function examplePhysical(listings: Product[], countedAt: number, spec: ExamplePhysicalSpec = examplePhysicalSpec): (DirectProduct & {example: true})[] {
+export function examplePhysical(listings: Product[], countedAt: number, spec: ExamplePhysicalSpec = examplePhysicalSpec): (DirectProduct & {example: true; priceBasis: PriceBasis})[] {
   const seen = new Set<string>();
   return listings.flatMap(p => {
     const s = spec[p.sku];
@@ -84,7 +86,7 @@ export function examplePhysical(listings: Product[], countedAt: number, spec: Ex
     seen.add(p.sku);
     return [{id: "example-physical-" + p.sku, channel: "manual" as const, account: directAccount, name: p.name, sku: p.sku,
       barcode: p.barcode, quantity: s.quantity, price: p.price, currency: "TRY", revision: exampleRevision,
-      unitCost: s.unitCost, countedAt, shortage: 0, example: true as const}];
+      unitCost: s.unitCost, countedAt, shortage: 0, example: true as const, priceBasis: "net" as const}];
   });
 }
 /** Örnek çalışma alanı: mağaza ilanları ve fiziki kartlar. */
@@ -162,6 +164,15 @@ export function exampleProfitRecords(catalog: Product[], spec: ExamplePhysicalSp
   }
   return out;
 }
+
+/**
+ * Stok satış senaryosunun örnek verisi (#38): örnek kârlılık girdileri; oran matrahı ve giderleri doğrulanmış KDV hariç
+ * olarak işaretli (örnek fiyatlar da KDV hariçtir). Komisyon kuralı ve kategori eşlemesi yok; hiçbir istek gönderilmez.
+ */
+export const exampleScenarioData = (catalog: Product[]) => ({
+  records: exampleProfitRecords(catalog).map((r): ProfitRecord & ProfitCommissionBasis => ({...r, commissionBasis: "net", expenseBasis: "net"})),
+  rules: [] as CommissionRule[], mappings: [] as CategoryMapping[],
+});
 
 /** Arama metni karşılaştırması: Unicode biçimi, büyük/küçük harf, noktalama ve boşluk farkları yok sayılır. */
 export const exampleText = (s: string) => s.normalize("NFKC").toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}]+/gu, " ").trim();

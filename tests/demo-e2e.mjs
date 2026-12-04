@@ -101,11 +101,30 @@ async function run(label, options) {
   const forbiddenStock = await buttons();
   log(forbiddenStock.length === 0, tag + "Ürünler ve stok'ta kayıt/bağlantı/senkron eylemi yok " + JSON.stringify(forbiddenStock));
   log(await overflow() <= 0, tag + "Ürünler ve stok yatay taşma " + await overflow());
+  // Stok satış senaryosu (#38): filtreye uyan bütün fiziki ürünler, mağaza başına ayrı özet.
+  const summary = page.locator(".scenario-summary");
+  const summaryCards = summary.locator(".scenario-card");
+  const summaryText = (await summary.textContent()) ?? "";
+  // Her kartta iki kez: bilinen satış satırı ve kâr kapsamı.
+  log(await summaryCards.count() === 3 && (summaryText.match(/12 SKU · 235 adet/g) ?? []).length === 6
+    && (summaryText.match(/Bilinen satış · TRY/g) ?? []).length === 3 && (summaryText.match(/Kâr kapsamı/g) ?? []).length >= 3,
+    tag + "mağaza özeti: Trendyol, Shopify ve Doğrudan satış ayrı; her birinde bilinen satış ve kâr kapsamı 12 SKU · 235 adet");
+  log(await summary.locator(".scenario-best").count() === 1, tag + "mağaza özetinde tek “En yüksek tahmini kâr” işareti");
   await page.screenshot({path: path.join(shotDir, label + "-urunler.png"), fullPage: true});
   await page.getByRole("button", {name: "Amber kokulu mum"}).first().click();
   const dialog = page.getByRole("dialog");
   const detail = (await dialog.textContent()) ?? "";
   log(/Birim alış maliyeti/.test(detail) && /220,00/.test(detail) && /34/.test(detail), tag + "ürün detayı fiziki adet 34 ve birim maliyet 220,00");
+  const card = (name) => dialog.locator(".scenario-card").filter({has: page.locator(".scenario-card-head", {hasText: name})});
+  const ty = (await card("Trendyol").textContent()) ?? "", sh = (await card("Shopify").textContent()) ?? "";
+  log(/34 adet/.test(ty) && /₺15\.810,00/.test(ty) && /%10 · ₺1\.581,00/.test(ty) && /₺2\.006,00/.test(ty) && /₺510,00/.test(ty) && /Toplam tahmini kâr₺4\.233,00/.test(ty),
+    tag + "EV-405 Trendyol senaryosu: 34 adet, ₺15.810,00 satış, ₺4.233,00 kâr");
+  log(/34 adet/.test(sh) && /%3 · ₺474,30/.test(sh) && /Toplam tahmini kâr₺5\.679,70/.test(sh), tag + "EV-405 Shopify senaryosu: 34 adet, ₺5.679,70 kâr");
+  log(await card("Doğrudan satış").count() === 1 && /bir adet için bir birim satıcı kargosu/i.test(detail), tag + "Doğrudan satış ayrı kart; kargo varsayımı yazılı");
+  const clipped = await dialog.locator(".scenario-card dd, .scenario-card dt, .scenario-reasons li").evaluateAll(els =>
+    els.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth + 1).map(e => e.textContent));
+  log(clipped.length === 0, tag + "senaryo tutarları ve gerekçeleri taşmadan okunur " + JSON.stringify(clipped.slice(0, 3)));
+  await dialog.locator(".scenario").screenshot({path: path.join(shotDir, label + "-senaryo.png")});
   await dialog.getByRole("button", {name: "Piyasada ara"}).first().click();
 
   // Piyasa Analizi

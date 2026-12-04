@@ -4,12 +4,14 @@ import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable,
 import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
-import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleWorkspace } from "@/lib/commerce/demo";
+import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { siteName, viewFromLocation } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { OrderDetail, Orders, Recent } from "./records";
 import { Inventory } from "./inventory";
+import { loadScenarioData } from "./scenario-client";
+import type { ScenarioSource } from "./stock-scenario";
 import DirectSales, { PhysicalInventory } from "./direct-sales";
 import { Channels, type ConnectionAction } from "./channel-settings";
 import ManagementTab from "./management/tab";
@@ -75,6 +77,18 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   const exampleCatalog=example.listings;
   // Piyasa Analizi gerçek hesaptaki gibi mağaza ilanlarını ve fiziki kartları birlikte seçtirir.
   const marketExamples=useMemo(()=>exampleMarketCatalog(example),[example]);
+  // Stok satış senaryosu (#38): örnek hesapta bellekteki örnek kayıtlar; gerçek hesapta Ürünler ve stok her açıldığında
+  // oturuma bağlı okuma uçlarından taze kayıtlar. Yazma yapılmaz.
+  const exampleScenario=useMemo<ScenarioSource>(()=>({status:"ready",data:exampleScenarioData(marketExamples)}),[marketExamples]);
+  const [liveScenario,setLiveScenario]=useState<ScenarioSource>({status:"loading"});
+  useEffect(()=>{
+    if(page!=="urunler"||demo||!signedIn)return;
+    const controller=new AbortController();
+    loadScenarioData(controller.signal).then(data=>setLiveScenario({status:"ready",data}),
+      (e:unknown)=>{if(!controller.signal.aborted)setLiveScenario({status:"error",message:(e instanceof Error?e.message:"Senaryo verisi okunamadı.")+" Satış senaryosu hesaplanmadı."});});
+    return()=>controller.abort();
+  },[page,demo,signedIn]);
+  const scenario:ScenarioSource=demo?exampleScenario:signedIn?liveScenario:{status:"unavailable",message:"Satış senaryosu için oturum açın."};
   const currencies=[...new Set([...data.orders.map(o=>o.currency),...data.products.map(p=>p.currency)])].sort();
   const code=currencies.includes(chosenCode)?chosenCode:(currencies[0]||"TRY");
   const rows=useMemo(()=>data.orders.filter(o=>o.at>=since(now,period)&&o.at<=now&&o.currency===code).sort((a,b)=>b.at-a.at),[data,now,period,code]);
@@ -162,7 +176,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
-      onMarket={p=>{setMarketRequest(p);go("piyasa");}}/>}
+      onMarket={p=>{setMarketRequest(p);go("piyasa");}} scenario={scenario} now={now}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
     {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl} client={marketClient}

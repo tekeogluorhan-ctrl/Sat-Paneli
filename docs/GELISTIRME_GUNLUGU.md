@@ -316,3 +316,35 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Bağlantı, pax/GNU uzantısı, bozuk sağlama toplamı, kesik arşiv ve sonda veri reddedilir. Ayrıntı `MIMARI.md` → "Statik demo (#35)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Sites yüklemesi yapılmadı; Sites'ın sıkıştırmasız TAR'ı kabul ettiği canlı yükleme adımında doğrulanmalı. `test:demo-e2e` temiz çalışma ağacı istiyor.
+
+## 2026-12-04 · #38 Fiziki stokun potansiyel satış tutarı ve mağaza bazında tahmini kâr · PR #39 · Yazan: Claude
+- Ne değişti:
+  - Ürün detayında "Stok satış senaryosu": her mağaza ve Doğrudan satış ayrı kart. Kartlarda fiziki adet, birim fiyat, potansiyel satış, toplam alış, komisyon oranı ve tutarı, kargo, diğer gider, birim ve toplam tahmini kâr var.
+  - Fiziki envanter görünümünde filtreye uyan tüm sayfaları kapsayan mağaza özeti; hesaplanan ve eksik kapsam ayrı; koşullu "En yüksek tahmini kâr" işareti.
+  - Eksik KDV esası, gider ve komisyon matrahı için bellekte geçici girişler.
+  - Statik demoda aynı arayüz örnek kayıtlarla: EV-405 Trendyol ₺4.233,00, Shopify ₺5.679,70.
+- Mimari kararlar / yeni kurallar: Hesap `lib/commerce/profit.ts` (`stockScenario`, `storeScenarioSummaries`); veri mevcut `GET /api/profits` ve `GET /api/commissions`. Ayrıntı `MIMARI.md` → "Stok satış senaryosu (#38)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan:
+  - Issue #38, Orhan'ın Claude Code'da doğrudan verdiği görevden Claude tarafından açıldı.
+  - Mağaza kataloglarında fiyatın KDV esası bilinmediği için gerçek hesapta senaryo, kullanıcı KDV hariç fiyatı veya KDV oranını girene kadar kâr hesaplamaz. Mağaza başına toplu KDV girişi bu sürümde yok.
+
+## 2026-12-04 · #38 PR #39 inceleme düzeltmeleri: bilinen satış, sıra bağımsız ilan seçimi, KDV çelişkisi, eski kayıt giderleri · PR #39 · Yazan: Claude
+- Ne değişti:
+  - Mağaza özeti bilinen satışı (fiziki adet × ilan fiyatı) kâr kapsamından bağımsız, para birimi ve KDV esası başına gösteriyor; kâr toplamları "kâr kapsamı" etiketli. Veri yoksa "—" ve eksik kapsam gerekçeleri.
+  - `storeListingsFor`: mağaza ilanı seçimi katalog sırasından bağımsız; TRY ilan öncelikli, diğer para birimleri ayrı ve TRY maliyetiyle karışmıyor. Aynı mağaza ve para biriminde iki aday belirsiz varyant. Detay (`scenarioOptions`) ve özet aynı seçimi kullanıyor.
+  - KDV hariç fiyat ve KDV oranı birbirini dışlıyor (arayüzde diğer alan kapanıyor); çelişen giriş kâr üretmiyor.
+  - Gerçek kârlılık kayıtlarının gideri, KDV esası ve belirsiz sıfırları nedeniyle senaryoda doğrudan kullanılmıyor: tutar kaynak olarak gösteriliyor, geçici "KDV hariçtir" onayı veya KDV hariç giriş isteniyor. Örnek kayıtlar `expenseBasis: "net"` ile doğrulanmış; demo değerleri değişmedi.
+  - Regresyon testleri: açık ve belirsiz eski sıfır, çelişkili ve değişen KDV girişi, gider/KDV eksikken bilinen satış, ters sıra, TRY+USD ve iki TRY ilan.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok satış senaryosu (#38)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek hesapta senaryo, kayıt giderleri için kullanıcı onayı veya KDV hariç giriş istiyor; kayıtlara gider esası eklemek ayrı bir iş olabilir.
+
+## 2026-12-04 · #38 PR #39 ikinci inceleme düzeltmeleri: KDV hariç > brüt, para birimi alternatifleri · PR #39 · Yazan: Claude
+- Ne değişti:
+  - KDV hariç fiyat, KDV oranı boş olsa da ilan fiyatıyla karşılaştırılıyor: KDV dahil (veya esası belirsiz) ilanda girilen net tutar ilan fiyatını aşarsa gerekçe gösteriliyor, kâr boş. Uyumlu net ve KDV oranı akışları aynı.
+  - Mağaza özeti aynı mağaza ve SKU'nun her para birimindeki ilanını ayrı satış satırında gösteriyor (ör. 4.000 TRY ve 120 USD; yalnız EUR+USD'de iki satır, kâr boş). Kâr yalnızca TRY ilandan; fiziki kayıt kâr kapsamına ve eksik kapsama bir kez giriyor; aynı para birimindeki ikinci aday belirsiz varyant olarak dışarıda.
+  - Regresyon testleri: tek alana 450 TL, iki katalog sırası, yalnız EUR+USD, belirsiz varyant.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok satış senaryosu (#38)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gider onayı ve EV-405 örnek tutarları değişmedi.
