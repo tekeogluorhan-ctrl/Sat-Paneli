@@ -6,15 +6,15 @@ import { exampleAnalyses } from "@/lib/commerce/profit-demo";
 import { sameListing, type ProfitInputs, type ProfitRecord } from "@/lib/commerce/profit";
 import { ProfitEditor, type Editing } from "./editor";
 import { ProfitReport } from "./report";
-import { commissionRequest } from "../commissions/client";
+import { commissionRequest, usePanelClient } from "../panel-client";
 import { type CategoryMapping, type CommissionRule } from "@/lib/commerce/commission";
 
 export type AnalyzeRequest={product:Product;example:boolean};
 type Mode="mine"|"example";
-type ResponseData={records?:ProfitRecord[];record?:ProfitRecord;removed?:string;error?:string};
-type Props={connections:Connected[];liveCatalog:Product[];sampleCatalog:Product[];signedIn:boolean;request:AnalyzeRequest|null;clearRequest:()=>void};
+type Props={connections:Connected[];liveCatalog:Product[];sampleCatalog:Product[];signedIn:boolean;signInUrl:string;request:AnalyzeRequest|null;clearRequest:()=>void};
 
-export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedIn,request,clearRequest}:Props) {
+export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedIn,signInUrl,request,clearRequest}:Props) {
+  const client=usePanelClient();
   const [records,setRecords]=useState<ProfitRecord[]>([]),[examples,setExamples]=useState<ProfitRecord[]>(exampleAnalyses);
   const [loading,setLoading]=useState(signedIn),[loadError,setLoadError]=useState(""),[picked,setPicked]=useState<Mode|null>(null);
   const [edit,setEdit]=useState<Editing|null>(null),[editError,setEditError]=useState(""),[message,setMessage]=useState("");
@@ -24,21 +24,21 @@ export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedI
   useEffect(()=>{
     if(!signedIn||!connections.length)return;
     let active=true;
-    void commissionRequest().then(r=>{if(active)setCommissionSettings({rules:r.rules??[],mappings:r.mappings??[]});}).catch(()=>{});
+    void commissionRequest(client).then(r=>{if(active)setCommissionSettings({rules:r.rules??[],mappings:r.mappings??[]});}).catch(()=>{});
     return()=>{active=false;};
-  },[signedIn,connections]);
+  },[signedIn,connections,client]);
   const reload=useCallback(async()=>{
     if(!signedIn)return;
     const run=++generation.current;
     setLoading(true);setLoadError("");
     try{
-      const res=await fetch("/api/profits",{cache:"no-store"});
-      const result=await res.json() as ResponseData;
+      const res=await client.profits();
+      const result=res.body;
       if(!res.ok||!Array.isArray(result.records))throw new Error(result.error||"Kârlılık kayıtları yüklenemedi.");
       if(run===generation.current)setRecords(result.records);
     }catch(e){if(run===generation.current)setLoadError(e instanceof Error?e.message:"Kârlılık kayıtları yüklenemedi.");}
     finally{if(run===generation.current)setLoading(false);}
-  },[signedIn]);
+  },[signedIn,client]);
   useEffect(()=>{void reload();return()=>{generation.current++;};},[reload]);
   const mode=picked ?? (records.length||liveCatalog.length||loadError?"mine":"example");
   const showingExamples=mode==="example", list=showingExamples?examples:records;
@@ -67,8 +67,8 @@ export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedI
         if(values)saved={...values,id:current.id,revision:crypto.randomUUID()};
       } else {
         const body=values?{action:"save",id:current.id,revision:current.original?.revision??null,entry:values}:{action:"remove",id:current.id,revision:current.original?.revision};
-        const res=await fetch("/api/profits",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-        const result=await res.json() as ResponseData;
+        const res=await client.profits(body);
+        const result=res.body;
         if(!res.ok){if(res.status===409)await reload();throw new Error(result.error||"Kayıt tamamlanamadı.");}
         if((values&&!result.record)||(!values&&result.removed!==current.id))throw new Error("Kayıt sonucu doğrulanamadı. Raporu yenileyin.");
         saved=result.record;
@@ -92,6 +92,6 @@ export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedI
         onEdit={r=>open({id:r.id,original:r,example:showingExamples})} onAdd={add}/>}
     <div className="profit-note"><Info size={16}/><p>{showingExamples?"Örnek raporda temsili fiyat ve giderler kullanılır. ":""}Toplam kâr, girilen analiz adedi üzerinden hesaplanır. Komisyon birim satış fiyatına uygulanır.</p></div>
     {edit&&<ProfitEditor key={edit.id} edit={edit} connections={connections} commissionSettings={commissionSettings} catalog={edit.example?sampleCatalog:liveCatalog} known={edit.example?examples:records}
-      signedIn={signedIn} busy={busy} error={editError} onSave={v=>void mutate(v)} onDelete={()=>void mutate(null)} onSwitch={open} onClose={close}/>}
+      signedIn={signedIn} signInUrl={signInUrl} busy={busy} error={editError} onSave={v=>void mutate(v)} onDelete={()=>void mutate(null)} onSwitch={open} onClose={close}/>}
   </div>;
 }

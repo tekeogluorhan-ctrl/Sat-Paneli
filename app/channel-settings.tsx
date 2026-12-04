@@ -4,40 +4,23 @@ import { Link2, Plus, RefreshCw, Unplug, ExternalLink, ShieldCheck, Clock3 } fro
 import { type Channel, type Connected, type Credentials, channelIds, names, dateTime, storeKey } from "@/lib/commerce/model";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 import { ChannelMark, ChannelName, Dialog } from "./panel-ui";
+import { usePanelClient } from "./panel-client";
 
 type Store = Pick<Connected,"channel"|"label"|"revision">;
 export type ConnectionAction = {action:"connect";channel:Channel;values:Credentials} |
   ({action:"sync"|"disconnect"} & Store);
 export type ChangeChannel = (change:ConnectionAction)=>Promise<boolean>;
 
-const providers={
-  trendyol:{
-    doc:"https://developers.trendyol.com/docs/2-authorization", account:"Satıcı ID", placeholder:"Örn. 123456", mode:"numeric",
-    key:"API Key", secret:"API Secret",
-    help:"Trendyol Satıcı Paneli’nde Hesap Bilgilerim → Entegrasyon Bilgileri bölümündeki üretim hesabı bilgilerini girin.",
-  },
-  shopify:{
-    doc:"https://shopify.dev/docs/apps/build/authentication-authorization/client-credentials-grant",
-    account:"Mağaza adresi", placeholder:"magazaniz.myshopify.com", mode:"url", key:"Client ID", secret:"Client secret",
-    help:"Kendi Shopify kuruluşunuzdaki mağazaya kurulu uygulamanın bilgilerini girin. Sipariş ve katalog için read_orders, read_products ve read_inventory, stok eşitlemesi için write_inventory izni gerekir.",
-  },
-  hepsiburada:{
-    doc:"https://developers.hepsiburada.com/tr/companies/hepsiburada?guide=entegratore-servis-anahtari-eklemegoruntuleme&product=api-authentication&view=guide",
-    account:"Satıcı ID (Merchant ID)", placeholder:"Hepsiburada satıcı kimliği", mode:"text",
-    key:"Entegratör adı (User-Agent)", secret:"Servis anahtarı",
-    help:"Hepsiburada Satıcı Paneli’nde Bilgilerim → Entegrasyon → Entegratör Bilgileri bölümünden bu bağlantıya ait servis anahtarını alın.",
-  },
-  n11:{
-    doc:"https://developer.n11.com/documentation/n11-siparis-entegrasyonu/siparis-listeleme-servisi/",
-    account:"Satıcı ID (sellerId)", placeholder:"Örn. 1234567", mode:"numeric", key:"AppKey", secret:"AppSecret",
-    help:"n11 Mağaza Paneli’nden bu satıcı hesabına ait entegrasyon anahtarlarını alın.",
-  },
-} as const;
+/** Bağlantı formu (#48): üretimde sağlayıcı kimlik bilgileri (`app/channel-providers.ts`), statik demoda hazır örnek mağazalar. */
+export type ProviderInfo={doc:string;account:string;placeholder:string;mode:"numeric"|"url"|"text";key:string;secret:string;help:string};
+export type ConnectOptions={kind:"credentials";providers:Record<Channel,ProviderInfo>}|
+  {kind:"samples";help:string;samples:Record<Channel,{account:string;label:string}[]>};
 
-export function Channels({connected,busy,act,signedIn,formError,clearError,reloadStock}:{
-  connected:Connected[];busy:string|null;act:ChangeChannel;signedIn:boolean;formError:string;clearError:()=>void;
+export function Channels({connected,busy,act,signedIn,signInUrl,options,formError,clearError,reloadStock}:{
+  connected:Connected[];busy:string|null;act:ChangeChannel;signedIn:boolean;signInUrl:string;options:ConnectOptions;formError:string;clearError:()=>void;
   reloadStock:()=>Promise<void>;
 }) {
+  const client=usePanelClient();
   const [form,setForm]=useState<Channel|null>(null),[remove,setRemove]=useState<Store|null>(null);
   const [stockStatus,setStockStatus]=useState<StockSyncStatus|null>(null);
   const [stockBusy,setStockBusy]=useState(false),[stockError,setStockError]=useState("");
@@ -46,21 +29,22 @@ export function Channels({connected,busy,act,signedIn,formError,clearError,reloa
     const controller=new AbortController();
     async function update(){
       try{
-        const reply=await fetch("/api/stock-sync",{cache:"no-store",signal:controller.signal});
-        if(reply.ok)setStockStatus(await reply.json() as StockSyncStatus);
+        const reply=await client.stockSync.read(controller.signal);
+        if(reply.ok)setStockStatus(reply.body);
       }catch{/* The next status check can recover a failed request. */}
     }
     void update();
     const timer=window.setInterval(update,20_000);
     return ()=>{controller.abort();window.clearInterval(timer);};
-  },[signedIn,stockBusy]);
-  const provider=form?providers[form]:null;
+  },[signedIn,stockBusy,client]);
+  const provider=form&&options.kind==="credentials"?options.providers[form]:null;
+  const samples=form&&options.kind==="samples"?options.samples[form]:null;
   const latest=stockStatus?.finishedAt;
   async function syncStock(){
     setStockBusy(true);setStockError("");
     try{
-      const reply=await fetch("/api/stock-sync",{method:"POST"});
-      const data=await reply.json() as StockSyncStatus & {error?:string};
+      const reply=await client.stockSync.run();
+      const data=reply.body;
       if(!reply.ok)throw new Error(data.error??"Eşitleme başlatılamadı.");
       setStockStatus(data);
       await reloadStock();
@@ -113,6 +97,14 @@ export function Channels({connected,busy,act,signedIn,formError,clearError,reloa
         onClick={()=>{clearError();setForm(channel);}} disabled={!!busy}><Plus size={17}/> Bağlantı ekle</button>
     </section>;
   })}</div>
+    {form&&samples&&options.kind==="samples"&&<Dialog title={names[form]+" örnek mağazasını bağla"} channel={form} freeze={!!busy} onClose={close}><form onSubmit={submit}>
+      <p className="dialog-help">{options.help}</p>
+      <label className="field">Örnek mağaza<select name="account" required autoFocus defaultValue={samples[0]?.account??""}>
+        {samples.map(sample=><option key={sample.account} value={sample.account}>{sample.label}</option>)}</select></label>
+      {formError&&<p className="inline-error" role="alert">{formError}</p>}
+      <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close} disabled={!!busy}>Vazgeç</button>
+        <button className="btn primary" type="submit" disabled={!!busy}>{busy?<RefreshCw className="spin" size={16}/>:<Link2 size={16}/>} {busy?"Bağlanıyor…":"Örnek mağazayı bağla"}</button>
+      </div></form></Dialog>}
     {form&&provider&&<Dialog title={names[form]+" mağazasını bağla"} channel={form} freeze={!!busy} onClose={close}><form onSubmit={submit}>
       <p className="dialog-help">{provider.help}</p>
       <label className="field">{provider.account}<input autoFocus dir="ltr" name="account" autoComplete="off" required maxLength={255} inputMode={provider.mode} placeholder={provider.placeholder}/></label>
@@ -122,7 +114,7 @@ export function Channels({connected,busy,act,signedIn,formError,clearError,reloa
       {formError&&<p className="inline-error" role="alert">{formError}</p>}
       <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close} disabled={!!busy}>Vazgeç</button>
         {signedIn?<button className="btn primary" type="submit" disabled={!!busy}>{busy?<RefreshCw className="spin" size={16}/>:<Link2 size={16}/>} {busy?"Doğrulanıyor…":"Doğrula ve bağla"}</button>:
-          <a className="btn primary" href="/signin-with-chatgpt?return_to=%2F%23kanallar" target="_top">Bağlamak için oturum aç</a>}
+          <a className="btn primary" href={signInUrl} target="_top">Bağlamak için oturum aç</a>}
       </div></form></Dialog>}
     {remove&&<Dialog title="Mağaza bağlantısını kaldır" onClose={close} freeze={!!busy}>
       <p className="dialog-help"><ChannelName channel={remove.channel}/> · {remove.label} mağazasının kayıtlı erişim bilgileri ve son aktarımı silinecek.</p>

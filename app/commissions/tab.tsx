@@ -7,7 +7,7 @@ import { basisNames, categoryFor, sampleCommissionRules, sameShop, type Category
 import { dateFloor, istanbulDate } from "@/lib/commerce/management";
 import { names, type Channel, type Connected, type ProductCategory } from "@/lib/commerce/model";
 import { inputMinor, money, parseMinor, percent } from "@/lib/commerce/profit";
-import { commissionRequest } from "./client";
+import { commissionRequest, usePanelClient } from "../panel-client";
 
 const shopId=(c:Connected)=>JSON.stringify([c.channel,c.label]);
 const title=(c:Connected)=>names[c.channel]+" · "+c.label;
@@ -63,14 +63,14 @@ export default function CommissionsTab({connections,now,signedIn}:{connections:C
   const [problem,setProblem]=useState(""),[notice,setNotice]=useState(""),[loading,setLoading]=useState(false);
   const [editing,setEditing]=useState<{kind:"rule"|"close"|"map";rule?:CommissionRule}|null>(null);
   const [shop,setShop]=useState(""),[product,setProduct]=useState("");
-  const example=connections.length===0;
+  const example=connections.length===0,client=usePanelClient();
   const reload=useCallback(async()=>{
     if(!signedIn||example)return;
     setLoading(true);setProblem("");
-    try{const r=await commissionRequest();setRules(r.rules??[]);setMappings(r.mappings??[]);}
+    try{const r=await commissionRequest(client);setRules(r.rules??[]);setMappings(r.mappings??[]);}
     catch(e){setProblem(e instanceof Error?e.message:"Oranlar okunamadı.");}
     finally{setLoading(false);}
-  },[example,signedIn]);
+  },[example,signedIn,client]);
   useEffect(()=>{void reload();},[reload]);
   const items=example?sampleCommissionRules():rules;
   const shops=new Map(items.map(r=>[JSON.stringify([r.channel,r.account]),{label:names[r.channel]+" · "+r.account,channel:r.channel}]));
@@ -89,7 +89,7 @@ export default function CommissionsTab({connections,now,signedIn}:{connections:C
     setNotice("");setShop(first?shopId(first):"");setProduct("");setEditing({kind,rule});
   }
   async function save(body:unknown,message:string){
-    await commissionRequest(body);await reload();setNotice(message);
+    await commissionRequest(client,body);await reload();setNotice(message);
   }
   const rule=editing?.rule;
   const today=istanbulDate(now);

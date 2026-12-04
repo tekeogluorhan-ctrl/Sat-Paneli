@@ -8,6 +8,7 @@ import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import { ChannelMark, ChannelName, StatusTag, saveCsv, type OrderFilter } from "./panel-ui";
 import { DetailRequestError, NetProfit, OrderDetailView, type OrderPartInfo } from "./order-detail-view";
 import { Pagination, SearchBox } from "./list-controls";
+import { usePanelClient, type PanelClient } from "./panel-client";
 // Ortak liste denetimleri ağ kodu içermeyen ayrı modülde (statik demo bu modülü kullanır, #35).
 export { Pagination, SearchBox };
 
@@ -43,7 +44,8 @@ function OrderFilterChoices<T extends string>({title,choices,selected,onChange}:
     </div>
   </div>;
 }
-export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean}) {
+export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean}) {
+  const client=usePanelClient();
   const [q,setQ]=useState(""), [page,setPage]=useState(1),[store,setStore]=useState("all");
   const [detailKey,setDetailKey]=useState<string|null>(null);
   const [profitFeed,setProfitFeed]=useState<{connections:Connected[];data:OrderProfitReport|null}|null>(null);
@@ -53,17 +55,15 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
     if(demo||!connections.length)return;
     const controller=new AbortController();
     const {signal}=controller;
-    void fetch("/api/management",{
-      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"order-profits"}),signal,
-    }).then(async response=>{
-      if(!response.ok)throw new Error();
-      const data=await response.json() as OrderProfitReport;
+    void client.management({body:{action:"order-profits"},signal}).then(response=>{
+      if(!response.ok||!response.body.profits||!response.body.revisions)throw new Error();
+      const data:OrderProfitReport={profits:response.body.profits,revisions:response.body.revisions,charges:response.body.charges};
       if(!signal.aborted)setProfitFeed({connections,data});
     }).catch(()=>{
       if(!signal.aborted)setProfitFeed({connections,data:null});
     });
     return()=>controller.abort();
-  },[connections,demo,attempt]);
+  },[connections,demo,attempt,client]);
 
   const feed=profitFeed?.connections===connections?profitFeed:null;
   const revisions=new Map(connections.map(connection=>[storeKey(connection.channel,connection.label),connection.revision]));
@@ -125,20 +125,21 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
     <p className="table-note">Net kâr paket bazında, KDV hariç satıştan ürün maliyeti, satıcı kargosu ve komisyon düşülerek hesaplanır.
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
     {/* Aynı siparişin panelde bulunan paketleri; kapsam kanal yanıtıyla karşılaştırılarak ayrıntıda seçilir. */}
-    {detail&&<OrderDetail o={detail} remote={!demo} close={()=>setDetailKey(null)}
+    {detail&&<OrderDetail o={detail} remote={!demo&&remote} close={()=>setDetailKey(null)}
       parts={(detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number))
         .map(o=>({order:o,profit:netProfit(o),charges:sellerCharges(o)}))}/>}
   </section>;
 }
 const detailFailure="Sipariş ayrıntısı alınamadı. Bağlantıyı kontrol edip yeniden deneyin.";
 /** Paneldeki yetkili sipariş ayrıntısı isteği: yalnızca kullanıcı detayı açtığında yapılır. */
-export async function loadOrderDetail(o:Order,signal:AbortSignal):Promise<OrderDetailData> {
-  const params=new URLSearchParams({channel:o.channel,account:o.account??"",id:o.id});
-  const response=await fetch("/api/orders?"+params.toString(),{signal,cache:"no-store"});
-  const body=await response.json().catch(()=>null) as {detail?:OrderDetailData;error?:string}|null;
+export async function loadOrderDetail(client:PanelClient,o:Order,signal:AbortSignal):Promise<OrderDetailData> {
+  if(!client.orderDetail)throw new DetailRequestError(detailFailure);
+  const response=await client.orderDetail(o,signal);
+  const body=response.body as {detail?:OrderDetailData;error?:string}|null;
   if(!response.ok||!body?.detail)throw new DetailRequestError(body?.error||detailFailure);
   return body.detail;
 }
 export function OrderDetail({remote=true,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];remote?:boolean}) {
-  return <OrderDetailView {...props} load={remote?loadOrderDetail:undefined}/>;
+  const client=usePanelClient();
+  return <OrderDetailView {...props} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
 }

@@ -1,0 +1,57 @@
+"use client";
+// Panel ekranlarının veri istemcisi (#48). Ekran bileşenleri ağ adresi bilmez; istekleri bu arayüzle yapar.
+// - Üretim: `app/panel-api.ts` (oturuma bağlı `/api/*` uçları). Yalnızca `app/panel.tsx` içe aktarır.
+// - Statik demo: `demo/demo-backend.ts` (tarayıcı belleğindeki örnek çalışma alanı; ağ isteği yok).
+// Yanıtlar üretimdeki JSON gövdeleriyle aynı biçimdedir; `ok`/`status` HTTP durumunu taşır.
+import { createContext, useContext } from "react";
+import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
+import type { DirectCommand, DirectPanel } from "@/lib/commerce/direct-sale";
+import type { ReportEntry } from "@/lib/commerce/management";
+import type { Channel, Connected, Credentials, Order } from "@/lib/commerce/model";
+import type { OrderDetailData } from "@/lib/commerce/order-detail";
+import type { OrderProfitReport } from "@/lib/commerce/order-profit";
+import type { ProfitRecord } from "@/lib/commerce/profit";
+import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
+import type { MarketClient } from "./market-client";
+import type { ScenarioData } from "./stock-scenario";
+
+export type Reply<T> = {ok: boolean; status: number; body: T};
+export type ChannelReply = {channels?: Connected[]; panel?: DirectPanel; signedIn?: boolean; error?: string};
+export type ChannelCommand = {action: "connect"; channel: Channel; values: Credentials} |
+  {action: "sync" | "disconnect"; channel: Channel; account: string; revision: string};
+export type DirectReply = {panel?: DirectPanel; saleId?: string; error?: string};
+export type ManagementReply = {entries?: ReportEntry[]; entry?: ReportEntry; amount?: number; commissions?: CommissionResult[];
+  revisions?: Record<string, string>; error?: string} & Partial<OrderProfitReport>;
+export type CommissionReply = {rules?: CommissionRule[]; mappings?: CategoryMapping[]; results?: CommissionResult[];
+  revisions?: Record<string, string>; saved?: boolean; error?: string};
+export type ProfitReply = {records?: ProfitRecord[]; record?: ProfitRecord; removed?: string; error?: string};
+export type StockSyncReply = StockSyncStatus & {error?: string};
+
+export type PanelClient = {
+  channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
+  direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>};
+  stockSync: {read: (signal: AbortSignal) => Promise<Reply<StockSyncReply>>; run: () => Promise<Reply<StockSyncReply>>};
+  /** `view: "cockpit"` salt okunur kokpit okuması; gövde varsa POST (kayıt, fatura, sipariş kârı). */
+  management: (request: {view?: "cockpit"; body?: unknown; signal?: AbortSignal}) => Promise<Reply<ManagementReply>>;
+  commissions: (body?: unknown) => Promise<Reply<CommissionReply>>;
+  profits: (body?: unknown) => Promise<Reply<ProfitReply>>;
+  /** Kanaldan canlı sipariş ayrıntısı. Verilmezse ayrıntı penceresi paneldeki kayıtla açılır (statik demo). */
+  orderDetail?: (order: Pick<Order, "channel" | "account" | "id">, signal: AbortSignal) => Promise<Reply<{detail?: OrderDetailData; error?: string}>>;
+  market: MarketClient;
+  scenario: (signal: AbortSignal) => Promise<ScenarioData>;
+};
+
+const PanelClientContext = createContext<PanelClient | null>(null);
+export const PanelClientProvider = PanelClientContext.Provider;
+export function usePanelClient(): PanelClient {
+  const client = useContext(PanelClientContext);
+  if (!client) throw new Error("Panel istemcisi verilmedi.");
+  return client;
+}
+
+/** Komisyon isteği: hata yanıtında sunucu mesajıyla reddeder. */
+export async function commissionRequest(client: PanelClient, body?: unknown) {
+  const {ok, body: data} = await client.commissions(body);
+  if (!ok) throw new Error(data.error || "Komisyon işlemi tamamlanamadı.");
+  return data;
+}

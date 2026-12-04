@@ -1,0 +1,27 @@
+"use client";
+// Üretim panelinin veri istemcisi (#48): oturuma bağlı `/api/*` uçları. Yalnızca `app/panel.tsx` içe aktarır;
+// statik demo bu modülü içe aktarmaz, bu yüzden demo paketinde üretim adresi ve istek kodu bulunmaz.
+import { marketClient } from "./market-client";
+import { loadScenarioData } from "./scenario-client";
+import type { PanelClient, Reply } from "./panel-client";
+
+async function call<T>(path: string, {body, signal, method}: {body?: unknown; signal?: AbortSignal; method?: "POST"} = {}): Promise<Reply<T>> {
+  const post = body !== undefined || method === "POST";
+  const response = await fetch(path, post
+    ? {method: "POST", signal, ...(body === undefined ? {} : {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})}
+    : {cache: "no-store", signal});
+  const data = await response.json().catch(() => ({})) as T;
+  return {ok: response.ok, status: response.status, body: data};
+}
+
+export const panelApi: PanelClient = {
+  channels: {list: () => call("/api/channels"), act: command => call("/api/channels", {body: command})},
+  direct: {read: () => call("/api/direct-sales"), save: command => call("/api/direct-sales", {body: command})},
+  stockSync: {read: signal => call("/api/stock-sync", {signal}), run: () => call("/api/stock-sync", {method: "POST"})},
+  management: ({view, body, signal}) => call(view ? "/api/management?view=" + view : "/api/management", {body, signal}),
+  commissions: body => call("/api/commissions", {body}),
+  profits: body => call("/api/profits", {body}),
+  orderDetail: (order, signal) => call("/api/orders?" + new URLSearchParams({channel: order.channel, account: order.account ?? "", id: order.id}), {signal}),
+  market: marketClient,
+  scenario: signal => loadScenarioData(signal),
+};
