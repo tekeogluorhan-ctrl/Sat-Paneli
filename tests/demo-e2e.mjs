@@ -351,7 +351,7 @@ async function run(label, options) {
   const order = page.getByRole("dialog");
   await order.getByRole("heading", {name: "Sipariş detayı · ÖRN-2044"}).waitFor();
   log(/Taş seramik kupa/.test((await order.textContent()) ?? ""), tag + "satış satırları: satır tıklaması doğru sipariş detayını açar");
-  await order.getByRole("button", {name: "Kapat"}).click();
+  await order.getByRole("button", {name: "Kapat", exact: true}).last().click();
   const forbiddenSales = await buttons();
   log(forbiddenSales.length === 0, tag + "Satış satırları salt okunur " + JSON.stringify(forbiddenSales));
 
