@@ -416,3 +416,38 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış satırları (#44)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek mağaza verisiyle canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #46 Genel Bakış kokpiti: net kâr, yapılacaklar ve eksik giderler · PR #47 · Yazan: Claude
+- Ne değişti:
+  - `lib/commerce/sales-lines.ts`: `missingExpenses`, satır kapsamları (`salesLineFocuses`, `focusSalesLines`), `uniqueOrders`, `cockpitSummary`, `panelReportInput`, `exampleCommission`; demoya hazırlanan sipariş ÖRN-2051. `lib/commerce/inventory.ts`: `stockDiffCount`.
+  - `readCommissionReport(…, {pin:false})` ve `GET /api/management?view=cockpit`: salt okunur, oturum sahibiyle sınırlı kokpit okuması.
+  - `app/cockpit.tsx` + `cockpit.css` (ortak bileşen), `app/management/report-data.ts` (ortak rapor verisi), Genel Bakış'ta kokpit; Yönetim Raporu ortak veriyi kullanıyor, Satış Satırları'na “Satır kapsamı” filtresi, kokpitten taşınan başlangıç filtresi ve “Gideri tamamla” eklendi. Statik demoda “Genel bakış” görünümü.
+  - Testler: `tests/cockpit.test.ts` (₺294 · 2/3 · 1 tahmini → ₺120 maliyetle ₺424 · 3/3; çok eksikli satır; sıfır/bilinmeyen; iptal, bekleyen, para birimi, karışık paket, tam iade; zarar ve tahmin; tekil hazırlanacak sipariş ve mağaza kapsamı; TRY/USD ve Türkiye saati; 20+ satır; hata/yükleme görünümü; stok farkı eşleşmesi). `tests/panel-api.mjs`: kokpit okuması 401, sahip ayrımı ve D1'e yazmama. Demo E2E: 1280 ve 360 px kokpit akışları.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel Bakış kokpiti (#46)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Örnek demoda stok farkı 0 (örnek katalogda fark yok). Gerçek kayıtlarla salt okunur canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #46 PR #47 inceleme düzeltmeleri: aktarım revizyonu, para birimi, çelişkili kargo, okuma hatası · PR #47 · Yazan: Claude
+- Ne değişti:
+  - 4800304381: komisyon sonucu farklı satış sürümüne aitse (snapshot) uygulanmıyor, satır kârı boş (`issue:"revision"`). Kokpit ve komisyon raporu yanıtları mağaza `revisions` taşıyor; uyuşmazlıkta panel tutar göstermeden mağaza ve raporu salt okunur yeniden okuyor.
+  - 4800304392: kokpitten taşınan para birimi satır olmasa da seçili kalıyor; boş sonuç gösteriliyor, kullanıcı elle değiştirebiliyor.
+  - 4800304405: kargo kaydı var ama paket/satır tutarları çelişiyorsa `issue:"shipping-conflict"` ve gerekçe; kargo kuyruğuna yalnız kayıtsız satır giriyor.
+  - 4800304417: Satış Satırları'nda rapor verisi hazır/tutarlı değilken tutar ve gider düzenleme gizli; yeniden denemede aynı filtre ve tutar.
+  - Regresyonlar: `tests/cockpit.test.ts` (5 yeni test, eski kodda başarısız), `tests/panel-api.mjs` (rapor revizyonları ve sahip ayrımı), demo E2E (tarih/kapsam/para birimi taşınır, para birimi elle değişir).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel Bakış kokpiti (#46)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #46 PR #47 inceleme düzeltmesi: yenileme 503 dönünce arıza ve yeniden deneme · PR #47 · Yazan: Claude
+- Ne değişti:
+  - 4800547935: `reloadStock` mağaza listesini alıp alamadığını döndürüyor. Aktarım uyuşmazlığında yapılan yenileme başarısızsa kokpit ve Satış Satırları “Mağaza verileri yenilenemedi” arızası ve “Yeniden dene” gösteriyor; tutarlar kapalı. Yeniden deneme salt okunur.
+  - Regresyon: `tests/cockpit.test.ts` (arıza + tek “Yeniden dene”, tutar yok); yerel üretim tarayıcı denetimi (iki 503 → arıza, erişim gelince aynı filtrelerle ₺32,00; 1280 ve 360 px).
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #46 PR #47 inceleme düzeltmesi: karttan açılan liste salt okunur · PR #47 · Yazan: Claude
+- Ne değişti:
+  - 4801604141: Kokpit kartından açılan Yönetim Raporu (Satış Satırları) ilk yükleme, “Yeniden dene” ve mağaza yenilemesi sonrası okumada `GET /api/management?view=cockpit` kullanıyor; `POST /api/commissions` (report) çalışmıyor, `commission_facts` artmıyor. Menüden açılış ayrı bileşen örneği (key) ile mevcut sabitlemeli akışı kullanıyor; yetkili gider düzenleme değişmedi.
+  - Regresyon: yerel üretim tarayıcı denetimi (1280 ve 360 px): ilk açılış, iki 503 sonrası yeniden deneme, yeni sipariş sonrası yenileme yalnız GET, facts 0, filtre ve dip toplam kokpitle aynı; menüden Kârlılık sabitlemeye devam ediyor. Önceki head derlemesinde başarısız.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.

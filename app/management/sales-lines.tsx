@@ -3,13 +3,14 @@
 // satırlar `lib/commerce/sales-lines.ts` ile bir kez, filtrelemeden önce hesaplanır; satır tıklaması mevcut sipariş
 // detayını `onOpen` ile açar. Masaüstünde tablo, dar ekranda açılır satır gösterilir.
 import { useMemo, useState, type ReactNode } from "react";
-import { ListOrdered, SlidersHorizontal } from "lucide-react";
+import { ListOrdered, SlidersHorizontal, Wrench } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { Pagination, SearchBox } from "../list-controls";
 import { countText, dateTime, salesChannelIds, salesNames, since, states, storeKey, type SalesChannel, type Status } from "@/lib/commerce/model";
 import { istanbulDate, type Shipment } from "@/lib/commerce/management";
 import { money, signClass } from "@/lib/commerce/profit";
-import { filterSalesLines, salesLineRange, salesLineReport, salesLineTotals, type SalesLineInput, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { expenseNames, filterSalesLines, focusSalesLines, missingExpenses, salesLineFocuses, salesLineRange, salesLineReport, salesLineTotals,
+  type SalesLineFocus, type SalesLineInput, type SalesLineRow } from "@/lib/commerce/sales-lines";
 
 const pageSize = 20;
 const dash = "—";
@@ -69,18 +70,27 @@ const columns = ["Fatura no", "Sipariş no", "Satış tarihi", "Kargo takip no",
   "Net satış tutarı", "Birim alış", "Toplam alış maliyeti", "Komisyon", "Satıcı kargo gideri", "Net kâr/zarar", "Platform / mağaza", "Durum"];
 const numeric = new Set(["Net adet", "Birim satış", "Net satış tutarı", "Birim alış", "Toplam alış maliyeti", "Komisyon", "Satıcı kargo gideri", "Net kâr/zarar"]);
 
-export function SalesLines({input, now, warnings, onOpen, demo = false}: {
-  input: SalesLineInput; now: number; warnings: string[]; onOpen: (shipment: Shipment) => void; demo?: boolean;
+/** Kokpitten (#46) açılışta taşınan filtre: aynı dönem (Türkiye saati), para birimi, varsa mağaza ve satır kapsamı. */
+export type SalesLinesInitial = {start: string; end: string; currency: string; store?: string; focus: SalesLineFocus};
+
+export function SalesLines({input, now, warnings, onOpen, onEdit, initial, blocked, demo = false}: {
+  input: SalesLineInput; now: number; warnings: string[]; onOpen: (shipment: Shipment) => void;
+  /** Yetkili kullanıcıda eksik gideri mevcut maliyet/kargo/komisyon akışıyla tamamlar. */
+  onEdit?: (row: SalesLineRow) => void; initial?: SalesLinesInitial; demo?: boolean;
+  /** Rapor verisi hazır değilse (yükleniyor, okunamadı, farklı aktarım) gösterilecek durum; tutar ve düzenleme gizlenir. */
+  blocked?: ReactNode;
 }) {
   // Kargo paylaştırması ve kâr bütün aktarım için bir kez hesaplanır; filtre ve sayfa yalnızca satırları seçer.
   const report = useMemo(() => salesLineReport(input), [input]);
   const defaultStart = istanbulDate(since(now, 7)), defaultEnd = istanbulDate(now);
-  const [start, setStart] = useState(defaultStart), [end, setEnd] = useState(defaultEnd);
-  const [channel, setChannel] = useState<SalesChannel | "all">("all"), [store, setStore] = useState("all");
-  const [chosen, setCurrency] = useState("TRY"), [status, setStatus] = useState<Status | "all">("all");
+  const [start, setStart] = useState(initial?.start ?? defaultStart), [end, setEnd] = useState(initial?.end ?? defaultEnd);
+  const [channel, setChannel] = useState<SalesChannel | "all">("all"), [store, setStore] = useState(initial?.store ?? "all");
+  const [chosen, setCurrency] = useState(initial?.currency ?? "TRY"), [status, setStatus] = useState<Status | "all">("all");
+  const [focus, setFocus] = useState<SalesLineFocus>(initial?.focus ?? "all");
   const [query, setQuery] = useState(""), [page, setPage] = useState(1);
   const shipments = input.shipments;
-  const codes = [...new Set(shipments.map(s => s.currency))].sort();
+  // Kokpitten taşınan para birimi, o birimde satır olmasa da seçenekte kalır (boş sonuç gösterilir).
+  const codes = [...new Set([...shipments.map(s => s.currency), ...(initial ? [initial.currency] : [])])].sort();
   const currency = codes.includes(chosen) ? chosen : codes[0] ?? "TRY";
   const shops = [...new Map(shipments.filter(s => channel === "all" || s.channel === channel)
     .map(s => [storeKey(s.channel, s.account), s])).values()];
@@ -88,7 +98,8 @@ export function SalesLines({input, now, warnings, onOpen, demo = false}: {
   const statuses = [...new Set(shipments.map(s => s.status))];
   const range = salesLineRange(start, end);
   const validDates = Number.isFinite(range.start) && Number.isFinite(range.end) && range.start < range.end;
-  const filtered = validDates ? filterSalesLines(report.rows, {...range, channel, store: account, currency, status, query}) : [];
+  // Kokpitle aynı sıra: kargo payı hesaplanmış satırlar → dönem/para birimi/mağaza filtresi → satır kapsamı. Toplam sayfalamadan önce.
+  const filtered = validDates ? focusSalesLines(filterSalesLines(report.rows, {...range, channel, store: account, currency, status, query}), focus) : [];
   const totals = salesLineTotals(filtered);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize)), current = Math.min(page, pages);
   const visible = filtered.slice((current - 1) * pageSize, current * pageSize);
@@ -134,21 +145,27 @@ export function SalesLines({input, now, warnings, onOpen, demo = false}: {
         <div className="management-control"><span aria-hidden="true">Sipariş durumu</span>
           <Select label="Satır sipariş durumu" value={status} onChange={v => { setStatus(v as Status | "all"); reset(); }}>
             <option value="all">Tüm durumlar</option>{statuses.map(s => <option key={s} value={s}>{states[s]}</option>)}</Select></div>
+        <div className="management-control"><span aria-hidden="true">Satır kapsamı</span>
+          <Select label="Satır kapsamı" value={focus} onChange={v => { setFocus(v as SalesLineFocus); reset(); }}>
+            {(Object.keys(salesLineFocuses) as SalesLineFocus[]).map(f => <option key={f} value={f}>{salesLineFocuses[f]}</option>)}</Select></div>
       </div>
       <SearchBox q={query} setQ={v => { setQuery(v); reset(); }} placeholder="Ürün adı, SKU veya sipariş no ara"/>
     </div>
     {!validDates && <p className="notice warning" role="alert">Başlangıç ve bitiş tarihlerini kontrol edin.</p>}
     {notes.map(n => <p className="notice warning sales-lines-coverage" key={n}>{n}</p>)}
     <p className="sales-lines-legend">Kargo payı ve kâr paket genelinde bir kez hesaplanır; filtre ve sayfa değiştirmez. <span className="sales-line-badge">Tahmini</span> komisyon orandan hesaplandı. Bilinmeyen tutar “—”.</p>
-    {filtered.length ? <>
+    {blocked ? <div className="sales-lines-blocked">{blocked}</div> : filtered.length ? <>
       <div className="sales-lines-scroll"><table className="sales-lines-table" aria-label="Satış satırları tablosu">
         <thead><tr>{columns.map(c => <th scope="col" key={c} className={numeric.has(c) ? "num" : undefined}>{c}</th>)}</tr></thead>
         <tbody>{visible.map(r => <tr key={r.key} className="sales-line-row" onClick={() => onOpen(r.shipment)}>
           {fields(r).map(([label, value]) => <td key={label} data-label={label} className={numeric.has(label) ? "num" : undefined}>
             {label === "Sipariş no" ? <button type="button" className="order-link" aria-haspopup="dialog"
-              onClick={e => { e.stopPropagation(); onOpen(r.shipment); }}>{r.shipment.number}</button> : value}</td>)}
+              onClick={e => { e.stopPropagation(); onOpen(r.shipment); }}>{r.shipment.number}</button> : value}
+            {label === "Net kâr/zarar" && onEdit && missingExpenses(r).length > 0 && <button type="button" className="text-btn sales-line-edit"
+              aria-haspopup="dialog" title={"Eksik: " + missingExpenses(r).map(k => expenseNames[k]).join(", ")}
+              onClick={e => { e.stopPropagation(); onEdit(r); }}>Gideri tamamla</button>}</td>)}
         </tr>)}</tbody>
-        <tfoot><tr><th scope="row" colSpan={5}>Filtre toplamı · {countText(totals.count)} satır</th>
+        <tfoot><tr><th scope="row" colSpan={5}>Filtre toplamı · {countText(totals.count)} satır{focus !== "all" ? " · " + salesLineFocuses[focus] : ""}</th>
           {columns.slice(5).map(c => <td key={c} className={numeric.has(c) ? "num" : undefined}>{totalCells[c] ?? ""}</td>)}</tr></tfoot>
       </table></div>
       <ul className="sales-line-cards" aria-label="Satış satırları">{visible.map(r => {
@@ -158,10 +175,12 @@ export function SalesLines({input, now, warnings, onOpen, demo = false}: {
             <span className="sales-line-card-money"><span><small>Net satış</small>{amount(r.sales, c)}</span><span><small>Net kâr/zarar</small><Profit row={r}/></span></span></summary>
           <dl>{fields(r).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
           <button type="button" className="btn subtle" aria-haspopup="dialog" onClick={() => onOpen(r.shipment)}>Sipariş detayını aç</button>
+          {onEdit && missingExpenses(r).length > 0 && <button type="button" className="btn subtle" aria-haspopup="dialog" onClick={() => onEdit(r)}>
+            <Wrench size={15} aria-hidden="true"/> Gideri tamamla</button>}
         </details></li>;
       })}</ul>
       <div className="sales-line-card-total" aria-label="Filtre toplamı">
-        <span>Filtre toplamı · {countText(totals.count)} satır</span>
+        <span>Filtre toplamı · {countText(totals.count)} satır{focus !== "all" ? " · " + salesLineFocuses[focus] : ""}</span>
         <dl>{["Net satış tutarı", "Toplam alış maliyeti", "Komisyon", "Satıcı kargo gideri", "Net kâr/zarar"].map(c => <div key={c}><dt>{c}</dt><dd>{totalCells[c]}</dd></div>)}</dl>
       </div>
       <Pagination total={filtered.length} page={current} setPage={setPage} size={pageSize}/>

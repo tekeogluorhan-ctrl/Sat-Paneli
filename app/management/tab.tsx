@@ -5,17 +5,17 @@ import { ChartNoAxesCombined, ClipboardList, Coins, Package, ReceiptText, Shoppi
   Truck, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
-import { SalesLines } from "./sales-lines";
+import { SalesLines, type SalesLinesInitial } from "./sales-lines";
+import type { ReportStore } from "./report-data";
 import { commissionRequest } from "../commissions/client";
-import { basisNames, commissionKey, commissionReview, commissionTotals, sampleCommissionRules, selectCommissionRule,
-  type CommissionResult } from "@/lib/commerce/commission";
+import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
-import { dateFloor, istanbulDate, lineKey, managementDemo, ranked, reportKey, reportRows, totals,
+import { dateFloor, istanbulDate, lineKey, ranked, reportKey, reportRows, totals,
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
-import type { SalesLineInput } from "@/lib/commerce/sales-lines";
+import { panelReportInput, type SalesLineRow } from "@/lib/commerce/sales-lines";
 
 type Draft={row:ReportRow;kind:EntryKind};
 type Reply={entries?:ReportEntry[];entry?:ReportEntry;amount?:number;error?:string};
@@ -180,38 +180,39 @@ function OrderProfit({net,margin,kargo,kargoMargin,currency}:{
   </>;
 }
 
-export default function ManagementTab({connections,direct,now,demo,signedIn}:{connections:Connected[];direct:DirectPanel;now:number;demo:boolean;signedIn:boolean}){
-  const [entries,setEntries]=useState<ReportEntry[]>([]),[problem,setProblem]=useState(""),[loading,setLoading]=useState(false),[attempt,setAttempt]=useState(0);
+/** Kokpitten açılan hedef (#46): Satış satırları görünümü, taşınan filtrelerle. `nonce` her tıklamada yenidir. */
+export type ManagementTarget = SalesLinesInitial & {nonce:number};
+
+export default function ManagementTab({connections,direct,now,demo,signedIn,report,target,readiness={state:"ready"},refresh}:{connections:Connected[];direct:DirectPanel;now:number;demo:boolean;signedIn:boolean;
+  /** Panelin ortak rapor verisi (#46): kokpit ve bu sekme aynı kayıtları gösterir. */
+  report:ReportStore;target?:ManagementTarget|null;
+  /** Ortak rapor verisi hazır ve panelin mağaza aktarımıyla tutarlı mı (#46)? Değilse Satış Satırları tutar göstermez. */
+  readiness?:{state:"ready"}|{state:"loading"}|{state:"error";message:string};
+  /** Mağaza kayıtlarını ve rapor verisini salt okunur yeniden okur. */
+  refresh?:()=>void}){
+  const entries=report.entries,problem=report.problem,loading=report.status==="loading";
+  const [attempt,setAttempt]=useState(0);
   const [start,setStart]=useState(istanbulDate(since(now,7))),[end,setEnd]=useState(istanbulDate(now));
   const [channel,setChannel]=useState("all"),[store,setStore]=useState("all"),[chosen,setCurrency]=useState("TRY"),[status,setStatus]=useState("all");
   const [term,setTerm]=useState(""),[orderNo,setOrderNo]=useState(""),[sort,setSort]=useState("units");
   const [selected,setSelected]=useState(""),[page,setPage]=useState(1);
   const [detail,setDetail]=useState<ReportRow|null>(null),[editor,setEditor]=useState<Draft|null>(null);
   const [changed,setChanged]=useState("");
-  const [commissionResults,setCommissionResults]=useState<CommissionResult[]>([]);
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
-  const [view,setView]=useState<"karlilik"|"satirlar">("karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
+  const [view,setView]=useState<"karlilik"|"satirlar">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
+  const {load}=report;
+  // Menüden açılış: mevcut Yönetim Raporu akışı (komisyon raporu, kural sabitleme dahil).
+  // Kokpit kartından açılış (#46, PR #47 4801604141): ilk yükleme, yeniden deneme ve mağaza yenilemesi sonrası okuma
+  // kokpitle aynı salt okunur yoldan (`GET /api/management?view=cockpit`) yapılır; komisyon kuralı sabitlenmez.
+  const mode=target?"read":"pin";
   useEffect(()=>{
     if(!signedIn||demo||!connections.length)return;
-    let active=true;
-    setLoading(true);setProblem("");
-    void Promise.allSettled([requestData(),commissionRequest({action:"report"})]).then(([report,commissions])=>{
-      if(!active)return;
-      if(report.status==="fulfilled")setEntries(report.value.entries??[]);
-      if(commissions.status==="fulfilled")setCommissionResults(commissions.value.results??[]);
-      else setCommissionResults([]);
-      if(report.status==="rejected"||commissions.status==="rejected"){
-        const reason=report.status==="rejected"?report.reason:commissions.status==="rejected"?commissions.reason:undefined;
-        setProblem(reason instanceof Error?reason.message:"Rapor açılamadı.");
-      }
-      setLoading(false);
-    });
-    return()=>{active=false;};
-  },[signedIn,demo,attempt,connections]);
-  const data=useMemo(()=>demo?managementDemo(now):{
-    shipments:[...connections.flatMap(c=>c.orders.map(o=>({...o,account:c.label}))),...direct.orders],
-    products:[...connections.flatMap(c=>c.products),...direct.products],entries,
-  },[demo,connections,direct.orders,direct.products,entries,now]);
+    load(mode);
+  },[signedIn,demo,attempt,connections,load,mode]);
+  // Kokpit ile aynı rapor girdisi ve komisyon sonuçları (lib/commerce/sales-lines.ts → panelReportInput).
+  const salesInput=useMemo(()=>panelReportInput({demo,now,connections,direct,entries,commissions:report.commissions}),
+    [demo,now,connections,direct,entries,report.commissions]);
+  const data=salesInput,commissionByLine=salesInput.byLine;
   const updates=new Map(connections.map(c=>[storeKey(c.channel,c.label),c.syncedAt]));
   const directAccounts=[...new Set(direct.orders.map(order=>order.account))];
   const shops=[...connections,...directAccounts.map(label=>({channel:"manual" as const,label}))]
@@ -220,18 +221,6 @@ export default function ManagementTab({connections,direct,now,demo,signedIn}:{co
   const codes=[...new Set(data.shipments.map(s=>s.currency))].sort();
   const currency=codes.includes(chosen)?chosen:codes[0]??"TRY";
   const allRows=useMemo(()=>reportRows(data.shipments,data.products,data.entries),[data]);
-  const commissionByLine=useMemo(()=>{
-    if(!demo)return new Map(commissionResults.map(r=>[r.key,r]));
-    const rules=sampleCommissionRules();
-    return new Map(allRows.map(({shipment,line})=>{
-      const category=line.category,rule=category?selectCommissionRule(rules,{...shipment,categoryId:category.id,
-        units:line.units??0,net:line.sales,gross:line.commissionGross??null}):undefined;
-      const result=commissionReview(shipment,line,rule,category);
-      return [result.key,result];
-    }));
-  },[allRows,commissionResults,demo]);
-  // Satış satırları (#44): aynı rapor girdileri ve komisyon sonuçları; hesap sales-lines modülünde bir kez yapılır.
-  const salesInput=useMemo<SalesLineInput>(()=>({...data,commission:(s,l)=>commissionByLine.get(commissionKey(s,l))}),[data,commissionByLine]);
   const orderMoney=useMemo(()=>{
     if(view!=="satirlar")return null;
     const results=[...commissionByLine.values()];
@@ -275,15 +264,69 @@ export default function ManagementTab({connections,direct,now,demo,signedIn}:{co
     const r=await requestData({action:"save",...input});
     const saved=r.entry;
     if(!saved)throw new Error("Kayıt yanıtı alınamadı.");
-    setEntries(prev=>[...prev.filter(e=>e.channel!==saved.channel||e.account!==saved.account||e.currency!==saved.currency||
-      e.kind!==saved.kind||e.key!==saved.key||e.effective!==saved.effective),saved]);
+    report.saved(saved);
     setEditor(null);setChanged("Rapor kaydı güncellendi.");
   }
+  // Ayrıntı ve mevcut yetkili maliyet/kargo/komisyon düzenleme akışları iki görünümde de açılır (#46).
+  const dialogs=<>
+    {detail&&!editor&&!verifying&&(()=>{
+      const row=allRows.find(r=>r.shipment.channel===detail.shipment.channel&&r.shipment.account===detail.shipment.account&&r.shipment.id===detail.shipment.id&&r.line.id===detail.line.id)??detail;
+      const s=row.shipment,result=commission(row);
+      const profit=afterCommission(row,result);
+      return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)} className="management-detail">
+        <p className="dialog-help">{s.number} · <ChannelName channel={s.channel}/> · {s.account} · {row.line.sku||"SKU eksik"}</p>
+        <div className="management-detail-top">
+          <div><Wallet size={17} aria-hidden="true"/><span>Net satış</span><strong>{value(row.line.sales,s.currency)}</strong></div>
+          <div><Coins size={17} aria-hidden="true"/><span>Komisyon sonrası kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
+        </div>
+        <section className="management-detail-catalog">
+          <h3><Package size={16} aria-hidden="true"/> Son katalog kaydı</h3><Catalog products={matches(row)} updates={updates}/>
+        </section>
+        <dl className="details">
+          <dt>Maliyet kaynağı</dt><dd>{row.costEntry?row.costEntry.source+" · "+(row.costEntry.kind==="cost-line"?"Sipariş satırı":istanbulDate(row.costEntry.effective)):
+            s.channel==="manual"&&row.unitCost!==null?"Satış kaydındaki birim maliyet":"Maliyet eksik"}</dd>
+          <dt>Veri durumu</dt><dd>{[row.line.sales===null?"Satış eksik":"",row.line.units===null?"Net adet eksik":"",row.cost===null?"Maliyet eksik":"",row.shipping===null?"Kargo eksik":""].filter(Boolean).join(" · ")||"Hesaplandı"}</dd>
+          <dt>Komisyon</dt><dd>{value(result?.amount??null,s.currency)} · {commissionSource(result)}</dd>
+          {result?.rule&&<><dt>Uygulanan kategori ve oran</dt><dd>{result.rule.categoryName} · {percent(result.rule.rateBp/100)} · {basisNames[result.rule.basis]}</dd>
+          <dt>Kuralın başlangıcı</dt><dd>{demo?"Temsili oran":istanbulDate(result.rule.from)}</dd></>}
+          {result?.basisAmount!==undefined&&<><dt>Komisyon matrahı</dt><dd>{value(result.basisAmount,s.currency)}</dd></>}
+          {result?.reason&&<><dt>Komisyon durumu</dt><dd>{result.reason}</dd></>}
+          {result?.verifiedNote&&<><dt>Kesinti referansı</dt><dd>{result.verifiedNote}</dd></>}
+          <dt>Ürün maliyeti</dt><dd>{value(row.cost,s.currency)}</dd>
+          <dt>Satıcı kargo payı</dt><dd>{value(row.shipping,s.currency)}</dd>
+          <dt>Müşteriden alınan kargo</dt><dd>{amountText(s.customerShipping??null,s.currency,true)}</dd>
+          {s.channel!=="manual"&&<><dt>Gönderi / paket</dt><dd>{s.id}</dd></>}
+        </dl>
+        {!demo&&signedIn&&s.channel!=="manual"&&<div className="management-entry-actions">
+          <button className="btn subtle" disabled={!row.line.sku&&!row.product?.sku} onClick={()=>setEditor({row,kind:"cost"})}>Dönemsel maliyet</button>
+          <button className="btn subtle" onClick={()=>setEditor({row,kind:"cost-line"})}>Satır maliyeti</button>
+          {row.line.sales===null&&row.line.units!==null&&<button className="btn subtle" onClick={()=>setEditor({row,kind:"sales-line"})}>Net satış gir</button>}
+          <button className="btn subtle" onClick={()=>setEditor({row,kind:"freight"})}><ReceiptText size={16}/> Paket kargosu</button>
+          <button className="btn subtle" onClick={()=>setEditor({row,kind:"freight-line"})}>Satır kargosu</button>
+          {result&&<button className="btn subtle" onClick={()=>setVerifying(result)}>Komisyon kesintisini gir</button>}</div>}
+      </Dialog>;
+    })()}
+    {verifying&&<VerifyCommission result={verifying} onClose={()=>setVerifying(null)} onSaved={()=>{
+      setVerifying(null);setAttempt(n=>n+1);setChanged("Doğrulanmış komisyon kaydedildi.");
+    }}/>}
+    {editor&&<EntryEditor draft={editor} entries={entries} onClose={()=>setEditor(null)} save={save}/>}
+  </>;
   const moneyLabel=(n:number)=>value(n,currency);
+  // Satış satırından düzenleme: aynı rapor satırının ayrıntısı, mevcut düzenleme düğmeleriyle açılır.
+  const edit=(r:SalesLineRow)=>{
+    const row=allRows.find(x=>x.shipment.channel===r.shipment.channel&&x.shipment.account===r.shipment.account&&x.shipment.id===r.shipment.id&&x.line.id===r.line.id);
+    if(row){setChanged("");setDetail(row);}
+  };
   const tabs=<div className="management-segment management-views" role="group" aria-label="Yönetim raporu görünümü">
     {([["karlilik","Kârlılık"],["satirlar","Satış satırları"]] as const).map(([id,label])=><button type="button" key={id}
       aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
   </div>;
+  // Satış satırlarında (kokpitten açılış dahil) rapor verisi yüklenirken, okunamadığında veya farklı aktarıma aitken
+  // finansal tutarlar ve gider düzenleme gösterilmez; taşınan filtreler korunur, başarılı yeniden denemede aynı tutar gelir.
+  const retry=()=>{if(refresh)refresh();else setAttempt(n=>n+1);};
+  const blocked=readiness.state==="ready"?undefined:readiness.state==="loading"
+    ?<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor… Tutarlar güncel veri gelince gösterilir.</p>
+    :<p className="notice warning" role="alert">{readiness.message} Finansal tutarlar gösterilmiyor. <button type="button" className="text-btn" onClick={retry}>Yeniden dene</button></p>;
   if(view==="satirlar"){
     const parts=opened?(opened.channel==="manual"?[opened]:data.shipments.filter(o=>o.channel===opened.channel&&o.account===opened.account&&o.number===opened.number)):[];
     const warnings=[
@@ -292,11 +335,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn}:{co
     ];
     return <div className="view-stack management-view">
       {tabs}
-      {problem&&<p className="notice warning" role="alert">{problem} <button className="text-btn" onClick={()=>setAttempt(n=>n+1)}>Yenile</button></p>}
-      {loading&&<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor…</p>}
-      <SalesLines input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}/>
+      {changed&&<p className="notice success" role="status">{changed}</p>}
+      <SalesLines key={target?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
+        initial={target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
       {opened&&<OrderDetail o={opened} remote={!demo} close={()=>setOpened(null)}
         parts={parts.map(o=>({order:o,profit:orderMoney?.profits[orderProfitKey(o)],charges:orderMoney?.charges[orderProfitKey(o)]}))}/>}
+      {!blocked&&dialogs}
     </div>;
   }
   return <div className="view-stack management-view">
@@ -417,46 +461,6 @@ export default function ManagementTab({connections,direct,now,demo,signedIn}:{co
         </tbody>;
       })}</table></div><Pagination total={orders.length} page={current} setPage={setPage} size={8}/></>:<div className="empty"><h3>Sipariş satırı bulunamadı</h3><p>Tarih ve filtreleri kontrol edin.</p></div>}
     </section>
-    {detail&&!editor&&!verifying&&(()=>{
-      const row=allRows.find(r=>r.shipment.channel===detail.shipment.channel&&r.shipment.account===detail.shipment.account&&r.shipment.id===detail.shipment.id&&r.line.id===detail.line.id)??detail;
-      const s=row.shipment,result=commission(row);
-      const profit=afterCommission(row,result);
-      return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)} className="management-detail">
-        <p className="dialog-help">{s.number} · <ChannelName channel={s.channel}/> · {s.account} · {row.line.sku||"SKU eksik"}</p>
-        <div className="management-detail-top">
-          <div><Wallet size={17} aria-hidden="true"/><span>Net satış</span><strong>{value(row.line.sales,s.currency)}</strong></div>
-          <div><Coins size={17} aria-hidden="true"/><span>Komisyon sonrası kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
-        </div>
-        <section className="management-detail-catalog">
-          <h3><Package size={16} aria-hidden="true"/> Son katalog kaydı</h3><Catalog products={matches(row)} updates={updates}/>
-        </section>
-        <dl className="details">
-          <dt>Maliyet kaynağı</dt><dd>{row.costEntry?row.costEntry.source+" · "+(row.costEntry.kind==="cost-line"?"Sipariş satırı":istanbulDate(row.costEntry.effective)):
-            s.channel==="manual"&&row.unitCost!==null?"Satış kaydındaki birim maliyet":"Maliyet eksik"}</dd>
-          <dt>Veri durumu</dt><dd>{[row.line.sales===null?"Satış eksik":"",row.line.units===null?"Net adet eksik":"",row.cost===null?"Maliyet eksik":"",row.shipping===null?"Kargo eksik":""].filter(Boolean).join(" · ")||"Hesaplandı"}</dd>
-          <dt>Komisyon</dt><dd>{value(result?.amount??null,s.currency)} · {commissionSource(result)}</dd>
-          {result?.rule&&<><dt>Uygulanan kategori ve oran</dt><dd>{result.rule.categoryName} · {percent(result.rule.rateBp/100)} · {basisNames[result.rule.basis]}</dd>
-          <dt>Kuralın başlangıcı</dt><dd>{demo?"Temsili oran":istanbulDate(result.rule.from)}</dd></>}
-          {result?.basisAmount!==undefined&&<><dt>Komisyon matrahı</dt><dd>{value(result.basisAmount,s.currency)}</dd></>}
-          {result?.reason&&<><dt>Komisyon durumu</dt><dd>{result.reason}</dd></>}
-          {result?.verifiedNote&&<><dt>Kesinti referansı</dt><dd>{result.verifiedNote}</dd></>}
-          <dt>Ürün maliyeti</dt><dd>{value(row.cost,s.currency)}</dd>
-          <dt>Satıcı kargo payı</dt><dd>{value(row.shipping,s.currency)}</dd>
-          <dt>Müşteriden alınan kargo</dt><dd>{amountText(s.customerShipping??null,s.currency,true)}</dd>
-          {s.channel!=="manual"&&<><dt>Gönderi / paket</dt><dd>{s.id}</dd></>}
-        </dl>
-        {!demo&&signedIn&&s.channel!=="manual"&&<div className="management-entry-actions">
-          <button className="btn subtle" disabled={!row.line.sku&&!row.product?.sku} onClick={()=>setEditor({row,kind:"cost"})}>Dönemsel maliyet</button>
-          <button className="btn subtle" onClick={()=>setEditor({row,kind:"cost-line"})}>Satır maliyeti</button>
-          {row.line.sales===null&&row.line.units!==null&&<button className="btn subtle" onClick={()=>setEditor({row,kind:"sales-line"})}>Net satış gir</button>}
-          <button className="btn subtle" onClick={()=>setEditor({row,kind:"freight"})}><ReceiptText size={16}/> Paket kargosu</button>
-          <button className="btn subtle" onClick={()=>setEditor({row,kind:"freight-line"})}>Satır kargosu</button>
-          {result&&<button className="btn subtle" onClick={()=>setVerifying(result)}>Komisyon kesintisini gir</button>}</div>}
-      </Dialog>;
-    })()}
-    {verifying&&<VerifyCommission result={verifying} onClose={()=>setVerifying(null)} onSaved={()=>{
-      setVerifying(null);setAttempt(n=>n+1);setChanged("Doğrulanmış komisyon kaydedildi.");
-    }}/>}
-    {editor&&<EntryEditor draft={editor} entries={entries} onClose={()=>setEditor(null)} save={save}/>}
+    {dialogs}
   </div>;
 }
