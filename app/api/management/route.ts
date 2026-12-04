@@ -27,12 +27,20 @@ const command=z.discriminatedUnion("action",[
     vat:z.number().min(0).max(100)}),
 ]);
 const {owner:_,...publicColumns}=getTableColumns(table);
-export async function GET(){
+export async function GET(request:Request){
   const user=await getChatGPTUser();
   if(!user)return respond({error:"Rapor kayıtları için oturum açın."},401);
   try{
-    const entries=await getDb().select(publicColumns).from(table).where(eq(table.owner,user.userId));
-    return respond({entries});
+    const owner=user.userId;
+    const entries=()=>getDb().select(publicColumns).from(table).where(eq(table.owner,owner));
+    // Genel Bakış kokpiti (#46): rapor girdileri ve komisyonlar salt okunur; komisyon kuralı sabitlenmez, mağazaya istek gitmez.
+    if(new URL(request.url).searchParams.get("view")==="cockpit"){
+      const stores=await listChannels(owner);
+      const [saved,commissions]=await Promise.all([entries(),readCommissionReport(owner,stores,{pin:false})]);
+      const revisions=Object.fromEntries(stores.map(store=>[storeKey(store.channel,store.label),store.revision]));
+      return respond({entries:saved,commissions,revisions});
+    }
+    return respond({entries:await entries()});
   }catch{return respond({error:"Rapor kayıtları yüklenemedi."},503);}
 }
 export async function POST(request:Request){

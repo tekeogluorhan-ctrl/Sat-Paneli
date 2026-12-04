@@ -176,7 +176,23 @@ try {
   };
   assert.equal((await runReport()).amount,null);
   assert.equal((await commissions("alpha",{action:"map",channel:"trendyol",account:"1234",productId:"p-1",categoryId:"cat",categoryName:"Mutfak"})).status,200);
+  // Genel Bakış kokpiti (#46): salt okunur GET; kural seçilir ama commission_facts'e yazılmaz, oturum sahibine sınırlı.
+  const facts=async owner=>(await db.prepare("SELECT count(*) AS count FROM commission_facts WHERE owner=?").bind(owner).first()).count;
+  const cockpit=user=>api(user,undefined,origin,"management?view=cockpit");
+  assert.equal((await cockpit(null)).status,401);
+  assert.equal(await facts("alpha"),0);
+  const readOnly=await cockpit("alpha");
+  assert.equal(readOnly.status,200,JSON.stringify(readOnly.result));
+  assert.equal(readOnly.result.entries.length,2);
+  assert.equal(readOnly.result.entries[0].owner,undefined);
+  assert.deepEqual(readOnly.result.commissions.map(c=>[c.source,c.amount]),[["rule",12000]]);
+  assert.equal(typeof readOnly.result.revisions[JSON.stringify(["trendyol","1234"])],"string");
+  assert.equal(await facts("alpha"),0,"kokpit okuması komisyon kuralını sabitlemez");
+  assert.deepEqual((await cockpit("beta")).result,{entries:[],commissions:[],revisions:{}});
   const match=await runReport();
+  assert.equal(await facts("alpha"),1,"Yönetim Raporu komisyon raporu kuralı sabitlemeye devam eder");
+  const pinnedCockpit=(await cockpit("alpha")).result.commissions[0];
+  assert.deepEqual([pinnedCockpit.source,pinnedCockpit.amount,pinnedCockpit.rule.id],["rule",12000,match.rule.id]);
   assert.equal(match.source,"rule");
   assert.equal(match.amount,12000);
   assert.equal((await runReport()).rule.id,match.rule.id);

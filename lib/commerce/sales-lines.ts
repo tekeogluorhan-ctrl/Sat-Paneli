@@ -24,6 +24,11 @@ export type SalesLineRow = {
   /** Komisyon orandan hesaplandı; kâr da tahminidir. */
   estimated: boolean;
   profitNote?: string;
+  /**
+   * Doğrulama sorunu (#46): "currency" satır para birimi siparişten farklı; "mixed-package" pakette farklı para birimli
+   * satır olduğu için ortak kargo payı doğrulanamadı. Bu satırlar sırf tutarları boş diye gider kuyruğuna girmez.
+   */
+  issue?: "currency" | "mixed-package";
 };
 export type SalesLineInput = {
   shipments: Shipment[]; products: Product[]; entries: ReportEntry[];
@@ -92,7 +97,7 @@ export function salesLineReport({shipments, products, entries, commission}: Sale
         // Para birimi siparişinkiyle aynı olmayan satırın tutarları doğrulanamaz: hücrede ve dip toplamda yer almaz.
         rows.push({...common, sales: null, unitSale: null, state: policy === "returned" ? "returned" : l.units !== null && l.units < l.ordered ? "partial" : "sale",
           unitCost: null, cost: null, commission: null, commissionSource: "missing", commissionNote: "Para birimi doğrulanamadı",
-          shipping: null, profit: null, estimated: false, profitNote: "Satır para birimi (" + l.currency + ") siparişten farklı"});
+          shipping: null, profit: null, estimated: false, profitNote: "Satır para birimi (" + l.currency + ") siparişten farklı", issue: "currency"});
         continue;
       }
       // Pakette para birimi farklı bir satır varsa ortak kargo paylaştırması karışık tutarlarla yapılmıştır; ortak pay
@@ -105,7 +110,8 @@ export function salesLineReport({shipments, products, entries, commission}: Sale
         e.currency === s.currency && e.key === lineKey(s.id, l.id));
       const shipping = mixed ? (hasLineFreight ? r?.shipping ?? null : null) : r?.shipping ?? null;
       const sales = r?.line.sales ?? l.sales;
-      const shared = {...common, sales, unitSale: perUnit(sales, l.units), unitCost: r?.unitCost ?? null, cost: r?.cost ?? null, shipping};
+      const shared = {...common, sales, unitSale: perUnit(sales, l.units), unitCost: r?.unitCost ?? null, cost: r?.cost ?? null, shipping,
+        ...(mixed ? {issue: "mixed-package" as const} : {})};
       if (policy === "returned") {
         // Mevcut politika: tam iadede net adet, net satış ve maliyet sıfırdır; zarar yalnızca doğrulanmış satıcı kargo
         // payıdır. Kanal kalemi pozitif adet taşısa da (ör. Shopify currentQuantity) iade satırı satış sayılmaz.
@@ -176,6 +182,94 @@ export function salesLineTotals(rows: SalesLineRow[]): SalesLineTotals {
   return t;
 }
 
+// ── Genel Bakış kokpiti (#46) ──────────────────────────────────────────────────────────────────────────────────
+// Kokpit kartları ve kartın açtığı Satış Satırları listesi aynı satır kümesinden hesaplanır: `salesLineReport` (kargo
+// payı filtreden önce) → `filterSalesLines` (dönem, para birimi, mağaza) → `focusSalesLines` (kapsam) → `salesLineTotals`.
+
+export type ExpenseKind = "cost" | "shipping" | "commission";
+export const expenseNames: Record<ExpenseKind, string> = {cost: "Alış maliyeti", shipping: "Satıcı kargosu", commission: "Komisyon"};
+/**
+ * Satırın tamamlanabilir eksik giderleri. Bekleyen ve iptal kalemler, para birimi doğrulanamayan satırlar ve elden
+ * satışın kargo/komisyonu kuyruğa girmez. Tam iadede yalnızca doğrulanmış kargo payı izlenir. Karışık para birimli
+ * paketteki ortak kargo payı doğrulama sorunudur, eksik gider sayılmaz.
+ */
+export function missingExpenses(row: SalesLineRow): ExpenseKind[] {
+  if (row.state === "pending" || row.state === "cancelled" || row.issue === "currency") return [];
+  const marketplace = row.shipment.channel !== "manual";
+  const shipping = marketplace && row.shipping === null && row.issue !== "mixed-package";
+  if (row.state === "returned") return shipping ? ["shipping"] : [];
+  const missing: ExpenseKind[] = [];
+  if (row.cost === null) missing.push("cost");
+  if (shipping) missing.push("shipping");
+  if (marketplace && row.commission === null && row.sales !== null) missing.push("commission");
+  return missing;
+}
+
+export const salesLineFocuses = {
+  all: "Tüm satırlar",
+  coverage: "Kâr kapsamı",
+  loss: "Zarar eden satırlar",
+  missing: "Eksik gideri olanlar",
+  "missing-cost": "Eksik alış maliyeti",
+  "missing-shipping": "Eksik satıcı kargosu",
+  "missing-commission": "Eksik komisyon",
+  open: "Hazırlanacak siparişler",
+} as const;
+export type SalesLineFocus = keyof typeof salesLineFocuses;
+/** Kâr kapsamı: bekleyen ve iptal edilen kalemler hariç bütün satırlar (kârı hesaplanamayanlar dahil). */
+const inCoverage = (r: SalesLineRow) => r.state !== "pending" && r.state !== "cancelled";
+export function focusSalesLines(rows: SalesLineRow[], focus: SalesLineFocus) {
+  switch (focus) {
+    case "all": return rows;
+    case "coverage": return rows.filter(inCoverage);
+    case "loss": return rows.filter(r => inCoverage(r) && r.profit !== null && r.profit < 0);
+    case "missing": return rows.filter(r => missingExpenses(r).length > 0);
+    case "open": return rows.filter(r => r.shipment.status === "new" || r.shipment.status === "preparing");
+    default: {
+      const kind = focus.slice("missing-".length) as ExpenseKind;
+      return rows.filter(r => missingExpenses(r).includes(kind));
+    }
+  }
+}
+/** Kanal + mağaza + sipariş numarasıyla tekil sipariş sayısı (paketler tek sipariş sayılır). */
+export const uniqueOrders = (rows: SalesLineRow[]) =>
+  new Set(rows.map(r => JSON.stringify([r.shipment.channel, r.shipment.account, r.shipment.number]))).size;
+
+export type CockpitScope = {start: number; end: number; currency: string; store?: string};
+export type CockpitSummary = {
+  scope: CockpitScope;
+  profit: {amount: number | null; computed: number; total: number; estimated: number};
+  loss: {rows: number; amount: number; estimated: number};
+  missing: Record<ExpenseKind, number> & {rows: number};
+  open: {orders: number};
+};
+export function cockpitSummary(report: SalesLineReport, scope: CockpitScope): CockpitSummary {
+  const rows = filterSalesLines(report.rows, {start: scope.start, end: scope.end, currency: scope.currency, channel: "all",
+    store: scope.store ?? "all", status: "all", query: ""});
+  const coverage = salesLineTotals(focusSalesLines(rows, "coverage"));
+  const loss = salesLineTotals(focusSalesLines(rows, "loss"));
+  const count = (focus: SalesLineFocus) => focusSalesLines(rows, focus).length;
+  return {
+    scope,
+    profit: {amount: coverage.profit.known ? coverage.profit.amount : null, computed: coverage.profit.known, total: coverage.count, estimated: coverage.estimated},
+    loss: {rows: loss.count, amount: loss.profit.amount, estimated: loss.estimated},
+    missing: {cost: count("missing-cost"), shipping: count("missing-shipping"), commission: count("missing-commission"), rows: count("missing")},
+    open: {orders: uniqueOrders(focusSalesLines(rows, "open"))},
+  };
+}
+
+/** Örnek hesapta (panel ve statik demo) satır komisyonu: örnek kurallar, `commissionReview`; canlı istek yok. */
+export function exampleCommission(account = "Örnek mağaza", verified = new Map<string, number>()) {
+  const rules = sampleCommissionRules(account);
+  return (s: Shipment, l: SalesLine): CommissionResult | undefined => {
+    const key = commissionKey(s, l), amount = verified.get(key);
+    if (amount !== undefined) return {key, amount, source: "verified", verifiedNote: "Örnek hakediş", snapshot: ""};
+    if (s.channel !== "trendyol") return undefined;
+    const rule = l.category ? selectCommissionRule(rules, {...s, categoryId: l.category.id, units: l.units ?? 0, net: l.sales, gross: l.commissionGross ?? null}) : undefined;
+    return commissionReview(s, l, rule, l.category);
+  };
+}
+
 /** Statik demo ve örnek panel için örnek satış satırları: yerel veri, örnek komisyon kuralları; canlı istek yoktur. */
 export function salesLinesDemo(now: number): SalesLineInput {
   const today = startOfDay(now), account = "Örnek mağaza", at = (days: number, hour: number) => today - days * day + hour * 3600000;
@@ -208,6 +302,8 @@ export function salesLinesDemo(now: number): SalesLineInput {
       lines: [line("1", "MT-132", "Meşe servis tahtası", 1, 52000, board, {unitCost: 38000})]},
     {id: "shop-901", number: "#1901", channel: "shopify", account: "Örnek Shopify", at: at(3, 20), status: "fulfilled", currency: "USD",
       raw: "", amount: null, title: "Amber kokulu mum", sku: "EV-405", lines: [line("1", "EV-405", "Amber kokulu mum", 2, 4800)]},
+    // Hazırlanacak sipariş (#46): kokpitte “Bugün yapılacaklar”; maliyeti girilmemiş.
+    ty("pkg-2051", "ÖRN-2051", at(0, 8), "preparing", [line("1", "EV-118", "Keten peçete · İkili set", 2, 54800)]),
   ];
   const products: Product[] = [
     {id: "v-EV-207", channel: "trendyol", account, name: "Taş seramik kupa · Adaçayı", sku: "EV-207", quantity: 12, price: 369, currency: "TRY", category: cup},
@@ -226,19 +322,12 @@ export function salesLinesDemo(now: number): SalesLineInput {
     {...e, kind: "freight", key: "pkg-2046", effective: 0, amount: 4500},
     {...e, kind: "freight", key: "pkg-2047", effective: 0, amount: 5500},
     {...e, kind: "freight", key: "pkg-2050", effective: 0, amount: 4500},
+    {...e, kind: "freight", key: "pkg-2051", effective: 0, amount: 4500},
   ];
-  const rules = sampleCommissionRules(account);
   // Örnek hakediş kesintileri: ilk paketin kupa satırı ve kısmi iade satırı doğrulanmış kabul edilir.
-  const verified = new Map<string, number>([
+  const commission = exampleCommission(account, new Map<string, number>([
     [commissionKey(shipments[0], shipments[0].lines![0]), 9600],
     [commissionKey(shipments[3], shipments[3].lines![0]), 4560],
-  ]);
-  const commission = (s: Shipment, l: SalesLine): CommissionResult | undefined => {
-    const key = commissionKey(s, l), amount = verified.get(key);
-    if (amount !== undefined) return {key, amount, source: "verified", verifiedNote: "Örnek hakediş", snapshot: ""};
-    if (s.channel !== "trendyol") return undefined;
-    const rule = l.category ? selectCommissionRule(rules, {...s, categoryId: l.category.id, units: l.units ?? 0, net: l.sales, gross: null}) : undefined;
-    return commissionReview(s, l, rule, l.category);
-  };
+  ]));
   return {shipments, products, entries, commission};
 }

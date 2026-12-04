@@ -65,7 +65,13 @@ export async function saveVerifiedCommission(owner:string,s:Shipment,l:SalesLine
   }).returning({key:facts.key}).get();
 }
 
-export async function readCommissionReport(owner:string,connections:Connected[]):Promise<CommissionResult[]>{
+/**
+ * Satır komisyonlarını değerlendirir. Öncelik: geçerli doğrulanmış kesinti → sabitlenmiş kural → seçilen kural (tahmini).
+ * `pin` (varsayılan, Yönetim Raporu ve Komisyon raporu) seçilen kuralı satıra D1'de sabitler. `pin:false` (Genel Bakış
+ * kokpiti, #46) aynı değerlendirmeyi salt okunur yapar: hiçbir yazma yapılmaz, sabitlenmemiş satırda seçilen kural
+ * sonucu döner (source "rule", tahmini).
+ */
+export async function readCommissionReport(owner:string,connections:Connected[],{pin=true}:{pin?:boolean}={}):Promise<CommissionResult[]>{
   const shipments=connections.flatMap(c=>c.orders.filter(o=>o.status!=="pending").map(o=>({
     shipment:{...o,account:c.label},products:c.products,
   })));
@@ -86,7 +92,7 @@ export async function readCommissionReport(owner:string,connections:Connected[])
     }
     return {key,shipment,line,category,rule};
   }));
-  const inserts=candidates.flatMap(c=>c.rule?[{key:c.key,at:c.shipment.at,ruleId:c.rule.id}]:[]);
+  const inserts=pin?candidates.flatMap(c=>c.rule?[{key:c.key,at:c.shipment.at,ruleId:c.rule.id}]:[]):[];
   if(inserts.length){
     // One JSON binding per chunk stays within the D1 bind limit for multi-line orders.
     for(let i=0;i<inserts.length;i+=150){
@@ -101,8 +107,8 @@ export async function readCommissionReport(owner:string,connections:Connected[])
     const current=await db.select().from(facts).where(and(eq(facts.owner,owner),gte(facts.at,first)));
     for(const fact of current)pinned.set(fact.key,fact);
   }
-  return candidates.map(({key,shipment,line,category})=>{
-    const fact=pinned.get(key),rule=fact?.ruleId?byId.get(fact.ruleId):undefined;
+  return candidates.map(({key,shipment,line,category,rule:selected})=>{
+    const fact=pinned.get(key),rule=fact?.ruleId?byId.get(fact.ruleId):pin?undefined:selected;
     const result=commissionReview(shipment,line,rule,category);
     if(fact?.amount!=null&&fact.snapshot===result.snapshot){
       return {...result,amount:fact.amount,source:"verified",reason:undefined,verifiedNote:fact.reference??undefined,
