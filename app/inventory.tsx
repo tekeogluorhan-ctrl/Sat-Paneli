@@ -3,8 +3,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronRight, Clock3, Download, GitCompareArrows, Layers, PackageX, RefreshCw, Search } from "lucide-react";
 import {
-  inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals,
-  minorText, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, stockFilterLabels, stockState, stockStateLabels,
+  inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, liquidation,
+  minorText, parseDiscountRate, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, stockFilterLabels, stockState, stockStateLabels,
   type InventoryRow, type InventoryStore, type PhysicalTotal, type StockFilter,
 } from "@/lib/commerce/inventory";
 import { directStock } from "@/lib/commerce/direct-sale";
@@ -94,6 +94,36 @@ function PhysicalTotalCell({total}:{total:PhysicalTotal}) {
     {total.missingSkus>0&&<small className="inventory-value-gap">Maliyet eksik: {countText(total.missingSkus)} SKU · {countText(total.missingUnits)} adet</small>}
     {total.uncounted>0&&<small className="inventory-value-gap">Sayım bekliyor: {countText(total.uncounted)} SKU</small>}
   </div>;
+}
+
+/**
+ * Stok elden çıkarma senaryosu (#42): dip toplamın (filtreye uyan bütün sayfalar) fiziki değeri üzerinden, girilen
+ * "maliyetten zarar oranı" ile tahmini tahsilat ve zarar. Oran yalnızca bu bileşenin üst durumunda tutulur; kaydedilmez.
+ * Tablonun dışında, kendi bölümünde durur: mobilde tablo yana kaydırılmadan okunur.
+ */
+function LiquidationScenario({total, filtered, rate, setRate}:{total:PhysicalTotal; filtered:boolean; rate:string; setRate:(value:string)=>void}) {
+  const {bp, error} = parseDiscountRate(rate);
+  const result = liquidation(total, bp);
+  const help = "liquidation-help", errorId = "liquidation-error";
+  const amount = (minor:bigint|null) => minor===null?"—":minorText(minor);
+  return <section className="liquidation" aria-labelledby="liquidation-title">
+    <h3 id="liquidation-title" className="liquidation-title">{filtered?"Filtre toplamı":"Dip toplam"} · Stok elden çıkarma senaryosu</h3>
+    <dl className="liquidation-values">
+      <div><dt>Fiziki stok değeri</dt><dd><b>{total.valued?minorText(total.value):"—"}</b>
+        <small>{total.valued?(total.complete?"Tüm fiziki ürünler dahil":"Kısmi değer")+" · KDV hariç alış maliyeti":"Değerlenebilen fiziki kayıt yok"}</small></dd></div>
+      <div className="liquidation-rate"><dt><label htmlFor="liquidation-rate">Maliyetten zarar oranı (%)</label></dt><dd>
+        <input id="liquidation-rate" inputMode="decimal" autoComplete="off" placeholder="ör. 20 veya 12,50" value={rate}
+          aria-invalid={error?true:undefined} aria-describedby={error?errorId+" "+help:help} onChange={e=>setRate(e.target.value)}/>
+        {error&&<small id={errorId} className="liquidation-error" role="alert">{error}</small>}
+      </dd></div>
+      <div><dt>Tahmini tahsilat</dt><dd><b>{amount(result.proceeds)}</b></dd></div>
+      <div><dt>Tahmini zarar</dt><dd><b className={result.loss!==null&&result.loss>BigInt(0)?"loss":undefined}>{amount(result.loss)}</b></dd></div>
+    </dl>
+    {result.proceeds!==null&&result.partial&&<p className="liquidation-partial" role="note"><b>Kısmi tahmin.</b> Yalnızca değerlenebilen kayıtlar dahil.
+      {total.missingSkus>0&&<> Maliyet eksik: {countText(total.missingSkus)} SKU · {countText(total.missingUnits)} adet.</>}
+      {total.uncounted>0&&<> Sayım bekliyor: {countText(total.uncounted)} SKU.</>}</p>}
+    <p id={help} className="liquidation-help">Fiziki stokun tamamı bugün alış maliyetinin bu oran kadar altında satılırsa. 0 ile 100 arası, en fazla iki ondalık; virgül ve nokta eşdeğer. Tahsilat KDV, komisyon, kargo ve diğer satış giderleri hariç bir tahmindir; hiçbir kayıt değişmez.</p>
+  </section>;
 }
 
 function InventoryTable({rows, columns, totals, physical, valued, combined, filtered, onDetail}:{
@@ -215,6 +245,8 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
   const [drafts,setDrafts]=useState<ScenarioDrafts>({});
   const setDraft=useCallback((key:string,draft:ScenarioDraft)=>setDrafts(all=>({...all,[key]:draft})),[]);
   const [scope,setScope]=useState("all");
+  // Stok elden çıkarma oranı: arama, filtre, görünüm ve sayfa değişiminde korunur; sayfa yenilenince boşalır.
+  const [liquidationRate,setLiquidationRate]=useState("");
   const [query,setQuery]=useState("");
   const [page,setPage]=useState(1);
   const [detailKey,setDetailKey]=useState<string|null>(null);
@@ -304,6 +336,7 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
           <p>{activeFilters?"Aramayı veya stok filtresini değiştirin.":"Mağazanın son aktarımında ürün kaydı bulunmuyor."}</p>
         </div>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
+      {valued&&<LiquidationScenario total={physicalTotal} filtered={activeFilters} rate={liquidationRate} setRate={setLiquidationRate}/>}
       {selected?.channel==="manual"&&rows.length>0&&<StockScenarioSummary cards={rows.flatMap(row=>row.entries)} stores={scenarioStores}
         catalog={scenarioCatalog} physical={physical.products} source={scenario} at={now} drafts={drafts} filtered={activeFilters}/>}
       {!selected&&rows.length>0&&<p className="inventory-note">

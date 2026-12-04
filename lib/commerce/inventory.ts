@@ -175,6 +175,39 @@ export function physicalTotals(rows: InventoryRow[]): PhysicalTotal {
   return total;
 }
 
+// ── Stok elden çıkarma senaryosu (#42) ───────────────────────────────────────────────────────────
+// Fiziki stokun tamamı bugün maliyetinin belirli bir yüzde altında satılırsa: tahsilat ve zarar. Matrah, `physicalTotals`
+// sonucudur (filtreye uyan bütün satırlar, her fiziki kayıt bir kez, KDV hariç TRY alış maliyeti). Salt okunur; KDV,
+// komisyon, kargo ve diğer satış giderleri hariçtir.
+const bpScale = BigInt(10_000), halfBp = BigInt(5_000);
+export type DiscountRate = {bp: number | null; error: string | null};
+/**
+ * "Maliyetten zarar oranı (%)" girişi → tam sayı baz puan (%12,50 = 1250). Virgül ve nokta eşdeğerdir; 0–100 arası,
+ * en fazla iki ondalık. Boş giriş hata değildir (bp null, error null).
+ */
+export function parseDiscountRate(input: string): DiscountRate {
+  const text = input.trim();
+  if (!text) return {bp: null, error: null};
+  const m = /^(\d{1,3})(?:[.,](\d{1,2}))?$/.exec(text);
+  if (!m) return {bp: null, error: /^-/.test(text) ? "Oran negatif olamaz; 0 ile 100 arasında girin." : /[.,]\d{3,}$/.test(text)
+    ? "En fazla iki ondalık girin (ör. 12,50)." : "Yalnızca sayı girin; 0 ile 100 arasında, en fazla iki ondalık (ör. 12,50)."};
+  const bp = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  if (bp > 10_000) return {bp: null, error: "Oran 100'ü aşamaz; 0 ile 100 arasında girin."};
+  return {bp, error: null};
+}
+export type Liquidation = {proceeds: bigint | null; loss: bigint | null; partial: boolean};
+/**
+ * Tahmini tahsilat = fiziki değer × (10000 − bp) ÷ 10000; toplam üzerinden bir kez en yakın kuruşa yuvarlanır (yarım
+ * kuruş yukarı). Tahmini zarar = fiziki değer − yuvarlanmış tahsilat. Oran yoksa veya değerlenebilen fiziki kayıt yoksa
+ * iki tutar da null. Maliyeti eksik pozitif stok veya sayım bekleyen kayıt varsa sonuç bilinen değerler üzerinden kısmidir.
+ */
+export function liquidation(total: PhysicalTotal, bp: number | null): Liquidation {
+  const partial = !total.complete;
+  if (bp === null || !Number.isInteger(bp) || bp < 0 || bp > 10_000 || total.valued === 0) return {proceeds: null, loss: null, partial};
+  const proceeds = (total.value * (bpScale - BigInt(bp)) + halfBp) / bpScale;
+  return {proceeds, loss: total.value - proceeds, partial};
+}
+
 /** Kuruş (BigInt) → "₺6.000,00"; büyük tutarlarda kayıpsız. */
 export function minorText(minor: bigint, currency = physicalCurrency) {
   const negative = minor < zeroMinor, abs = negative ? -minor : minor;
