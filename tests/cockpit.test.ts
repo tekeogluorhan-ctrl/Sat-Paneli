@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
+import type { ReportEntry, SalesLine, Shipment } from "../lib/commerce/management";
+import { storeKey, type Product } from "../lib/commerce/model";
+import { cockpitSummary, filterSalesLines, focusSalesLines, missingExpenses, salesLineRange, salesLineReport, salesLineTotals,
+  type CockpitScope, type SalesLineFocus, type SalesLineInput } from "../lib/commerce/sales-lines";
+
+const at = Date.parse("2026-12-02T12:00:00+03:00");
+const account = "Mağaza A";
+const scope: CockpitScope = {...salesLineRange("2026-11-28", "2026-12-04"), currency: "TRY"};
+const line = (id: string, sku: string, sales: number | null, units = 1, extra: Partial<SalesLine> = {}): SalesLine =>
+  ({id, sku, name: "Ürün " + sku, variant: "v-" + sku, ordered: units, units, sales, shippedValue: sales, ...extra});
+const pkg = (id: string, lines: SalesLine[], extra: Partial<Shipment> = {}): Shipment =>
+  ({id, number: "S-" + id, channel: "trendyol", account, at, status: "delivered", currency: "TRY", raw: "", amount: null,
+    title: "", sku: "", lines, ...extra});
+const entry = (kind: ReportEntry["kind"], key: string, amount: number, extra: Partial<ReportEntry> = {}): ReportEntry =>
+  ({channel: "trendyol", account, currency: "TRY", kind, key, effective: 0, amount, source: "test", revision: "r", ...extra});
+const product = (sku: string): Product => ({id: "v-" + sku, channel: "trendyol", account, name: "Ürün " + sku, sku, quantity: 5, price: 1, currency: "TRY"});
+const commissions = (list: [Shipment, SalesLine, number, CommissionResult["source"]][]) => {
+  const map = new Map(list.map(([s, l, amount, source]) => [commissionKey(s, l), {key: commissionKey(s, l), amount, source, snapshot: ""} as CommissionResult]));
+  return (s: Shipment, l: SalesLine) => map.get(commissionKey(s, l));
+};
+/** Kartın açtığı liste: aynı satır kümesi, aynı filtre, istenen kapsam. */
+const listOf = (input: SalesLineInput, focus: SalesLineFocus, s = scope) =>
+  focusSalesLines(filterSalesLines(salesLineReport(input).rows, {...s, channel: "all", store: s.store ?? "all", status: "all", query: ""}), focus);
+
+// Issue senaryosu: ₺216 doğrulanmış kâr, ₺78 tahmini kâr, maliyeti eksik üçüncü satır.
+const kupa = line("1", "KUPA", 80000, 2), tahta = line("2", "TAHTA", 40000), pecete = line("1", "PECETE", 30000);
+const twoLines = pkg("p-1", [kupa, tahta]), third = pkg("p-2", [pecete]);
+const base = (extra: ReportEntry[] = [], shipments: Shipment[] = [twoLines, third]): SalesLineInput => ({
+  shipments, products: [product("KUPA"), product("TAHTA"), product("PECETE")],
+  entries: [entry("cost", "KUPA", 22000), entry("cost", "TAHTA", 25000), entry("freight", "p-1", 7200), entry("freight", "p-2", 2000), ...extra],
+  commission: commissions([[twoLines, kupa, 9600, "verified"], [twoLines, tahta, 4800, "rule"], [third, pecete, 3000, "verified"]]),
+});
+
+test("issue scenario: ₺216 verified + ₺78 estimated + missing cost → ₺294 · 2/3 · 1 estimated; the card's list has the same footer", () => {
+  const summary = cockpitSummary(salesLineReport(base()), scope);
+  assert.deepEqual(summary.profit, {amount: 29400, computed: 2, total: 3, estimated: 1});
+  const list = salesLineTotals(listOf(base(), "coverage"));
+  assert.deepEqual([list.profit.amount, list.profit.known, list.count, list.estimated], [29400, 2, 3, 1]);
+  const missingCost = listOf(base(), "missing-cost");
+  assert.deepEqual(missingCost.map(r => r.line.sku), ["PECETE"]);
+  assert.deepEqual(summary.missing, {cost: 1, shipping: 0, commission: 0, rows: 1});
+  // Aynı kümeye eklenen onay bekleyen kalem kapsamı değiştirmez.
+  const pending = pkg("p-3", [line("1", "KUPA", 40000)], {status: "pending"});
+  const withPending = cockpitSummary(salesLineReport(base([], [twoLines, third, pending])), scope);
+  assert.deepEqual(withPending.profit, summary.profit);
+  assert.deepEqual(withPending.missing, summary.missing);
+});
+
+test("issue scenario: saving the ₺120 cost makes the line profit ₺130 and the card ₺424 · 3/3; the row leaves the cost list", () => {
+  const saved = base([entry("cost", "PECETE", 12000)]);
+  const row = listOf(saved, "coverage").find(r => r.line.sku === "PECETE")!;
+  assert.equal(row.profit, 13000);
+  const summary = cockpitSummary(salesLineReport(saved), scope);
+  assert.deepEqual(summary.profit, {amount: 42400, computed: 3, total: 3, estimated: 1});
+  assert.equal(listOf(saved, "missing-cost").length, 0);
+  assert.equal(summary.missing.rows, 0);
+});
+
+test("a row with several missing expenses counts once overall and once in each expense list; zero is not missing", () => {
+  const bare = pkg("p-b", [line("1", "YOK", 20000)]);
+  const zero = pkg("p-z", [line("1", "SIFIR", 20000)]);
+  const input: SalesLineInput = {shipments: [bare, zero], products: [product("YOK"), product("SIFIR")],
+    entries: [entry("cost", "SIFIR", 0), entry("freight", "p-z", 0)],
+    commission: commissions([[zero, zero.lines![0], 0, "verified"]])};
+  const rows = salesLineReport(input).rows;
+  assert.deepEqual(missingExpenses(rows.find(r => r.shipment.id === "p-b")!), ["cost", "shipping", "commission"]);
+  assert.deepEqual(missingExpenses(rows.find(r => r.shipment.id === "p-z")!), []);
+  const summary = cockpitSummary(salesLineReport(input), scope);
+  assert.deepEqual(summary.missing, {cost: 1, shipping: 1, commission: 1, rows: 1});
+  for (const focus of ["missing-cost", "missing-shipping", "missing-commission", "missing"] as const)
+    assert.deepEqual(listOf(input, focus).map(r => r.shipment.id), ["p-b"], focus);
+  assert.deepEqual(summary.profit, {amount: 20000, computed: 1, total: 2, estimated: 0});
+});
+
+test("cancelled, pending, currency mismatch and mixed-package shipping are not expense work; full refund tracks only shipping", () => {
+  const cancelled = pkg("p-c", [line("1", "YOK", 0, 0, {ordered: 1})], {status: "cancelled"});
+  const pending = pkg("p-w", [line("1", "YOK", 20000)], {status: "pending"});
+  const usd = line("2", "USD", 2500, 1, {currency: "USD"}), tl = line("1", "KUPA", 40000);
+  const mixed = pkg("p-m", [tl, usd]);
+  const refund = pkg("p-r", [line("1", "YOK", 0, 0, {ordered: 1})], {status: "returned"});
+  const refundOk = pkg("p-rv", [line("1", "YOK", 0, 0, {ordered: 1})], {status: "returned"});
+  const input: SalesLineInput = {shipments: [cancelled, pending, mixed, refund, refundOk], products: [product("KUPA")],
+    entries: [entry("cost", "KUPA", 22000), entry("freight", "p-m", 4000), entry("freight", "p-rv", 1500)],
+    commission: commissions([[mixed, tl, 4800, "verified"]])};
+  const rows = salesLineReport(input).rows, by = (id: string, sku = "YOK") => rows.find(r => r.shipment.id === id && r.line.sku === sku)!;
+  assert.deepEqual(missingExpenses(by("p-c")), []);
+  assert.deepEqual(missingExpenses(by("p-w")), []);
+  assert.deepEqual(missingExpenses(by("p-m", "USD")), [], "para birimi uyuşmazlığı gider kuyruğuna girmez");
+  assert.deepEqual(missingExpenses(by("p-m", "KUPA")), [], "karışık paketteki ortak kargo doğrulama sorunudur");
+  assert.deepEqual(missingExpenses(by("p-r")), ["shipping"]);
+  assert.deepEqual(missingExpenses(by("p-rv")), []);
+  const summary = cockpitSummary(salesLineReport(input), scope);
+  // Kapsam: karışık paketin iki satırı + iki iade = 4; kârı hesaplanan yalnızca doğrulanmış kargolu iade (−₺15).
+  assert.deepEqual(summary.profit, {amount: -1500, computed: 1, total: 4, estimated: 0});
+  assert.deepEqual(summary.loss, {rows: 1, amount: -1500, estimated: 0});
+  assert.deepEqual(summary.missing, {cost: 0, shipping: 1, commission: 0, rows: 1});
+});
+
+test("loss list shows computable negative profits and marks estimates", () => {
+  const a = line("1", "A", 10000), b = line("2", "B", 10000), c = line("3", "C", 10000);
+  const s = pkg("p-l", [a, b, c]);
+  const input: SalesLineInput = {shipments: [s], products: [product("A"), product("B"), product("C")],
+    entries: [entry("cost", "A", 12000), entry("cost", "B", 12000), entry("cost", "C", 1000), entry("freight-line", JSON.stringify(["p-l", "1"]), 0),
+      entry("freight-line", JSON.stringify(["p-l", "2"]), 0), entry("freight-line", JSON.stringify(["p-l", "3"]), 0)],
+    commission: commissions([[s, a, 1000, "verified"], [s, b, 1000, "rule"], [s, c, 1000, "rule"]])};
+  const loss = listOf(input, "loss");
+  assert.deepEqual(loss.map(r => [r.line.sku, r.profit, r.estimated]), [["A", -3000, false], ["B", -3000, true]]);
+  assert.deepEqual(cockpitSummary(salesLineReport(input), scope).loss, {rows: 2, amount: -6000, estimated: 1});
+});
+
+test("orders to prepare count unique channel + store + order number; packages and stores are not merged", () => {
+  const p1 = pkg("p-a", [line("1", "A", 1000)], {number: "N-1", status: "new"});
+  const p2 = pkg("p-b", [line("1", "B", 1000)], {number: "N-1", status: "preparing"});
+  const otherStore = pkg("p-a", [line("1", "A", 1000)], {number: "N-1", status: "new", account: "Mağaza B"});
+  const shipped = pkg("p-s", [line("1", "A", 1000)], {number: "N-2", status: "shipped"});
+  const input: SalesLineInput = {shipments: [p1, p2, otherStore, shipped], products: [], entries: [], commission: () => undefined};
+  assert.equal(cockpitSummary(salesLineReport(input), scope).open.orders, 2);
+  assert.equal(listOf(input, "open").length, 3);
+  // Mağaza kapsamı taşınır.
+  const store = storeKey("trendyol", "Mağaza B");
+  assert.equal(cockpitSummary(salesLineReport(input), {...scope, store}).open.orders, 1);
+  assert.equal(listOf(input, "open", {...scope, store}).length, 1);
+});
+
+test("TRY and USD stay separate and the period uses Turkey-time boundaries", () => {
+  const tl = pkg("p-t", [line("1", "A", 10000)]);
+  const usd = pkg("p-u", [line("1", "A", 1000)], {currency: "USD"});
+  const outside = pkg("p-o", [line("1", "A", 10000)], {at: Date.parse("2026-11-27T23:59:00+03:00")});
+  const e = [entry("cost", "A", 1000), entry("freight", "p-t", 0), entry("freight", "p-o", 0),
+    entry("cost", "A", 100, {currency: "USD"}), entry("freight", "p-u", 0, {currency: "USD"})];
+  const input: SalesLineInput = {shipments: [tl, usd, outside], products: [product("A")], entries: e,
+    commission: commissions([[tl, tl.lines![0], 0, "verified"], [usd, usd.lines![0], 0, "verified"], [outside, outside.lines![0], 0, "verified"]])};
+  assert.deepEqual(cockpitSummary(salesLineReport(input), scope).profit, {amount: 9000, computed: 1, total: 1, estimated: 0});
+  assert.deepEqual(cockpitSummary(salesLineReport(input), {...scope, currency: "USD"}).profit, {amount: 900, computed: 1, total: 1, estimated: 0});
+});
+
+test("more than 20 lines: card amount equals the list footer, independent of pagination", () => {
+  const many = Array.from({length: 47}, (_, i) => pkg("p-" + i, [line("1", "A", 1000 + i)], {at: at - i * 60000}));
+  const input: SalesLineInput = {shipments: many, products: [product("A")],
+    entries: [entry("cost", "A", 500), ...many.map(s => entry("freight", s.id, 100))],
+    commission: (s, l) => ({key: commissionKey(s, l), amount: 50, source: "rule", snapshot: ""})};
+  const summary = cockpitSummary(salesLineReport(input), scope);
+  const list = listOf(input, "coverage");
+  const pages = [0, 1, 2].map(p => list.slice(p * 20, p * 20 + 20));
+  assert.equal(pages.flat().reduce((n, r) => n + r.profit!, 0), summary.profit.amount);
+  assert.deepEqual([summary.profit.computed, summary.profit.total, summary.profit.estimated], [47, 47, 47]);
+  assert.equal(salesLineTotals(list).profit.amount, summary.profit.amount);
+});
