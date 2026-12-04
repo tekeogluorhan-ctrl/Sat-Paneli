@@ -234,6 +234,44 @@ export function checkDemoArchive(archive, {target, commit, expectedSha256, appro
     notFoundHandling: hosting?.static?.not_found_handling ?? null, hostingSha256: byName.has(hostingName) ? sha256(byName.get(hostingName)) : null, sha256: actual, files: entries.length, format: readOk ? "tar" : null}};
 }
 
+// ── Ayrı Sites kaynak ağacı (#40) ─────────────────────────────────────────────────────────────────────────────
+// Demo Sites projesinin kaynak dalı, GitHub'da incelenen commit'ten ayrı bir commit taşıyabilir. Bu ağaçta yalnızca
+// yayımlanan dosyalar bulunur: `.openai/hosting.json` (demo kimliği + onaylı statik ayar) ve `dist/` (incelenen demo
+// derlemesi). `demo-manifest.json` kaynak ağaçta tutulmaz; kendi commit'ini taşıyamayacağı için yalnızca son TAR'da üretilir.
+
+/** Kaynak ağaçtaki göreli yol yayımlanan bir dosya mı? (.git dışındaki her şey denetlenir.) */
+export const isSourceEntry = (name) => name === hostingName || name === "dist/index.html" || assetPattern.test(name);
+
+/**
+ * Sites kaynak ağacını (files: [{name, data}], .git hariç) incelenen demo derlemesiyle (dist: [{name, data}], dist-demo
+ * göreli) ve beklenen Sites manifestiyle karşılaştırır. Ağaçta yalnızca `.openai/hosting.json` ve `dist/` olmalı; dist
+ * dosyaları derlemeyle bayt bayt aynı, Sites manifesti `hostingJson(projectId)` ile bayt bayt aynı olmalıdır.
+ */
+export function sourceTreeProblems({files, dist, projectId}) {
+  const problems = [], byName = new Map(files.map(f => [f.name, f.data]));
+  for (const {name} of files) if (!isSourceEntry(name)) problems.push("Sites kaynağında yayımlanmayacak dosya: " + name);
+  const hosting = byName.get(hostingName);
+  if (!hosting) problems.push("Sites kaynağında " + hostingName + " yok");
+  else if (!hosting.equals(Buffer.from(hostingJson(projectId)))) problems.push("Sites kaynağındaki " + hostingName + " üretilen demo manifestiyle bayt bayt aynı değil");
+  const built = new Map(dist.map(f => ["dist/" + f.name, f.data]));
+  for (const [name, data] of built) if (!byName.has(name)) problems.push("Sites kaynağında eksik derleme dosyası: " + name);
+    else if (!byName.get(name).equals(data)) problems.push("Sites kaynağındaki " + name + " incelenen derlemeden farklı");
+  for (const {name} of files) if (name.startsWith("dist/") && !built.has(name)) problems.push("Sites kaynağında derlemede olmayan dosya: " + name);
+  return problems;
+}
+
+/** Son TAR'ın dosyaları (demo manifesti hariç) Sites kaynak ağacındaki yayımlanan dosyalarla bayt bayt aynı mı? */
+export function archiveSourceProblems({archiveFiles, sourceFiles}) {
+  const problems = [];
+  const a = new Map(archiveFiles.filter(f => f.name !== manifestName).map(f => [f.name, f.data]));
+  const s = new Map(sourceFiles.filter(f => isSourceEntry(f.name)).map(f => [f.name, f.data]));
+  for (const [name, data] of a) if (!s.has(name)) problems.push("Arşivdeki " + name + " Sites kaynağında yok");
+    else if (!s.get(name).equals(data)) problems.push("Arşivdeki " + name + " Sites kaynağındakinden farklı");
+  for (const name of s.keys()) if (!a.has(name)) problems.push("Sites kaynağındaki " + name + " arşivde yok");
+  for (const f of sourceFiles) if (!isSourceEntry(f.name)) problems.push("Sites kaynağında yayımlanmayacak dosya: " + f.name);
+  return problems;
+}
+
 /**
  * Üretim paketinin yayın kapısı: hedef = depodaki üretim `.openai/hosting.json` kimliği ≠ demo kimliği ve derleme çıktısında
  * demo manifesti yok. Demo kimliği boş olsa da çalışır. files: dist altındaki göreli yollar.

@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  checkDemoArchive, checkProductionPackage, demoEntries, hostingName, manifestName, readTar, requiredFiles, sha256, writeTar,
+  archiveSourceProblems, checkDemoArchive, checkProductionPackage, demoEntries, hostingJson, hostingName, manifestName, readTar, requiredFiles, sha256,
+  sourceTreeProblems, writeTar,
 } from "../scripts/demo-package.mjs";
 
 const demoId = "appgprj_0123456789abcdef0123456789abcdef";
@@ -213,4 +214,30 @@ test("üretilen TAR sistemin tar aracıyla aynı girdilerle açılır", () => {
   assert.deepEqual(listing, [...dirs, ...files.map(f => f.name)].sort());
   execFileSync("tar", ["-xf", file, "-C", dir]);
   for (const f of files) assert.equal(sha256(readFileSync(path.join(dir, f.name))), sha256(f.data), f.name);
+});
+
+test("ayrı Sites kaynağı: ağaç incelenen derleme ve üretilen Sites manifestiyle aynı olmalı; arşiv kaynakla bayt bayt aynı olmalı (#40)", () => {
+  const dist = [{name: "index.html", data: Buffer.from(html())}, {name: "assets/index-abc.js", data: Buffer.from(js)}];
+  const hosting = {name: hostingName, data: Buffer.from(hostingJson(demoId))};
+  const tree = [hosting, ...dist.map(f => ({name: "dist/" + f.name, data: f.data}))];
+  assert.deepEqual(sourceTreeProblems({files: tree, dist, projectId: demoId}), []);
+  // Eski manifest (not_found_handling yok), elle yazılmış farklı biçim, başka kimlik.
+  for (const data of [JSON.stringify({project_id: demoId, static: {directory: "dist"}}), JSON.stringify({project_id: demoId, static: {directory: "dist", not_found_handling: "none"}}), hostingJson(otherId)]) {
+    const problems = sourceTreeProblems({files: [{name: hostingName, data: Buffer.from(data)}, ...tree.slice(1)], dist, projectId: demoId});
+    assert.ok(problems.some(p => /bayt bayt aynı değil/.test(p)), data);
+  }
+  // Derlemeden farklı, eksik veya fazla dosya; yayımlanmayacak dosya.
+  assert.ok(sourceTreeProblems({files: [hosting, {name: "dist/index.html", data: Buffer.from(html() + " ")}, tree[2]], dist, projectId: demoId}).some(p => /incelenen derlemeden farklı/.test(p)));
+  assert.ok(sourceTreeProblems({files: tree.slice(0, 2), dist, projectId: demoId}).some(p => /eksik derleme dosyası: dist\/assets\/index-abc\.js/.test(p)));
+  assert.ok(sourceTreeProblems({files: [...tree, {name: "dist/assets/eski.js", data: Buffer.from("x")}], dist, projectId: demoId}).some(p => /derlemede olmayan dosya: dist\/assets\/eski\.js/.test(p)));
+  assert.ok(sourceTreeProblems({files: [...tree, {name: "README.md", data: Buffer.from("x")}], dist, projectId: demoId}).some(p => /yayımlanmayacak dosya: README\.md/.test(p)));
+  assert.ok(sourceTreeProblems({files: tree.slice(1), dist, projectId: demoId}).some(p => /hosting\.json yok/.test(p)));
+
+  // Arşiv ↔ kaynak: Sites SHA'sıyla paketlenmiş arşiv kaynakla aynı; demo manifesti yalnız arşivde.
+  const archiveFiles = demoEntries({dist, projectId: demoId, commit});
+  assert.deepEqual(archiveSourceProblems({archiveFiles, sourceFiles: tree}), []);
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [{name: hostingName, data: Buffer.from(hostingJson(otherId))}, ...tree.slice(1)]}).some(p => /hosting\.json Sites kaynağındakinden farklı/.test(p)));
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [...tree, {name: "dist/assets/ek.css", data: Buffer.from("a{}")}]}).some(p => /ek\.css arşivde yok/.test(p)));
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: tree.slice(0, 2)}).some(p => /index-abc\.js Sites kaynağında yok/.test(p)));
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [...tree, {name: "notlar.txt", data: Buffer.from("x")}]}).some(p => /yayımlanmayacak dosya: notlar\.txt/.test(p)));
 });

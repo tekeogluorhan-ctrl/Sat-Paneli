@@ -1,16 +1,21 @@
-// Statik demo arşivini üretir (#35): npm run pack:demo [-- --project-id <id>] [--out-dir <klasör>] [--allow-dirty]
-// dist-demo/ (npm run build:demo çıktısı) + demo Sites manifesti + demo manifesti → demo-paketi/<ad>.tar
+// Statik demo arşivini üretir (#35, #40). İki kip:
+//   Aynı commit:    npm run pack:demo [-- --project-id <id>] [--out-dir <klasör>] [--allow-dirty]
+//     Sites'a gönderilen kaynak commit, bu deponun (GitHub) HEAD'idir. dist-demo/ + Sites manifesti + demo manifesti → TAR.
+//   Ayrı Sites kaynağı: npm run pack:demo -- --source-dir <demo Sites kaynak deposu> [--reviewed <GitHub SHA>] [--out-dir <klasör>]
+//     Sites kaynak dalı ayrı bir commit taşır (önce npm run prepare:demo-source). Arşiv, Sites ağacının commit'lenmiş
+//     `.openai/hosting.json` ve `dist/` dosyalarından üretilir ve kaynak commit olarak Sites HEAD'ini taşır. Sites ağacı,
+//     incelenen derlemeyle (bu deponun dist-demo/'su) ve üretilen Sites manifestiyle bayt bayt aynı olmalıdır.
 // Çıktı, Sites'a olduğu gibi yüklenecek son TAR arşividir; kapı bu dosyayı denetler, sonradan biçimi değiştirilmez.
-// Yanına arşivdeki `.openai/hosting.json` ile bayt bayt aynı `<ad>.hosting.json` yazılır (demo Sites kaynak hazırlığı için).
-// Proje kimliği verilmezse demo/site.json okunur; kimlik yoksa arşiv üretilmez. Çalışma ağacı temiz olmalıdır, çünkü
-// manifest kaynak commit'i taşır. Yayın kapısı: node scripts/publish-guard.mjs demo …
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+// Yanına arşivdeki `.openai/hosting.json` ile bayt bayt aynı `<ad>.hosting.json` yazılır.
+// Proje kimliği verilmezse demo/site.json okunur; üretim kimliği her zaman bu deponun .openai/hosting.json dosyasından
+// okunur (Sites ağacındaki manifest demo kimliğini taşır). Yayın kapısı: node scripts/publish-guard.mjs demo …
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { demoEntries, hostingName, projectIdPattern, sha256, writeTar } from "./demo-package.mjs";
+import { commitPattern, demoEntries, hostingName, isSourceEntry, projectIdPattern, sha256, sourceTreeProblems, writeTar } from "./demo-package.mjs";
+import { gitState, readTree } from "./demo-source.mjs";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const root = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const args = process.argv.slice(2);
 const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const die = (message) => { console.error("PAKETLENMEDİ: " + message); process.exit(1); };
@@ -21,27 +26,49 @@ if (!projectIdPattern.test(projectId)) die("proje kimliği appgprj_ + 32 onaltı
 const production = JSON.parse(readFileSync(path.join(root, ".openai/hosting.json"), "utf8")).project_id;
 if (projectId === production) die("üretim proje kimliğiyle demo arşivi üretilemez.");
 
-const git = (...a) => execFileSync("git", a, {cwd: root, encoding: "utf8"}).trim();
-const commit = git("rev-parse", "HEAD");
-const dirty = git("status", "--porcelain", "--untracked-files=no");
-if (dirty && !args.includes("--allow-dirty")) die("çalışma ağacında commit edilmemiş değişiklik var; arşiv kaynak commit'iyle eşleşmez.");
+const github = gitState(root);
+let dist;
+try { dist = readTree(path.join(root, "dist-demo")); } catch { die("dist-demo/ yok; önce npm run build:demo."); }
+if (!dist.length) die("dist-demo/ boş; önce npm run build:demo.");
 
-const distDir = path.join(root, "dist-demo");
-const walk = (dir) => readdirSync(dir).flatMap(n => { const p = path.join(dir, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
-let files;
-try { files = walk(distDir); } catch { die("dist-demo/ yok; önce npm run build:demo."); }
-const dist = files.map(p => ({name: path.relative(distDir, p).split(path.sep).join("/"), data: readFileSync(p)}));
-// Kirli ağaçtan üretilen arşiv kaynak commit'i olarak işaretli bir değer taşır; yayın kapısı bunu hiçbir commit'le eşleştirmez.
-const entries = demoEntries({dist, projectId, commit: dirty ? commit + "-kirli" : commit});
+const sourceArg = option("--source-dir");
+let commit, reviewed = github.head, dirty = "", sourceDir = null, files;
+if (sourceArg) {
+  // Ayrı Sites kaynağı: iki depo da temiz; arşiv Sites ağacının commit'lenmiş dosyalarından ve Sites SHA'sıyla.
+  sourceDir = path.resolve(sourceArg);
+  const source = gitState(sourceDir);
+  if (!source || source.top !== sourceDir) die(sourceDir + " demo Sites kaynak deposunun kökü değil.");
+  if (source.top === root) die("--source-dir bu GitHub deposu olamaz.");
+  if (github.dirty) die("GitHub çalışma ağacında commit edilmemiş değişiklik var; incelenen derleme doğrulanamaz.");
+  const want = option("--reviewed");
+  if (want !== undefined && !commitPattern.test(want)) die("--reviewed 40 haneli SHA olmalı.");
+  if (want !== undefined && want !== github.head) die("GitHub HEAD (" + github.head + ") incelenen commit (" + want + ") değil.");
+  if (source.dirty) die("Sites kaynak ağacında commit edilmemiş değişiklik var; önce commit edip Sites kaynak dalına gönderin.");
+  const tree = readTree(sourceDir);
+  const problems = sourceTreeProblems({files: tree, dist, projectId});
+  if (problems.length) die("Sites kaynağı incelenen derlemeyle aynı değil (npm run prepare:demo-source):\n  - " + problems.join("\n  - "));
+  commit = source.head;
+  files = tree.filter(f => isSourceEntry(f.name) && f.name.startsWith("dist/")).map(f => ({name: f.name.slice(5), data: f.data}));
+} else {
+  dirty = github.dirty.split("\n").filter(l => l && !l.startsWith("??")).join("\n");
+  if (dirty && !args.includes("--allow-dirty")) die("çalışma ağacında commit edilmemiş değişiklik var; arşiv kaynak commit'iyle eşleşmez.");
+  // Kirli ağaçtan üretilen arşiv kaynak commit'i olarak işaretli bir değer taşır; yayın kapısı bunu hiçbir commit'le eşleştirmez.
+  commit = dirty ? github.head + "-kirli" : github.head;
+  files = dist;
+}
+
+const entries = demoEntries({dist: files, projectId, commit});
 const archive = writeTar(entries);
-// Demo Sites kaynak hazırlığı için Sites manifesti: arşivdekiyle bayt bayt aynı kopya (elle yazılmaz).
 const hosting = entries.find(e => e.name === hostingName).data;
+if (sourceDir && !hosting.equals(readFileSync(path.join(sourceDir, hostingName)))) die("arşivdeki Sites manifesti Sites kaynağındakiyle aynı değil.");
 const outDir = path.resolve(root, option("--out-dir") ?? "demo-paketi");
 mkdirSync(outDir, {recursive: true});
 const file = path.join(outDir, `ticaret-paneli-demo-${commit.slice(0, 12)}${dirty ? "-kirli" : ""}.tar`);
 writeFileSync(file, archive);
 const hostingFile = file.replace(/\.tar$/, ".hosting.json");
 writeFileSync(hostingFile, hosting);
-console.log(JSON.stringify({archive: path.relative(root, file), format: "tar (ustar, sıkıştırmasız)", sha256: sha256(archive), projectId, sourceCommit: dirty ? commit + "-kirli" : commit,
-  hosting: path.relative(root, hostingFile), hostingSha256: sha256(hosting), static: JSON.parse(hosting.toString("utf8")).static, dirty: !!dirty, files: dist.length + 2}, null, 2));
+console.log(JSON.stringify({archive: path.relative(root, file), format: "tar (ustar, sıkıştırmasız)", sha256: sha256(archive), projectId,
+  sourceCommit: commit, reviewedCommit: reviewed, ...(sourceDir ? {sourceDir} : {}),
+  hosting: path.relative(root, hostingFile), hostingSha256: sha256(hosting), static: JSON.parse(hosting.toString("utf8")).static, dirty: !!dirty,
+  files: files.length + 2}, null, 2));
 if (dirty) console.error("UYARI: --allow-dirty ile üretildi; yayın kapısı bu arşivi kabul etmemelidir.");

@@ -8,9 +8,13 @@
 // 3. Playwright, çerez ve kimlik başlığı olmadan 1280 px masaüstü ve 360 px mobilde üç ekranı dolaşır. Tüm istekler
 //    kaydedilir: yalnızca aynı kaynaktan, arşivde bulunan dosyalara GET izinlidir; CSP ihlali sayılır.
 // 4. Sonda arşiv dosyasının SHA-256'sı yeniden ölçülür: denetlenen dosya değişmemiş olmalıdır.
+// 5. Ayrı Sites kaynağı (#40): geçici bir git deposu demo Sites kaynak dalını taklit eder. prepare:demo-source incelenen
+//    derlemeyi ve Sites manifestini yazar, commit Sites SHA'sını üretir; pack:demo --source-dir bu SHA'yla son TAR'ı
+//    üretir; kapı --commit Sites SHA, --reviewed GitHub SHA ve --source-dir ile geçer. Yanlış SHA, kaynak ağacı vermeden
+//    farklı SHA, kirli ağaç, sonradan değişen Sites commit'i ve yayımlanmayacak dosya reddedilir.
 // Ağ dışına çıkmaz. Playwright ortamda kurulu olmalıdır (require("playwright")).
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -46,6 +50,48 @@ log(sha256(hostingCopy) === gate.summary.hostingSha256 && info.hostingSha256 ===
 if (!approvedDemoId) {
   const cli = spawnSync(process.execPath, [path.join(root, "scripts/publish-guard.mjs"), "demo", "--archive", archivePath, "--target", testId, "--commit", commit, "--sha256", hash], {cwd: root, encoding: "utf8"});
   log(cli.status === 1 && /Onaylı demo kimliği yok/.test(cli.stdout) && /YAYINLAMA: kapı geçmedi/.test(cli.stdout), "demo/site.json boşken aynı dosya kapı komutunda reddedilir");
+}
+
+// ── 1b. Ayrı Sites kaynağı: GitHub SHA ≠ Sites SHA ───────────────────────────────────────────────────────────
+if (approvedDemoId) {
+  const sitesDir = mkdtempSync(path.join(tmpdir(), "demo-sites-kaynak-"));
+  const sgit = (...a) => execFileSync("git", ["-C", sitesDir, "-c", "user.name=demo", "-c", "user.email=demo@example.test", "-c", "commit.gpgsign=false", ...a], {encoding: "utf8"}).trim();
+  const node = (script, ...a) => spawnSync(process.execPath, [path.join(root, "scripts", script), ...a], {cwd: root, encoding: "utf8"});
+  sgit("init", "-q");
+  // Mevcut demo kaynağı gibi: kök manifest demo kimliğinde ama eski ayar, eski derleme.
+  mkdirSync(path.join(sitesDir, ".openai")); mkdirSync(path.join(sitesDir, "dist"));
+  writeFileSync(path.join(sitesDir, ".openai/hosting.json"), JSON.stringify({project_id: approvedDemoId, static: {directory: "dist"}}));
+  writeFileSync(path.join(sitesDir, "dist/index.html"), "eski");
+  writeFileSync(path.join(sitesDir, "NOT.md"), "x");
+  sgit("add", "-A"); sgit("commit", "-q", "-m", "eski demo");
+  const blocked = node("prepare-demo-source.mjs", "--source-dir", sitesDir);
+  log(blocked.status === 1 && /yayımlanmayacak dosya var.*NOT\.md/.test(blocked.stderr), "Sites hazırlığı: yayımlanmayacak dosya varken hiçbir şey yazılmaz");
+  sgit("rm", "-q", "NOT.md"); sgit("commit", "-q", "-m", "not kaldır");
+  const prepared = node("prepare-demo-source.mjs", "--source-dir", sitesDir);
+  log(prepared.status === 0 && JSON.parse(prepared.stdout.split("\nSonraki adım")[0]).reviewedCommit === commit, "Sites kaynağı incelenen derlemeden hazırlandı " + (prepared.stderr || ""));
+  sgit("add", "-A"); sgit("commit", "-q", "-m", "demo yayını");
+  const sitesSha = sgit("rev-parse", "HEAD");
+  const outDir = path.join(workDir, "sites");
+  const sitePack = node("pack-demo.mjs", "--source-dir", sitesDir, "--reviewed", commit, "--out-dir", outDir);
+  const siteInfo = sitePack.status === 0 ? JSON.parse(sitePack.stdout) : {};
+  log(sitePack.status === 0 && siteInfo.sourceCommit === sitesSha && siteInfo.reviewedCommit === commit && sitesSha !== commit,
+    "pack:demo --source-dir: son TAR Sites SHA'sını taşır, incelenen GitHub SHA ayrı " + (sitePack.stderr || ""));
+  if (sitePack.status === 0) {
+    const siteTar = path.resolve(root, siteInfo.archive), siteHash = sha256(readFileSync(siteTar));
+    const guard = (...extra) => node("publish-guard.mjs", "demo", "--archive", siteTar, "--target", approvedDemoId, "--sha256", siteHash, ...extra);
+    const ok = guard("--commit", sitesSha, "--reviewed", commit, "--source-dir", sitesDir);
+    log(ok.status === 0 && /GEÇTİ/.test(ok.stdout) && /bayt bayt aynı/.test(ok.stdout) && /not_found_handling\): none/.test(ok.stdout),
+      "kapı: --commit Sites SHA, --reviewed GitHub SHA, --source-dir ile GEÇTİ " + (ok.status ? ok.stdout : ""));
+    log(guard("--commit", commit, "--reviewed", commit, "--source-dir", sitesDir).status === 1, "kapı: Sites arşivi GitHub SHA'sıyla verilirse reddedilir");
+    log(/--source-dir ile Sites kaynak ağacı|Sites kaynak ağacı --source-dir/.test(guard("--commit", sitesSha, "--reviewed", commit).stdout), "kapı: SHA'lar farklıyken Sites kaynağı verilmezse reddedilir");
+    writeFileSync(path.join(sitesDir, "dist/index.html"), "değişti");
+    const dirtyRun = guard("--commit", sitesSha, "--reviewed", commit, "--source-dir", sitesDir);
+    log(dirtyRun.status === 1 && /commit edilmemiş/.test(dirtyRun.stdout) && /index\.html Sites kaynağındakinden farklı/.test(dirtyRun.stdout), "kapı: Sites ağacı arşivden sonra değişirse reddedilir");
+    sgit("commit", "-q", "-am", "sonradan değişiklik");
+    log(/HEAD'i .* --commit ile aynı değil/.test(guard("--commit", sitesSha, "--reviewed", commit, "--source-dir", sitesDir).stdout), "kapı: Sites HEAD'i arşivin SHA'sından farklıysa reddedilir");
+    log(sha256(readFileSync(siteTar)) === siteHash, "Sites SHA'lı son TAR denetimlerden sonra değişmedi");
+  }
+  rmSync(sitesDir, {recursive: true, force: true});
 }
 
 // ── 2. Aynı arşivi sistemin tar aracıyla aç ve yalnızca açılan dosyaları sun ─────────────────────────────────
