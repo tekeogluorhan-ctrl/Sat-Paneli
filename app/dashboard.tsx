@@ -11,7 +11,7 @@ import { Overview, Freshness } from "./overview";
 import { Cockpit, type CockpitFinance, type CockpitTarget } from "./cockpit";
 import { useReportData } from "./management/report-data";
 import { istanbulDate } from "@/lib/commerce/management";
-import { cockpitSummary, panelReportInput, salesLineRange, salesLineReport } from "@/lib/commerce/sales-lines";
+import { cockpitSummary, panelReportInput, reportReadiness, salesLineRange, salesLineReport } from "@/lib/commerce/sales-lines";
 import { OrderDetail, Orders, Recent } from "./records";
 import { Inventory } from "./inventory";
 import { loadScenarioData } from "./scenario-client";
@@ -107,8 +107,14 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     [demo,now,stocked,direct,report.entries,report.commissions]);
   const linesReport=useMemo(()=>salesLineReport(reportInput),[reportInput]);
   const cockpitRange={start:istanbulDate(since(now,period)),end:istanbulDate(now)};
-  const finance:CockpitFinance=reportNeeded&&report.status==="error"?{status:"error",message:report.problem||"Rapor kayıtları okunamadı."}:
-    reportNeeded&&report.status!=="ready"?{status:"loading"}:
+  // Tutarlar yalnızca rapor yanıtı panelin elindeki mağaza aktarımlarıyla aynıysa gösterilir (#46).
+  const readiness=reportReadiness({needed:reportNeeded,status:report.status,problem:report.problem,revisions:report.revisions,connections:stocked});
+  const [staleTries,setStaleTries]=useState(0);
+  const staleFailed=readiness.state==="stale"&&staleTries>=2;
+  const reportState=staleFailed?{state:"error" as const,message:"Mağaza verileri ile rapor kayıtları farklı aktarımlara ait; tutarlar gösterilmiyor."}:
+    readiness.state==="stale"?{state:"loading" as const}:readiness;
+  const finance:CockpitFinance=reportState.state==="error"?{status:"error",message:reportState.message}:
+    reportState.state!=="ready"?{status:"loading"}:
     {status:"ready",summary:cockpitSummary(linesReport,{...salesLineRange(cockpitRange.start,cockpitRange.end),currency:code})};
   // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
   const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
@@ -147,6 +153,14 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       setConnected(stores.value.channels);setInitialProblem("");
     }
   },[]);
+  // Aktarım uyuşmazlığında mağaza kayıtları salt okunur GET'lerle yenilenir; bağlantılar değişince rapor da yeniden okunur.
+  // Sonsuz döngüye girmemek için en çok iki deneme; sonra arıza gösterilir.
+  useEffect(()=>{
+    if(readiness.state==="ready"){if(staleTries)setStaleTries(0);return;}
+    if(readiness.state!=="stale"||staleTries>=2)return;
+    setStaleTries(n=>n+1);void reloadStock();
+  },[readiness.state,staleTries,reloadStock,report.revisions]);
+  const refreshReport=useCallback(()=>{setStaleTries(0);void reloadStock();},[reloadStock]);
   useEffect(()=>{
     if(!signedIn||!["dogrudan-satis","urunler","kanallar"].includes(page))return;
     const timer=window.setInterval(()=>{
@@ -210,7 +224,8 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
       request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
-    {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}/>}
+    {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
+      readiness={reportState} refresh={refreshReport}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")} reloadStock={reloadStock}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}

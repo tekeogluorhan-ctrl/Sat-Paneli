@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
+import { commissionKey, commissionReview, commissionSnapshot, type CommissionResult, type CommissionRule } from "../lib/commerce/commission";
 import type { ReportEntry, SalesLine, Shipment } from "../lib/commerce/management";
 import { storeKey, type Product } from "../lib/commerce/model";
-import { cockpitSummary, filterSalesLines, focusSalesLines, missingExpenses, salesLineRange, salesLineReport, salesLineTotals,
-  type CockpitScope, type SalesLineFocus, type SalesLineInput } from "../lib/commerce/sales-lines";
+import { cockpitSummary, filterSalesLines, focusSalesLines, missingExpenses, reportReadiness, revisionsMatch, salesLineRange, salesLineReport,
+  salesLineTotals, type CockpitScope, type SalesLineFocus, type SalesLineInput } from "../lib/commerce/sales-lines";
 
 const at = Date.parse("2026-12-02T12:00:00+03:00");
 const account = "Mağaza A";
@@ -177,4 +177,109 @@ test("stock diff on the overview uses the Ürünler ve stok “Stok farkı” fi
   const expected = inventoryPivot(inventoryRows(inventoryStores([], example)), "", "diff").counts.diff;
   assert.equal(stockDiffCount([], example), expected);
   assert.equal(expected, 1);
+});
+
+// ── PR #47 inceleme düzeltmeleri ──────────────────────────────────────────────────────────────────────────────────
+
+// 4800304381: aynı paket ve satır kimliği, mağaza aktarımı ₺800 → ₺400. Sunucu komisyonu yeni aktarımdan (₺48) hesapladı.
+const kitchen = {id: "cat", name: "Mutfak"};
+const rule: CommissionRule = {id: "rule-1", revision: "r", channel: "trendyol", account, categoryId: "cat", categoryName: "Mutfak",
+  currency: "TRY", from: 0, until: null, minimum: 0, maximum: null, basis: "net", rateBp: 1200, includedVatBp: 0, note: ""};
+const sold = (sales: number) => pkg("qa-pkg", [line("l1", "QA", sales, 1, {category: kitchen})]);
+const revisionInput = (client: Shipment, server: Shipment, source: "rule" | "verified" = "rule"): SalesLineInput => {
+  const result = commissionReview(server, server.lines![0], rule, kitchen);
+  const served = source === "verified" ? {...result, source: "verified" as const, amount: 4800, verifiedNote: "Hakediş"} : result;
+  return {shipments: [client], products: [product("QA")], entries: [entry("cost", "QA", 30000), entry("freight", "qa-pkg", 2000)],
+    commission: (s, l) => commissionKey(s, l) === served.key ? served : undefined};
+};
+
+test("4800304381: commission from another store revision is not applied to the old sale; profit stays empty", () => {
+  const before = sold(80000), after = sold(40000);
+  assert.equal(commissionKey(before, before.lines![0]), commissionKey(after, after.lines![0]), "aynı paket ve satır kimliği");
+  // Eşleşen aktarımlar: eski ₺384, yeni ₺32.
+  assert.equal(salesLineReport(revisionInput(before, before)).rows[0].profit, 38400);
+  assert.equal(salesLineReport(revisionInput(after, after)).rows[0].profit, 3200);
+  // Uyuşmazlık: ₺800 satışa ₺48 komisyon uygulanıp ₺432 gösterilmez.
+  for (const source of ["rule", "verified"] as const) {
+    const row = salesLineReport(revisionInput(before, after, source)).rows[0];
+    assert.notEqual(commissionSnapshot(before, before.lines![0]), commissionSnapshot(after, after.lines![0]));
+    assert.deepEqual([row.commission, row.profit, row.issue], [null, null, "revision"], source);
+    assert.deepEqual(missingExpenses(row), [], "doğrulama sorunu gider kuyruğuna girmez");
+    assert.deepEqual(cockpitSummary(salesLineReport(revisionInput(before, after, source)), scope).profit, {amount: null, computed: 0, total: 1, estimated: 0});
+  }
+});
+
+test("4800304381: report revisions must match the panel's store revisions before amounts are shown", () => {
+  const stores = [{channel: "trendyol" as const, label: account, revision: "rev-old"}];
+  const key = storeKey("trendyol", account);
+  assert.equal(revisionsMatch(stores, {[key]: "rev-old"}), true);
+  assert.equal(revisionsMatch(stores, {[key]: "rev-new"}), false);
+  assert.equal(revisionsMatch(stores, {[key]: "rev-old", [storeKey("n11", "X")]: "r"}), false, "sunucuda fazladan mağaza");
+  assert.equal(revisionsMatch(stores, null), false);
+  const state = (status: "idle" | "loading" | "ready" | "error", revisions: Record<string, string> | null, needed = true) =>
+    reportReadiness({needed, status, problem: "Rapor kayıtları yüklenemedi.", revisions, connections: stores}).state;
+  assert.equal(state("ready", {[key]: "rev-old"}), "ready");
+  assert.equal(state("ready", {[key]: "rev-new"}), "stale");
+  assert.equal(state("loading", null), "loading");
+  assert.equal(state("idle", null), "loading");
+  assert.equal(state("error", null), "error");
+  assert.equal(state("idle", null, false), "ready", "rapor gerekmeyen (örnek/mağazasız) hesap");
+});
+
+// 4800304405: kayıtsız kargo eksik gider; doğrulanmış sıfır tamam; çelişkili kayıt (paket ₺10, satır ₺15) doğrulama sorunu.
+test("4800304405: missing shipping record vs verified zero vs conflicting package/line freight", () => {
+  const none = pkg("p-none", [line("1", "A", 10000)]);
+  const zero = pkg("p-zero", [line("1", "A", 10000)]);
+  const clash = pkg("p-clash", [line("1", "A", 10000), line("2", "A", 10000)]);
+  const refund = pkg("p-refund", [line("1", "A", 0, 0, {ordered: 1})], {status: "returned"});
+  const input: SalesLineInput = {shipments: [none, zero, clash, refund], products: [product("A")],
+    entries: [entry("cost", "A", 4000), entry("freight", "p-zero", 0), entry("freight", "p-clash", 1000),
+      entry("freight-line", JSON.stringify(["p-clash", "1"]), 1500), entry("freight", "p-refund", 1000),
+      entry("freight-line", JSON.stringify(["p-refund", "1"]), 1500)],
+    commission: (s, l) => ({key: commissionKey(s, l), amount: 1000, source: "verified", snapshot: ""})};
+  const rows = salesLineReport(input).rows, by = (id: string, lineId = "1") => rows.find(r => r.shipment.id === id && r.line.id === lineId)!;
+  assert.deepEqual([by("p-none").shipping, missingExpenses(by("p-none")), by("p-none").issue], [null, ["shipping"], undefined]);
+  assert.deepEqual([by("p-zero").shipping, missingExpenses(by("p-zero")), by("p-zero").profit], [0, [], 5000]);
+  for (const r of [by("p-clash"), by("p-clash", "2"), by("p-refund")]) {
+    assert.deepEqual([r.shipping, r.profit, r.issue], [null, null, "shipping-conflict"], r.key);
+    assert.deepEqual(missingExpenses(r), [], "çelişkili kayıt kargo kuyruğuna girmez");
+    assert.match(r.profitNote ?? "", /Kargo kaydı doğrulanamadı/);
+  }
+  const summary = cockpitSummary(salesLineReport(input), scope);
+  assert.deepEqual(summary.missing, {cost: 0, shipping: 1, commission: 0, rows: 1});
+  // Çelişkili satırlar kâr kapsamında hesaplanamayan satır olarak kalır.
+  assert.deepEqual(summary.profit, {amount: 5000, computed: 1, total: 5, estimated: 0});
+  assert.deepEqual(listOf(input, "missing-shipping").map(r => r.shipment.id), ["p-none"]);
+});
+
+// 4800304392 ve 4800304417: Satış Satırları görünümü (sunucu tarafı işleme, tarayıcı testi ayrıca).
+test("4800304392: carried TRY stays selected with only USD orders and shows the empty result", async () => {
+  const {createElement} = await import("react");
+  const {renderToStaticMarkup} = await import("react-dom/server");
+  const {SalesLines} = await import("../app/management/sales-lines");
+  const usd = pkg("p-usd", [line("1", "A", 48000)], {currency: "USD"});
+  const input: SalesLineInput = {shipments: [usd], products: [product("A")], entries: [], commission: () => undefined};
+  const html = renderToStaticMarkup(createElement(SalesLines, {input, now: at, warnings: [], onOpen: () => {},
+    initial: {start: "2026-11-28", end: "2026-12-04", currency: "TRY", focus: "coverage"}}));
+  assert.match(html, /<option selected="">TRY<\/option><option>USD<\/option>/, "TRY seçili, USD elle seçilebilir");
+  assert.match(html, /Satış satırı bulunamadı/);
+  assert.doesNotMatch(html, /\$|384/);
+  assert.match(html, /value="2026-11-28"/);
+  assert.match(html, /value="2026-12-04"/);
+});
+
+test("4800304417: while the shared report is loading or failed the list shows no amounts and no expense editing", async () => {
+  const {createElement} = await import("react");
+  const {renderToStaticMarkup} = await import("react-dom/server");
+  const {SalesLines} = await import("../app/management/sales-lines");
+  const render = (blocked?: string) => renderToStaticMarkup(createElement(SalesLines, {input: base(), now: at, warnings: [], onOpen: () => {},
+    onEdit: () => {}, initial: {start: "2026-11-28", end: "2026-12-04", currency: "TRY", focus: "coverage"},
+    blocked: blocked ? createElement("p", {role: "alert"}, blocked) : undefined}));
+  const failed = render("Rapor kayıtları yüklenemedi.");
+  assert.match(failed, /Rapor kayıtları yüklenemedi\./);
+  assert.doesNotMatch(failed, /₺|Gideri tamamla|<table/);
+  assert.match(failed, /<option value="coverage" selected="">|<option selected="" value="coverage">/, "taşınan kapsam korunur");
+  const ready = render();
+  assert.match(ready, /₺294,00/, "başarılı okumada kartla aynı dip toplam");
+  assert.match(ready, /Gideri tamamla/);
 });

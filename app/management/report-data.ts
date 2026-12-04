@@ -12,6 +12,8 @@ import { commissionRequest } from "../commissions/client";
 export type ReportMode = "read" | "pin";
 export type ReportData = {
   entries: ReportEntry[]; commissions: CommissionResult[];
+  /** Yanıtın hesaplandığı mağaza aktarımları (mağaza anahtarı → revizyon); panel kendi aktarımıyla karşılaştırır. */
+  revisions: Record<string, string> | null;
   status: "idle" | "loading" | "ready" | "error"; problem: string;
 };
 export type ReportStore = ReportData & {
@@ -19,7 +21,7 @@ export type ReportStore = ReportData & {
   /** Başarılı kayıt yanıtını yerel kayıtlara işler (aynı anahtar ve tarih yerine geçer). */
   saved: (entry: ReportEntry) => void;
 };
-type Reply = {entries?: ReportEntry[]; commissions?: CommissionResult[]; error?: string};
+type Reply = {entries?: ReportEntry[]; commissions?: CommissionResult[]; revisions?: Record<string, string>; error?: string};
 
 async function read(url: string) {
   const response = await fetch(url, {cache: "no-store"});
@@ -30,16 +32,16 @@ async function read(url: string) {
 const message = (reason: unknown) => reason instanceof Error ? reason.message : "Rapor açılamadı.";
 
 export function useReportData(): ReportStore {
-  const [data, setData] = useState<ReportData>({entries: [], commissions: [], status: "idle", problem: ""});
+  const [data, setData] = useState<ReportData>({entries: [], commissions: [], revisions: null, status: "idle", problem: ""});
   const latest = useRef(0);
   const load = useCallback((mode: ReportMode) => {
     const id = ++latest.current;
-    setData(d => ({...d, status: "loading", problem: ""}));
+    setData(d => ({...d, revisions: null, status: "loading", problem: ""}));
     if (mode === "read") {
       read("/api/management?view=cockpit").then(reply => {
         if (id !== latest.current) return;
-        if (!Array.isArray(reply.entries) || !Array.isArray(reply.commissions)) throw new Error("Rapor yanıtı doğrulanamadı.");
-        setData({entries: reply.entries, commissions: reply.commissions, status: "ready", problem: ""});
+        if (!Array.isArray(reply.entries) || !Array.isArray(reply.commissions) || !reply.revisions) throw new Error("Rapor yanıtı doğrulanamadı.");
+        setData({entries: reply.entries, commissions: reply.commissions, revisions: reply.revisions, status: "ready", problem: ""});
       }).catch(reason => { if (id === latest.current) setData(d => ({...d, status: "error", problem: message(reason)})); });
       return;
     }
@@ -50,6 +52,7 @@ export function useReportData(): ReportStore {
       setData(d => ({
         entries: report.status === "fulfilled" ? report.value.entries ?? [] : d.entries,
         commissions: commissions.status === "fulfilled" ? commissions.value.results ?? [] : [],
+        revisions: commissions.status === "fulfilled" ? commissions.value.revisions ?? null : null,
         status: failed === null ? "ready" : "error", problem: failed === null ? "" : message(failed),
       }));
     });

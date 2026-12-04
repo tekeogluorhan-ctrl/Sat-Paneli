@@ -183,9 +183,13 @@ function OrderProfit({net,margin,kargo,kargoMargin,currency}:{
 /** Kokpitten açılan hedef (#46): Satış satırları görünümü, taşınan filtrelerle. `nonce` her tıklamada yenidir. */
 export type ManagementTarget = SalesLinesInitial & {nonce:number};
 
-export default function ManagementTab({connections,direct,now,demo,signedIn,report,target}:{connections:Connected[];direct:DirectPanel;now:number;demo:boolean;signedIn:boolean;
+export default function ManagementTab({connections,direct,now,demo,signedIn,report,target,readiness={state:"ready"},refresh}:{connections:Connected[];direct:DirectPanel;now:number;demo:boolean;signedIn:boolean;
   /** Panelin ortak rapor verisi (#46): kokpit ve bu sekme aynı kayıtları gösterir. */
-  report:ReportStore;target?:ManagementTarget|null}){
+  report:ReportStore;target?:ManagementTarget|null;
+  /** Ortak rapor verisi hazır ve panelin mağaza aktarımıyla tutarlı mı (#46)? Değilse Satış Satırları tutar göstermez. */
+  readiness?:{state:"ready"}|{state:"loading"}|{state:"error";message:string};
+  /** Mağaza kayıtlarını ve rapor verisini salt okunur yeniden okur. */
+  refresh?:()=>void}){
   const entries=report.entries,problem=report.problem,loading=report.status==="loading";
   const [attempt,setAttempt]=useState(0);
   const [start,setStart]=useState(istanbulDate(since(now,7))),[end,setEnd]=useState(istanbulDate(now));
@@ -314,6 +318,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     {([["karlilik","Kârlılık"],["satirlar","Satış satırları"]] as const).map(([id,label])=><button type="button" key={id}
       aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
   </div>;
+  // Satış satırlarında (kokpitten açılış dahil) rapor verisi yüklenirken, okunamadığında veya farklı aktarıma aitken
+  // finansal tutarlar ve gider düzenleme gösterilmez; taşınan filtreler korunur, başarılı yeniden denemede aynı tutar gelir.
+  const retry=()=>{if(refresh)refresh();else setAttempt(n=>n+1);};
+  const blocked=readiness.state==="ready"?undefined:readiness.state==="loading"
+    ?<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor… Tutarlar güncel veri gelince gösterilir.</p>
+    :<p className="notice warning" role="alert">{readiness.message} Finansal tutarlar gösterilmiyor. <button type="button" className="text-btn" onClick={retry}>Yeniden dene</button></p>;
   if(view==="satirlar"){
     const parts=opened?(opened.channel==="manual"?[opened]:data.shipments.filter(o=>o.channel===opened.channel&&o.account===opened.account&&o.number===opened.number)):[];
     const warnings=[
@@ -322,14 +332,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     ];
     return <div className="view-stack management-view">
       {tabs}
-      {problem&&<p className="notice warning" role="alert">{problem} <button className="text-btn" onClick={()=>setAttempt(n=>n+1)}>Yenile</button></p>}
-      {loading&&<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor…</p>}
       {changed&&<p className="notice success" role="status">{changed}</p>}
       <SalesLines key={target?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
-        initial={target??undefined} onEdit={!demo&&signedIn?edit:undefined}/>
+        initial={target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
       {opened&&<OrderDetail o={opened} remote={!demo} close={()=>setOpened(null)}
         parts={parts.map(o=>({order:o,profit:orderMoney?.profits[orderProfitKey(o)],charges:orderMoney?.charges[orderProfitKey(o)]}))}/>}
-      {dialogs}
+      {!blocked&&dialogs}
     </div>;
   }
   return <div className="view-stack management-view">

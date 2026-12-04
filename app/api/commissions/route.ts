@@ -1,3 +1,4 @@
+import { storeRevisions } from "@/lib/commerce/sales-lines";
 import { channelIds } from "@/lib/commerce/model";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { commissionKey, commissionSnapshot } from "@/lib/commerce/commission";
@@ -54,7 +55,8 @@ export async function POST(request:Request){
       return closed?respond({saved:true}):fail("Bitiş tarihini ve kaydın hâlâ güncel olduğunu kontrol edin.",409);
     }
     const connections=await listChannels(owner);
-    if(input.action==="report")return respond({results:await readCommissionReport(owner,connections)});
+    // Yanıt hangi mağaza aktarımlarıyla hesaplandığını da bildirir (#46): panel farklı aktarımla tutar göstermez.
+    if(input.action==="report")return respond({results:await readCommissionReport(owner,connections),revisions:storeRevisions(connections)});
     if(input.action==="verify"){
       for(const c of connections)for(const o of c.orders){
         const shipment={...o,account:c.label};

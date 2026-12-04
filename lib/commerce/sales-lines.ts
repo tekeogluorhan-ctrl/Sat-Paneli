@@ -3,7 +3,7 @@
 // komisyon `commissionReview`/doğrulanmış kesintiden, iptal/iade/bekleyen ayrımı sipariş kârı politikasından gelir.
 // Tutarlar siparişin para biriminde, KDV hariç, iki ondalık ölçekte tam sayıdır (kuruş). Bilinmeyen tutar null kalır;
 // doğrulanmış sıfır 0'dır. Para birimleri hiçbir toplamda birleştirilmez.
-import { commissionKey, commissionReview, sampleCommissionRules, selectCommissionRule, type CommissionResult } from "./commission";
+import { commissionKey, commissionReview, commissionSnapshot, sampleCommissionRules, selectCommissionRule, type CommissionResult } from "./commission";
 import { dateFloor, lineKey, managementDemo, reportRows, type ReportEntry, type SalesLine, type Shipment } from "./management";
 import { day, startOfDay, storeKey, type Connected, type Product, type SalesChannel, type Status } from "./model";
 import type { DirectPanel } from "./direct-sale";
@@ -27,9 +27,11 @@ export type SalesLineRow = {
   profitNote?: string;
   /**
    * Doğrulama sorunu (#46): "currency" satır para birimi siparişten farklı; "mixed-package" pakette farklı para birimli
-   * satır olduğu için ortak kargo payı doğrulanamadı. Bu satırlar sırf tutarları boş diye gider kuyruğuna girmez.
+   * satır olduğu için ortak kargo payı doğrulanamadı; "shipping-conflict" kargo kaydı var ama paket ve satır tutarları
+   * çelişiyor (`reportRows` doğrulaması kargoyu düşürdü); "revision" komisyon sonucu farklı bir satış sürümüne ait.
+   * Bu satırlar sırf tutarları boş diye gider kuyruğuna girmez; kâr kapsamında hesaplanamayan satır olarak kalır.
    */
-  issue?: "currency" | "mixed-package";
+  issue?: "currency" | "mixed-package" | "shipping-conflict" | "revision";
 };
 export type SalesLineInput = {
   shipments: Shipment[]; products: Product[]; entries: ReportEntry[];
@@ -110,25 +112,41 @@ export function salesLineReport({shipments, products, entries, commission}: Sale
       const hasLineFreight = mixed && entries.some(e => e.kind === "freight-line" && e.channel === s.channel && e.account === s.account &&
         e.currency === s.currency && e.key === lineKey(s.id, l.id));
       const shipping = mixed ? (hasLineFreight ? r?.shipping ?? null : null) : r?.shipping ?? null;
+      // Kargo kaydı (paket veya bu satır) olduğu hâlde kargo null ise tutarlar çelişiyordur: gider eksiği değil, doğrulama sorunu.
+      const recorded = (kind: "freight" | "freight-line", key: string) => entries.some(e => e.kind === kind && e.key === key &&
+        e.channel === s.channel && e.account === s.account && e.currency === s.currency);
+      const conflict = !mixed && s.channel !== "manual" && shipping === null &&
+        (recorded("freight", s.id) || recorded("freight-line", lineKey(s.id, l.id)));
       const sales = r?.line.sales ?? l.sales;
       const shared = {...common, sales, unitSale: perUnit(sales, l.units), unitCost: r?.unitCost ?? null, cost: r?.cost ?? null, shipping,
-        ...(mixed ? {issue: "mixed-package" as const} : {})};
+        ...(mixed ? {issue: "mixed-package" as const} : conflict ? {issue: "shipping-conflict" as const} : {})};
+      const conflictNote = "Kargo kaydı doğrulanamadı: paket ve satır kargo tutarları çelişiyor";
+      // Komisyon sonucu başka bir satış sürümü için hesaplandıysa (mağaza aktarımı değişti) uygulanmaz; kâr boş kalır.
+      const raw = s.channel === "manual" ? undefined : commission(s, l);
+      const outdated = !!raw?.snapshot && raw.snapshot !== commissionSnapshot(s, l);
+      if (outdated) {
+        rows.push({...shared, ...(policy === "returned" ? {units: 0, sales: 0, unitSale: null, cost: 0, state: "returned" as const}
+          : {state: l.units !== null && l.units < l.ordered ? "partial" as const : "sale" as const}),
+          commission: null, commissionSource: "missing", commissionNote: "Komisyon farklı bir aktarım sürümüne ait", profit: null, estimated: false,
+          profitNote: "Mağaza verisi değişti; kâr güncel aktarımla yeniden okunmalı", issue: "revision"});
+        continue;
+      }
       if (policy === "returned") {
         // Mevcut politika: tam iadede net adet, net satış ve maliyet sıfırdır; zarar yalnızca doğrulanmış satıcı kargo
         // payıdır. Kanal kalemi pozitif adet taşısa da (ör. Shopify currentQuantity) iade satırı satış sayılmaz.
-        const result = s.channel === "manual" ? undefined : commission(s, l);
+        const result = raw;
         rows.push({...shared, units: 0, sales: 0, unitSale: null, cost: 0, state: "returned",
           commission: s.channel === "manual" ? 0 : result?.amount ?? null,
           commissionSource: s.channel === "manual" ? "direct" : result?.amount == null ? "missing" : result.source === "verified" ? "verified" : "rule",
           commissionNote: result?.amount == null ? result?.reason : undefined,
           profit: shipping === null ? null : shipping === 0 ? 0 : -shipping, estimated: false,
-          profitNote: shipping === null ? "İade: satıcı kargo payı doğrulanmadı" : "İade: satıcı kargo payı"});
+          profitNote: shipping === null ? (conflict ? conflictNote : "İade: satıcı kargo payı doğrulanmadı") : "İade: satıcı kargo payı"});
         continue;
       }
       let amount: number | null, source: LineCommission, note: string | undefined;
       if (s.channel === "manual") { amount = 0; source = "direct"; }
       else {
-        const result = commission(s, l);
+        const result = raw;
         const cancelledLine = l.ordered === 0 && l.units === 0 && l.sales === 0 && !l.commissionAdjusted;
         amount = result?.amount ?? (cancelledLine ? 0 : null);
         source = result?.amount != null ? (result.source === "verified" ? "verified" : result.source === "direct" ? "direct" : "rule")
@@ -140,7 +158,8 @@ export function salesLineReport({shipments, products, entries, commission}: Sale
         : (mixed ? (sales ?? 0) - (r.cost ?? 0) - shipping : r.profit) - amount;
       rows.push({...shared, state, commission: amount, commissionSource: source, commissionNote: note,
         profit: profit !== null && Number.isSafeInteger(profit) ? profit : null, estimated: profit !== null && source === "rule",
-        profitNote: profit === null ? (mixed && shipping === null ? "Pakette farklı para birimli satır var; kargo payı doğrulanamadı" : "Eksik veri") : undefined});
+        profitNote: profit === null ? (mixed && shipping === null ? "Pakette farklı para birimli satır var; kargo payı doğrulanamadı"
+          : conflict ? conflictNote : "Eksik veri") : undefined});
     }
   }
   rows.sort((a, b) => b.shipment.at - a.shipment.at || a.shipment.number.localeCompare(b.shipment.number, "tr")
@@ -195,9 +214,10 @@ export const expenseNames: Record<ExpenseKind, string> = {cost: "Alış maliyeti
  * paketteki ortak kargo payı doğrulama sorunudur, eksik gider sayılmaz.
  */
 export function missingExpenses(row: SalesLineRow): ExpenseKind[] {
-  if (row.state === "pending" || row.state === "cancelled" || row.issue === "currency") return [];
+  if (row.state === "pending" || row.state === "cancelled" || row.issue === "currency" || row.issue === "revision") return [];
   const marketplace = row.shipment.channel !== "manual";
-  const shipping = marketplace && row.shipping === null && row.issue !== "mixed-package";
+  // Yalnızca kargo kaydı hiç yoksa eksik gider; çelişkili kayıt ve karışık paket doğrulama sorunudur.
+  const shipping = marketplace && row.shipping === null && row.issue === undefined;
   if (row.state === "returned") return shipping ? ["shipping"] : [];
   const missing: ExpenseKind[] = [];
   if (row.cost === null) missing.push("cost");
@@ -275,6 +295,30 @@ export function panelReportInput({demo, now, connections, direct, entries, commi
   const byLine = demo ? sampleCommissionMap(data.shipments) : new Map(commissions.map(r => [r.key, r]));
   return {...data, byLine, commission: (s, l) => byLine.get(commissionKey(s, l))};
 }
+/** Mağaza anahtarı → aktarım revizyonu. Sunucu, rapor/komisyon yanıtıyla hangi aktarımı kullandığını bildirir. */
+export const storeRevisions = (stores: {channel: SalesChannel; label: string; revision: string}[]) =>
+  Object.fromEntries(stores.map(s => [storeKey(s.channel, s.label), s.revision])) as Record<string, string>;
+/** Panelin elindeki mağaza aktarımları ile rapor/komisyon yanıtının aktarımları aynı mı? */
+export function revisionsMatch(connections: {channel: SalesChannel; label: string; revision: string}[], revisions: Record<string, string> | null) {
+  if (!revisions) return false;
+  return Object.keys(revisions).length === connections.length &&
+    connections.every(c => revisions[storeKey(c.channel, c.label)] === c.revision);
+}
+export type ReportReadiness = {state: "ready"} | {state: "loading"} | {state: "error"; message: string} | {state: "stale"};
+/**
+ * Finansal tutarların gösterilip gösterilemeyeceği (#46). Rapor gerekmiyorsa (örnek hesap, mağazasız hesap) hazırdır.
+ * Yükleniyor, okunamadı veya mağaza aktarımı yanıttakinden farklıysa tutar ve gider düzenleme gösterilmez.
+ */
+export function reportReadiness({needed, status, problem, revisions, connections}: {
+  needed: boolean; status: "idle" | "loading" | "ready" | "error"; problem: string; revisions: Record<string, string> | null;
+  connections: {channel: SalesChannel; label: string; revision: string}[];
+}): ReportReadiness {
+  if (!needed) return {state: "ready"};
+  if (status === "error") return {state: "error", message: problem || "Rapor kayıtları okunamadı."};
+  if (status !== "ready") return {state: "loading"};
+  return revisionsMatch(connections, revisions) ? {state: "ready"} : {state: "stale"};
+}
+
 /** Örnek panel hesabının satır komisyonları: örnek kurallar ve `commissionReview`; istek yapılmaz. */
 export function sampleCommissionMap(shipments: Shipment[]) {
   const rules = sampleCommissionRules();

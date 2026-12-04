@@ -191,6 +191,12 @@ try {
   assert.deepEqual((await cockpit("beta")).result,{entries:[],commissions:[],revisions:{}});
   const match=await runReport();
   assert.equal(await facts("alpha"),1,"Yönetim Raporu komisyon raporu kuralı sabitlemeye devam eder");
+  // PR #47 4800304381: komisyon raporu ve kokpit, hesapladıkları mağaza aktarımını aynı revizyonla bildirir; yalnız sahibin mağazaları.
+  const reportRevisions=(await commissions("alpha",{action:"report"})).result.revisions;
+  const storeRevision=(await db.prepare("SELECT revision FROM channels WHERE owner=? AND label=?").bind("alpha","1234").first()).revision;
+  assert.deepEqual(reportRevisions,{[JSON.stringify(["trendyol","1234"])]:storeRevision});
+  assert.deepEqual((await cockpit("alpha")).result.revisions,reportRevisions);
+  assert.deepEqual((await commissions("beta",{action:"report"})).result,{results:[],revisions:{}});
   const pinnedCockpit=(await cockpit("alpha")).result.commissions[0];
   assert.deepEqual([pinnedCockpit.source,pinnedCockpit.amount,pinnedCockpit.rule.id],["rule",12000,match.rule.id]);
   assert.equal(match.source,"rule");

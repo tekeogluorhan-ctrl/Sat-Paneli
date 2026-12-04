@@ -73,10 +73,12 @@ const numeric = new Set(["Net adet", "Birim satış", "Net satış tutarı", "Bi
 /** Kokpitten (#46) açılışta taşınan filtre: aynı dönem (Türkiye saati), para birimi, varsa mağaza ve satır kapsamı. */
 export type SalesLinesInitial = {start: string; end: string; currency: string; store?: string; focus: SalesLineFocus};
 
-export function SalesLines({input, now, warnings, onOpen, onEdit, initial, demo = false}: {
+export function SalesLines({input, now, warnings, onOpen, onEdit, initial, blocked, demo = false}: {
   input: SalesLineInput; now: number; warnings: string[]; onOpen: (shipment: Shipment) => void;
   /** Yetkili kullanıcıda eksik gideri mevcut maliyet/kargo/komisyon akışıyla tamamlar. */
   onEdit?: (row: SalesLineRow) => void; initial?: SalesLinesInitial; demo?: boolean;
+  /** Rapor verisi hazır değilse (yükleniyor, okunamadı, farklı aktarım) gösterilecek durum; tutar ve düzenleme gizlenir. */
+  blocked?: ReactNode;
 }) {
   // Kargo paylaştırması ve kâr bütün aktarım için bir kez hesaplanır; filtre ve sayfa yalnızca satırları seçer.
   const report = useMemo(() => salesLineReport(input), [input]);
@@ -87,7 +89,8 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, demo 
   const [focus, setFocus] = useState<SalesLineFocus>(initial?.focus ?? "all");
   const [query, setQuery] = useState(""), [page, setPage] = useState(1);
   const shipments = input.shipments;
-  const codes = [...new Set(shipments.map(s => s.currency))].sort();
+  // Kokpitten taşınan para birimi, o birimde satır olmasa da seçenekte kalır (boş sonuç gösterilir).
+  const codes = [...new Set([...shipments.map(s => s.currency), ...(initial ? [initial.currency] : [])])].sort();
   const currency = codes.includes(chosen) ? chosen : codes[0] ?? "TRY";
   const shops = [...new Map(shipments.filter(s => channel === "all" || s.channel === channel)
     .map(s => [storeKey(s.channel, s.account), s])).values()];
@@ -151,7 +154,7 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, demo 
     {!validDates && <p className="notice warning" role="alert">Başlangıç ve bitiş tarihlerini kontrol edin.</p>}
     {notes.map(n => <p className="notice warning sales-lines-coverage" key={n}>{n}</p>)}
     <p className="sales-lines-legend">Kargo payı ve kâr paket genelinde bir kez hesaplanır; filtre ve sayfa değiştirmez. <span className="sales-line-badge">Tahmini</span> komisyon orandan hesaplandı. Bilinmeyen tutar “—”.</p>
-    {filtered.length ? <>
+    {blocked ? <div className="sales-lines-blocked">{blocked}</div> : filtered.length ? <>
       <div className="sales-lines-scroll"><table className="sales-lines-table" aria-label="Satış satırları tablosu">
         <thead><tr>{columns.map(c => <th scope="col" key={c} className={numeric.has(c) ? "num" : undefined}>{c}</th>)}</tr></thead>
         <tbody>{visible.map(r => <tr key={r.key} className="sales-line-row" onClick={() => onOpen(r.shipment)}>

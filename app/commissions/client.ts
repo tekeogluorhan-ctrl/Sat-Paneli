@@ -1,6 +1,6 @@
 import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
 
-type Reply={rules?:CommissionRule[];mappings?:CategoryMapping[];results?:CommissionResult[];saved?:boolean;error?:string};
+type Reply={rules?:CommissionRule[];mappings?:CategoryMapping[];results?:CommissionResult[];revisions?:Record<string,string>;saved?:boolean;error?:string};
 export async function commissionRequest(body?:unknown){
   const response=await fetch("/api/commissions",body?{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),

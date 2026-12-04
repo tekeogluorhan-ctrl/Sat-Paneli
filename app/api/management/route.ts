@@ -1,6 +1,7 @@
 import { channelIds, storeKey } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
 import { readCommissionReport } from "@/lib/commerce/commission-store";
+import { storeRevisions } from "@/lib/commerce/sales-lines";
 import { listChannels } from "@/lib/commerce/storage";
 import { and, eq, getTableColumns } from "drizzle-orm";
 import { env } from "cloudflare:workers";
@@ -37,8 +38,7 @@ export async function GET(request:Request){
     if(new URL(request.url).searchParams.get("view")==="cockpit"){
       const stores=await listChannels(owner);
       const [saved,commissions]=await Promise.all([entries(),readCommissionReport(owner,stores,{pin:false})]);
-      const revisions=Object.fromEntries(stores.map(store=>[storeKey(store.channel,store.label),store.revision]));
-      return respond({entries:saved,commissions,revisions});
+      return respond({entries:saved,commissions,revisions:storeRevisions(stores)});
     }
     return respond({entries:await entries()});
   }catch{return respond({error:"Rapor kayıtları yüklenemedi."},503);}
