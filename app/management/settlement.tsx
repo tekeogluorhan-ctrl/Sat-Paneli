@@ -2,7 +2,7 @@
 // Yönetim Raporu → Hakediş (#50). Trendyol ekstre CSV'sini seçili mağazanın mevcut sipariş aktarımıyla salt okunur
 // karşılaştırır. Dosya, önizleme ve banka girdisi yalnızca bu sekmenin belleğindedir: mağaza sorgusu, komisyon
 // sabitlemesi, yazma isteği veya tarayıcı deposu yoktur. Üretim ve statik demo aynı bileşeni ve hesabı kullanır.
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import { CircleAlert, Download, FileSpreadsheet, Info, Landmark, Trash2, Upload } from "lucide-react";
 import { ChannelName, Select, saveCsvText } from "../panel-ui";
 import { OrderDetail } from "../records";
@@ -82,9 +82,8 @@ export default function Settlement({connections, state, setState}: {connections:
   const key = store ? storeKey(store.channel, store.label) : "";
   const input = useRef<HTMLInputElement>(null);
   const [opened, setOpened] = useState<Order | null>(null);
-  const parsed = useMemo(() => state.file ? parseSettlement(state.file.text) : null, [state.file]);
-  const view = useMemo(() => parsed?.ok && store ? reconcile(parsed, {seller: store.label, orders: store.orders, syncedAt: store.syncedAt}, state.bank) : null,
-    [parsed, store, state.bank]);
+  const parsed = state.file ? parseSettlement(state.file.text) : null;
+  const view = parsed?.ok && store ? reconcile(parsed, {seller: store.label, orders: store.orders, syncedAt: store.syncedAt}, state.bank) : null;
   const reset = (next: Partial<SettlementState>) => setState({...emptySettlement, store: key, ...next});
   async function choose(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
