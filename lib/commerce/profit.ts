@@ -1,4 +1,7 @@
-import { amountText, salesNames, type SalesChannel } from "./model";
+import { amountText, recordKey, salesNames, storeKey, type Product, type SalesChannel } from "./model";
+import { basisNames, categoryFor, commissionAmount, type CategoryMapping, type CommissionBasis, type CommissionRule } from "./commission";
+import { netDirectSale } from "./direct-sale";
+import { linkedPhysical, physicalCurrency, physicalValue } from "./inventory";
 
 export type AnalysisChannel = SalesChannel;
 export const analysisNames = salesNames;
@@ -7,6 +10,11 @@ export type ProfitInputs = {
   sale: number; purchase: number; shipping: number; extra: number; commissionBp: number; units: number;
 };
 export type ProfitRecord = ProfitInputs & { id: string; revision: string };
+/**
+ * Yalnızca bellekteki örnek kayıtlarda bulunan isteğe bağlı alan (#38): kayıtlı komisyon oranının matrahı. Sunucudaki
+ * kayıtlarda yoktur; matrah bilinmediği için oran stok satış senaryosunda tek başına kullanılmaz.
+ */
+export type ProfitCommissionBasis = { commissionBasis?: CommissionBasis };
 export type ProfitFilter = "all" | "profit" | "loss" | "even";
 export const maxMoney = 999_999_999;
 export const maxUnits = 100_000;
@@ -279,4 +287,189 @@ export function rebuyScenario({listing, record, result, cost: rawCost, link = nu
   if (usable!.sale !== current) reasons.push(`Kârlılık kaydındaki satış fiyatı ${money(usable!.sale, listing.currency)}; hesapta mağaza fiyatı ${money(current!, listing.currency)} kullanıldı.`);
   return {current, currentProfit, cost, profit: measure({...costs, sale: current!}).profit, breakEven,
     physicalCost: physical, physicalDiff: physical === null ? null : cost! - physical, reasons};
+}
+
+// ── Stok satış senaryosu (#38) ───────────────────────────────────────────────────────────────────
+// Salt okunur tahmin: hiçbir kayıt yazılmaz. Adet her zaman bağlı fiziki kartın güncel, sayılmış adedidir; mağaza
+// ilanının adedi ve kârlılık kaydındaki fiyat, alış maliyeti ve analiz adedi kullanılmaz. Fiyat ilanın güncel katalog
+// kaydından (kendi KDV esasıyla), alış maliyeti fiziki karttan (KDV hariç, TRY) gelir. Kargo ve diğer gider aynı
+// kanal/mağaza/para birimi/SKU kârlılık kaydından ya da kullanıcının geçici girişinden gelir; bir adet için bir birim
+// satıcı kargosu varsayılır. Komisyon önce mağaza, kategori, tarih, fiyat kademesi ve matraha uyan kuraldan; kural yoksa
+// kayıtlı oran, matrahı açıkça belirlenmişse. Birim komisyon kuruşa yuvarlanır, sonra adetle çarpılır. Toplamlar BigInt.
+// Kur veya KDV oranı varsayılmaz; eksik veriyle kâr hesaplanmaz, açıkça girilmiş sıfır kabul edilir.
+
+/** İlan fiyatının KDV esası. Mağaza kataloglarında bilinmez (null); örnek ilanlar KDV hariç işaretlidir. */
+export type PriceBasis = CommissionBasis;
+export type ScenarioProduct = Product & { priceBasis?: PriceBasis };
+/** Yalnızca tarayıcı belleğindeki geçici senaryo girişi (kuruş / baz puan). null: girilmedi. */
+export type ScenarioOverride = {
+  /** KDV hariç birim satış fiyatı. */ net?: number | null;
+  /** İlan fiyatı KDV dahilse KDV oranı (0 açıkça girilebilir). */ vatBp?: number | null;
+  shipping?: number | null; extra?: number | null;
+  /** Kayıtlı komisyon oranının matrahı (kural yoksa). */ commissionBasis?: CommissionBasis | null;
+};
+export type ScenarioGap = "listing" | "price" | "vat" | "commission" | "expense" | "link" | "variant" | "currency" | "count" | "cost";
+export const scenarioGapNames: Record<ScenarioGap, string> = {
+  listing: "İlan yok", price: "Fiyat eksik", vat: "KDV esası belirsiz", commission: "Komisyon eksik", expense: "Gider eksik",
+  link: "Fiziki bağ doğrulanmadı", variant: "Belirsiz varyant", currency: "Farklı para birimi", count: "Sayım bekliyor", cost: "Alış maliyeti eksik",
+};
+export type ScenarioAmount = { unit: number; total: bigint; source: string };
+export type ScenarioCommission = ScenarioAmount & { rateBp: number; basis: CommissionBasis; includedVatBp: number };
+export type StockScenario = {
+  key: string; store: string; channel: SalesChannel; account?: string; currency: string; name: string; sku: string;
+  physicalId: string | null; quantity: number | null;
+  /** İlan fiyatı (kendi esasıyla) ve fiziki adetle çarpımı. */ unitPrice: number | null; priceBasis: PriceBasis | null; sales: bigint | null;
+  netUnit: number | null; netSales: bigint | null; unitCost: number | null; purchase: bigint | null;
+  commission: ScenarioCommission | null; shipping: ScenarioAmount | null; extra: ScenarioAmount | null;
+  unitProfit: number | null; profit: bigint | null;
+  gaps: ScenarioGap[]; reasons: string[];
+  /** Geçici giriş gerekebilecek alanlar. */ needs: { price: boolean; shipping: boolean; extra: boolean; commissionBasis: boolean };
+  /** Komisyon kayıtlı orandan geliyorsa oran (matrah seçimi için). */ recordRateBp: number | null;
+};
+const big = (n: number) => BigInt(n);
+const basisText = (b: PriceBasis | null) => b === null ? "KDV esası belirsiz" : basisNames[b];
+
+/**
+ * Bir ilanın (veya doğrudan satışta fiziki kartın) stok satış senaryosu. physical: fiziki kartlar; storeCatalog: ilanın
+ * mağazasındaki bütün katalog kayıtları (aynı SKU'lu varyant denetimi); records: kârlılık kayıtları; rules/mappings:
+ * komisyon kuralları ve kategori eşlemeleri; at: kural tarihi.
+ */
+export function stockScenario({listing, physical, storeCatalog, records, rules, mappings, at, override = {}}: {
+  listing: ScenarioProduct; physical: Product[]; storeCatalog: Product[]; records: (ProfitRecord & ProfitCommissionBasis)[];
+  rules: CommissionRule[]; mappings: CategoryMapping[]; at: number; override?: ScenarioOverride;
+}): StockScenario {
+  const gaps = new Set<ScenarioGap>(), reasons: string[] = [];
+  const gap = (g: ScenarioGap, why: string) => { if (!gaps.has(g)) reasons.push(why); gaps.add(g); };
+  const direct = listing.channel === "manual";
+  const card = linkedPhysical(listing, physical);
+  const value = card ? physicalValue([card]) : null;
+  const counted = value !== null && value.status !== "uncounted" && value.status !== "no-physical";
+  const quantity = counted ? value!.quantity : null;
+  const unitCost = value && value.status !== "no-physical" ? value.unitCost : null;
+  if (!card) gap("link", direct ? "Fiziki kart bulunamadı." : listing.physicalLinked !== true
+    ? "İlan fiziki stoğa doğrulanmış bir bağla eşleşmedi; kâr hesaplanmadı."
+    : "Aynı SKU'lu fiziki kart bulunamadı veya birden fazla; kâr hesaplanmadı.");
+  else if (!counted) gap("count", "Fiziki sayım yapılmadı; adet bilinmiyor.");
+  if (card && unitCost === null) gap("cost", "Fiziki kartta birim alış maliyeti yok.");
+  const shared = !direct && !!listing.sku && storeCatalog.some(p => recordKey(p) !== recordKey(listing) && p.sku === listing.sku
+    && p.channel === listing.channel && (p.account ?? "") === (listing.account ?? "") && p.currency === listing.currency);
+  if (shared) gap("variant", "Bu mağazada aynı SKU'yu taşıyan başka bir ilan veya varyant var; hangi fiyatın geçerli olduğu bilinemiyor.");
+  const currencyOk = listing.currency === physicalCurrency;
+  if (!currencyOk) gap("currency", `İlan ${listing.currency}, alış maliyeti ${physicalCurrency}. Kur varsayılmaz; kâr hesaplanmadı.`);
+
+  // Fiyat ve KDV esası.
+  const unitPrice = priceMinor(listing.price);
+  const listed: PriceBasis | null = listing.priceBasis ?? null;
+  const vatBp = override.vatBp ?? null;
+  const priceBasis: PriceBasis | null = listed ?? (vatBp !== null ? "gross" : null);
+  if (unitPrice === null) gap("price", "İlanda güncel satış fiyatı yok.");
+  let netUnit: number | null = override.net ?? null, grossUnit: number | null = null;
+  if (unitPrice !== null) {
+    if (priceBasis === "gross") { grossUnit = unitPrice; if (netUnit === null && vatBp !== null) netUnit = netDirectSale(unitPrice, vatBp); }
+    else if (priceBasis === "net") { if (netUnit === null) netUnit = unitPrice; if (vatBp !== null) grossUnit = Number((big(unitPrice) * big(10_000 + vatBp) + big(5_000)) / big(10_000)); }
+  }
+  if (unitPrice !== null && netUnit === null) gap("vat", "İlan fiyatının KDV esası belirsiz: KDV hariç birim fiyatı veya KDV oranını geçici olarak girin.");
+
+  // Kârlılık kaydı: yalnızca kargo, diğer gider ve (kural yoksa) komisyon oranı. Belirsiz varyantta kullanılmaz.
+  const record = !shared && listing.sku ? records.find(r => sameListing(r, {sku: listing.sku, channel: listing.channel, account: listing.account, currency: listing.currency})) ?? null : null;
+  const recordSource = "Kârlılık kaydı";
+  const expense = (field: "shipping" | "extra", label: string): ScenarioAmount | null => {
+    const fromRecord = record ? record[field] : null;
+    const unit = fromRecord ?? override[field] ?? null;
+    if (unit === null) { gap("expense", `${label} yok: bu mağaza, para birimi ve SKU için kârlılık kaydı bulunamadı; tutarı geçici olarak girin (yoksa 0).`); return null; }
+    return {unit, total: big(unit) * big(quantity ?? 0), source: fromRecord !== null ? recordSource : "Geçici giriş"};
+  };
+  const shipping = expense("shipping", "Satıcı kargosu"), extra = expense("extra", "Diğer gider");
+
+  // Komisyon.
+  let commission: ScenarioCommission | null = null, recordRateBp: number | null = null;
+  const at1 = (unit: number, rateBp: number, basis: CommissionBasis, includedVatBp: number, source: string): ScenarioCommission =>
+    ({unit, total: big(unit) * big(quantity ?? 0), rateBp, basis, includedVatBp, source});
+  if (direct) commission = at1(0, 0, "net", 0, "Doğrudan satış: komisyon yok");
+  else {
+    const shop = {channel: listing.channel, account: listing.account ?? ""};
+    const category = categoryFor(listing, shop, mappings);
+    const candidates = category ? rules.filter(r => r.channel === shop.channel && r.account === shop.account && r.currency === listing.currency
+      && r.categoryId === category.id && at >= r.from && (r.until === null || at < r.until)) : [];
+    const amountFor = (b: CommissionBasis) => b === "net" ? netUnit : grossUnit;
+    const rule = candidates.find(r => { const a = amountFor(r.basis); return a !== null && a >= r.minimum && (r.maximum === null || a < r.maximum); });
+    if (rule) commission = at1(commissionAmount(amountFor(rule.basis)!, rule.rateBp, rule.includedVatBp), rule.rateBp, rule.basis, rule.includedVatBp,
+      `Komisyon kuralı · ${rule.categoryName} · ${basisNames[rule.basis]}${rule.note ? " · " + rule.note : ""}`);
+    else if (candidates.some(r => amountFor(r.basis) === null)) gap("commission", "Bu kategori için komisyon kuralı var ama matrahı (KDV hariç/dahil fiyat) bilinmiyor; fiyat kademesi seçilemedi.");
+    else if (record) {
+      recordRateBp = record.commissionBp;
+      const basis = override.commissionBasis ?? record.commissionBasis ?? null;
+      if (basis === null) gap("commission", `Uyan komisyon kuralı yok. Kayıtlı oran %${(record.commissionBp / 100).toLocaleString("tr-TR")}; matrahını (KDV hariç/dahil) seçin.`);
+      else if (amountFor(basis) === null) gap("commission", `Kayıtlı oranın matrahı ${basisNames[basis]}; bu tutar bilinmiyor.`);
+      else commission = at1(commissionAmount(amountFor(basis)!, record.commissionBp, 0), record.commissionBp, basis, 0, `Kârlılık kaydındaki oran · ${basisNames[basis]}`);
+    } else gap("commission", category ? "Mağaza, kategori, tarih ve fiyat kademesine uyan komisyon kuralı veya kayıtlı oran yok."
+      : "Ürün kategorisi ve kayıtlı komisyon oranı yok.");
+  }
+
+  const q = quantity === null ? null : big(quantity);
+  const computable = gaps.size === 0 && netUnit !== null && unitCost !== null && commission && shipping && extra && q !== null;
+  const unitProfit = computable ? netUnit! - unitCost! - commission!.unit - shipping!.unit - extra!.unit : null;
+  if (quantity === 0) reasons.push("Fiziki stok 0 adet; tutarlar sıfırdır.");
+  if (record && unitPrice !== null && record.sale !== unitPrice) reasons.push(`Kârlılık kaydındaki satış fiyatı (${money(record.sale, listing.currency)}) kullanılmadı; ilanın güncel fiyatı esas alındı.`);
+  return {
+    key: recordKey(listing), store: storeKey(listing.channel, direct ? undefined : listing.account), channel: listing.channel,
+    ...(direct ? {} : {account: listing.account}), currency: listing.currency, name: listing.name, sku: listing.sku,
+    physicalId: card ? recordKey(card) : null, quantity,
+    unitPrice, priceBasis, sales: unitPrice !== null && q !== null ? big(unitPrice) * q : null,
+    netUnit, netSales: netUnit !== null && q !== null ? big(netUnit) * q : null,
+    unitCost, purchase: unitCost !== null && q !== null ? big(unitCost) * q : null,
+    commission, shipping, extra, unitProfit, profit: unitProfit !== null ? big(unitProfit) * q! : null,
+    gaps: [...gaps], reasons,
+    needs: {price: unitPrice !== null && listed === null, shipping: !record, extra: !record, commissionBasis: recordRateBp !== null && !record?.commissionBasis},
+    recordRateBp,
+  };
+}
+export const scenarioBasisText = basisText;
+
+export type ScenarioStore = { key: string; channel: SalesChannel; account?: string; label: string };
+export type StoreScenarioSummary = ScenarioStore & {
+  currency: string; skus: number; units: number; netSales: bigint; purchase: bigint; commission: bigint; shipping: bigint; extra: bigint; profit: bigint;
+  gaps: Partial<Record<ScenarioGap, {skus: number; units: number}>>; complete: boolean; signature: string; best: boolean;
+};
+/**
+ * Fiziki envanter özeti: filtreye uyan bütün fiziki kartlar (tüm sayfalar) her mağaza senaryosunda bir kez sayılır.
+ * Mağazada aynı SKU'lu ilan yoksa "İlan yok". Mağaza toplamları birbirine eklenmez. "En yüksek tahmini kâr" yalnızca
+ * kapsamı tam, aynı stok kümesi (fiziki kayıt + adet), aynı para birimi ve aynı (KDV hariç) esastaki mağazalar arasında
+ * tek bir en yüksek değer varsa verilir.
+ */
+export function storeScenarioSummaries({cards, stores, catalog, physical, records, rules, mappings, at, overrides}: {
+  cards: Product[]; stores: ScenarioStore[]; catalog: ScenarioProduct[]; physical: Product[]; records: (ProfitRecord & ProfitCommissionBasis)[];
+  rules: CommissionRule[]; mappings: CategoryMapping[]; at: number; overrides: Record<string, ScenarioOverride>;
+}): StoreScenarioSummary[] {
+  const unique = new Map<string, Product>();
+  for (const c of cards) if (c.channel === "manual" && !unique.has(recordKey(c))) unique.set(recordKey(c), c);
+  const zero = big(0);
+  const out = stores.map(store => {
+    const s: StoreScenarioSummary = {...store, currency: physicalCurrency, skus: 0, units: 0, netSales: zero, purchase: zero, commission: zero,
+      shipping: zero, extra: zero, profit: zero, gaps: {}, complete: true, signature: "", best: false};
+    const parts: string[] = [];
+    const addGap = (g: ScenarioGap, units: number) => { const v = s.gaps[g] ?? {skus: 0, units: 0}; v.skus++; v.units += units; s.gaps[g] = v; };
+    const storeCatalog = catalog.filter(p => storeKey(p.channel, p.account) === store.key);
+    for (const card of unique.values()) {
+      const units = Math.max(0, card.quantity ?? 0);
+      const listings = store.channel === "manual" ? [card] : storeCatalog.filter(p => !!card.sku && p.sku === card.sku);
+      if (!listings.length) { addGap("listing", units); continue; }
+      const sc = stockScenario({listing: listings[0], physical, storeCatalog, records, rules, mappings, at, override: overrides[recordKey(listings[0])]});
+      if (sc.profit === null) { addGap(sc.gaps[0] ?? "price", units); continue; }
+      s.skus++; s.units += sc.quantity!; parts.push(recordKey(card) + ":" + sc.quantity);
+      s.netSales += sc.netSales!; s.purchase += sc.purchase!; s.commission += sc.commission!.total;
+      s.shipping += sc.shipping!.total; s.extra += sc.extra!.total; s.profit += sc.profit;
+    }
+    s.complete = Object.keys(s.gaps).length === 0 && s.skus > 0;
+    s.signature = JSON.stringify([s.currency, "net", parts.sort()]);
+    return s;
+  });
+  const comparable = out.filter(s => s.complete);
+  const sameSet = comparable.length >= 2 && comparable.every(s => s.signature === comparable[0].signature);
+  if (sameSet) {
+    const max = comparable.reduce((m, s) => s.profit > m ? s.profit : m, comparable[0].profit);
+    const top = comparable.filter(s => s.profit === max);
+    if (top.length === 1) top[0].best = true;
+  }
+  return out;
 }
