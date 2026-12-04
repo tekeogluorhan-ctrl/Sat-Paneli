@@ -470,3 +470,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi. Ekranlar ağ adresi bilmiyor; istemci dışarıdan veriliyor.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Sipariş kârı hesaplanırken orandan bulunan komisyon siparişe sabitleniyor (üretimdeki gibi). Bu yüzden demoda oranı değiştirdikten sonra yalnızca henüz raporlanmamış siparişler yeni oranla hesaplanıyor. Demo Sites yayını ChatGPT'de.
+
+## 2026-12-04 · #48 PR #49 inceleme düzeltmeleri: örnek KDV esası, doğrulanmış giderler ve fiziki kârlılık kaydı · PR #49 · Yazan: Claude
+- Ne değişti:
+  - 4804161946: `demo/demo-backend.ts` örnek ilanlara ve örnek fiziki kartlara KDV hariç fiyat esası ekliyor. `scenario()` değişmemiş örnek kârlılık kayıtlarını doğrulanmış KDV hariç gider ve oran matrahıyla veriyor; fiziki EV-405 doğrudan satış kaydı eklendi. Fiziki envanter → EV-405 (34 adet, ₺15.810,00 satış) girişsiz: Trendyol ₺4.392,80, Hepsiburada ₺4.187,10, Doğrudan satış ₺5.644,00 (en yüksek). Shopify USD satışı ($408,00) ayrı, kâr yok. Trendyol tutarı main'deki ₺4.233,00'ten farklı, çünkü demo artık Trendyol için %12 kupa komisyon kuralını ve ₺45 kargo kaydını kullanıyor.
+  - 4804161954: Piyasa kayıtları aynı çalışma alanından (`s.profits`) geliyor. Fiziki EV-405 → Piyasada ara: mevcut birim kâr ₺166,00, ₺250,00 maliyette ₺136,00, kayıtlı maliyete göre +₺30,00.
+  - Üretim doğrulamaları korunuyor: kullanıcının eklediği fiziki kart KDV esası, düzenlenen örnek kayıt gider onayı istiyor.
+  - Testler: `tests/demo-backend.test.ts` 3 yeni test; demo E2E 1280 ve 360 px'te iki akış (145/145).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında. Bu oturumda GitHub entegrasyonu issue etiketlerini değiştiremedi (403); #48 etiket geçişi ChatGPT/Orhan'da.
