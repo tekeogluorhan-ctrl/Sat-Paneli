@@ -21,6 +21,12 @@ import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 
 // ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
+/** Komut gövdesinden `action` alanını çıkarır (kayıt yalnızca veri alanlarını tutar). */
+function withoutAction<T extends {action: unknown}>(command: T): Omit<T, "action"> {
+  const copy: Partial<T> = {...command};
+  delete copy.action;
+  return copy as Omit<T, "action">;
+}
 const cup = {id: "demo-cups", name: "Kupa ve fincan"}, board = {id: "demo-boards", name: "Sunum ve servis"},
   home = {id: "demo-home", name: "Ev tekstili ve dekor"};
 const categoryOf: Record<string, typeof cup> = {"EV-207": cup, "EV-405": cup, "EV-118": cup, "MT-132": board, "MT-306": board, "MT-218": board};
@@ -384,7 +390,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       if (!shop) return reply({error: "Bağlı mağaza bulunamadı."}, 404);
       if (c.action === "map") {
         if (!shop.products.some(p => p.id === c.productId)) return reply({error: "Ürün mağaza kataloğunda bulunamadı."}, 404);
-        const {action: _, ...mapping} = c;
+        const mapping = withoutAction(c);
         s.mappings = [...s.mappings.filter(m => !(m.channel === c.channel && m.account === c.account && m.productId === c.productId)), mapping];
         return reply({saved: true});
       }
@@ -394,7 +400,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         (x.until === null || c.from < x.until) && (c.until === null || x.from < c.until) &&
         (x.basis !== c.basis || (x.maximum === null || c.minimum < x.maximum) && (c.maximum === null || x.minimum < c.maximum)));
       if (overlap) return reply({error: "Aynı mağaza, kategori ve para biriminde çakışan bir dönem veya fiyat aralığı var."}, 409);
-      const {action: _, ...rule} = c;
+      const rule = withoutAction(c);
       s.rules.push({...rule, id: newId(), revision: newId()});
       return reply({saved: true}, 201);
     },
