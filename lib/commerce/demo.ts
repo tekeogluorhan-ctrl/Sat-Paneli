@@ -166,11 +166,11 @@ export function exampleProfitRecords(catalog: Product[], spec: ExamplePhysicalSp
 }
 
 /**
- * Stok satış senaryosunun örnek verisi (#38): örnek kârlılık girdileri, oranlarının matrahı açıkça KDV hariç işaretli
- * olarak (örnek fiyatlar da KDV hariçtir). Komisyon kuralı ve kategori eşlemesi yok; hiçbir istek gönderilmez.
+ * Stok satış senaryosunun örnek verisi (#38): örnek kârlılık girdileri; oran matrahı ve giderleri doğrulanmış KDV hariç
+ * olarak işaretli (örnek fiyatlar da KDV hariçtir). Komisyon kuralı ve kategori eşlemesi yok; hiçbir istek gönderilmez.
  */
 export const exampleScenarioData = (catalog: Product[]) => ({
-  records: exampleProfitRecords(catalog).map((r): ProfitRecord & ProfitCommissionBasis => ({...r, commissionBasis: "net"})),
+  records: exampleProfitRecords(catalog).map((r): ProfitRecord & ProfitCommissionBasis => ({...r, commissionBasis: "net", expenseBasis: "net"})),
   rules: [] as CommissionRule[], mappings: [] as CategoryMapping[],
 });
 

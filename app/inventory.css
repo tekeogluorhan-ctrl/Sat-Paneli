@@ -678,6 +678,10 @@
 .scenario-inputs legend small { font-weight: 500; color: var(--muted); }
 .scenario-inputs label { display: grid; gap: 4px; font-size: .78rem; color: var(--muted); }
 .scenario-inputs input, .scenario-inputs select { min-height: 38px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font: inherit; font-size: .88rem; color: var(--ink); background: var(--surface); width: 100%; }
+.scenario-inputs input:disabled { background: var(--bg); color: var(--muted); cursor: not-allowed; }
+.scenario-inputs .scenario-check { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); line-height: 1.4; }
+.scenario-inputs .scenario-check input { width: 18px; min-height: 18px; height: 18px; margin: 1px 0 0; flex: none; padding: 0; }
+.scenario-input-help { font-size: .74rem; color: var(--muted); margin-top: -4px; }
 .scenario-invalid { font-size: .78rem; color: #b42318; margin: 0; }
 @media (max-width: 700px) {
   .scenario-summary { margin: 14px 12px 6px; }

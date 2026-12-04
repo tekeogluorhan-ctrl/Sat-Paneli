@@ -5,7 +5,8 @@ import { exampleScenarioData, exampleWorkspace } from "../lib/commerce/demo";
 import { physicalValue } from "../lib/commerce/inventory";
 import type { CommissionRule } from "../lib/commerce/commission";
 import type { Product } from "../lib/commerce/model";
-import { stockScenario, storeScenarioSummaries, type ProfitRecord, type ScenarioProduct } from "../lib/commerce/profit";
+import { scenarioOptions } from "../app/stock-scenario";
+import { stockScenario, storeListingsFor, storeScenarioSummaries, type ProfitCommissionBasis, type ProfitRecord, type ScenarioOverride, type ScenarioProduct } from "../lib/commerce/profit";
 
 const at = Date.UTC(2026, 11, 4);
 const big = (n: number | string) => BigInt(n);
@@ -32,7 +33,7 @@ test("EV-405 kabul örneği: Trendyol 4.233,00, Shopify 5.679,70; iki senaryo da
   assert.equal(trendyol.priceBasis, "net");
   assert.equal(trendyol.purchase, big(748000));
   assert.deepEqual([trendyol.commission!.rateBp, trendyol.commission!.unit, trendyol.commission!.total], [1000, 4650, big(158100)]);
-  assert.deepEqual([trendyol.shipping!.unit, trendyol.shipping!.total, trendyol.shipping!.source], [5900, big(200600), "Kârlılık kaydı"]);
+  assert.deepEqual([trendyol.shipping!.unit, trendyol.shipping!.total, trendyol.shipping!.source], [5900, big(200600), "Kârlılık kaydı · KDV hariç (doğrulanmış örnek)"]);
   assert.deepEqual([trendyol.extra!.unit, trendyol.extra!.total], [1500, big(51000)]);
   assert.equal(trendyol.unitProfit, 12450);
   assert.equal(trendyol.profit, big(423300), "4.233,00");
@@ -69,10 +70,12 @@ const record = (over: Partial<ProfitRecord> = {}): ProfitRecord => ({id: "r", re
   currency: "TRY", sale: 1, purchase: 1, shipping: 5000, extra: 1000, commissionBp: 1000, units: 1, ...over});
 const rule = (over: Partial<CommissionRule> = {}): CommissionRule => ({id: "c", revision: "x", channel: "trendyol", account: "Mağaza A", categoryId: "cups",
   categoryName: "Kupa", currency: "TRY", from: 0, until: null, minimum: 0, maximum: null, basis: "net", rateBp: 1500, includedVatBp: 0, note: "", ...over});
-const run = (o: {l?: ScenarioProduct; cards?: Product[]; catalog?: Product[]; records?: ProfitRecord[]; rules?: CommissionRule[]; override?: Parameters<typeof stockScenario>[0]["override"]} = {}) => {
+// Gerçek kayıtların gider esası bilinmez; yalın kurgular kayıttaki giderin KDV hariç olduğunu onaylanmış varsayar
+// (legacy: true ile onaysız eski kayıt davranışı denenir).
+const run = (o: {l?: ScenarioProduct; cards?: Product[]; catalog?: Product[]; records?: (ProfitRecord & ProfitCommissionBasis)[]; rules?: CommissionRule[]; override?: ScenarioOverride; legacy?: boolean} = {}) => {
   const l = o.l ?? listing();
   return stockScenario({listing: l, physical: o.cards ?? [card()], storeCatalog: o.catalog ?? [l], records: o.records ?? [record()],
-    rules: o.rules ?? [], mappings: [], at, override: o.override});
+    rules: o.rules ?? [], mappings: [], at, override: o.legacy ? o.override : {confirmRecordNet: true, ...o.override}});
 };
 
 test("KDV esası belirsiz ilan: kâr boş; KDV oranı veya KDV hariç fiyat geçici girilince hesaplanır", () => {
@@ -105,12 +108,12 @@ test("eksik gider: kayıt yoksa kâr boş ve geçici giriş istenir; açıkça g
   assert.ok(onlyShipping.gaps.includes("expense"), "diğer gider hâlâ eksik");
   const zero = run({l, records: [], rules: [rule()], override: {shipping: 0, extra: 0}});
   assert.deepEqual(zero.gaps, []);
-  assert.deepEqual([zero.shipping!.source, zero.shipping!.unit, zero.extra!.unit], ["Geçici giriş", 0, 0]);
+  assert.deepEqual([zero.shipping!.source, zero.shipping!.unit, zero.extra!.unit], ["Geçici giriş · KDV hariç", 0, 0]);
   assert.equal(zero.profit, big((40000 - 20000 - 6000) * 10));
-  // Kayıttaki açık sıfır da kabul edilir.
+  // Kayıttaki sıfır, KDV hariç ve gerçek sıfır olduğu onaylanınca kabul edilir.
   const recordZero = run({l, records: [record({shipping: 0, extra: 0})], rules: [rule()]});
   assert.equal(recordZero.profit, big((40000 - 20000 - 6000) * 10));
-  assert.equal(recordZero.shipping!.source, "Kârlılık kaydı");
+  assert.equal(recordZero.shipping!.source, "Kârlılık kaydı · KDV hariç onaylandı (geçici)");
 });
 
 test("sıfır stok: tutarlar sıfır; zarar: negatif kâr", () => {
@@ -197,7 +200,7 @@ test("mağaza özeti: tüm sayfalar, aynı fiziki kayıt bir kez, mağazalar top
     {key: JSON.stringify(["trendyol", "Mağaza A"]), channel: "trendyol" as const, account: "Mağaza A", label: "Trendyol"},
     {key: JSON.stringify(["shopify", "Mağaza S"]), channel: "shopify" as const, account: "Mağaza S", label: "Shopify"},
   ];
-  const overrides = Object.fromEntries([...ty, ...sh].map(l => ["[" + JSON.stringify(l.channel) + "," + JSON.stringify(l.account) + "," + JSON.stringify(l.id) + "]", {commissionBasis: "net" as const}]));
+  const overrides = Object.fromEntries([...ty, ...sh].map(l => ["[" + JSON.stringify(l.channel) + "," + JSON.stringify(l.account) + "," + JSON.stringify(l.id) + "]", {commissionBasis: "net" as const, confirmRecordNet: true}]));
   const summary = storeScenarioSummaries({cards: [...cards, ...cards], stores, catalog: [...ty, ...sh], physical: cards, records, rules: [], mappings: [], at, overrides});
   const units = cards.reduce((n, c) => n + (c.quantity ?? 0), 0);
   const [a, b] = summary;
@@ -229,4 +232,138 @@ test("örnek hesap özeti: EV-405 dahil, Trendyol ve Shopify ayrı toplam", () =
     assert.equal(s.purchase, big(8959000), "fiziki değer toplamı ₺89.590,00");
   }
   assert.equal(summary.filter(s => s.best).length, 1);
+});
+
+// ── İnceleme düzeltmeleri (PR #39) ────────────────────────────────────────────────────────────────
+
+test("eski kayıt giderleri: KDV esası doğrulanmadan kullanılmaz; açık sıfır ile belirsiz eski sıfır ayrılır", () => {
+  const l = listing({priceBasis: "net"}), rules = [rule()];
+  // Eski kayıt (gider esası yok): tutar kaynak olarak gösterilir, senaryoda kullanılmaz, kayıt değişmez.
+  const legacyRecord = record({shipping: 0, extra: 1000});
+  const legacy = run({l, rules, records: [legacyRecord], legacy: true});
+  assert.ok(legacy.gaps.includes("expense"));
+  assert.equal(legacy.profit, null);
+  assert.deepEqual(legacy.recordExpenses, {shipping: 0, extra: 1000});
+  assert.deepEqual([legacy.needs.shipping, legacy.needs.extra], [true, true]);
+  assert.ok(legacy.reasons.some(r => r.includes("₺0,00 (boş bırakılmış olabilir)")), "belirsiz sıfır açıkça yazılır");
+  assert.ok(legacy.reasons.some(r => r.includes("₺10,00") && r.includes("KDV esasını tutmuyor")));
+  assert.deepEqual([legacyRecord.shipping, legacyRecord.extra], [0, 1000], "kayıt değişmez");
+  // Geçici onay: aynı tutarlar KDV hariç kabul edilir.
+  const confirmed = run({l, rules, records: [legacyRecord], legacy: true, override: {confirmRecordNet: true}});
+  assert.deepEqual(confirmed.gaps, []);
+  assert.equal(confirmed.profit, big((40000 - 20000 - 6000 - 0 - 1000) * 10));
+  // Geçici KDV hariç giriş kaydın yerine geçer; yalnızca biri girilirse diğeri hâlâ eksik.
+  const typed = run({l, rules, records: [legacyRecord], legacy: true, override: {shipping: 2500, extra: 0}});
+  assert.deepEqual(typed.gaps, []);
+  assert.deepEqual([typed.shipping!.unit, typed.extra!.unit, typed.shipping!.source], [2500, 0, "Geçici giriş · KDV hariç"]);
+  assert.equal(typed.profit, big((40000 - 20000 - 6000 - 2500) * 10));
+  const half = run({l, rules, records: [legacyRecord], legacy: true, override: {shipping: 0}});
+  assert.ok(half.gaps.includes("expense"), "açık sıfır kargo, diğer gider hâlâ doğrulanmadı");
+  assert.equal(half.shipping!.unit, 0);
+  assert.equal(half.extra, null);
+  // Doğrulanmış (örnek) kayıt: KDV hariç giderler otomatik; açık sıfır kabul edilir.
+  const verified = run({l, rules, records: [{...record({shipping: 0, extra: 0}), expenseBasis: "net"}], legacy: true});
+  assert.deepEqual(verified.gaps, []);
+  assert.equal(verified.recordExpenses, null);
+  assert.deepEqual([verified.needs.shipping, verified.needs.extra], [false, false]);
+  assert.equal(verified.profit, big((40000 - 20000 - 6000) * 10));
+});
+
+test("çelişkili KDV girişi: KDV hariç fiyat ile KDV oranı birlikte kâr üretmez; girişler değişince yeniden hesaplanır", () => {
+  const rules = [rule()];
+  // Esası belirsiz ilan 400, geçici KDV hariç 450 ve KDV %20: çelişki, kâr boş.
+  const both = run({rules, override: {net: 45000, vatBp: 2000}});
+  assert.ok(both.gaps.includes("vat"));
+  assert.deepEqual([both.netUnit, both.profit, both.priceBasis], [null, null, null]);
+  assert.ok(both.reasons.some(r => r.includes("birlikte kullanılamaz")));
+  assert.equal(both.sales, big(400000), "satış tutarı kendi (belirsiz) esasıyla görünür");
+  // Biri kaldırılınca tutarlı hesap.
+  assert.equal(run({rules, override: {net: 45000}}).profit, big((45000 - 20000 - 6750 - 5000 - 1000) * 10));
+  assert.equal(run({rules, override: {vatBp: 2000}}).netUnit, 33333);
+  // KDV hariç ilan: farklı KDV hariç giriş çelişir; aynısı sorun değil.
+  const net = listing({priceBasis: "net"});
+  const netConflict = run({l: net, rules, override: {net: 45000}});
+  assert.ok(netConflict.gaps.includes("vat"));
+  assert.equal(netConflict.profit, null);
+  assert.equal(run({l: net, rules, override: {net: 40000}}).profit, big((40000 - 20000 - 6000 - 5000 - 1000) * 10));
+  // KDV dahil ilan: KDV hariç giriş KDV oranıyla tutarlı olmalı.
+  const gross = listing({priceBasis: "gross"});
+  const grossConflict = run({l: gross, rules, override: {net: 45000, vatBp: 2000}});
+  assert.ok(grossConflict.gaps.includes("vat"));
+  assert.equal(grossConflict.profit, null);
+  const grossOk = run({l: gross, rules, override: {net: 33333, vatBp: 2000}});
+  assert.deepEqual(grossOk.gaps, []);
+  assert.equal(grossOk.netUnit, 33333);
+  assert.equal(run({l: gross, rules}).profit, null, "KDV dahil ilanda oran veya KDV hariç fiyat gerekir");
+});
+
+const stores = [
+  {key: JSON.stringify(["trendyol", "Mağaza A"]), channel: "trendyol" as const, account: "Mağaza A", label: "Trendyol"},
+  {key: JSON.stringify(["manual", ""]), channel: "manual" as const, label: "Doğrudan satış"},
+];
+const summarize = (o: {cards?: Product[]; catalog?: Product[]; records?: ProfitRecord[]; overrides?: Record<string, ScenarioOverride>; rules?: CommissionRule[]}) => {
+  const cards = o.cards ?? [card()];
+  return storeScenarioSummaries({cards, stores, catalog: o.catalog ?? [listing({priceBasis: "net"})], physical: cards, records: o.records ?? [record()],
+    rules: o.rules ?? [rule()], mappings: [], at, overrides: o.overrides ?? {}});
+};
+
+test("mağaza özeti: bilinen satış kâr kapsamından bağımsız, kendi para birimi ve KDV esasıyla", () => {
+  // 10 × 400,00 KDV hariç; gider doğrulanmadı (eski kayıt) → kâr yok ama bilinen satış 4.000,00.
+  const [ty] = summarize({});
+  assert.deepEqual(ty.sales, [{currency: "TRY", basis: "net", amount: big(400000), skus: 1, units: 10}]);
+  assert.deepEqual([ty.skus, ty.units, ty.profit], [0, 0, big(0)], "kâr kapsamı boş");
+  assert.deepEqual(ty.gaps.expense, {skus: 1, units: 10}, "eksik kapsam gerekçesi görünür");
+  // Kayıt yok (gider eksik) ve KDV esası belirsiz ilan: satış yine sayılır, esası belirsiz olarak ayrı.
+  const [noRecord] = summarize({catalog: [listing()], records: []});
+  assert.deepEqual(noRecord.sales, [{currency: "TRY", basis: null, amount: big(400000), skus: 1, units: 10}]);
+  assert.equal(noRecord.skus, 0);
+  assert.ok(noRecord.gaps.vat, "ilk eksik: KDV");
+  // Farklı KDV esasları ve para birimleri toplanmaz.
+  const cards = [card(), card({id: "p2", sku: "K-2", quantity: 5}), card({id: "p3", sku: "K-3", quantity: 2})];
+  const [mixed] = summarize({cards, catalog: [listing({priceBasis: "net"}), listing({id: "t2", sku: "K-2"}), listing({id: "t3", sku: "K-3", currency: "USD", priceBasis: "net"})]});
+  assert.deepEqual(mixed.sales.map(t => [t.currency, t.basis, t.amount, t.units]),
+    [["TRY", "net", big(400000), 10], ["TRY", null, big(200000), 5], ["USD", "net", big(80000), 2]]);
+  // Satış bilinmiyorsa (sayım yok, fiyat yok) toplam boş; gerekçeler görünür.
+  const [none] = summarize({cards: [card({countedAt: null})], catalog: [listing({priceBasis: "net", price: null})]});
+  assert.deepEqual(none.sales, []);
+  assert.ok(none.gaps.count || none.gaps.price);
+  // Kâr hesaplanınca kâr kapsamı ve satış birlikte.
+  const [ok] = summarize({overrides: {[JSON.stringify(["trendyol", "Mağaza A", "t1"])]: {confirmRecordNet: true}}});
+  assert.equal(ok.sales[0].amount, big(400000));
+  assert.deepEqual([ok.skus, ok.units, ok.netSales], [1, 10, big(400000)]);
+});
+
+test("mağaza ilanı seçimi katalog sırasından bağımsız: TRY ilan USD ilandan etkilenmez; aynı para biriminde iki aday belirsiz", () => {
+  const tryL = listing({priceBasis: "net"}), usd = listing({id: "u1", currency: "USD", priceBasis: "net", price: 12});
+  const overrides = {[JSON.stringify(["trendyol", "Mağaza A", "t1"])]: {confirmRecordNet: true}};
+  const expected = big((40000 - 20000 - 6000 - 5000 - 1000) * 10);
+  for (const order of [[tryL, usd], [usd, tryL]]) {
+    const [ty] = summarize({catalog: order, overrides});
+    assert.equal(ty.profit, expected, "TRY ilan, sıra ne olursa olsun");
+    assert.equal(ty.gaps.currency, undefined);
+    assert.deepEqual(ty.sales.map(t => t.currency), ["TRY"], "diğer para birimi TRY maliyetiyle karışmaz");
+    assert.equal(storeListingsFor(card(), order).primary, tryL);
+    assert.deepEqual(storeListingsFor(card(), order).others, [usd]);
+    // Ürün detayı: TRY ilan ve USD ilan ayrı kartlar; sıra bağımsız.
+    const options = scenarioOptions([card()], order, [card()]);
+    assert.deepEqual(options.listings.map(p => p.id), ["t1", "u1"]);
+    const usdScenario = run({l: usd, catalog: order});
+    assert.ok(usdScenario.gaps.includes("currency"));
+    assert.ok(!usdScenario.gaps.includes("variant"), "farklı para birimi varyant sayılmaz");
+    assert.equal(run({l: tryL, catalog: order, rules: [rule()]}).profit, expected);
+  }
+  // Aynı mağaza ve para biriminde iki aday: her iki sırada belirsiz varyant, kâr ve satış toplamı yok.
+  const t2 = listing({id: "t2", price: 410, priceBasis: "net"});
+  for (const order of [[tryL, t2], [t2, tryL]]) {
+    const [ty] = summarize({catalog: order, overrides});
+    assert.deepEqual(ty.gaps.variant, {skus: 1, units: 10});
+    assert.deepEqual([ty.skus, ty.sales], [0, []]);
+    assert.equal(storeListingsFor(card(), order).primary, tryL, "belirlenimci birincil aday");
+    assert.deepEqual(scenarioOptions([card()], order, [card()]).listings.map(p => p.id), ["t1"]);
+  }
+  // Yalnız farklı para birimlerinde iki ilan (TRY yok): para birimi eksik, kur varsayılmaz.
+  const eur = listing({id: "e1", currency: "EUR", priceBasis: "net"});
+  const [onlyForeign] = summarize({catalog: [eur, usd]});
+  assert.deepEqual(onlyForeign.gaps.currency, {skus: 1, units: 10});
+  assert.equal(onlyForeign.skus, 0);
 });

@@ -4,11 +4,11 @@
 // Ürün, kârlılık kaydı, mağaza fiyatı ve stok kaydedilmez.
 import type { ReactNode } from "react";
 import { Award, Info } from "lucide-react";
-import type { CategoryMapping, CommissionBasis, CommissionRule } from "@/lib/commerce/commission";
+import { basisNames, type CategoryMapping, type CommissionBasis, type CommissionRule } from "@/lib/commerce/commission";
 import { linkedPhysical, minorText } from "@/lib/commerce/inventory";
 import { countText, recordKey, storeKey, type Product } from "@/lib/commerce/model";
 import {
-  money, parseMinor, scenarioBasisText, scenarioGapNames, stockScenario, storeScenarioSummaries,
+  money, parseMinor, scenarioBasisText, scenarioGapNames, stockScenario, storeListingsFor, storeScenarioSummaries,
   type ProfitCommissionBasis, type ProfitRecord, type ScenarioGap, type ScenarioOverride, type ScenarioProduct, type ScenarioStore, type StockScenario,
 } from "@/lib/commerce/profit";
 import { ChannelMark, ChannelName } from "./panel-ui";
@@ -20,7 +20,7 @@ export type ScenarioSource =
   | { status: "loading" }
   | { status: "error" | "unavailable"; message: string };
 /** Geçici girişlerin ham metni; yalnızca tarayıcı belleğinde. */
-export type ScenarioDraft = { net?: string; vat?: string; shipping?: string; extra?: string; commissionBasis?: CommissionBasis | "" };
+export type ScenarioDraft = { net?: string; vat?: string; shipping?: string; extra?: string; confirm?: boolean; commissionBasis?: CommissionBasis | "" };
 export type ScenarioDrafts = Record<string, ScenarioDraft>;
 
 /** Ham giriş → senaryo girişi. Boş alan girilmemiş sayılır; geçersiz alan da kullanılmaz (invalid listesinde döner). */
@@ -36,6 +36,7 @@ export function draftOverride(draft: ScenarioDraft | undefined): { override: Sce
   override.vatBp = read(draft?.vat, "KDV oranı", 10_000);
   override.shipping = read(draft?.shipping, "Satıcı kargosu");
   override.extra = read(draft?.extra, "Diğer gider");
+  override.confirmRecordNet = draft?.confirm === true;
   override.commissionBasis = draft?.commissionBasis || null;
   return {override, invalid};
 }
@@ -47,40 +48,64 @@ const unit = (minor: number | null, currency: string) => minor === null ? "—" 
 const sign = (minor: bigint | number | null) => minor === null ? "" : minor < 0 ? " loss" : minor > 0 ? " positive" : " even";
 const rate = (bp: number) => "%" + (bp / 100).toLocaleString("tr-TR", {maximumFractionDigits: 2});
 
-/** Ürün detayındaki senaryo seçenekleri: bağlı fiziki kart (doğrudan satış) + her mağazada aynı SKU'lu ilan. */
+/**
+ * Ürün detayındaki senaryo seçenekleri: bağlı fiziki kart (doğrudan satış) + her mağazada aynı SKU'lu ilan. Seçim katalog
+ * sırasından bağımsızdır (`storeListingsFor`): TRY ilan öncelikli; diğer para birimindeki ilanlar ayrı kart olarak, TRY
+ * maliyetiyle karıştırılmadan gösterilir. Aynı mağaza ve para birimindeki ikinci ilan hesapta belirsiz varyanttır.
+ */
 export function scenarioOptions(entries: Product[], catalog: Product[], physical: Product[]) {
   const own = entries.find(p => p.channel === "manual" && typeof (p as {revision?: unknown}).revision === "string");
   const card = own ?? (entries[0] ? linkedPhysical(entries[0], physical) : null);
   if (!card) return {card: null, listings: entries.filter(p => p.channel !== "manual")};
-  const listings = catalog.filter(p => p.channel !== "manual" && !!card.sku && p.sku === card.sku);
-  // Her mağazadan ilk ilan; aynı mağazadaki ikinci ilan hesapta belirsiz varyant olarak görünür.
-  const first = new Map<string, Product>();
-  for (const p of listings) if (!first.has(storeKey(p.channel, p.account))) first.set(storeKey(p.channel, p.account), p);
-  return {card, listings: [...first.values()]};
+  const stores = new Map<string, Product[]>();
+  for (const p of catalog) if (p.channel !== "manual") {
+    const key = storeKey(p.channel, p.account);
+    stores.set(key, [...(stores.get(key) ?? []), p]);
+  }
+  const listings: Product[] = [];
+  for (const key of [...stores.keys()].sort()) {
+    const {primary, others} = storeListingsFor(card, stores.get(key)!);
+    if (!primary) continue;
+    listings.push(primary);
+    // Diğer para birimleri: her para biriminden belirlenimci bir ilan (aynı para biriminde ikincisi varyant olarak görünür).
+    const seen = new Set([primary.currency]);
+    for (const o of others) if (!seen.has(o.currency)) { seen.add(o.currency); listings.push(o); }
+  }
+  return {card, listings};
 }
 
 function ScenarioInputs({scenario, draft, setDraft}: {scenario: StockScenario; draft: ScenarioDraft; setDraft: (d: ScenarioDraft) => void}) {
   const {invalid} = draftOverride(draft);
+  const variant = scenario.gaps.includes("variant");
   const ask = {
-    price: scenario.needs.price && (scenario.gaps.includes("vat") || !!draft.net || !!draft.vat),
-    shipping: scenario.needs.shipping && !scenario.gaps.includes("variant"),
-    extra: scenario.needs.extra && !scenario.gaps.includes("variant"),
+    price: scenario.needs.price && (scenario.gaps.includes("vat") || !!draft.net?.trim() || !!draft.vat?.trim()),
+    shipping: scenario.needs.shipping && !variant,
+    extra: scenario.needs.extra && !variant,
+    confirm: scenario.recordExpenses !== null && !variant,
     basis: scenario.needs.commissionBasis,
   };
-  if (!ask.price && !ask.shipping && !ask.extra && !ask.basis) return null;
+  if (!ask.price && !ask.shipping && !ask.extra && !ask.confirm && !ask.basis) return null;
+  const hasNet = !!draft.net?.trim(), hasVat = !!draft.vat?.trim();
+  const rec = scenario.recordExpenses;
   const id = (name: string) => "senaryo-" + name + "-" + scenario.key.replace(/[^\p{L}\p{N}]+/gu, "-");
   const set = (patch: ScenarioDraft) => setDraft({...draft, ...patch});
   return <fieldset className="scenario-inputs">
     <legend>Geçici senaryo girişi <small>kaydedilmez</small></legend>
     {ask.price && <>
       <label htmlFor={id("net")}>KDV hariç birim fiyat ({scenario.currency})
-        <input id={id("net")} inputMode="decimal" value={draft.net ?? ""} placeholder="ör. 387,50" onChange={e => set({net: e.target.value})}/></label>
+        <input id={id("net")} inputMode="decimal" value={draft.net ?? ""} placeholder="ör. 387,50" disabled={hasVat && !hasNet}
+          aria-describedby={id("price-help")} onChange={e => set({net: e.target.value})}/></label>
       <label htmlFor={id("vat")}>veya ilan fiyatı KDV dahilse KDV oranı %
-        <input id={id("vat")} inputMode="decimal" value={draft.vat ?? ""} placeholder="ör. 20" onChange={e => set({vat: e.target.value})}/></label>
+        <input id={id("vat")} inputMode="decimal" value={draft.vat ?? ""} placeholder="ör. 20" disabled={hasNet && !hasVat}
+          aria-describedby={id("price-help")} onChange={e => set({vat: e.target.value})}/></label>
+      <small id={id("price-help")} className="scenario-input-help">Yalnızca birini girin; diğer alanı açmak için bu alanı boşaltın.</small>
     </>}
-    {ask.shipping && <label htmlFor={id("shipping")}>Satıcı kargosu, adet başına ({scenario.currency})
+    {ask.confirm && rec && <label className="scenario-check" htmlFor={id("confirm")}>
+      <input id={id("confirm")} type="checkbox" checked={draft.confirm === true} onChange={e => set({confirm: e.target.checked})}/>
+      <span>Kârlılık kaydındaki satıcı kargosu {money(rec.shipping, scenario.currency)} ve diğer gider {money(rec.extra, scenario.currency)} KDV hariçtir{rec.shipping === 0 || rec.extra === 0 ? "; sıfır tutarlar gerçekten sıfırdır" : ""} (yalnızca bu senaryo için)</span></label>}
+    {ask.shipping && <label htmlFor={id("shipping")}>Satıcı kargosu, adet başına, KDV hariç ({scenario.currency})
       <input id={id("shipping")} inputMode="decimal" value={draft.shipping ?? ""} placeholder="Yoksa 0" onChange={e => set({shipping: e.target.value})}/></label>}
-    {ask.extra && <label htmlFor={id("extra")}>Diğer gider, adet başına ({scenario.currency})
+    {ask.extra && <label htmlFor={id("extra")}>Diğer gider, adet başına, KDV hariç ({scenario.currency})
       <input id={id("extra")} inputMode="decimal" value={draft.extra ?? ""} placeholder="Yoksa 0" onChange={e => set({extra: e.target.value})}/></label>}
     {ask.basis && <label htmlFor={id("basis")}>Kayıtlı komisyon oranı ({rate(scenario.recordRateBp ?? 0)}) matrahı
       <select id={id("basis")} value={draft.commissionBasis ?? ""} onChange={e => set({commissionBasis: e.target.value as CommissionBasis | ""})}>
@@ -169,7 +194,7 @@ export function StockScenarioSummary({cards, stores, catalog, physical, source, 
   return <section className="scenario scenario-summary" aria-labelledby="scenario-summary-title">
     {heading}
     <p className="scenario-help"><Info size={15} aria-hidden="true"/>
-      <span>{filtered ? "Filtreye uyan" : "Bütün"} {countText(unique)} fiziki ürünün (tüm sayfalar) her mağazada ayrı ayrı satılması varsayımı. Her fiziki kayıt bir mağaza senaryosunda bir kez sayılır; mağaza toplamları birbirine eklenmez. Tutarlar KDV hariç, TRY. Bir adet için bir birim satıcı kargosu varsayılır.</span></p>
+      <span>{filtered ? "Filtreye uyan" : "Bütün"} {countText(unique)} fiziki ürünün (tüm sayfalar) her mağazada ayrı ayrı satılması varsayımı. Her fiziki kayıt bir mağaza senaryosunda bir kez sayılır; mağaza toplamları birbirine eklenmez. Bilinen satış, fiziki adedi ve ilan fiyatı bilinen ürünleri kendi para birimi ve KDV esasıyla toplar; kâr kapsamı yalnızca kârı hesaplanan ürünleri içerir (KDV hariç, TRY). Bir adet için bir birim satıcı kargosu varsayılır.</span></p>
     <div className="scenario-cards">
       {summaries.map(s => <article key={s.key} className={"scenario-card" + (s.best ? " scenario-best" : "")} aria-label={s.label + " özeti"}>
         <header className="scenario-card-head">
@@ -178,14 +203,17 @@ export function StockScenarioSummary({cards, stores, catalog, physical, source, 
           {s.best && <span className="scenario-best-tag"><Award size={14} aria-hidden="true"/>En yüksek tahmini kâr</span>}
         </header>
         <dl className="scenario-values">
-          <div><dt>Hesaplanan</dt><dd><b>{countText(s.skus)} SKU · {countText(s.units)} adet</b><small>{s.complete ? "Kapsam tam" : "Kısmi kapsam"}</small></dd></div>
-          <div><dt>Potansiyel satış</dt><dd><b>{minorText(s.netSales, s.currency)}</b><small>KDV hariç</small></dd></div>
-          <div><dt>Alış maliyeti</dt><dd><b>{minorText(s.purchase, s.currency)}</b><small>KDV hariç</small></dd></div>
-          <div><dt>Komisyon</dt><dd><b>{minorText(s.commission, s.currency)}</b></dd></div>
-          <div><dt>Satıcı kargosu</dt><dd><b>{minorText(s.shipping, s.currency)}</b></dd></div>
-          <div><dt>Diğer gider</dt><dd><b>{minorText(s.extra, s.currency)}</b></dd></div>
+          {s.sales.length ? s.sales.map(t => <div key={t.currency + String(t.basis)} className="scenario-sales"><dt>Bilinen satış · {t.currency}</dt>
+            <dd><b>{minorText(t.amount, t.currency)}</b><small>{t.basis === null ? "KDV esası belirsiz" : basisNames[t.basis]} · {countText(t.skus)} SKU · {countText(t.units)} adet</small></dd></div>)
+            : <div className="scenario-sales"><dt>Bilinen satış</dt><dd><b>—</b><small>Fiziki adedi ve ilan fiyatı bilinen ürün yok</small></dd></div>}
+          <div><dt>Kâr kapsamı</dt><dd><b>{countText(s.skus)} SKU · {countText(s.units)} adet</b><small>{s.complete ? "Kapsam tam" : "Kısmi kapsam"}</small></dd></div>
+          <div><dt>Kâr kapsamında satış</dt><dd><b>{s.skus ? minorText(s.netSales, s.currency) : "—"}</b><small>KDV hariç · {s.currency}</small></dd></div>
+          <div><dt>Alış maliyeti</dt><dd><b>{s.skus ? minorText(s.purchase, s.currency) : "—"}</b><small>Kâr kapsamı · KDV hariç</small></dd></div>
+          <div><dt>Komisyon</dt><dd><b>{s.skus ? minorText(s.commission, s.currency) : "—"}</b><small>Kâr kapsamı</small></dd></div>
+          <div><dt>Satıcı kargosu</dt><dd><b>{s.skus ? minorText(s.shipping, s.currency) : "—"}</b><small>Kâr kapsamı</small></dd></div>
+          <div><dt>Diğer gider</dt><dd><b>{s.skus ? minorText(s.extra, s.currency) : "—"}</b><small>Kâr kapsamı</small></dd></div>
           <div className="scenario-profit"><dt>Tahmini kâr</dt><dd><b className={sign(s.skus ? s.profit : null)}>{s.skus ? minorText(s.profit, s.currency) : "—"}</b>
-            <small>{s.complete ? "Hesaplanan ürünler" : "Yalnızca hesaplanan ürünler"}</small></dd></div>
+            <small>{s.complete ? "Kâr kapsamı tam · KDV hariç" : "Yalnızca kâr kapsamındaki ürünler · KDV hariç"}</small></dd></div>
         </dl>
         {Object.keys(s.gaps).length > 0 && <ul className="scenario-reasons scenario-missing" aria-label="Hesaplanamayan kapsam">
           {(Object.entries(s.gaps) as [ScenarioGap, {skus: number; units: number}][]).map(([g, v]) =>
