@@ -89,6 +89,10 @@ export function inventoryPivot(rows: InventoryRow[], query: string, filter: Stoc
   return {rows:filtered,counts};
 }
 
+/** Ürünler ve stok “Stok farkı” filtresinin (tüm envanter, arama yok) sayısı; Genel Bakış aynı hesabı kullanır (#46). */
+export const stockDiffCount = (connections: Connected[], example: Product[], direct: Product[] = []) =>
+  inventoryPivot(inventoryRows(inventoryStores(connections, example, direct)), "", "diff").counts.diff;
+
 export function inventoryTotals(rows: InventoryRow[], quantityOf = stockQuantity) {
   const totals = new Map<string, StockTotal>();
   for (const row of rows) {

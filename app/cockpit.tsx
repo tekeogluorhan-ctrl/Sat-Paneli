@@ -1,0 +1,75 @@
+"use client";
+// Genel Bakış kokpiti (#46). Üretim paneli ve statik demo aynı bileşeni kullanır; ağ isteği içermez.
+// Finansal alanlar `cockpitSummary` (lib/commerce/sales-lines.ts) sonucunu gösterir: Satış Satırları listesiyle aynı
+// satır kümesi, dönem ve para birimi. Sipariş ve stok sayıları kendi kapsamlarından gelir. Veri okunamadığında
+// finansal alan arızayı gösterir ve tutar üretmez. Her sayı `onOpen` ile ilgili filtreli listeyi açar.
+import type { ReactNode } from "react";
+import { CircleAlert, ClipboardCheck, GitCompareArrows, PackageOpen, ReceiptText, TrendingDown, Truck, Package, Wallet, ChevronRight } from "lucide-react";
+import { countText } from "@/lib/commerce/model";
+import { money, signClass } from "@/lib/commerce/profit";
+import { expenseNames, type CockpitSummary, type ExpenseKind, type SalesLineFocus } from "@/lib/commerce/sales-lines";
+
+export type CockpitFinance = {status: "loading"} | {status: "error"; message: string} | {status: "ready"; summary: CockpitSummary};
+export type CockpitTarget = {kind: "orders"} | {kind: "stock"} | {kind: "lines"; focus: SalesLineFocus};
+
+const expenseIcons: Record<ExpenseKind, typeof Package> = {cost: Package, shipping: Truck, commission: ReceiptText};
+const expenseFocus: Record<ExpenseKind, SalesLineFocus> = {cost: "missing-cost", shipping: "missing-shipping", commission: "missing-commission"};
+
+function Item({icon: Icon, label, value, note, onClick, disabled}: {
+  icon: typeof Package; label: string; value: ReactNode; note: ReactNode; onClick: () => void; disabled?: boolean;
+}) {
+  return <li><button type="button" className="cockpit-item" onClick={onClick} disabled={disabled}>
+    <span className="cockpit-item-icon" aria-hidden="true"><Icon size={17}/></span>
+    <span className="cockpit-item-text"><b>{label}</b><small>{note}</small></span>
+    <strong className="cockpit-item-value">{value}</strong>
+    <ChevronRight className="cockpit-chevron" size={16} aria-hidden="true"/>
+  </button></li>;
+}
+function Problem({finance}: {finance: CockpitFinance}) {
+  if (finance.status === "loading") return <p className="cockpit-state" role="status">Maliyet, kargo ve komisyon kayıtları okunuyor…</p>;
+  if (finance.status === "error") return <p className="cockpit-state cockpit-error" role="alert"><CircleAlert size={16} aria-hidden="true"/>
+    {finance.message} Finansal tutarlar gösterilmiyor.</p>;
+  return null;
+}
+
+export function Cockpit({finance, currency, period, openOrders, stockDiff, onOpen, demo = false}: {
+  finance: CockpitFinance; currency: string; period: string; openOrders: number; stockDiff: number;
+  onOpen: (target: CockpitTarget) => void; demo?: boolean;
+}) {
+  const s = finance.status === "ready" ? finance.summary : null;
+  const lines = (focus: SalesLineFocus) => () => onOpen({kind: "lines", focus});
+  const profit = s?.profit;
+  return <section className="cockpit" aria-label="Genel bakış kokpiti">
+    <article className="panel cockpit-area cockpit-profit" aria-labelledby="cockpit-profit-title">
+      <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><Wallet size={18}/></span>
+        <div><h2 id="cockpit-profit-title">Net kâr</h2><p>{period} · {currency} · KDV hariç{demo ? " · Örnek veri" : ""}</p></div></div>
+      {profit ? <button type="button" className="cockpit-profit-card" onClick={lines("coverage")}
+        aria-label={"Net kâr " + (profit.amount === null ? "hesaplanamadı" : money(profit.amount, currency)) + ", satış satırlarını aç"}>
+        <strong className={profit.amount === null ? "" : signClass(profit.amount)} data-cockpit="profit">{profit.amount === null ? "—" : money(profit.amount, currency)}</strong>
+        <span className="cockpit-coverage" data-cockpit="coverage">{countText(profit.computed)} / {countText(profit.total)} satır hesaplandı
+          {profit.estimated ? <> · <span className="sales-line-badge">{countText(profit.estimated)} tahmini</span></> : null}</span>
+        <progress value={profit.computed} max={Math.max(profit.total, 1)} aria-hidden="true"/>
+        <span className="cockpit-link">Satış satırlarını aç <ChevronRight size={15} aria-hidden="true"/></span>
+      </button> : <Problem finance={finance}/>}
+    </article>
+    <article className="panel cockpit-area cockpit-todo" aria-labelledby="cockpit-todo-title">
+      <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><ClipboardCheck size={18}/></span>
+        <div><h2 id="cockpit-todo-title">Bugün yapılacaklar</h2><p>Bekleyen işler ve dikkat isteyen kayıtlar</p></div></div>
+      <ul className="cockpit-list">
+        <Item icon={PackageOpen} label="Hazırlanacak sipariş" note="Yeni ve hazırlanan · tekil sipariş" value={countText(openOrders)} onClick={() => onOpen({kind: "orders"})}/>
+        <Item icon={GitCompareArrows} label="Stok farkı" note="Fark görülen ürün kodu" value={countText(stockDiff)} onClick={() => onOpen({kind: "stock"})}/>
+        {s ? <Item icon={TrendingDown} label="Zarar eden satış satırı" onClick={lines("loss")} value={countText(s.loss.rows)}
+          note={<>{s.loss.rows ? money(s.loss.amount, currency) : "Zarar eden satır yok"}{s.loss.estimated ? <> · <span className="sales-line-badge">{countText(s.loss.estimated)} tahmini</span></> : null}</>}/>
+          : <li><Problem finance={finance}/></li>}
+      </ul>
+    </article>
+    <article className="panel cockpit-area cockpit-missing" aria-labelledby="cockpit-missing-title">
+      <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><CircleAlert size={18}/></span>
+        <div><h2 id="cockpit-missing-title">Eksik giderler</h2>
+          <p>{s ? <button type="button" className="text-btn cockpit-missing-all" onClick={lines("missing")}>{countText(s.missing.rows)} satırda gider eksik</button> : "Gideri tamamlanacak satış satırları"}</p></div></div>
+      {s ? <ul className="cockpit-list">{(["cost", "shipping", "commission"] as const).map(kind =>
+        <Item key={kind} icon={expenseIcons[kind]} label={expenseNames[kind]} note={s.missing[kind] ? "Satırları aç ve tamamla" : "Eksik yok"}
+          value={countText(s.missing[kind])} onClick={lines(expenseFocus[kind])}/>)}</ul> : <Problem finance={finance}/>}
+    </article>
+  </section>;
+}

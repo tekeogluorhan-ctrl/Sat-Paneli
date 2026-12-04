@@ -4,8 +4,9 @@
 // Tutarlar siparişin para biriminde, KDV hariç, iki ondalık ölçekte tam sayıdır (kuruş). Bilinmeyen tutar null kalır;
 // doğrulanmış sıfır 0'dır. Para birimleri hiçbir toplamda birleştirilmez.
 import { commissionKey, commissionReview, sampleCommissionRules, selectCommissionRule, type CommissionResult } from "./commission";
-import { dateFloor, lineKey, reportRows, type ReportEntry, type SalesLine, type Shipment } from "./management";
-import { day, startOfDay, storeKey, type Product, type SalesChannel, type Status } from "./model";
+import { dateFloor, lineKey, managementDemo, reportRows, type ReportEntry, type SalesLine, type Shipment } from "./management";
+import { day, startOfDay, storeKey, type Connected, type Product, type SalesChannel, type Status } from "./model";
+import type { DirectPanel } from "./direct-sale";
 import { initialOrderProfit } from "./order-profit";
 
 export type LineState = "sale" | "partial" | "returned" | "cancelled" | "pending";
@@ -256,6 +257,33 @@ export function cockpitSummary(report: SalesLineReport, scope: CockpitScope): Co
     missing: {cost: count("missing-cost"), shipping: count("missing-shipping"), commission: count("missing-commission"), rows: count("missing")},
     open: {orders: uniqueOrders(focusSalesLines(rows, "open"))},
   };
+}
+
+/**
+ * Paneldeki Yönetim Raporu ve Genel Bakış kokpiti (#46) için ortak rapor girdisi. Gerçek hesapta bağlı mağaza
+ * siparişleri, elden satışlar ve sunucudan okunan rapor kayıtları; örnek hesapta yerel örnek veri. Komisyon gerçek
+ * hesapta sunucunun satır sonuçlarından, örnek hesapta örnek kurallardan gelir. İki ekran da bu girdiyi kullanır.
+ */
+export function panelReportInput({demo, now, connections, direct, entries, commissions}: {
+  demo: boolean; now: number; connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">;
+  entries: ReportEntry[]; commissions: CommissionResult[];
+}): SalesLineInput & {byLine: Map<string, CommissionResult>} {
+  const data = demo ? managementDemo(now) : {
+    shipments: [...connections.flatMap(c => c.orders.map(o => ({...o, account: c.label}))), ...direct.orders],
+    products: [...connections.flatMap(c => c.products), ...direct.products], entries,
+  };
+  const byLine = demo ? sampleCommissionMap(data.shipments) : new Map(commissions.map(r => [r.key, r]));
+  return {...data, byLine, commission: (s, l) => byLine.get(commissionKey(s, l))};
+}
+/** Örnek panel hesabının satır komisyonları: örnek kurallar ve `commissionReview`; istek yapılmaz. */
+export function sampleCommissionMap(shipments: Shipment[]) {
+  const rules = sampleCommissionRules();
+  return new Map(shipments.flatMap(shipment => (shipment.lines ?? []).map(line => {
+    const category = line.category, rule = category ? selectCommissionRule(rules, {...shipment, categoryId: category.id,
+      units: line.units ?? 0, net: line.sales, gross: line.commissionGross ?? null}) : undefined;
+    const result = commissionReview(shipment, line, rule, category);
+    return [result.key, result] as const;
+  })));
 }
 
 /** Örnek hesapta (panel ve statik demo) satır komisyonu: örnek kurallar, `commissionReview`; canlı istek yok. */

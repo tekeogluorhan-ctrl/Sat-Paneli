@@ -1,20 +1,24 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
-import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, stockGroups, storeKey } from "@/lib/commerce/model";
-import type { StockFilter } from "@/lib/commerce/inventory";
+import { type Connected, type Order, type Product, type SalesChannel, countOrders, names, dateTime, since, storeKey } from "@/lib/commerce/model";
+import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { siteName, viewFromLocation } from "@/lib/site-name";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
+import { Cockpit, type CockpitFinance, type CockpitTarget } from "./cockpit";
+import { useReportData } from "./management/report-data";
+import { istanbulDate } from "@/lib/commerce/management";
+import { cockpitSummary, panelReportInput, salesLineRange, salesLineReport } from "@/lib/commerce/sales-lines";
 import { OrderDetail, Orders, Recent } from "./records";
 import { Inventory } from "./inventory";
 import { loadScenarioData } from "./scenario-client";
 import type { ScenarioSource } from "./stock-scenario";
 import DirectSales, { PhysicalInventory } from "./direct-sales";
 import { Channels, type ConnectionAction } from "./channel-settings";
-import ManagementTab from "./management/tab";
+import ManagementTab, { type ManagementTarget } from "./management/tab";
 import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
@@ -65,7 +69,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     setPage(v);setDetail(null);
   }
   function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
-  function navGo(v:View){if(v==="siparisler")goOrders();else {if(v==="urunler")setStockFilter("all");go(v);}}
+  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler")setStockFilter("all");go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
@@ -92,7 +96,28 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   const currencies=[...new Set([...data.orders.map(o=>o.currency),...data.products.map(p=>p.currency)])].sort();
   const code=currencies.includes(chosenCode)?chosenCode:(currencies[0]||"TRY");
   const rows=useMemo(()=>data.orders.filter(o=>o.at>=since(now,period)&&o.at<=now&&o.currency===code).sort((a,b)=>b.at-a.at),[data,now,period,code]);
-  const groups=useMemo(()=>stockGroups(data.products),[data]);
+  // Genel Bakış kokpiti (#46). Finansal alanlar Yönetim Raporu ile aynı rapor verisini ve Satış Satırları hesabını kullanır.
+  // Açılış salt okunurdur (`view=cockpit`); kayıt sonrası aynı veri hem kokpiti hem listeyi günceller.
+  const report=useReportData();
+  const [reportTarget,setReportTarget]=useState<ManagementTarget|null>(null);
+  const reportNeeded=signedIn&&!demo&&stocked.length>0;
+  const {load:loadReport}=report;
+  useEffect(()=>{if(page==="ozet"&&reportNeeded)loadReport("read");},[page,reportNeeded,stocked,loadReport]);
+  const reportInput=useMemo(()=>panelReportInput({demo,now,connections:stocked,direct,entries:report.entries,commissions:report.commissions}),
+    [demo,now,stocked,direct,report.entries,report.commissions]);
+  const linesReport=useMemo(()=>salesLineReport(reportInput),[reportInput]);
+  const cockpitRange={start:istanbulDate(since(now,period)),end:istanbulDate(now)};
+  const finance:CockpitFinance=reportNeeded&&report.status==="error"?{status:"error",message:report.problem||"Rapor kayıtları okunamadı."}:
+    reportNeeded&&report.status!=="ready"?{status:"loading"}:
+    {status:"ready",summary:cockpitSummary(linesReport,{...salesLineRange(cockpitRange.start,cockpitRange.end),currency:code})};
+  // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
+  const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
+  const openRows=rows.filter(o=>["new","preparing"].includes(o.status));
+  function openCockpit(target:CockpitTarget){
+    if(target.kind==="orders")goOrders("open");
+    else if(target.kind==="stock"){setStockFilter("diff");go("urunler");}
+    else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim");}
+  }
   const activeIds=[...new Set(demo?data.orders.map(o=>o.channel):[...connected.map(r=>r.channel),...direct.orders.map(o=>o.channel)])];
   async function change(change:ConnectionAction) {
     const {channel:c,action}=change;
@@ -167,7 +192,9 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
-    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stock={groups} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}>
+    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}
+      cockpit={<Cockpit finance={finance} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} onOpen={openCockpit}
+        period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
@@ -183,7 +210,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
       request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
-    {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn}/>}
+    {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")} reloadStock={reloadStock}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}

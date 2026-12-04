@@ -1,24 +1,27 @@
-// Girişsiz, salt okunur statik demo (#35): Ürünler ve stok, Piyasa Analizi ve Ürün kârlılığı. PR #34'ün örnek
+// Girişsiz, salt okunur statik demo (#35): Genel Bakış kokpiti (#46), Ürünler ve stok, Piyasa Analizi ve Ürün kârlılığı. PR #34'ün örnek
 // kataloğu, fiziki kartları, yerel teklifleri ve kârlılık girdileri tarayıcı belleğinde kullanılır. Yönetim Raporu →
 // Satış Satırları (#44) panelle aynı tablo bileşenini örnek satırlarla gösterir; sipariş detayı istemcisiz açılır. Canlı istemci
 // (`app/market-client.ts`) verilmez; kayıt, bağlantı, stok senkronu ve giriş akışı yoktur.
 import { useEffect, useMemo, useState } from "react";
-import { Boxes, Calculator, ChartNoAxesCombined, ChevronRight, FlaskConical, ListOrdered, PanelLeft } from "lucide-react";
-import type { StockFilter } from "@/lib/commerce/inventory";
+import { Boxes, Calculator, ChartNoAxesCombined, ChevronRight, FlaskConical, LayoutGrid, ListOrdered, PanelLeft } from "lucide-react";
+import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import type { Order, Product } from "@/lib/commerce/model";
 import { exampleCatalog, exampleProfitRecords, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { Brand } from "@/app/panel-ui";
 import { Inventory } from "@/app/inventory";
 import MarketAnalysis from "@/app/market-analysis";
 import { ProfitReport } from "@/app/profit/report";
-import { SalesLines } from "@/app/management/sales-lines";
+import { SalesLines, type SalesLinesInitial } from "@/app/management/sales-lines";
+import { Cockpit, type CockpitTarget } from "@/app/cockpit";
 import { OrderDetailView } from "@/app/order-detail-view";
-import type { Shipment } from "@/lib/commerce/management";
-import { salesLinesDemo } from "@/lib/commerce/sales-lines";
+import { istanbulDate, type Shipment } from "@/lib/commerce/management";
+import { cockpitSummary, salesLineRange, salesLineReport, salesLinesDemo } from "@/lib/commerce/sales-lines";
+import { dateTime, since } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
 
-export type DemoView = "urunler" | "piyasa" | "karlilik" | "yonetim";
+export type DemoView = "genel" | "urunler" | "piyasa" | "karlilik" | "yonetim";
 export const demoViews: {id: DemoView; label: string; title: string; text: string; icon: typeof Boxes}[] = [
+  {id: "genel", label: "Genel bakış", title: "Genel bakış", text: "Örnek siparişlerin net kârı, bugün yapılacaklar ve eksik giderler. Her sayı ilgili örnek listeyi açar.", icon: LayoutGrid},
   {id: "urunler", label: "Ürünler ve stok", title: "Ürünler ve stok", text: "Örnek mağaza ilanları, fiziki sayım, birim alış maliyeti, stok değeri ve stok satış senaryosu.", icon: Boxes},
   {id: "piyasa", label: "Piyasa Analizi", title: "Piyasa Analizi", text: "Örnek ürünler için yerel teklifler, fiyat ve kâr önerisi ile yeniden alım senaryosu.", icon: ChartNoAxesCombined},
   {id: "karlilik", label: "Ürün kârlılığı", title: "Ürün kârlılığı", text: "Örnek kârlılık girdileriyle salt okunur rapor.", icon: Calculator},
@@ -41,6 +44,11 @@ export default function DemoApp() {
   // Satış satırları (#44): yerel örnek veri ve örnek komisyon kuralları; canlı istek yok.
   const sales = useMemo(() => salesLinesDemo(now), [now]);
   const [opened, setOpened] = useState<Shipment | null>(null);
+  // Genel Bakış kokpiti (#46): panelle aynı bileşen ve aynı hesap; son 7 gün, TRY. Tıklanan sayı örnek filtreli listeyi açar.
+  const range = useMemo(() => ({start: istanbulDate(since(now, 7)), end: istanbulDate(now)}), [now]);
+  const summary = useMemo(() => cockpitSummary(salesLineReport(sales), {...salesLineRange(range.start, range.end), currency: "TRY"}), [sales, range]);
+  const stockDiff = useMemo(() => stockDiffCount([], [...workspace.listings, ...workspace.physical]), [workspace]);
+  const [target, setTarget] = useState<(SalesLinesInitial & {nonce: number}) | null>(null);
   const orderMoney = useMemo(() => {
     const results = sales.shipments.flatMap(s => (s.lines ?? []).map(l => sales.commission(s, l))).filter(r => r !== undefined);
     const profits = calculateOrderProfits(sales.shipments, sales.products, sales.entries, results);
@@ -58,6 +66,11 @@ export default function DemoApp() {
     window.scrollTo({top: 0});
   };
   const page = demoViews.find(v => v.id === view)!;
+  const openCockpit = (t: CockpitTarget) => {
+    if (t.kind === "stock") { setStockFilter("diff"); go("urunler"); return; }
+    setTarget({...range, currency: "TRY", focus: t.kind === "orders" ? "open" : t.focus, nonce: Date.now()});
+    go("yonetim");
+  };
 
   return <div className="shell demo-shell">
     <a className="skip" href="#main" onClick={e => { e.preventDefault(); document.getElementById("main")?.focus(); }}>İçeriğe geç</a>
@@ -65,7 +78,7 @@ export default function DemoApp() {
       <span className="brand-link"><Brand/></span>
       <div className="nav-title">DEMO</div>
       <nav aria-label="Demo menüsü">{demoViews.map(v => <a key={v.id} className={view === v.id ? "nav-link active" : "nav-link"} aria-current={view === v.id ? "page" : undefined}
-        href={"#" + v.id} onClick={e => { e.preventDefault(); go(v.id); }}><v.icon size={19}/><span>{v.label}</span></a>)}</nav>
+        href={"#" + v.id} onClick={e => { e.preventDefault(); setTarget(null); if (v.id === "urunler") setStockFilter("all"); go(v.id); }}><v.icon size={19}/><span>{v.label}</span></a>)}</nav>
     </aside>
     <div className="workspace">
       <header className="topbar">
@@ -74,6 +87,11 @@ export default function DemoApp() {
       </header>
       <main id="main" tabIndex={-1}>
         <div className="heading"><div><h1>{page.title}</h1><p>{page.text}</p></div></div>
+        {view === "genel" && <div className="view-stack">
+          <p className="notice">Bu demo örnek verilerle çalışır: sayılar örnek siparişlerden hesaplanır; kayıt yapılmaz, mağaza bağlantısı yoktur.</p>
+          <Cockpit finance={{status: "ready", summary}} currency="TRY" demo openOrders={summary.open.orders} stockDiff={stockDiff} onOpen={openCockpit}
+            period={dateTime(since(now, 7), {day: "numeric", month: "short"}) + " – " + dateTime(now, {day: "numeric", month: "short"})}/>
+        </div>}
         {view === "urunler" && <Inventory connections={[]} example={[...workspace.listings, ...workspace.physical]} direct={[]} demo
           exampleNote="Bu demo yalnızca örnek verilerle çalışır: fiziki sayım, birim alış maliyeti ve stok değeri temsilidir; kayıt yapılmaz, mağaza bağlantısı ve stok senkronu yoktur."
           filter={stockFilter} setFilter={setStockFilter} busy={null} onSync={noop}
@@ -83,7 +101,7 @@ export default function DemoApp() {
         {view === "karlilik" && <ProfitReport records={records} example currency={currency} onCurrency={setCurrency}/>}
         {view === "yonetim" && <div className="view-stack management-view">
           <p className="notice">Bu demo örnek verilerle çalışır: maliyet, kargo ve komisyon kayıtları temsilidir; kayıt yapılmaz, mağaza bağlantısı yoktur.</p>
-          <SalesLines input={sales} now={now} demo onOpen={setOpened}
+          <SalesLines key={target?.nonce ?? 0} input={sales} now={now} demo onOpen={setOpened} initial={target ?? undefined}
             warnings={["Örnek aktarım son 14 günü kapsar; daha eski satışlar tabloda yer almaz."]}/>
         </div>}
         {opened && <OrderDetailView o={opened} close={() => setOpened(null)}

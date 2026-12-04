@@ -8,6 +8,7 @@ import "../app/profit/profit.css";
 import "../app/order-detail.css";
 import "../app/management/management.css";
 import "../app/management/sales-lines.css";
+import "../app/cockpit.css";
 import "./demo.css";
 import DemoApp from "./demo-app";
 

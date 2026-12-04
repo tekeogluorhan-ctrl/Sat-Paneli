@@ -75,3 +75,5 @@
 .management-views {align-self:flex-start;max-width:100%}
 .management-views button {min-width:120px}
 .sales-lines-grid .select select {width:100%}
+.sales-line-edit {display:block;margin:4px 0 0 auto;font-size:.76rem;padding:0}
+@media(min-width:1101px) {.sales-lines-grid {grid-template-columns:repeat(7,minmax(0,1fr))}}

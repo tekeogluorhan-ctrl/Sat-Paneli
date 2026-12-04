@@ -1,7 +1,7 @@
 "use client";
 import { useState, type ComponentType } from "react";
 import { Wallet, ShoppingBag, PackageOpen, GitCompareArrows, ChartColumn, Clock3, Layers, ArrowUpRight, ArrowDownRight, type LucideProps } from "lucide-react";
-import { type Order, type SalesChannel, type StockGroup, amountText, countText, countOrders, counted, dateTime, startOfDay, since, day, salesNames } from "@/lib/commerce/model";
+import { type Order, type SalesChannel, amountText, countText, countOrders, counted, dateTime, startOfDay, since, day, salesNames } from "@/lib/commerce/model";
 import { ChannelMark, type OrderFilter } from "./panel-ui";
 
 type Icon = ComponentType<LucideProps>;
@@ -10,20 +10,19 @@ function Metric({title,value,detail,icon:IconName,accent,onClick,change}:{title:
     <strong>{value}</strong><span className="metric-note">{change!=null&&<span className={"trend "+(change<0?"down":"")}>{change<0?<ArrowDownRight size={14}/>:<ArrowUpRight size={14}/>} %{Math.abs(change).toLocaleString("tr-TR",{maximumFractionDigits:0})}</span>}{detail}</span></button>;
 }
 const sum = (orders:Order[]) => orders.reduce((n,o)=>n+(o.amount ?? 0),0);
-export function Overview({all,period,now,code,stock,channels,openOrders,openDiff,children}:{all:Order[];period:number;now:number;code:string;stock:StockGroup[];channels:SalesChannel[];
-  openOrders:(f:OrderFilter,c?:SalesChannel)=>void;openDiff:()=>void;children:React.ReactNode}) {
+export function Overview({all,period,now,code,stockDiff,channels,openOrders,openDiff,cockpit,children}:{all:Order[];period:number;now:number;code:string;stockDiff:number;channels:SalesChannel[];
+  openOrders:(f:OrderFilter,c?:SalesChannel)=>void;openDiff:()=>void;cockpit?:React.ReactNode;children:React.ReactNode}) {
   const start=since(now,period), rows=all.filter(o=>o.at>=start&&o.at<=now&&o.currency===code);
   const active=rows.filter(counted), total=sum(active);
   const lastWeek=all.filter(o=>o.at>=start-period*day&&o.at<start&&o.currency===code&&counted(o));
   const previous=sum(lastWeek);
   const change=period===7&&previous>0 ? (total-previous)*100/previous : null;
   const open=rows.filter(o=>["new","preparing"].includes(o.status));
-  const diff=stock.filter(g=>g.diff).length;
-  return <div className="view-stack"><div className="metrics">
+  return <div className="view-stack">{cockpit}<div className="metrics">
     <Metric title="Sipariş tutarı" value={amountText(total,code)} detail={change!=null?"önceki 7 güne göre":"Seçili dönemde"} change={change} icon={Wallet} accent="purple" onClick={()=>openOrders("active")}/>
     <Metric title="Sipariş sayısı" value={countText(countOrders(rows))} detail="Tekil sipariş" icon={ShoppingBag} accent="blue" onClick={()=>openOrders("all")}/>
     <Metric title="Hazırlanacak sipariş" value={countText(countOrders(open))} detail="Yeni ve hazırlanan" icon={PackageOpen} accent="amber" onClick={()=>openOrders("open")}/>
-    <Metric title="Stok farkı" value={countText(diff)} detail="Fark görülen ürün kodu" icon={GitCompareArrows} accent="rose" onClick={openDiff}/>
+    <Metric title="Stok farkı" value={countText(stockDiff)} detail="Fark görülen ürün kodu" icon={GitCompareArrows} accent="rose" onClick={openDiff}/>
   </div><div className="chart-grid"><SalesChart orders={active} now={now} period={period} code={code}/><ChannelShares rows={active} channels={channels} total={total} code={code} openOrders={openOrders}/></div>
   {children}</div>;
 }
