@@ -416,3 +416,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış satırları (#44)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek mağaza verisiyle canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #46 Genel Bakış kokpiti: net kâr, yapılacaklar ve eksik giderler · PR #47 · Yazan: Claude
+- Ne değişti:
+  - `lib/commerce/sales-lines.ts`: `missingExpenses`, satır kapsamları (`salesLineFocuses`, `focusSalesLines`), `uniqueOrders`, `cockpitSummary`, `panelReportInput`, `exampleCommission`; demoya hazırlanan sipariş ÖRN-2051. `lib/commerce/inventory.ts`: `stockDiffCount`.
+  - `readCommissionReport(…, {pin:false})` ve `GET /api/management?view=cockpit`: salt okunur, oturum sahibiyle sınırlı kokpit okuması.
+  - `app/cockpit.tsx` + `cockpit.css` (ortak bileşen), `app/management/report-data.ts` (ortak rapor verisi), Genel Bakış'ta kokpit; Yönetim Raporu ortak veriyi kullanıyor, Satış Satırları'na “Satır kapsamı” filtresi, kokpitten taşınan başlangıç filtresi ve “Gideri tamamla” eklendi. Statik demoda “Genel bakış” görünümü.
+  - Testler: `tests/cockpit.test.ts` (₺294 · 2/3 · 1 tahmini → ₺120 maliyetle ₺424 · 3/3; çok eksikli satır; sıfır/bilinmeyen; iptal, bekleyen, para birimi, karışık paket, tam iade; zarar ve tahmin; tekil hazırlanacak sipariş ve mağaza kapsamı; TRY/USD ve Türkiye saati; 20+ satır; hata/yükleme görünümü; stok farkı eşleşmesi). `tests/panel-api.mjs`: kokpit okuması 401, sahip ayrımı ve D1'e yazmama. Demo E2E: 1280 ve 360 px kokpit akışları.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel Bakış kokpiti (#46)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Örnek demoda stok farkı 0 (örnek katalogda fark yok). Gerçek kayıtlarla salt okunur canlı doğrulama ChatGPT'nin yayınında.
