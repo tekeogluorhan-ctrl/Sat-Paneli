@@ -465,6 +465,11 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       },
       records: async () => structuredClone(s.profits),
     },
+    // Hakediş örnek dosyası (#50): örnek Trendyol siparişlerinden tek paketli üçüne bağlanır (temsili; kişisel veri yok).
+    settlementSample(shop) {
+      const orders = shop.orders.filter(o => o.channel === "trendyol" && o.currency === "TRY");
+      return orders.filter(o => orders.filter(x => x.number === o.number).length === 1).slice(0, 3).map(o => ({order: o.number, package: o.id}));
+    },
     async scenario() {
       const records = s.profits.map((r): ProfitRecord & ProfitCommissionBasis =>
         s.verified.get(r.id) === r.revision ? {...r, commissionBasis: "net", expenseBasis: "net"} : r);

@@ -6,6 +6,7 @@ import { ChartNoAxesCombined, ClipboardList, Coins, Package, ReceiptText, Shoppi
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
+import Settlement, { emptySettlement, type SettlementState } from "./settlement";
 import type { ReportStore } from "./report-data";
 import { commissionRequest, usePanelClient, type ManagementReply, type PanelClient } from "../panel-client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
@@ -197,7 +198,9 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const [detail,setDetail]=useState<ReportRow|null>(null),[editor,setEditor]=useState<Draft|null>(null);
   const [changed,setChanged]=useState("");
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
-  const [view,setView]=useState<"karlilik"|"satirlar">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
+  const [view,setView]=useState<"karlilik"|"satirlar"|"hakedis">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
+  // Hakediş (#50): dosya ve banka girdisi yalnızca bu sekmenin belleğinde; görünüm değişiminde korunur, yenilemede silinir.
+  const [settlement,setSettlement]=useState<SettlementState>(emptySettlement);
   const {load}=report,client=usePanelClient();
   // Menüden açılış: mevcut Yönetim Raporu akışı (komisyon raporu, kural sabitleme dahil).
   // Kokpit kartından açılış (#46, PR #47 4801604141): ilk yükleme, yeniden deneme ve mağaza yenilemesi sonrası okuma
@@ -316,7 +319,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     if(row){setChanged("");setDetail(row);}
   };
   const tabs=<div className="management-segment management-views" role="group" aria-label="Yönetim raporu görünümü">
-    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"]] as const).map(([id,label])=><button type="button" key={id}
+    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"],["hakedis","Hakediş"]] as const).map(([id,label])=><button type="button" key={id}
       aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
   </div>;
   // Satış satırlarında (kokpitten açılış dahil) rapor verisi yüklenirken, okunamadığında veya farklı aktarıma aitken
@@ -325,6 +328,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const blocked=readiness.state==="ready"?undefined:readiness.state==="loading"
     ?<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor… Tutarlar güncel veri gelince gösterilir.</p>
     :<p className="notice warning" role="alert">{readiness.message} Finansal tutarlar gösterilmiyor. <button type="button" className="text-btn" onClick={retry}>Yeniden dene</button></p>;
+  // Hakediş açılışı, dosya seçimi ve karşılaştırma rapor yüklemesi, mağaza sorgusu veya komisyon sabitlemesi başlatmaz:
+  // yukarıdaki yükleme etkisi `view`a bağlı değildir; bileşen yalnızca panelde zaten olan mağaza siparişlerini okur.
+  if(view==="hakedis")return <div className="view-stack management-view">
+    {tabs}
+    <Settlement connections={connections} state={settlement} setState={setSettlement}/>
+  </div>;
   if(view==="satirlar"){
     const parts=opened?(opened.channel==="manual"?[opened]:data.shipments.filter(o=>o.channel===opened.channel&&o.account===opened.account&&o.number===opened.number)):[];
     const warnings=[

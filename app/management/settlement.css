@@ -1,0 +1,71 @@
+/* Yönetim Raporu → Hakediş (#50). Üretim ve statik demo aynı stilleri kullanır. */
+.settlement {display:grid;gap:14px;min-width:0;
+  --st-ink:#27213b;--st-muted:#625b75;--st-border:#e7e3ef;--st-accent:#5238b1;--st-tint:#f4f0fc}
+.settlement h2,.settlement h3 {margin:0;color:var(--st-ink)}
+.settlement-source,.settlement-summary,.settlement-order,.settlement-empty {padding:16px 18px;display:grid;gap:12px;min-width:0}
+.settlement-source-head {display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px}
+.settlement-source-head h2 {display:flex;align-items:center;gap:8px;font-size:1.12rem}
+.settlement-source-head h2 svg {color:var(--st-accent)}
+.settlement-source-head p {margin:4px 0 0;color:var(--st-muted);font-size:.88rem;max-width:68ch;line-height:1.45}
+.settlement-store {display:flex;align-items:center;gap:6px;margin:0}
+.settlement-actions {display:flex;flex-wrap:wrap;gap:8px}
+.settlement-file {position:relative;cursor:pointer}
+.settlement-file input {position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}
+.settlement-file:focus-within {outline:2px solid var(--st-accent);outline-offset:2px}
+.settlement-hint {margin:0;color:var(--st-muted);font-size:.8rem;line-height:1.45;display:flex;gap:6px;align-items:flex-start}
+.settlement-hint svg {flex:none;margin-top:2px}
+.settlement .notice {margin:0}
+.settlement-summary h3 {font-size:1rem;overflow-wrap:anywhere}
+.settlement-counts,.settlement-money,.settlement-breakdown,.settlement-line-facts {display:grid;margin:0;gap:10px;min-width:0}
+.settlement-counts {grid-template-columns:repeat(4,minmax(0,1fr))}
+.settlement-counts div,.settlement-money > div,.settlement-breakdown div {display:grid;gap:3px;min-width:0;padding:10px 12px;border:1px solid var(--st-border);border-radius:10px;background:#fbfaff}
+.settlement dt {color:var(--st-muted);font-size:.78rem;font-weight:650}
+.settlement dt small {display:block;font-weight:500}
+.settlement dd {margin:0;font-weight:700;color:var(--st-ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.settlement dd small {display:block;color:var(--st-muted);font-size:.75rem;font-weight:500}
+.settlement .loss {color:#ac4356}
+.settlement-muted {color:var(--st-muted);text-decoration:line-through}
+.settlement-order-head {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:8px}
+.settlement-order-head h3 {font-size:1rem}
+.settlement-order-head small {color:var(--st-muted);font-size:.8rem}
+.settlement-status {padding:4px 10px;border-radius:999px;font-size:.8rem;white-space:nowrap;background:#f1eff5;color:#5c5870}
+.settlement-status[data-status="reconciled"] {background:#e5f4ea;color:#2f6a40}
+.settlement-status[data-status="different"] {background:#fbe7ea;color:#9c3349}
+.settlement-status[data-status="confirm"],.settlement-status[data-status="waiting"] {background:#fcf1da;color:#79551e}
+.settlement-status[data-status="review"] {background:#ece8f8;color:#4a3b8c}
+.settlement-money {grid-template-columns:repeat(5,minmax(0,1fr))}
+.settlement-bank dd {display:grid;gap:6px}
+.settlement-bank input {min-height:40px;width:100%;min-width:0;font:inherit;font-weight:600}
+.settlement-date {display:grid;gap:3px;color:var(--st-muted);font-size:.74rem;font-weight:600}
+.settlement-date input {font-weight:500}
+.settlement-reasons {margin:0;padding-left:18px;color:#6b4a14;font-size:.84rem;line-height:1.45;display:grid;gap:4px}
+.settlement-details {border-top:1px solid var(--st-border);padding-top:10px;display:grid;gap:10px}
+.settlement-details > summary {cursor:pointer;font-weight:650;color:var(--st-accent)}
+.settlement-details[open] > summary {margin-bottom:4px}
+.settlement-breakdown {grid-template-columns:repeat(5,minmax(0,1fr))}
+.settlement-lines {list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.settlement-line {border:1px solid var(--st-border);border-radius:10px;padding:10px 12px;display:grid;gap:6px;min-width:0}
+.settlement-line-head {display:flex;justify-content:space-between;gap:8px;align-items:baseline;min-width:0}
+.settlement-line-head > span {min-width:0;overflow-wrap:anywhere}
+.settlement-line-head small {color:var(--st-muted);margin-left:4px}
+.settlement-line-facts {grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 12px}
+.settlement-line-facts dd {font-weight:600;font-size:.85rem}
+.settlement-note {margin:0;color:var(--st-muted);font-size:.8rem;line-height:1.4}
+.settlement-empty {grid-template-columns:auto 1fr;align-items:center;color:var(--st-muted)}
+.settlement-empty p {margin:0}
+@media(max-width:1100px) {
+  .settlement-money {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .settlement-line-facts {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px) {
+  .settlement-source,.settlement-summary,.settlement-order,.settlement-empty {padding:13px 12px}
+  .settlement-counts,.settlement-money,.settlement-breakdown {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .settlement-bank {grid-column:1/-1}
+  .settlement-line-facts {grid-template-columns:minmax(0,1fr)}
+  .settlement-actions .btn {flex:1 1 auto}
+}
+/* Üç görünüm (Kârlılık, Satış satırları, Hakediş) dar ekranda taşmadan eşit paylaşır. */
+@media(max-width:520px) {
+  .management-views {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  .management-views button {min-width:0;padding:4px 6px;white-space:normal;line-height:1.2}
+}

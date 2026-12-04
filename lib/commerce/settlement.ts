@@ -341,7 +341,7 @@ export function reconcile(parsed: Extract<ParsedSettlement, {ok: true}>, store: 
     orders.push({id, lines, net, known, breakdown, notice, paymentStatus, paidAt, bank: bankAmount, bankDate: entry?.date ?? "",
       paymentDiff, statementDiff, status, reasons, complete});
   }
-  orders.sort((a, b) => (b.paidAt ?? b.lines[0].at) - (a.paidAt ?? a.lines[0].at) || a.id.localeCompare(b.id));
+  orders.sort((a, b) => a.id.localeCompare(b.id, "tr", {numeric: true}));
   const every = [...orders.flatMap(o => o.lines), ...unassigned];
   const orderCoverage = {matched: 0, missing: 0, conflict: 0, none: 0};
   for (const l of every) orderCoverage[l.match.state]++;

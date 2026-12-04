@@ -11,6 +11,7 @@ import type { Channel, Connected, Credentials, Order } from "@/lib/commerce/mode
 import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import type { OrderProfitReport } from "@/lib/commerce/order-profit";
 import type { ProfitRecord } from "@/lib/commerce/profit";
+import type { SampleRef } from "@/lib/commerce/settlement";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 import type { MarketClient } from "./market-client";
 import type { ScenarioData } from "./stock-scenario";
@@ -39,6 +40,11 @@ export type PanelClient = {
   orderDetail?: (order: Pick<Order, "channel" | "account" | "id">, signal: AbortSignal) => Promise<Reply<{detail?: OrderDetailData; error?: string}>>;
   market: MarketClient;
   scenario: (signal: AbortSignal) => Promise<ScenarioData>;
+  /**
+   * Hakediş örnek dosyasının bağlanacağı sipariş/paket numaraları (#50). Yalnızca statik demo verir (örnek siparişler);
+   * üretimde örnek dosya panelde bulunmayan temsili numaralar kullanır. Ağ isteği yoktur.
+   */
+  settlementSample?: (store: Pick<Connected, "label" | "orders">) => SampleRef[];
 };
 
 const PanelClientContext = createContext<PanelClient | null>(null);
