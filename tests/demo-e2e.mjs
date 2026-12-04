@@ -200,7 +200,8 @@ async function run(label, options) {
   const liq = page.locator(".liquidation");
   const rateBox = page.getByLabel("Maliyetten zarar oranı (%)");
   const liqText = async () => ((await liq.textContent()) ?? "").replace(/\s+/g, " ");
-  const amounts = async () => { const t = await liqText(); return [/Tahmini tahsilat\s*(\S+)/.exec(t)?.[1], /Tahmini zarar\s*(\S+)/.exec(t)?.[1]]; };
+  const amount = async (name) => ((await liq.locator(".liquidation-values > div").filter({has: page.locator("dt", {hasText: name})}).locator("dd b").textContent()) ?? "").trim();
+  const amounts = async () => [await amount("Tahmini tahsilat"), await amount("Tahmini zarar")];
   log(await liq.count() === 1 && (await rateBox.inputValue()) === "" && JSON.stringify(await amounts()) === JSON.stringify(["—", "—"]) && /Dip toplam/.test(await liqText())
     && /KDV, komisyon, kargo ve diğer satış giderleri hariç/.test(await liqText()), tag + "elden çıkarma: başlangıçta oran boş, tutarlar —, gider uyarısı yazılı");
   await rateBox.fill("20");
