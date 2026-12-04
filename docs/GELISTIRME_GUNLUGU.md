@@ -480,3 +480,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında. Bu oturumda GitHub entegrasyonu issue etiketlerini değiştiremedi (403); #48 etiket geçişi ChatGPT/Orhan'da.
+
+## 2026-12-04 · #48 PR #49 inceleme düzeltmesi: filtresiz Fiziki envanter özetinin kâr kapsamı · PR #49 · Yazan: Claude
+- Ne değişti:
+  - 4804604728: `demo/demo-backend.ts` bağlı örnek mağazaların bütün TRY ilanları (Trendyol 12, Hepsiburada 4) ve 12 fiziki kart için doğrulanmış örnek gider kaydı kuruyor (Trendyol: kargo ₺45, diğer ₺15; Hepsiburada: ₺49 / ₺15; doğrudan satış: ₺60 / ₺19). EV-405'in mevcut kayıtları değişmedi.
+  - Filtresiz özet: Trendyol 12 SKU · 235 adet ₺40.412,14, Doğrudan satış 12 SKU · 235 adet ₺53.659,00 (en yüksek, ₺161.814,00 satış), Hepsiburada 4 SKU · 100 adet ₺15.250,40 (8 SKU · 135 adet "İlan yok"), Shopify yalnız USD $1.068,00 ve kâr yok.
+  - Korunanlar: USD ayrımı, EV-405 senaryo ve Piyasa akışı (₺166 / ₺136 / +₺30), kullanıcının eklediği veya düzenlediği kayıtların onay ve KDV doğrulaması.
+  - Testler: `tests/demo-backend.test.ts` filtresiz özet testi; demo E2E 1280 ve 360 px filtresiz kapsam ve toplamlar (153/153).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında.
