@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Boxes, Calculator, ChartNoAxesCombined, ChevronRight, FlaskConical, PanelLeft } from "lucide-react";
 import type { StockFilter } from "@/lib/commerce/inventory";
 import type { Product } from "@/lib/commerce/model";
-import { exampleCatalog, exampleProfitRecords, exampleWorkspace } from "@/lib/commerce/demo";
+import { exampleCatalog, exampleProfitRecords, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { Brand } from "@/app/panel-ui";
 import { Inventory } from "@/app/inventory";
 import MarketAnalysis from "@/app/market-analysis";
@@ -13,7 +13,7 @@ import { ProfitReport } from "@/app/profit/report";
 
 export type DemoView = "urunler" | "piyasa" | "karlilik";
 export const demoViews: {id: DemoView; label: string; title: string; text: string; icon: typeof Boxes}[] = [
-  {id: "urunler", label: "Ürünler ve stok", title: "Ürünler ve stok", text: "Örnek mağaza ilanları, fiziki sayım, birim alış maliyeti ve stok değeri.", icon: Boxes},
+  {id: "urunler", label: "Ürünler ve stok", title: "Ürünler ve stok", text: "Örnek mağaza ilanları, fiziki sayım, birim alış maliyeti, stok değeri ve stok satış senaryosu.", icon: Boxes},
   {id: "piyasa", label: "Piyasa Analizi", title: "Piyasa Analizi", text: "Örnek ürünler için yerel teklifler, fiyat ve kâr önerisi ile yeniden alım senaryosu.", icon: ChartNoAxesCombined},
   {id: "karlilik", label: "Ürün kârlılığı", title: "Ürün kârlılığı", text: "Örnek kârlılık girdileriyle salt okunur rapor.", icon: Calculator},
 ];
@@ -25,6 +25,8 @@ export default function DemoApp() {
   const workspace = useMemo(() => exampleWorkspace(now), [now]);
   const catalog = useMemo(() => exampleCatalog(workspace), [workspace]);
   const records = useMemo(() => exampleProfitRecords(catalog), [catalog]);
+  // Stok satış senaryosu (#38): örnek kayıtlar tarayıcıda; canlı istemci verilmez.
+  const scenario = useMemo(() => ({status: "ready" as const, data: exampleScenarioData(catalog)}), [catalog]);
   const [view, setView] = useState<DemoView>(() => typeof window === "undefined" ? "urunler" : viewOf(window.location.hash));
   const [stockFilter, setStockFilter] = useState<StockFilter>("all");
   const [request, setRequest] = useState<Product | null>(null);
@@ -59,7 +61,7 @@ export default function DemoApp() {
         {view === "urunler" && <Inventory connections={[]} example={[...workspace.listings, ...workspace.physical]} direct={[]} demo
           exampleNote="Bu demo yalnızca örnek verilerle çalışır: fiziki sayım, birim alış maliyeti ve stok değeri temsilidir; kayıt yapılmaz, mağaza bağlantısı ve stok senkronu yoktur."
           filter={stockFilter} setFilter={setStockFilter} busy={null} onSync={noop}
-          onAnalyze={() => go("karlilik")} onMarket={p => { setRequest(p); go("piyasa"); }}/>}
+          onAnalyze={() => go("karlilik")} onMarket={p => { setRequest(p); go("piyasa"); }} scenario={scenario} now={now}/>}
         {view === "piyasa" && <MarketAnalysis example signedIn={false} catalog={catalog} physical={workspace.physical}
           request={request} clearRequest={() => setRequest(null)}/>}
         {view === "karlilik" && <ProfitReport records={records} example currency={currency} onCurrency={setCurrency}/>}

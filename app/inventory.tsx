@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronRight, Clock3, Download, GitCompareArrows, Layers, PackageX, RefreshCw, Search } from "lucide-react";
 import {
   inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals,
@@ -11,6 +11,7 @@ import { directStock } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, salesNames, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
 import { ChannelMark, ChannelName, Dialog, saveCsv } from "./panel-ui";
 import { Pagination, SearchBox } from "./list-controls";
+import { StockScenarioSection, StockScenarioSummary, type ScenarioDraft, type ScenarioDrafts, type ScenarioSource } from "./stock-scenario";
 
 const pageSize = 12;
 const stockFilters = [
@@ -168,9 +169,12 @@ function PhysicalDetail({product}:{product:Product}) {
   </>;
 }
 
-function InventoryDetail({row,stores,onClose,onAnalyze,onMarket}:{
-  row:InventoryRow;stores:InventoryStore[];onClose:()=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
+type ScenarioProps = {source:ScenarioSource|undefined; at:number; drafts:ScenarioDrafts; setDraft:(key:string,draft:ScenarioDraft)=>void};
+function InventoryDetail({row,stores,scenario,onClose,onAnalyze,onMarket}:{
+  row:InventoryRow;stores:InventoryStore[];scenario:ScenarioProps;onClose:()=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
 }) {
+  const catalog=stores.flatMap(store=>store.products);
+  const physical=stores.filter(store=>store.channel==="manual").flatMap(store=>store.products);
   return <Dialog title={row.name} onClose={onClose} className="inventory-dialog">
     <p className="inventory-dialog-code"><span>SKU</span><b className="mono">{row.sku||"Belirtilmedi"}</b></p>
     {physicalUnlinked(row.entries)&&<p className="inventory-note">Fiziki değer: {physicalStatusLabels["no-physical"]}</p>}
@@ -197,13 +201,19 @@ function InventoryDetail({row,stores,onClose,onAnalyze,onMarket}:{
         </li>;
       })}
     </ul>
+    {/* Değerleme (alış maliyeti) yukarıda; satış senaryosu ayrı bölümde ve yalnızca bellekte. */}
+    <StockScenarioSection entries={row.entries} catalog={catalog} physical={physical} {...scenario}/>
   </Dialog>;
 }
 
-export function Inventory({connections, example, direct, demo, exampleNote, filter, setFilter, busy, onSync, onAnalyze, onMarket}:{
+export function Inventory({connections, example, direct, demo, exampleNote, filter, setFilter, busy, onSync, onAnalyze, onMarket, scenario, now}:{
   connections:Connected[];example:Product[];direct:Product[];demo:boolean;exampleNote?:string;filter:StockFilter;setFilter:(filter:StockFilter)=>void;
   busy:string|null;onSync:(connection:Connected)=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
+  /** Stok satış senaryosunun verisi (#38): panelde oturuma bağlı okuma uçlarından, demoda örnek kayıtlardan. */
+  scenario?:ScenarioSource; now:number;
 }) {
+  const [drafts,setDrafts]=useState<ScenarioDrafts>({});
+  const setDraft=useCallback((key:string,draft:ScenarioDraft)=>setDrafts(all=>({...all,[key]:draft})),[]);
   const [scope,setScope]=useState("all");
   const [query,setQuery]=useState("");
   const [page,setPage]=useState(1);
@@ -220,6 +230,13 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
   // Örnek hesapta değerler bellekteki örnek fiziki kartlardan gelir.
   const valued=!selected||selected.channel==="manual";
   const physicalTotal=useMemo(()=>physicalTotals(rows),[rows]);
+  // Mağaza özeti yalnızca Fiziki envanter görünümünde; filtreye uyan bütün satırlar (tüm sayfalar).
+  const scenarioStores=useMemo(()=>[
+    ...stores.filter(store=>store.channel!=="manual").map(store=>({key:store.key,channel:store.channel,account:store.account,label:salesNames[store.channel]})),
+    {key:storeKey("manual"),channel:"manual" as const,label:"Doğrudan satış"},
+  ],[stores]);
+  const scenarioCatalog=useMemo(()=>stores.flatMap(store=>store.products),[stores]);
+  const scenarioProps={source:scenario,at:now,drafts,setDraft};
   const current=Math.min(page,Math.max(1,Math.ceil(rows.length/pageSize)));
   const detail=detailKey ? source.find(row=>row.key===detailKey) : undefined;
   const connection=selected?.connection;
@@ -287,11 +304,13 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
           <p>{activeFilters?"Aramayı veya stok filtresini değiştirin.":"Mağazanın son aktarımında ürün kaydı bulunmuyor."}</p>
         </div>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
+      {selected?.channel==="manual"&&rows.length>0&&<StockScenarioSummary cards={rows.flatMap(row=>row.entries)} stores={scenarioStores}
+        catalog={scenarioCatalog} physical={physical.products} source={scenario} at={now} drafts={drafts} filtered={activeFilters}/>}
       {!selected&&rows.length>0&&<p className="inventory-note">
         {demo?"Mağaza sütunları örnek stok adetlerini gösterir.":"Mağaza sütunları son aktarımda okunan ilan adetlerini gösterir."}
       </p>}
       {demo&&<p className="inventory-note inventory-example" role="note"><b>Örnek veriler</b> {exampleNote??"Fiziki sayım, birim alış maliyeti ve stok değeri temsilidir; kaydedilmez. İlk mağaza bağlantısı veya ilk fiziki ürün kaydıyla gerçek kayıtlar gösterilir."}</p>}
     </section>
-    {detail&&<InventoryDetail row={detail} stores={stores} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze} onMarket={onMarket}/>}
+    {detail&&<InventoryDetail row={detail} stores={stores} scenario={scenarioProps} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze} onMarket={onMarket}/>}
   </div>;
 }
