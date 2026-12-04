@@ -358,10 +358,28 @@ async function run(label, options) {
   await h1("piyasa").waitFor();
   await open("urunler");
   await page.getByRole("group", {name: "Envanter görünümü"}).getByRole("button", {name: /Fiziki envanter/}).click();
-  await page.getByPlaceholder("Ürün adı, SKU veya barkod ara").fill("EV-405");
   const summary = page.locator(".scenario-summary");
   await summary.locator(".scenario-card").first().waitFor();
   const storeCard = (name) => summary.locator(".scenario-card").filter({has: page.locator(".scenario-card-head", {hasText: name})});
+  // Filtresiz özet (PR #49 inceleme 4804604728): bütün örnek TRY ilanlar ve fiziki kartlar doğrulanmış örnek giderle kâr kapsamında.
+  const full = {};
+  for (const name of ["Trendyol", "Hepsiburada", "Doğrudan satış", "Shopify"]) full[name] = squash(await storeCard(name).textContent());
+  const profitOf = (t) => t.match(/Tahmini kâr(—|[−-]?₺[\d.,]+)/)?.[1] ?? "";
+  const scope = (t) => t.match(/Kâr kapsamı(\d+ SKU · \d+ adet)/)?.[1] ?? "";
+  log(scope(full.Trendyol) === "12 SKU · 235 adet" && /Kapsam tam/.test(full.Trendyol) && profitOf(full.Trendyol) === "₺40.412,14"
+    && scope(full["Doğrudan satış"]) === "12 SKU · 235 adet" && /Kapsam tam/.test(full["Doğrudan satış"]) && profitOf(full["Doğrudan satış"]) === "₺53.659,00"
+    && /Bilinen satış · TRY₺161\.814,00/.test(full.Trendyol) && /Bilinen satış · TRY₺161\.814,00/.test(full["Doğrudan satış"]),
+    tag + "filtresiz özet: Trendyol 12 SKU · 235 adet ₺40.412,14, Doğrudan satış 12 SKU · 235 adet ₺53.659,00 (₺161.814,00 satış) "
+      + JSON.stringify([scope(full.Trendyol), profitOf(full.Trendyol), scope(full["Doğrudan satış"]), profitOf(full["Doğrudan satış"])]));
+  log(scope(full.Hepsiburada) === "4 SKU · 100 adet" && profitOf(full.Hepsiburada) === "₺15.250,40" && /İlan yok/.test(full.Hepsiburada) && /8 SKU · 135 adet/.test(full.Hepsiburada),
+    tag + "filtresiz özet: Hepsiburada 4 TRY ilan (4 SKU · 100 adet) ₺15.250,40; ilanı olmayan 8 SKU · 135 adet ayrı " + JSON.stringify([scope(full.Hepsiburada), profitOf(full.Hepsiburada)]));
+  log(/Bilinen satış · USD\$1\.068,00/.test(full.Shopify) && profitOf(full.Shopify) === "—" && /Farklı para birimi/.test(full.Shopify) && !/Bilinen satış · TRY/.test(full.Shopify),
+    tag + "filtresiz özet: Shopify yalnız USD $1.068,00, kâr —, Farklı para birimi");
+  log(await summary.locator(".scenario-best").count() === 1 && (await storeCard("Doğrudan satış").getAttribute("class")).includes("scenario-best"),
+    tag + "filtresiz özette tek “En yüksek tahmini kâr”: Doğrudan satış");
+  await page.screenshot({path: path.join(shotDir, label + "-urunler-ozet.png"), fullPage: true});
+  await page.getByPlaceholder("Ürün adı, SKU veya barkod ara").fill("EV-405");
+  await page.waitForFunction(() => /1 SKU · 34 adet/.test(document.querySelector(".scenario-summary")?.textContent ?? ""));
   const sums = {};
   for (const name of ["Trendyol", "Hepsiburada", "Doğrudan satış", "Shopify"]) sums[name] = squash(await storeCard(name).textContent());
   log(/Tahmini kâr₺4\.392,80/.test(sums.Trendyol) && /Tahmini kâr₺4\.187,10/.test(sums.Hepsiburada) && /Tahmini kâr₺5\.644,00/.test(sums["Doğrudan satış"])

@@ -211,6 +211,40 @@ test("EV-405 stok satış senaryosu girişsiz: Trendyol, Hepsiburada ve Doğruda
   assert.equal(shop.complete, false);
 });
 
+test("filtresiz Fiziki envanter özeti: Trendyol ve Doğrudan satış 12 SKU / 235 adet, Hepsiburada 4 TRY ilan, Shopify USD ayrı", async () => {
+  const backend = open();
+  const {channels, panel} = await snapshot(backend);
+  const stores = applySharedStock(channels, panel.storeStock), catalog = stores.flatMap(c => c.products);
+  const data = await backend.client.scenario(new AbortController().signal);
+  const scenarioStores = [...stores.map(c => ({key: storeKey(c.channel, c.label), channel: c.channel, account: c.label, label: c.channel as string})),
+    {key: storeKey("manual"), channel: "manual" as const, label: "Doğrudan satış"}];
+  const all = storeScenarioSummaries({cards: panel.products, stores: scenarioStores, catalog, physical: panel.products, ...data, at: start, overrides: {}});
+  const of = (channel: string) => all.find(t => t.channel === channel)!;
+  assert.equal(panel.products.length, 12);
+  // Kâr kapsamı ve toplamlar (kuruş, KDV hariç TRY). Komisyon Trendyol'da kategori kuralından, Hepsiburada'da kural/kayıt oranından.
+  const expect = {
+    trendyol: {skus: 12, units: 235, profit: BigInt(4041214), netSales: BigInt(16181400), commission: BigInt(1771186), complete: true, best: false},
+    manual: {skus: 12, units: 235, profit: BigInt(5365900), netSales: BigInt(16181400), commission: BigInt(0), complete: true, best: true},
+    hepsiburada: {skus: 4, units: 100, profit: BigInt(1525040), netSales: BigInt(6262000), commission: BigInt(872960), complete: false, best: false},
+  } as const;
+  for (const [channel, e] of Object.entries(expect)) {
+    const t = of(channel);
+    assert.deepEqual({skus: t.skus, units: t.units, profit: t.profit, netSales: t.netSales, commission: t.commission, complete: t.complete, best: t.best}, e, channel);
+  }
+  assert.deepEqual(of("trendyol").gaps, {});
+  assert.deepEqual(of("manual").gaps, {});
+  assert.deepEqual(of("hepsiburada").gaps, {listing: {skus: 8, units: 135}}, "ilanı olmayan SKU'lar ayrı kapsamda");
+  // Shopify: yalnız USD ilanlar; kâr kapsamı yok, satış USD satırında.
+  const usd = of("shopify");
+  assert.equal(usd.skus, 0);
+  assert.deepEqual(usd.gaps, {currency: {skus: 2, units: 64}, listing: {skus: 10, units: 171}});
+  assert.deepEqual(usd.sales.map(x => [x.currency, x.amount, x.skus, x.units]), [["USD", BigInt(106800), 2, 64]]);
+  // Kayıt kapsamı: Trendyol 12 + Hepsiburada 4 TRY ilan + 12 fiziki kart; USD kaydı yok, hepsi doğrulanmış örnek.
+  assert.equal(data.records.length, 28);
+  assert.equal(data.records.some(r => r.currency !== "TRY"), false);
+  assert.equal(data.records.every(r => r.expenseBasis === "net" && r.commissionBasis === "net"), true);
+});
+
 test("üretim doğrulamaları korunur: düzenlenen örnek kayıt ve kullanıcının eklediği kart onay ister", async () => {
   const backend = open();
   const {data} = await scenarioOf(backend);

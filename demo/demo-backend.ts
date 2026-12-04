@@ -141,6 +141,23 @@ export function demoSeed(start: number) {
     {id: seedId(904), revision: seedId(905), sku: "EV-405", name: "Amber kokulu mum", channel: "manual", currency: "TRY",
       sale: 46500, purchase: 22000, shipping: 6000, extra: 1900, commissionBp: 0, units: 34},
   ];
+  // Diğer örnek ilanlar ve fiziki kartlar için kanalın örnek gideri (kuruş, KDV hariç) ve kayıtlı oran (kural yoksa).
+  // Kapsam: bağlı mağazaların bütün TRY ilanları (Trendyol 12, Hepsiburada 4) ve bütün fiziki kartlar. USD ilanlar ve
+  // ilanı olmayan SKU'lar için kayıt yoktur; senaryoda kendi kapsamlarıyla (Farklı para birimi / İlan yok) ayrı kalırlar.
+  const sampleCosts = {trendyol: {shipping: 4500, extra: 1500, commissionBp: 1200}, hepsiburada: {shipping: 4900, extra: 1500, commissionBp: 1500},
+    manual: {shipping: 6000, extra: 1900, commissionBp: 0}} as const;
+  let profitNo = 910;
+  const sampleRecord = (channel: keyof typeof sampleCosts, sku: string, name: string, sale: number, units: number) => {
+    const account = channel === "manual" ? undefined : demoAccounts[channel];
+    if (profits.some(r => r.sku === sku && r.channel === channel && r.account === account && r.currency === "TRY")) return;
+    const id = seedId(profitNo++), revision = seedId(profitNo++);
+    profits.push({id, revision, sku, name, channel, ...(account ? {account} : {}), currency: "TRY", sale,
+      purchase: examplePhysicalSpec[sku].unitCost, ...sampleCosts[channel], units: Math.max(1, units)});
+  };
+  for (const store of stores) if (store.channel === "trendyol" || store.channel === "hepsiburada")
+    for (const p of store.products) if (p.currency === "TRY" && examplePhysicalSpec[p.sku] && p.price !== null)
+      sampleRecord(store.channel, p.sku, p.name, Math.round(p.price * 100), p.quantity ?? 0);
+  for (const p of physical) sampleRecord("manual", p.sku, p.name, p.price, examplePhysicalSpec[p.sku].quantity);
   // Örnek kayıtların giderleri ve oran matrahı KDV hariç doğrulanmıştır. Yalnızca değişmemiş örnek kayıt (aynı kimlik ve
   // revizyon) bu işareti taşır; kullanıcının eklediği veya düzenlediği kayıt üretimdeki gibi onay ya da KDV hariç giriş ister.
   const verified = new Map(profits.map(r => [r.id, r.revision]));
