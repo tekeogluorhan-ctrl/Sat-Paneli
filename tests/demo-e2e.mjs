@@ -352,6 +352,58 @@ async function run(label, options) {
   await page.getByRole("button", {name: "Ara", exact: true}).click();
   log(/Bu arama için örnek teklif yok/.test(await text(page.getByRole("alert"))), tag + "Piyasa: eşleşmeyen arama örnek teklif yok der");
   log(await overflow() <= 0, tag + "Piyasa yatay taşma " + await overflow());
+  // Stok satış senaryosu (PR #49 inceleme 4804161946): örnek ilan ve fiziki kart fiyatı KDV hariç, örnek giderler doğrulanmış;
+  // EV-405 TRY kanalları giriş gerektirmeden sayısal kâr gösterir, Shopify USD ayrı kalır. Yenileme örnek çalışma alanını sıfırlar.
+  await page.reload();
+  await h1("piyasa").waitFor();
+  await open("urunler");
+  await page.getByRole("group", {name: "Envanter görünümü"}).getByRole("button", {name: /Fiziki envanter/}).click();
+  await page.getByPlaceholder("Ürün adı, SKU veya barkod ara").fill("EV-405");
+  const summary = page.locator(".scenario-summary");
+  await summary.locator(".scenario-card").first().waitFor();
+  const storeCard = (name) => summary.locator(".scenario-card").filter({has: page.locator(".scenario-card-head", {hasText: name})});
+  const sums = {};
+  for (const name of ["Trendyol", "Hepsiburada", "Doğrudan satış", "Shopify"]) sums[name] = squash(await storeCard(name).textContent());
+  log(/Tahmini kâr₺4\.392,80/.test(sums.Trendyol) && /Tahmini kâr₺4\.187,10/.test(sums.Hepsiburada) && /Tahmini kâr₺5\.644,00/.test(sums["Doğrudan satış"])
+    && /Bilinen satış · TRY.*₺15\.810,00/.test(sums.Trendyol) && /1 SKU · 34 adet/.test(sums.Trendyol),
+    tag + "mağaza özeti EV-405: Trendyol ₺4.392,80, Hepsiburada ₺4.187,10, Doğrudan satış ₺5.644,00 (34 adet, ₺15.810,00 satış) " + JSON.stringify(sums).slice(0, 400));
+  log(/Bilinen satış · USD.*\$408,00/.test(sums.Shopify) && !/₺/.test(sums.Shopify.match(/Bilinen satış · USD[^A-Za-zÇ]*/)?.[0] ?? "₺") && /Tahmini kâr—/.test(sums.Shopify)
+    && /Farklı para birimi/.test(sums.Shopify), tag + "Shopify USD ayrı: $408,00 satış, kâr —, Farklı para birimi");
+  log(await summary.locator(".scenario-best").count() === 1 && (await storeCard("Doğrudan satış").getAttribute("class")).includes("scenario-best"),
+    tag + "EV-405 mağaza özetinde tek “En yüksek tahmini kâr”: Doğrudan satış");
+  await page.locator(".inventory-panel").getByRole("button", {name: "Amber kokulu mum"}).first().click();
+  const stockDialog = page.getByRole("dialog");
+  await stockDialog.locator(".scenario-card").first().waitFor();
+  const scenarioCard = (name) => stockDialog.locator(".scenario-card").filter({has: page.locator(".scenario-card-head", {hasText: name})});
+  const ty = squash(await scenarioCard("Trendyol").textContent()), hb = squash(await scenarioCard("Hepsiburada").textContent()),
+    ds = squash(await scenarioCard("Doğrudan satış").textContent()), sh = squash(await scenarioCard("Shopify").textContent());
+  log(/34 adet/.test(ty) && /₺15\.810,00/.test(ty) && /Toplam tahmini kâr₺4\.392,80/.test(ty) && /Toplam tahmini kâr₺4\.187,10/.test(hb)
+    && /Toplam tahmini kâr₺5\.644,00/.test(ds)
+    && (await Promise.all(["Trendyol", "Hepsiburada", "Doğrudan satış"].map(n => scenarioCard(n).locator(".scenario-inputs input, .scenario-inputs select").count()))).every(n => n === 0),
+    tag + "EV-405 senaryo kartları girişsiz: Trendyol ₺4.392,80, Hepsiburada ₺4.187,10, Doğrudan satış ₺5.644,00 " + JSON.stringify([ty, hb, ds].map(t => t.slice(-160))));
+  log(/Farklı para birimi|Kur varsayılmaz/.test(sh) && !/Toplam tahmini kâr₺/.test(sh), tag + "EV-405 Shopify USD kartı TRY maliyetiyle hesaplanmaz");
+  const clippedScenario = await stockDialog.locator(".scenario-card dd, .scenario-card dt, .scenario-reasons li").evaluateAll(els =>
+    els.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth + 1).map(e => e.textContent));
+  log(clippedScenario.length === 0, tag + "senaryo tutarları taşmadan okunur " + JSON.stringify(clippedScenario.slice(0, 3)));
+  await stockDialog.locator(".scenario").screenshot({path: path.join(shotDir, label + "-senaryo.png")});
+
+  // Fiziki EV-405 → Piyasada ara (PR #49 inceleme 4804161954): fiziki kartın doğrudan satış kaydıyla birim kâr ve yeniden alım.
+  await stockDialog.locator(".inventory-detail-list > li").filter({has: page.locator(".inventory-detail-heading", {hasText: "Fiziki envanter"})})
+    .getByRole("button", {name: "Piyasada ara"}).click();
+  await h1("piyasa").waitFor();
+  const option = await page.$eval("#market-product", s => ({text: s.options[s.selectedIndex].textContent, group: s.options[s.selectedIndex].parentElement.label}));
+  log(/EV-405/.test(option.text) && /Amber kokulu mum/.test(option.text) && /Doğrudan satış|Fiziki/.test(option.group ?? ""),
+    tag + "fiziki kayıttan Piyasada ara doğru kayıt: " + option.text + " / " + option.group);
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  await page.waitForSelector(".market-rebuy");
+  const advice = await text(".market-advice:not(.market-rebuy)");
+  log(/Mevcut birim kâr₺166,00/.test(advice), tag + "fiyat ve kâr önerisi: mevcut birim kâr ₺166,00 " + advice.slice(0, 160));
+  await page.fill("#market-rebuy-cost", "250,00");
+  const rebuy = await text(".market-rebuy");
+  log(/Mevcut birim kâr₺166,00/.test(rebuy) && /Senaryoda birim kâr₺136,00/.test(rebuy) && /Kayıtlı maliyete göre fark\+₺30,00/.test(rebuy),
+    tag + "₺250,00 yeniden alım: birim kâr ₺136,00, fark +₺30,00");
+  log(await overflow() <= 0, tag + "Piyasa (fiziki kısayol) yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-piyasa-fiziki.png"), fullPage: true});
   log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
