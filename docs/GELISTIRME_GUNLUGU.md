@@ -369,3 +369,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35)" (ayrı Sites kaynak SHA'sı), `IS_AKISI.md` → "Statik demo yayını ve yayın kapısı" 2–4 ve 7. adımlar.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek demo Sites kaynak dalıyla hazırlık ve canlı 404 doğrulaması ChatGPT'nin onaylı yayınında yapılacak.
+
+## 2026-12-04 · #40 PR #41 inceleme düzeltmesi: B yolu Sites HEAD commit ağacına bağlandı · PR #41 · Yazan: Claude
+- Ne değişti:
+  - `pack:demo --source-dir` ve kapı `--source-dir` dosyaları çalışma klasöründen değil, Sites HEAD (`--commit`) commit'inin Git ağacındaki blob'lardan okuyor (`readCommitTree`). Yalnızca mod 100644 normal dosyalar kabul ediliyor; commit'te olmayan dosya, desteklenmeyen Git türü veya farklı bayt reddediliyor.
+  - `prepare:demo-source`, Git'in yok saydığı yayın dosyalarını yazdıktan sonra durduruyor.
+  - Regresyon: HEAD yalnız Sites manifestini içerip `dist/` çalışma klasöründe (yok sayılmış) iken TAR üretilmiyor; çalışma klasöründen üretilmiş TAR kapıda reddediliyor; commit'teki sembolik bağ reddediliyor. Geçerli B yolu ve 404 denetimleri geçiyor.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` ve `IS_AKISI.md` B yolu adımları güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: B yolu gerçek demo Sites kaynak dalıyla ChatGPT'nin yayınında denenecek.
