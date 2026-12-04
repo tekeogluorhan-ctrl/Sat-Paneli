@@ -155,12 +155,15 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   },[]);
   // Aktarım uyuşmazlığında mağaza kayıtları salt okunur GET'lerle yenilenir; bağlantılar değişince rapor da yeniden okunur.
   // Sonsuz döngüye girmemek için en çok iki deneme; sonra arıza gösterilir.
+  // Her uyuşmaz yanıt için en çok bir yenileme (aynı yanıtla tekrar tetiklenmez).
+  const staleSeen=useRef<Record<string,string>|null>(null);
   useEffect(()=>{
-    if(readiness.state==="ready"){if(staleTries)setStaleTries(0);return;}
-    if(readiness.state!=="stale"||staleTries>=2)return;
+    if(readiness.state==="ready"){staleSeen.current=null;if(staleTries)setStaleTries(0);return;}
+    if(readiness.state!=="stale"||staleTries>=2||staleSeen.current===report.revisions)return;
+    staleSeen.current=report.revisions;
     setStaleTries(n=>n+1);void reloadStock();
   },[readiness.state,staleTries,reloadStock,report.revisions]);
-  const refreshReport=useCallback(()=>{setStaleTries(0);void reloadStock();},[reloadStock]);
+  const refreshReport=useCallback(()=>{staleSeen.current=null;setStaleTries(0);void reloadStock();},[reloadStock]);
   useEffect(()=>{
     if(!signedIn||!["dogrudan-satis","urunler","kanallar"].includes(page))return;
     const timer=window.setInterval(()=>{
