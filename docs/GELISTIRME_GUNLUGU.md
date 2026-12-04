@@ -328,3 +328,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Dikkat / açık kalan:
   - Issue #38, Orhan'ın Claude Code'da doğrudan verdiği görevden Claude tarafından açıldı.
   - Mağaza kataloglarında fiyatın KDV esası bilinmediği için gerçek hesapta senaryo, kullanıcı KDV hariç fiyatı veya KDV oranını girene kadar kâr hesaplamaz. Mağaza başına toplu KDV girişi bu sürümde yok.
+
+## 2026-12-04 · #38 PR #39 inceleme düzeltmeleri: bilinen satış, sıra bağımsız ilan seçimi, KDV çelişkisi, eski kayıt giderleri · PR #39 · Yazan: Claude
+- Ne değişti:
+  - Mağaza özeti bilinen satışı (fiziki adet × ilan fiyatı) kâr kapsamından bağımsız, para birimi ve KDV esası başına gösteriyor; kâr toplamları "kâr kapsamı" etiketli. Veri yoksa "—" ve eksik kapsam gerekçeleri.
+  - `storeListingsFor`: mağaza ilanı seçimi katalog sırasından bağımsız; TRY ilan öncelikli, diğer para birimleri ayrı ve TRY maliyetiyle karışmıyor. Aynı mağaza ve para biriminde iki aday belirsiz varyant. Detay (`scenarioOptions`) ve özet aynı seçimi kullanıyor.
+  - KDV hariç fiyat ve KDV oranı birbirini dışlıyor (arayüzde diğer alan kapanıyor); çelişen giriş kâr üretmiyor.
+  - Gerçek kârlılık kayıtlarının gideri, KDV esası ve belirsiz sıfırları nedeniyle senaryoda doğrudan kullanılmıyor: tutar kaynak olarak gösteriliyor, geçici "KDV hariçtir" onayı veya KDV hariç giriş isteniyor. Örnek kayıtlar `expenseBasis: "net"` ile doğrulanmış; demo değerleri değişmedi.
+  - Regresyon testleri: açık ve belirsiz eski sıfır, çelişkili ve değişen KDV girişi, gider/KDV eksikken bilinen satış, ters sıra, TRY+USD ve iki TRY ilan.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok satış senaryosu (#38)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek hesapta senaryo, kayıt giderleri için kullanıcı onayı veya KDV hariç giriş istiyor; kayıtlara gider esası eklemek ayrı bir iş olabilir.

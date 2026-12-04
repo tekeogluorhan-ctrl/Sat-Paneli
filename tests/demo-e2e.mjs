@@ -105,8 +105,10 @@ async function run(label, options) {
   const summary = page.locator(".scenario-summary");
   const summaryCards = summary.locator(".scenario-card");
   const summaryText = (await summary.textContent()) ?? "";
-  log(await summaryCards.count() === 3 && (summaryText.match(/12 SKU · 235 adet/g) ?? []).length === 3,
-    tag + "mağaza özeti: Trendyol, Shopify ve Doğrudan satış ayrı; her biri 12 SKU · 235 adet");
+  // Her kartta iki kez: bilinen satış satırı ve kâr kapsamı.
+  log(await summaryCards.count() === 3 && (summaryText.match(/12 SKU · 235 adet/g) ?? []).length === 6
+    && (summaryText.match(/Bilinen satış · TRY/g) ?? []).length === 3 && (summaryText.match(/Kâr kapsamı/g) ?? []).length >= 3,
+    tag + "mağaza özeti: Trendyol, Shopify ve Doğrudan satış ayrı; her birinde bilinen satış ve kâr kapsamı 12 SKU · 235 adet");
   log(await summary.locator(".scenario-best").count() === 1, tag + "mağaza özetinde tek “En yüksek tahmini kâr” işareti");
   await page.screenshot({path: path.join(shotDir, label + "-urunler.png"), fullPage: true});
   await page.getByRole("button", {name: "Amber kokulu mum"}).first().click();
