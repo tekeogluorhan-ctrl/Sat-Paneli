@@ -5,6 +5,9 @@ import "../app/globals.css";
 import "../app/inventory.css";
 import "../app/market-analysis.css";
 import "../app/profit/profit.css";
+import "../app/order-detail.css";
+import "../app/management/management.css";
+import "../app/management/sales-lines.css";
 import "./demo.css";
 import DemoApp from "./demo-app";
 

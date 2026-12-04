@@ -1,0 +1,77 @@
+/* Yönetim Raporu → Satış Satırları (#44). Üretim ve statik demo aynı stilleri kullanır. */
+.sales-lines {
+  --report-ink:#27213b;
+  --report-muted:#625b75;
+  --report-border:#e7e3ef;
+  --report-accent:#5238b1;
+  --report-tint:#f4f0fc;
+  min-width:0;
+}
+.sales-lines-sub {margin:2px 0 0;color:var(--report-muted);font-size:.86rem}
+.sales-lines-filters {display:grid;gap:10px;padding:0 18px 14px}
+.sales-lines-filter-head {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-weight:650;color:var(--report-ink)}
+.sales-lines-filter-head > span {display:inline-flex;align-items:center;gap:6px}
+.sales-lines-filter-head svg {color:var(--report-accent)}
+.sales-lines-grid {display:grid;gap:10px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.sales-lines-grid .field,
+.sales-lines-grid .management-control {display:grid;gap:5px;margin:0;min-width:0;color:var(--report-muted);font-size:.875rem;font-weight:600}
+.sales-lines-grid input {min-height:44px;width:100%;min-width:0}
+.sales-lines-grid .select {width:100%;min-width:0}
+.sales-lines .notice {margin:0 18px 10px}
+.sales-lines-legend {margin:0 18px 10px;color:var(--report-muted);font-size:.84rem;line-height:1.45}
+
+.sales-line-badge {display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;background:#fcf1da;color:#79551e;
+  font-size:.72rem;font-weight:700;letter-spacing:.01em;vertical-align:middle;white-space:nowrap}
+.sales-line-stack {display:inline-grid;gap:2px;min-width:0}
+.sales-line-stack small,.sales-line-profit small {color:var(--report-muted);font-size:.76rem;font-weight:500}
+.sales-line-profit {display:inline-grid;gap:2px;justify-items:end}
+.sales-line-profit .positive {color:#357047}
+.sales-line-profit .loss {color:#ac4356}
+.sales-line-profit .even {color:#656078}
+
+.sales-lines-scroll {max-width:100%;overflow-x:auto;border-top:1px solid var(--report-border)}
+.sales-lines-table {width:100%;border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums}
+.sales-lines-table th,.sales-lines-table td {padding:10px 10px;border-bottom:1px solid var(--report-border);text-align:left;vertical-align:top;white-space:nowrap}
+.sales-lines-table td:nth-child(5) {white-space:normal;min-width:180px;max-width:260px}
+.sales-lines-table thead th {position:sticky;top:0;background:#faf9fc;color:var(--report-muted);font-size:.76rem;font-weight:700;text-transform:none}
+.sales-lines-table .num {text-align:right}
+.sales-line-row {cursor:pointer}
+.sales-line-row:hover td {background:var(--report-tint)}
+.sales-lines-table tfoot th,.sales-lines-table tfoot td {background:#faf9fc;font-weight:650;border-bottom:0}
+.sales-lines-table tfoot .sales-line-stack {justify-items:end}
+
+.sales-line-cards,.sales-line-card-total {display:none}
+
+@media(max-width:1100px) {
+  .sales-lines-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:760px) {
+  .sales-lines-filters {padding:0 12px 12px}
+  .sales-lines-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sales-lines .notice,.sales-lines-legend {margin-left:12px;margin-right:12px}
+  .sales-lines-scroll {display:none}
+  .sales-line-cards {display:grid;gap:8px;margin:0;padding:0 12px;list-style:none}
+  .sales-line-cards details {border:1px solid var(--report-border);border-radius:10px;background:var(--surface)}
+  .sales-line-cards summary {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px;cursor:pointer;list-style:none}
+  .sales-line-cards summary::-webkit-details-marker {display:none}
+  .sales-line-cards summary b {overflow-wrap:anywhere}
+  .sales-line-card-money {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .sales-line-card-money > span {display:grid;gap:2px;font-weight:650}
+  .sales-line-card-money > span:last-child {justify-items:end;text-align:right}
+  .sales-line-card-money small {color:var(--report-muted);font-size:.74rem;font-weight:600}
+  .sales-line-cards details[open] summary {border-bottom:1px solid var(--report-border)}
+  .sales-line-cards dl,.sales-line-card-total dl {display:grid;gap:0;margin:0;padding:4px 12px}
+  .sales-line-cards dl > div,.sales-line-card-total dl > div {display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:8px;padding:7px 0;border-bottom:1px dashed var(--report-border)}
+  .sales-line-cards dt,.sales-line-card-total dt {color:var(--report-muted);font-size:.8rem}
+  .sales-line-cards dd,.sales-line-card-total dd {margin:0;text-align:right;overflow-wrap:anywhere;min-width:0}
+  .sales-line-cards dd .sales-line-stack,.sales-line-card-total dd .sales-line-stack {justify-items:end}
+  .sales-line-cards .btn {margin:8px 12px 12px;width:calc(100% - 24px);justify-content:center}
+  .sales-line-card-total {display:block;margin:10px 12px 0;border-radius:10px;background:#faf9fc;border:1px solid var(--report-border)}
+  .sales-line-card-total > span {display:block;padding:10px 12px 0;font-weight:700}
+}
+@media(max-width:380px) {
+  .sales-lines-grid {grid-template-columns:minmax(0,1fr)}
+}
+.management-views {align-self:flex-start;max-width:100%}
+.management-views button {min-width:120px}
+.sales-lines-grid .select select {width:100%}

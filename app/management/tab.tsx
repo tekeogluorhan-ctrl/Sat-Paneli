@@ -4,15 +4,18 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "
 import { ChartNoAxesCombined, ClipboardList, Coins, Package, ReceiptText, ShoppingBag, SlidersHorizontal,
   Truck, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
-import { Pagination, SearchBox } from "../records";
+import { OrderDetail, Pagination, SearchBox } from "../records";
+import { SalesLines } from "./sales-lines";
 import { commissionRequest } from "../commissions/client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, sampleCommissionRules, selectCommissionRule,
   type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { dateFloor, istanbulDate, lineKey, managementDemo, ranked, reportKey, reportRows, totals,
-  type EntryKind, type ReportEntry, type ReportInput, type ReportRow } from "@/lib/commerce/management";
+  type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
+import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
+import type { SalesLineInput } from "@/lib/commerce/sales-lines";
 
 type Draft={row:ReportRow;kind:EntryKind};
 type Reply={entries?:ReportEntry[];entry?:ReportEntry;amount?:number;error?:string};
@@ -187,6 +190,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn}:{co
   const [changed,setChanged]=useState("");
   const [commissionResults,setCommissionResults]=useState<CommissionResult[]>([]);
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
+  const [view,setView]=useState<"karlilik"|"satirlar">("karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
   useEffect(()=>{
     if(!signedIn||demo||!connections.length)return;
     let active=true;
@@ -226,6 +230,14 @@ export default function ManagementTab({connections,direct,now,demo,signedIn}:{co
       return [result.key,result];
     }));
   },[allRows,commissionResults,demo]);
+  // Satış satırları (#44): aynı rapor girdileri ve komisyon sonuçları; hesap sales-lines modülünde bir kez yapılır.
+  const salesInput=useMemo<SalesLineInput>(()=>({...data,commission:(s,l)=>commissionByLine.get(commissionKey(s,l))}),[data,commissionByLine]);
+  const orderMoney=useMemo(()=>{
+    if(view!=="satirlar")return null;
+    const results=[...commissionByLine.values()];
+    return {profits:calculateOrderProfits(data.shipments,data.products,data.entries,results),
+      charges:calculateOrderCharges(data.shipments,data.products,data.entries,results)};
+  },[view,data,commissionByLine]);
   const commission=(r:ReportRow)=>r.shipment.channel==="manual"?commissionReview(r.shipment,r.line,undefined,undefined):
     commissionByLine.get(commissionKey(r.shipment,r.line));
   const startAt=dateFloor(start),endAt=dateFloor(end)+day;
@@ -268,7 +280,27 @@ export default function ManagementTab({connections,direct,now,demo,signedIn}:{co
     setEditor(null);setChanged("Rapor kaydı güncellendi.");
   }
   const moneyLabel=(n:number)=>value(n,currency);
+  const tabs=<div className="management-segment management-views" role="group" aria-label="Yönetim raporu görünümü">
+    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"]] as const).map(([id,label])=><button type="button" key={id}
+      aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
+  </div>;
+  if(view==="satirlar"){
+    const parts=opened?(opened.channel==="manual"?[opened]:data.shipments.filter(o=>o.channel===opened.channel&&o.account===opened.account&&o.number===opened.number)):[];
+    const warnings=[
+      ...(partial?["Aktarım kapsamı sınırlı. Bazı siparişlerin ürün satırları alınamadı; mağaza verilerini yenileyin."]:[]),
+      ...(connections.length?["Mağaza aktarımı son 14 günü kapsar; daha eski satışlar bu tabloda yer almaz."]:[]),
+    ];
+    return <div className="view-stack management-view">
+      {tabs}
+      {problem&&<p className="notice warning" role="alert">{problem} <button className="text-btn" onClick={()=>setAttempt(n=>n+1)}>Yenile</button></p>}
+      {loading&&<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor…</p>}
+      <SalesLines input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}/>
+      {opened&&<OrderDetail o={opened} remote={!demo} close={()=>setOpened(null)}
+        parts={parts.map(o=>({order:o,profit:orderMoney?.profits[orderProfitKey(o)],charges:orderMoney?.charges[orderProfitKey(o)]}))}/>}
+    </div>;
+  }
   return <div className="view-stack management-view">
+    {tabs}
     <ReportSummary summary={summary} commissionSummary={commissionSummary} rows={visible} currency={currency} period={period} demo={demo}/>
     <section className="panel management-filters" aria-label="Yönetim raporu filtreleri">
       <div className="management-filter-heading">

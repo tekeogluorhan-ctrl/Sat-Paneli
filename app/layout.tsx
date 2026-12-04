@@ -7,6 +7,7 @@ import "./order-detail.css";
 import "./market-analysis.css";
 import "./profit/profit.css";
 import "./management/management.css";
+import "./management/sales-lines.css";
 import "./commissions/commissions.css";
 export const metadata: Metadata = {
   title:siteName,
