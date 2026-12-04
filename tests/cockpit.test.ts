@@ -149,3 +149,32 @@ test("more than 20 lines: card amount equals the list footer, independent of pag
   assert.deepEqual([summary.profit.computed, summary.profit.total, summary.profit.estimated], [47, 47, 47]);
   assert.equal(salesLineTotals(list).profit.amount, summary.profit.amount);
 });
+
+test("load/read error and loading show no financial amounts; order and stock counts stay from their own scope", async () => {
+  const {createElement} = await import("react");
+  const {renderToStaticMarkup} = await import("react-dom/server");
+  const {Cockpit} = await import("../app/cockpit");
+  const html = (finance: Parameters<typeof Cockpit>[0]["finance"]) => renderToStaticMarkup(createElement(Cockpit,
+    {finance, currency: "TRY", period: "28 Kas – 4 Ara", openOrders: 3, stockDiff: 2, onOpen: () => {}}));
+  const failed = html({status: "error", message: "Rapor kayıtları yüklenemedi."});
+  assert.match(failed, /role="alert"/);
+  assert.match(failed, /Rapor kayıtları yüklenemedi\. Finansal tutarlar gösterilmiyor\./);
+  assert.doesNotMatch(failed, /₺|data-cockpit|Zarar eden|Alış maliyeti/);
+  assert.match(failed, /Hazırlanacak sipariş.*>3</s);
+  assert.match(failed, /Stok farkı.*>2</s);
+  const loading = html({status: "loading"});
+  assert.doesNotMatch(loading, /₺|data-cockpit/);
+  const ready = html({status: "ready", summary: cockpitSummary(salesLineReport(base()), scope)});
+  assert.match(ready, /₺294,00/);
+  assert.match(ready, /2 \/ 3 satır hesaplandı · <span class="sales-line-badge">1 tahmini/);
+});
+
+test("stock diff on the overview uses the Ürünler ve stok “Stok farkı” filter count", async () => {
+  const {stockDiffCount, inventoryPivot, inventoryRows, inventoryStores} = await import("../lib/commerce/inventory");
+  const p = (channel: Product["channel"], sku: string, quantity: number, account = "A"): Product =>
+    ({id: channel + sku, channel, account, name: sku, sku, quantity, price: 1, currency: "TRY"});
+  const example = [p("trendyol", "X", 5), p("shopify", "X", 7), p("trendyol", "Y", 3), p("shopify", "Y", 3), p("manual", "Z", 1)];
+  const expected = inventoryPivot(inventoryRows(inventoryStores([], example)), "", "diff").counts.diff;
+  assert.equal(stockDiffCount([], example), expected);
+  assert.equal(expected, 1);
+});
