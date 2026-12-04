@@ -451,3 +451,22 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Regresyon: yerel üretim tarayıcı denetimi (1280 ve 360 px): ilk açılış, iki 503 sonrası yeniden deneme, yeni sipariş sonrası yenileme yalnız GET, facts 0, filtre ve dip toplam kokpitle aynı; menüden Kârlılık sabitlemeye devam ediyor. Önceki head derlemesinde başarısız.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #48 Demo dokuz sekmeyi üretimle eşitliyor · PR #49 · Yazan: Claude
+- Ne değişti:
+  - `app/panel-client.ts`: ekranların ortak veri istemcisi arayüzü ve bağlamı. Üretim istemcisi `app/panel-api.ts`, giriş noktası `app/panel.tsx`; sağlayıcı anahtar formu `app/channel-providers.ts`. `Dashboard` ve sekmeler (`records`, `management`, `profit`, `commissions`, `channel-settings`) artık `fetch` yerine bu istemciyi kullanıyor; davranış ve uç noktalar değişmedi.
+  - Rota gövde şemaları `lib/commerce/panel-commands.ts` içine taşındı. `directSaleOrder` (`direct-sale.ts`) ve `commissionShipments`, `commissionCandidates` ve `commissionOutcomes` (`commission.ts`) depolama kodundan ayrıldı. Üretim ve demo aynı doğrulama ve hesabı kullanıyor.
+  - `demo/demo-backend.ts`: tarayıcı belleğindeki örnek çalışma alanı. Kapsadığı akışlar:
+    - doğrudan satış, stok ekleme ve sayım, maliyet
+    - örnek mağaza bağlama, yenileme ve kaldırma; stok eşitleme
+    - rapor ve komisyon kayıtları, kârlılık kayıtları
+    - örnek Piyasa araması
+
+    `demo/demo-app.tsx` üretimdeki `Dashboard`'u bu istemciyle, örnek mağaza seçimiyle ve ortak demo bildirimiyle açıyor. Yenileme örnek verileri sıfırlıyor.
+  - `app/inventory.css`: matris kaydırma kutusu `position:relative`. 360 px'te ekran okuyucu etiketleri kutudan taşıp sayfayı yana kaydırıyordu; birden çok mağaza bağlı üretim hesabında da aynı sorun vardı.
+  - Testler:
+    - `tests/demo-backend.test.ts`: EV-405 34 → 32 ve yenilemede 34, yetersiz stok, tarih ve girdi doğrulaması, yalnız bir mağazayı etkileyen komisyon değişikliği ve TRY/USD ayrımı, bağlantı akışları, stok eşitleme.
+    - `tests/demo-e2e.mjs`: 1280 ve 360 px'te dokuz sekme ve uçtan uca akışlar.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi. Ekranlar ağ adresi bilmiyor; istemci dışarıdan veriliyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Sipariş kârı hesaplanırken orandan bulunan komisyon siparişe sabitleniyor (üretimdeki gibi). Bu yüzden demoda oranı değiştirdikten sonra yalnızca henüz raporlanmamış siparişler yeni oranla hesaplanıyor. Demo Sites yayını ChatGPT'de.
