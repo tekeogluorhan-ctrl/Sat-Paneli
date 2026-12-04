@@ -157,13 +157,34 @@ ChatGPT yayında veya canlı doğrulamada hata görürse yayını önceki sürü
 Girişsiz demo, üretim panelinden ayrı bir Sites projesine (**Ticaret Entegre Paneli Demo**) statik arşiv olarak yayımlanır. Demo Site'ının oluşturulması, adresi, Herkese açık erişimi ve her yayın Orhan'ın ayrı onayıyla ChatGPT tarafından yapılır. Üretim Site'ının erişimi ve sürümü bu akışta değişmez.
 
 1. **Kimlik:** Orhan demo Site'ını onayladıktan sonra proje kimliği bir PR ile `demo/site.json` dosyasına (`projectId`) yazılır. Kimlik boşken `npm run pack:demo` arşiv üretmez ve yayın kapısı demo yayınını reddeder.
-2. **Paket:** Temiz çalışma ağacında, Sites'ın kaynak dalına gönderilen commit üzerinde `npm run pack:demo` çalıştırılır. Çıktı `demo-paketi/ticaret-paneli-demo-<commit>.tar` arşivini (Sites'ın kabul ettiği sıkıştırmasız TAR), SHA-256 özetini, proje kimliğini ve kaynak commit'i yazar. Bu dosya Sites'a yüklenecek son arşivdir; yeniden paketlenmez, sıkıştırılmaz veya başka biçime çevrilmez.
+2. **Paket:** Temiz çalışma ağacında, Sites'ın kaynak dalına gönderilen commit üzerinde `npm run pack:demo` çalıştırılır. Çıktı `demo-paketi/ticaret-paneli-demo-<commit>.tar` arşivini (Sites'ın kabul ettiği sıkıştırmasız TAR), SHA-256 özetini, proje kimliğini ve kaynak commit'i yazar. Bu dosya Sites'a yüklenecek son arşivdir; yeniden paketlenmez, sıkıştırılmaz veya başka biçime çevrilmez. Arşivin `.openai/hosting.json` dosyası bulunmayan yolların 404 dönmesi için `static.not_found_handling: "none"` taşır (#40). Yanına yazılan `<ad>.hosting.json` arşivdekiyle bayt bayt aynıdır; demo Sites kaynağı hazırlanırken Sites manifesti olarak bu dosya kullanılır, elle yazılmaz veya değiştirilmez.
 3. **Kapı:** Yüklemeden önce aynı arşivle şu komut çalıştırılır:
    `npm run guard:publish -- demo --archive <tar> --target <demo proje kimliği> --commit <kaynak commit> --sha256 <özet> --reviewed <GitHub'da incelenen commit>`
-   Çıktı issue'ya yazılır. **`GEÇTİ` yoksa yükleme ve yayın yapılmaz.** İncelenen commit ile kaynak commit farklıysa çıktı ikisini ayrı kaydeder.
+   Çıktı issue'ya yazılır. Çıktıda "Bulunmayan yollar (static.not_found_handling): none" satırı ve Sites manifesti SHA-256'sı bulunur; ayar eksik, yanlış veya bilinmeyen ek yapılandırma varsa kapı geçmez. **`GEÇTİ` yoksa yükleme ve yayın yapılmaz.** İncelenen commit ile kaynak commit farklıysa çıktı ikisini ayrı kaydeder.
 4. **Yükleme ve yayın:** Sites'a tam olarak denetlenen `.tar` dosyası, SHA-256'sı kapı çıktısıyla aynıyken yüklenir. Yayımlamadan önce Sites'ta kaydedilen sürümün proje kimliği ve kaynak commit'i kapı çıktısıyla karşılaştırılır; farklıysa yayımlanmaz. Yalnızca demo projesi yayımlanır.
 5. **Üretim yayını:** Üretim paketi kendi hedefiyle ayrıca doğrulanabilir: `npm run build` sonrasında `npm run guard:publish -- production --target <üretim proje kimliği>`. Demo kimliği boş olsa da bu doğrulama çalışır.
-6. **Geri dönüş:** Demo yayınında veya doğrulamasında hata çıkarsa yalnızca demo projesi önceki sürümüne alınır (ilk yayınsa demo yayını kaldırılır). Üretim Site'ına dokunulmaz. Ardından "Canlıda sorun çıkarsa" adımları uygulanır.
+6. **Canlı HTTP denetimi (demo):** Yayından sonra çerezsiz istekle ana sayfa 200; `/api/market`, `/api/profits`, `/mcp` ve bulunmayan bir statik varlık 404 dönmeli ve bu yanıtlarda demo ana sayfası veya API verisi olmamalıdır. Üç ekran açılmalı, istekler yalnızca demonun kendi kaynağındaki statik varlıklara gitmelidir. Sites ayarı beklenen sonucu vermezse bulgu issue'ya yazılır ve issue `soru-var` durumuna alınır.
+7. **Geri dönüş:** Demo yayınında veya doğrulamasında hata çıkarsa yalnızca demo projesi önceki sürümüne alınır (ilk yayınsa demo yayını kaldırılır). Üretim Site'ına dokunulmaz. Ardından "Canlıda sorun çıkarsa" adımları uygulanır.
+
+### Ortak özellikleri iki hedefe aynı kaynak commit'ten yayımlama (#40)
+
+Ortak arayüz geliştirmesi (ör. #38 stok satış senaryosu) hem üretim Site'ında hem demo Site'ında görünür. İkisi aynı yayın turunda, GitHub'da incelenip birleştirilmiş **aynı kaynak commit'ten** ayrı paketlenir ve ayrı hedeflerde doğrulanır. Üretim ve demo birbirinin paketini veya kimliğini kullanmaz.
+
+1. **Ortak kaynak:** Orhan onayıyla birleştirilen `main` commit'i (tam SHA) ortak kaynaktır. İki paket de bu commit'in temiz çalışma ağacından üretilir.
+2. **Üretim:** `npm run build` → `npm run guard:publish -- production --target <üretim proje kimliği>` (`GEÇTİ`) → üretim Site'ına yayın. Yalnızca üretim hedefi kullanılır.
+3. **Demo:** `npm run build:demo` → `npm run pack:demo` → `npm run guard:publish -- demo --archive <tar> --target <demo proje kimliği> --commit <ortak kaynak SHA> --sha256 <özet> --reviewed <incelenen SHA>` (`GEÇTİ`) → aynı TAR'ın demo Site'ına yüklenmesi ve yayını.
+4. **Kayıt:** Issue'ya (ve gerekiyorsa PR'a) şu tablo yazılır:
+
+   | Alan | Üretim | Demo |
+   | --- | --- | --- |
+   | Ortak kaynak SHA (GitHub, birleştirilmiş) | … | … (aynı) |
+   | Projeye gönderilen kaynak SHA (Sites'taki sürümün commit'i) | … | … |
+   | Paket denetimi | `guard:publish production` GEÇTİ | `guard:publish demo` GEÇTİ, arşiv SHA-256, Sites manifesti SHA-256, `not_found_handling: none` |
+   | Canlı sürüm | Sites sürüm no | Sites sürüm no |
+   | Canlı doğrulama | ilgili ekran ve erişim ayarı | çerezsiz HTTP denetimi (6. adım), üç ekran |
+
+   Ortak kaynak SHA iki sütunda aynı olmalıdır. Projeye gönderilen kaynak SHA ortak kaynaktan farklıysa (ör. Sites kaynak dalı ayrı bir commit üretirse) ikisi ayrı kaydedilir ve farkın yalnızca hedefe özgü yayın dosyalarından oluştuğu doğrulanır.
+5. **Hedefe özgü işler:** Üretim erişim ayarı, üretim Worker'ı, mağaza verisi ve uçları, sırlar ve şema yalnızca üretim yayınında ele alınır. Yalnız demo değişiklikleri (demo paketi, demo Sites manifesti, demo örnekleri) yalnız demoda yayımlanır ve üretimi yeniden yayımlamayı gerektirmez. Bir hedefte doğrulama başarısız olursa yalnız o hedef geri alınır; diğer hedefin sürümü kayda olduğu gibi yazılır.
 
 ## Kurallar
 

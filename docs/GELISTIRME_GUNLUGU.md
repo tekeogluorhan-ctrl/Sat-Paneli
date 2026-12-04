@@ -348,3 +348,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok satış senaryosu (#38)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gider onayı ve EV-405 örnek tutarları değişmedi.
+
+## 2026-12-04 · #40 Statik demo: bulunmayan yollar 404, iki hedefe ortak yayın akışı · PR #41 · Yazan: Claude
+- Ne değişti:
+  - Demo Sites manifesti `static: {directory: "dist", not_found_handling: "none"}`: bulunmayan yollar ana sayfaya düşmeden 404 dönmeli (canlıda `/api/market`, `/api/profits` ve eksik varlık ana sayfayla 200 dönüyordu).
+  - Yayın kapısı son TAR'da ayarın eksik, yanlış veya bilinmeyen ek yapılandırmalı olduğu paketleri reddediyor; çıktısında ayar ve Sites manifesti SHA-256'sı var. `pack:demo` arşivdekiyle bayt bayt aynı `<ad>.hosting.json` da yazıyor.
+  - Demo E2E: yerel sunucu bulunmayan yolları arşivdeki ayara göre yanıtlıyor; `/` 200, `/api/market`, `/api/profits`, `/mcp`, eksik varlık ve alt yol 404. EV-405 doğrudan satış ₺5.644,00 denetimi eklendi (Trendyol ₺4.233,00, Shopify ₺5.679,70 sürüyor).
+  - `IS_AKISI.md`: ortak özelliklerin iki hedefe aynı kaynak commit'ten yayın akışı, kayıt tablosu ve canlı demo HTTP denetimi.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35)" (bulunmayan yollar), `IS_AKISI.md` → "Ortak özellikleri iki hedefe aynı kaynak commit'ten yayımlama (#40)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Sites'ın `not_found_handling: "none"` ayarını canlıda uyguladığı, ChatGPT'nin onaylı demo yayını sonrası doğrulanacak; beklenen sonuç alınmazsa issue `soru-var`. Üretim yeniden yayımlanmadı.
