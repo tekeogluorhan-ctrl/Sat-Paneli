@@ -347,7 +347,9 @@ export function storeListingsFor(card: Product, storeCatalog: Product[]) {
   const candidates = storeCatalog.filter(p => p.channel !== "manual" && !!card.sku && p.sku === card.sku).sort(byListing);
   const local = candidates.filter(p => p.currency === physicalCurrency);
   const primary = local[0] ?? candidates[0] ?? null;
-  return {primary, others: candidates.filter(p => primary && p.currency !== primary.currency),
+  // Her para biriminden belirlenimci bir aday (aynı para birimindeki ikinci aday senaryoda belirsiz varyant olur).
+  const alternatives = candidates.filter((p, i) => i === 0 || candidates[i - 1].currency !== p.currency);
+  return {primary, others: candidates.filter(p => primary && p.currency !== primary.currency), alternatives,
     mixed: !local.length && new Set(candidates.map(p => p.currency)).size > 1};
 }
 
@@ -388,6 +390,7 @@ export function stockScenario({listing, physical, storeCatalog, records, rules, 
   else if (listed === null) {
     if (ovNet !== null && ovVat !== null) conflict("Hem KDV hariç birim fiyat hem KDV oranı girildi; ikisi birlikte kullanılamaz. Yalnızca birini girin.");
     else if (ovVat !== null) { priceBasis = "gross"; grossUnit = unitPrice; netUnit = netDirectSale(unitPrice, ovVat); }
+    else if (ovNet !== null && ovNet > unitPrice) conflict(`Girilen KDV hariç fiyat (${money(ovNet, listing.currency)}) ilan fiyatını (${money(unitPrice, listing.currency)}) aşıyor; KDV hariç tutar ilan fiyatından büyük olamaz.`);
     else if (ovNet !== null) netUnit = ovNet;
     else gap("vat", "İlan fiyatının KDV esası belirsiz: KDV hariç birim fiyatı veya KDV oranını geçici olarak girin.");
   } else if (listed === "net") {
@@ -397,7 +400,8 @@ export function stockScenario({listing, physical, storeCatalog, records, rules, 
   } else {
     grossUnit = unitPrice;
     const fromVat = ovVat !== null ? netDirectSale(unitPrice, ovVat) : null;
-    if (ovNet !== null && fromVat !== null && ovNet !== fromVat) conflict("Girilen KDV hariç fiyat, KDV dahil ilan fiyatı ve KDV oranıyla tutarlı değil.");
+    if (ovNet !== null && ovNet > unitPrice) conflict(`Girilen KDV hariç fiyat (${money(ovNet, listing.currency)}) KDV dahil ilan fiyatını (${money(unitPrice, listing.currency)}) aşıyor; KDV hariç tutar KDV dahil tutardan büyük olamaz.`);
+    else if (ovNet !== null && fromVat !== null && ovNet !== fromVat) conflict("Girilen KDV hariç fiyat, KDV dahil ilan fiyatı ve KDV oranıyla tutarlı değil.");
     else { netUnit = fromVat ?? ovNet; if (netUnit === null) gap("vat", "İlan fiyatı KDV dahil; KDV oranını veya KDV hariç birim fiyatı girin."); }
   }
 
@@ -478,7 +482,8 @@ export type StoreScenarioSummary = ScenarioStore & {
 /**
  * Fiziki envanter özeti: filtreye uyan bütün fiziki kartlar (tüm sayfalar) her mağaza senaryosunda bir kez sayılır.
  * Mağazada aynı SKU'lu ilan yoksa "İlan yok". Mağaza toplamları birbirine eklenmez. Bilinen satış (fiziki adet × ilan
- * fiyatı) kâr hesaplanamasa da kendi para birimi ve KDV esasıyla toplanır; kâr toplamı yalnızca kâr kapsamını içerir.
+ * fiyatı) kâr hesaplanamasa da kendi para birimi ve KDV esasıyla toplanır; aynı mağazada farklı para birimli ilanlar ayrı
+ * satış alternatifleri olarak ayrı satırlarda görünür. Kâr toplamı yalnızca kâr kapsamını (TRY ilan, fiziki kayıt başına bir kez) içerir.
  * "En yüksek tahmini kâr" yalnızca kapsamı tam, aynı stok kümesi (fiziki kayıt + adet), aynı para birimi ve aynı (KDV
  * hariç) esastaki mağazalar arasında tek bir en yüksek değer varsa verilir.
  */
@@ -497,15 +502,19 @@ export function storeScenarioSummaries({cards, stores, catalog, physical, record
     const storeCatalog = catalog.filter(p => storeKey(p.channel, p.account) === store.key);
     for (const card of unique.values()) {
       const units = Math.max(0, card.quantity ?? 0);
-      const pick = store.channel === "manual" ? {primary: card, mixed: false} : storeListingsFor(card, storeCatalog);
+      const pick = store.channel === "manual" ? {primary: card, alternatives: [card], mixed: false} : storeListingsFor(card, storeCatalog);
       if (!pick.primary) { addGap("listing", units); continue; }
-      if (pick.mixed) { addGap("currency", units); continue; }
-      const sc = stockScenario({listing: pick.primary, physical, storeCatalog, records, rules, mappings, at, override: overrides[recordKey(pick.primary)]});
-      if (sc.sales !== null && !sc.gaps.includes("variant")) {
-        const total = s.sales.find(t => t.currency === sc.currency && t.basis === sc.priceBasis)
-          ?? s.sales[s.sales.push({currency: sc.currency, basis: sc.priceBasis, amount: zero, skus: 0, units: 0}) - 1];
-        total.amount += sc.sales; total.skus++; total.units += sc.quantity!;
+      // Bilinen satış: her para birimindeki aday ayrı bir satış alternatifidir (kendi satırında; para birimleri toplanmaz).
+      // Aynı para biriminde birden çok aday (belirsiz varyant) satışa da kâra da girmez.
+      const scenarios = pick.alternatives.map(l => stockScenario({listing: l, physical, storeCatalog, records, rules, mappings, at, override: overrides[recordKey(l)]}));
+      for (const alt of scenarios) if (alt.sales !== null && !alt.gaps.includes("variant")) {
+        const total = s.sales.find(t => t.currency === alt.currency && t.basis === alt.priceBasis)
+          ?? s.sales[s.sales.push({currency: alt.currency, basis: alt.priceBasis, amount: zero, skus: 0, units: 0}) - 1];
+        total.amount += alt.sales; total.skus++; total.units += alt.quantity!;
       }
+      // Kâr ve eksik kapsam: fiziki kayıt başına bir kez, yalnızca birincil (TRY öncelikli) adaydan.
+      if (pick.mixed) { addGap("currency", units); continue; }
+      const sc = scenarios[pick.alternatives.indexOf(pick.primary)];
       if (sc.profit === null) { addGap(sc.gaps[0] ?? "price", units); continue; }
       s.skus++; s.units += sc.quantity!; parts.push(recordKey(card) + ":" + sc.quantity);
       s.netSales += sc.netSales!; s.purchase += sc.purchase!; s.commission += sc.commission!.total;

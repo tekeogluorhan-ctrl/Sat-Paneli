@@ -278,7 +278,11 @@ test("çelişkili KDV girişi: KDV hariç fiyat ile KDV oranı birlikte kâr ür
   assert.ok(both.reasons.some(r => r.includes("birlikte kullanılamaz")));
   assert.equal(both.sales, big(400000), "satış tutarı kendi (belirsiz) esasıyla görünür");
   // Biri kaldırılınca tutarlı hesap.
-  assert.equal(run({rules, override: {net: 45000}}).profit, big((45000 - 20000 - 6750 - 5000 - 1000) * 10));
+  assert.equal(run({rules, override: {net: 38000}}).profit, big((38000 - 20000 - 5700 - 5000 - 1000) * 10));
+  // Esası belirsiz ilanda tek başına girilen KDV hariç fiyat ilan fiyatını aşamaz (ilan fiyatı ya KDV hariç ya KDV dahildir).
+  const above = run({rules, override: {net: 45000}});
+  assert.ok(above.gaps.includes("vat"));
+  assert.equal(above.profit, null);
   assert.equal(run({rules, override: {vatBp: 2000}}).netUnit, 33333);
   // KDV hariç ilan: farklı KDV hariç giriş çelişir; aynısı sorun değil.
   const net = listing({priceBasis: "net"});
@@ -341,7 +345,10 @@ test("mağaza ilanı seçimi katalog sırasından bağımsız: TRY ilan USD ilan
     const [ty] = summarize({catalog: order, overrides});
     assert.equal(ty.profit, expected, "TRY ilan, sıra ne olursa olsun");
     assert.equal(ty.gaps.currency, undefined);
-    assert.deepEqual(ty.sales.map(t => t.currency), ["TRY"], "diğer para birimi TRY maliyetiyle karışmaz");
+    // 10 × 400 TRY ve 10 × 12 USD ayrı satış alternatifleri; para birimleri toplanmaz.
+    assert.deepEqual(ty.sales.map(t => [t.currency, t.basis, t.amount, t.skus, t.units]),
+      [["TRY", "net", big(400000), 1, 10], ["USD", "net", big(12000), 1, 10]]);
+    assert.deepEqual([ty.skus, ty.units, ty.netSales], [1, 10, big(400000)], "fiziki stok kâr kapsamına bir kez, yalnız TRY ilandan");
     assert.equal(storeListingsFor(card(), order).primary, tryL);
     assert.deepEqual(storeListingsFor(card(), order).others, [usd]);
     // Ürün detayı: TRY ilan ve USD ilan ayrı kartlar; sıra bağımsız.
@@ -366,4 +373,57 @@ test("mağaza ilanı seçimi katalog sırasından bağımsız: TRY ilan USD ilan
   const [onlyForeign] = summarize({catalog: [eur, usd]});
   assert.deepEqual(onlyForeign.gaps.currency, {skus: 1, units: 10});
   assert.equal(onlyForeign.skus, 0);
+});
+
+test("KDV dahil ilan: yalnız KDV hariç fiyat girilip brütü aşarsa kâr boş; uyumlu net veya KDV oranı hesaplanır", () => {
+  const rules = [rule()], gross = listing({priceBasis: "gross"});
+  // 400 TL KDV dahil, KDV oranı boş, KDV hariç 450 TL: net > brüt → çelişki.
+  const above = run({l: gross, rules, override: {net: 45000}});
+  assert.ok(above.gaps.includes("vat"));
+  assert.deepEqual([above.netUnit, above.profit, above.unitProfit], [null, null, null]);
+  assert.ok(above.reasons.some(r => r.includes("₺450,00") && r.includes("aşıyor")));
+  assert.equal(above.sales, big(400000), "satış tutarı KDV dahil olarak görünür");
+  // Eşit net (KDV %0) ve brütün altındaki net kabul edilir; KDV oranıyla hesap sürer.
+  assert.equal(run({l: gross, rules, override: {net: 40000}}).netUnit, 40000);
+  const below = run({l: gross, rules, override: {net: 33333}});
+  assert.deepEqual(below.gaps, []);
+  assert.equal(below.profit, big((33333 - 20000 - 5000 - 5000 - 1000) * 10));
+  assert.equal(run({l: gross, rules, override: {vatBp: 2000}}).profit, big((33333 - 20000 - 5000 - 5000 - 1000) * 10));
+  // Oranla birlikte de net > brüt reddedilir.
+  assert.equal(run({l: gross, rules, override: {net: 45000, vatBp: 2000}}).profit, null);
+});
+
+test("mağaza özeti: farklı para birimli ilanlar ayrı satış satırı; yalnız EUR+USD'de kâr boş; aynı para biriminde varyant", () => {
+  const tryL = listing({priceBasis: "net"}), usd = listing({id: "u1", currency: "USD", priceBasis: "net", price: 12}),
+    eur = listing({id: "e1", currency: "EUR", priceBasis: "net", price: 11});
+  const overrides = {[JSON.stringify(["trendyol", "Mağaza A", "t1"])]: {confirmRecordNet: true}};
+  const rows = (t: {sales: {currency: string; amount: bigint; units: number}[]}) => t.sales.map(x => [x.currency, x.amount, x.units]);
+  // TRY + USD, iki sıra: 4.000 TRY ve 120 USD ayrı; kâr yalnız TRY'den, stok bir kez.
+  for (const order of [[tryL, usd], [usd, tryL]]) {
+    const [ty] = summarize({catalog: order, overrides});
+    assert.deepEqual(rows(ty), [["TRY", big(400000), 10], ["USD", big(12000), 10]]);
+    assert.deepEqual([ty.skus, ty.units, ty.profit], [1, 10, big((40000 - 20000 - 6000 - 5000 - 1000) * 10)]);
+    assert.deepEqual(ty.gaps, {});
+  }
+  // Yalnız EUR + USD, iki sıra: iki satış ayrı, kâr boş, eksik kapsam bir kez (para birimi).
+  for (const order of [[eur, usd], [usd, eur]]) {
+    const [ty] = summarize({catalog: order, overrides});
+    assert.deepEqual(rows(ty), [["EUR", big(11000), 10], ["USD", big(12000), 10]]);
+    assert.deepEqual([ty.skus, ty.units, ty.profit], [0, 0, big(0)]);
+    assert.deepEqual(ty.gaps, {currency: {skus: 1, units: 10}});
+  }
+  // Aynı para biriminde iki USD aday: USD satışı belirsiz varyant olarak dışarıda; TRY satış ve kârı etkilenmez.
+  const usd2 = listing({id: "u2", currency: "USD", priceBasis: "net", price: 13});
+  for (const order of [[tryL, usd, usd2], [usd2, usd, tryL]]) {
+    const [ty] = summarize({catalog: order, overrides});
+    assert.deepEqual(rows(ty), [["TRY", big(400000), 10]]);
+    assert.equal(ty.skus, 1);
+  }
+  // İki TRY aday + bir USD: TRY belirsiz varyant (kâr ve TRY satışı yok), USD satışı ayrı görünür.
+  const t2 = listing({id: "t2", price: 410, priceBasis: "net"});
+  for (const order of [[tryL, t2, usd], [usd, t2, tryL]]) {
+    const [ty] = summarize({catalog: order, overrides});
+    assert.deepEqual(rows(ty), [["USD", big(12000), 10]]);
+    assert.deepEqual([ty.skus, ty.gaps], [0, {variant: {skus: 1, units: 10}}]);
+  }
 });

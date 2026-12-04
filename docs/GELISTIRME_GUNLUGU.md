@@ -339,3 +339,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok satış senaryosu (#38)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek hesapta senaryo, kayıt giderleri için kullanıcı onayı veya KDV hariç giriş istiyor; kayıtlara gider esası eklemek ayrı bir iş olabilir.
+
+## 2026-12-04 · #38 PR #39 ikinci inceleme düzeltmeleri: KDV hariç > brüt, para birimi alternatifleri · PR #39 · Yazan: Claude
+- Ne değişti:
+  - KDV hariç fiyat, KDV oranı boş olsa da ilan fiyatıyla karşılaştırılıyor: KDV dahil (veya esası belirsiz) ilanda girilen net tutar ilan fiyatını aşarsa gerekçe gösteriliyor, kâr boş. Uyumlu net ve KDV oranı akışları aynı.
+  - Mağaza özeti aynı mağaza ve SKU'nun her para birimindeki ilanını ayrı satış satırında gösteriyor (ör. 4.000 TRY ve 120 USD; yalnız EUR+USD'de iki satır, kâr boş). Kâr yalnızca TRY ilandan; fiziki kayıt kâr kapsamına ve eksik kapsama bir kez giriyor; aynı para birimindeki ikinci aday belirsiz varyant olarak dışarıda.
+  - Regresyon testleri: tek alana 450 TL, iki katalog sırası, yalnız EUR+USD, belirsiz varyant.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok satış senaryosu (#38)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gider onayı ve EV-405 örnek tutarları değişmedi.
