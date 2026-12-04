@@ -398,3 +398,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış satırları (#44)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Bugün hiçbir kanal adaptörü doğrulanmış satış faturası numarası vermiyor; sütun "—". Gerçek mağaza verisiyle canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #44 PR #45 inceleme düzeltmesi: takip no, para birimi ve bekleyen/iade satırları · PR #45 · Yazan: Claude
+- Ne değişti:
+  - 4798949874: `Order.trackingNumber` (isteğe bağlı) eklendi; Trendyol `cargoTrackingNumber`, n11 `cargoSenderNumber` alanından doluyor. Satış satırları takip noyu yalnız bu alandan okuyor; `parcel` (n11 kampanya kodu) kullanılmıyor, eski kayıtta “—”.
+  - 4798949883: siparişten farklı para birimli satırın satış, birim satış, maliyet, komisyon, kargo ve kârı null; dip toplama girmiyor. Aynı paketteki satırlarda karışık tutarla paylaştırılan paket kargosu kullanılmıyor (yalnız satır kargosu).
+  - 4798949892: onay bekleyen kalemin adet ve satışı tabloda “—”, gerçekleşen toplamlara girmiyor; tam iade satırında net adet, net satış ve maliyet 0, kâr yalnız doğrulanmış kargo payı kadar zarar.
+  - Regresyon testleri: n11 adaptörü (iki alan birlikte ve yalnız kampanya kodu) → satış satırı; TRY + USD aynı paket satır ve toplam; Shopify bekleyen ve pozitif adetli iade satırı ve toplam.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış satırları (#44)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek mağaza verisiyle canlı doğrulama ChatGPT'nin yayınında.

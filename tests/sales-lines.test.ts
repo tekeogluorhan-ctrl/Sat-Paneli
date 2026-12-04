@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
 import { dateFloor, type ReportEntry, type SalesLine, type Shipment } from "../lib/commerce/management";
 import { day, storeKey, type Product } from "../lib/commerce/model";
+import { loadChannel } from "../lib/commerce/providers";
 import { calculateOrderProfits, orderProfitKey } from "../lib/commerce/order-profit";
 import { filterSalesLines, perUnit, salesLineRange, salesLineReport, salesLinesDemo, salesLineTotals,
   type SalesLineFilter, type SalesLineInput, type SalesLineRow } from "../lib/commerce/sales-lines";
@@ -147,8 +148,8 @@ test("separates verified commission from rate-based commission", () => {
 });
 
 test("never mixes packages, stores, channels or currencies with the same SKU or order number", () => {
-  const p1 = pkg("p-a", [line("1", "KUPA", 30000)], {parcel: "T-1"});
-  const p2 = pkg("p-b", [line("1", "KUPA", 30000)], {parcel: "T-2"});
+  const p1 = pkg("p-a", [line("1", "KUPA", 30000)], {parcel: "T-1", trackingNumber: "T-1"});
+  const p2 = pkg("p-b", [line("1", "KUPA", 30000)], {parcel: "T-2", trackingNumber: "T-2"});
   const otherStore = pkg("p-a", [line("1", "KUPA", 30000)], {account: "Mağaza B"});
   const otherChannel: Shipment = {...pkg("p-a", [line("1", "KUPA", 30000)]), channel: "n11"};
   const usd = pkg("p-a", [line("1", "KUPA", 3000)], {currency: "USD"});
@@ -165,8 +166,8 @@ test("never mixes packages, stores, channels or currencies with the same SKU or 
 });
 
 test("shows tracking only from a verified, unambiguous package field and never invents an invoice", () => {
-  const a = pkg("p-a", [line("1", "KUPA", 1000)], {parcel: "T-SHARED", invoiceNumber: "FTR-1"});
-  const b = pkg("p-b", [line("1", "KUPA", 1000)], {parcel: "T-SHARED"});
+  const a = pkg("p-a", [line("1", "KUPA", 1000)], {trackingNumber: "T-SHARED", invoiceNumber: "FTR-1"});
+  const b = pkg("p-b", [line("1", "KUPA", 1000)], {trackingNumber: "T-SHARED"});
   const hb: Shipment = {...pkg("h-1", [line("1", "KUPA", 1000)], {parcel: "BARKOD-1"}), channel: "hepsiburada"};
   const {rows} = salesLineReport({shipments: [a, b, hb], products: [], entries: [entry("freight", "p-a", 5000)], commission: () => undefined});
   assert.deepEqual(sorted(rows.map(r => [r.shipment.id, r.tracking, r.invoice])),
@@ -213,4 +214,69 @@ test("demo example: two-product package keeps ₺48 shipping and ₺216 profit u
   assert.deepEqual(new Set(rows.map(r => r.state)), new Set(["sale", "partial", "returned", "cancelled", "pending"]));
   assert.ok(rows.some(r => r.shipment.channel === "manual" && r.profit === 14000));
   assert.ok(rows.some(r => r.shipment.currency === "USD"));
+});
+
+// ── PR #45 inceleme regresyonları ───────────────────────────────────────────────────────────────────────────────
+test("review 4798949874: n11 tracking comes from cargoSenderNumber, never from the campaign code in parcel", async t => {
+  const n11 = {account: "4001", key: "test-app", secret: "test-secret"};
+  const created = Date.parse("2026-12-03T12:00:00+03:00");
+  t.mock.method(globalThis, "fetch", async (url: string | URL) => {
+    const input = new URL(url);
+    if (input.pathname === "/ms/product-query") return Response.json({content: [], totalPages: 1});
+    const common = {sellerId: 4001, shipmentPackageStatus: "Shipped", totalAmount: 240, packageHistories: [{status: "Created", createdDate: created}],
+      lines: [{orderLineId: 1, productId: 9, stockCode: "X", productName: "Kupa", quantity: 1, sellerInvoiceAmount: 240, vatRate: 20}]};
+    return Response.json({totalPages: 1, content: [
+      {...common, id: 11, orderNumber: "N-1", cargoTrackingNumber: "KAMPANYA-1", cargoSenderNumber: "TRACK-1"},
+      {...common, id: 12, orderNumber: "N-2", cargoTrackingNumber: "KAMPANYA-2"},
+    ]});
+  });
+  const snapshot = await loadChannel("n11", n11, now);
+  const both = snapshot.orders.find(o => o.number === "N-1")!, campaign = snapshot.orders.find(o => o.number === "N-2")!;
+  assert.deepEqual([both.parcel, both.trackingNumber], ["KAMPANYA-1", "TRACK-1"]);
+  assert.deepEqual([campaign.parcel, campaign.trackingNumber], ["KAMPANYA-2", undefined]);
+  const shipments = snapshot.orders.map(o => ({...o, account: "4001"}));
+  const {rows} = salesLineReport({shipments, products: [], entries: [], commission: () => undefined});
+  assert.deepEqual(sorted(rows.map(r => [r.shipment.number, r.tracking])), [["N-1", "TRACK-1"], ["N-2", null]]);
+  // Eski n11 kaydı yalnız kampanya kodunu (parcel) taşıyor: takip no “—”.
+  const old: Shipment = {...pkg("n-old", [line("1", "X", 1000)], {parcel: "KAMPANYA-3"}), channel: "n11"};
+  assert.equal(salesLineReport({shipments: [old], products: [], entries: [], commission: () => undefined}).rows[0].tracking, null);
+});
+
+test("review 4798949883: a line in another currency is kept out of cells and the package currency total", () => {
+  const tl = line("1", "KUPA", 40000), usd = line("2", "USD-SKU", 2500, 1, {currency: "USD"});
+  const mixed = pkg("p-mix", [tl, usd]);
+  const {rows} = salesLineReport({shipments: [mixed], products: [product("KUPA")], entries: [entry("cost", "KUPA", 22000), entry("freight", "p-mix", 4000)],
+    commission: commissions([[mixed, tl, 4800, "verified"], [mixed, usd, 300, "verified"]])});
+  const a = byKey(rows, mixed, tl), b = byKey(rows, mixed, usd);
+  assert.deepEqual([b.sales, b.unitSale, b.cost, b.commission, b.shipping, b.profit], [null, null, null, null, null, null]);
+  assert.equal(b.units, 1, "adet para birimi değildir");
+  // TRY satırının kendi tutarları korunur; karışık tutarla paylaştırılan paket kargosu doğrulanamadığı için kâr hesaplanmaz.
+  assert.deepEqual([a.sales, a.cost, a.commission, a.shipping, a.profit], [40000, 22000, 4800, null, null]);
+  const totals = salesLineTotals(filterSalesLines(rows, allFilter()));
+  assert.deepEqual([totals.count, totals.sales, totals.commission], [2, {amount: 40000, known: 1}, {amount: 4800, known: 1}]);
+  // Satıra doğrudan girilen kargo geçerlidir.
+  const direct = salesLineReport({shipments: [mixed], products: [product("KUPA")], commission: commissions([[mixed, tl, 4800, "verified"]]),
+    entries: [entry("cost", "KUPA", 22000), entry("freight", "p-mix", 4000), entry("freight-line", JSON.stringify(["p-mix", "1"]), 1500)]}).rows;
+  assert.deepEqual([byKey(direct, mixed, tl).shipping, byKey(direct, mixed, tl).profit], [1500, 40000 - 22000 - 1500 - 4800]);
+});
+
+test("review 4798949892: pending Shopify items stay out of realised totals; full refunds follow the refund policy", () => {
+  const shop = (id: string, status: Shipment["status"], l: SalesLine): Shipment =>
+    ({...pkg(id, [l]), channel: "shopify", account: "Mağaza S", number: "#" + id, status});
+  const pending = shop("w1", "pending", line("1", "MUM", 40000, 1));
+  // Shopify iade kalemi pozitif currentQuantity ve tutar taşıyabilir.
+  const returned = shop("r1", "returned", line("1", "MUM", 5000, 1, {commissionAdjusted: true}));
+  const e = (kind: ReportEntry["kind"], key: string, amount: number) => entry(kind, key, amount, {channel: "shopify", account: "Mağaza S"});
+  const {rows} = salesLineReport({shipments: [pending, returned], products: [product("MUM", {channel: "shopify", account: "Mağaza S"})],
+    entries: [e("cost", "MUM", 5000), e("freight", "r1", 1000), e("freight", "w1", 1000)], commission: () => undefined});
+  const w = byKey(rows, pending, pending.lines![0]), r = byKey(rows, returned, returned.lines![0]);
+  assert.deepEqual([w.state, w.units, w.sales, w.cost, w.shipping, w.profit], ["pending", null, null, null, null, null]);
+  assert.deepEqual([r.state, r.units, r.sales, r.cost, r.shipping, r.profit], ["returned", 0, 0, 0, 1000, -1000]);
+  const totals = salesLineTotals(filterSalesLines(rows, allFilter()));
+  assert.equal(totals.count, 2, "bekleyen satır kimliğiyle tabloda kalır");
+  assert.deepEqual([totals.units, totals.sales, totals.cost, totals.profit],
+    [{amount: 0, known: 1}, {amount: 0, known: 1}, {amount: 0, known: 1}, {amount: -1000, known: 1}]);
+  // Sipariş kârı politikasıyla aynı sonuç.
+  const order = calculateOrderProfits([returned], [product("MUM", {channel: "shopify", account: "Mağaza S"})], [e("freight", "r1", 1000)], []);
+  assert.equal(order[orderProfitKey(returned)].amount, r.profit);
 });

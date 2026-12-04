@@ -4,7 +4,7 @@
 // Tutarlar siparişin para biriminde, KDV hariç, iki ondalık ölçekte tam sayıdır (kuruş). Bilinmeyen tutar null kalır;
 // doğrulanmış sıfır 0'dır. Para birimleri hiçbir toplamda birleştirilmez.
 import { commissionKey, commissionReview, sampleCommissionRules, selectCommissionRule, type CommissionResult } from "./commission";
-import { dateFloor, reportRows, type ReportEntry, type SalesLine, type Shipment } from "./management";
+import { dateFloor, lineKey, reportRows, type ReportEntry, type SalesLine, type Shipment } from "./management";
 import { day, startOfDay, storeKey, type Product, type SalesChannel, type Status } from "./model";
 import { initialOrderProfit } from "./order-profit";
 
@@ -36,22 +36,22 @@ export type SalesLineReport = {
   withoutLines: Shipment[];
 };
 
-/** Kanalın doğrulanmış paket alanından takip numarası: Trendyol ve n11 paket kaydı `cargoTrackingNumber` taşır. */
-const trackingChannels: SalesChannel[] = ["trendyol", "n11"];
 export const perUnit = (amount: number | null, units: number | null) =>
   amount === null || units === null || units <= 0 ? null : Math.sign(amount) * Math.round(Math.abs(amount) / units);
 
+/**
+ * Takip numarası yalnızca adaptörün doğrulanmış alanından (`Order.trackingNumber`) gelir; `parcel` (n11 kampanya kodu,
+ * Hepsiburada barkodu) kullanılmaz. Aynı mağazada birden çok pakete ait görünen numara belirsizdir ve gösterilmez.
+ */
 function trackingNumbers(shipments: Shipment[]) {
-  // Aynı mağazada birden çok pakete ait görünen numara belirsizdir; hiçbir pakette gösterilmez.
   const owners = new Map<string, Set<string>>();
+  const keyOf = (s: Shipment) => JSON.stringify([s.channel, s.account, s.trackingNumber?.trim()]);
   for (const s of shipments) {
-    if (!trackingChannels.includes(s.channel) || !s.parcel) continue;
-    const key = JSON.stringify([s.channel, s.account, s.parcel]);
-    const set = owners.get(key) ?? new Set<string>();
-    set.add(s.id); owners.set(key, set);
+    if (!s.trackingNumber?.trim()) continue;
+    const set = owners.get(keyOf(s)) ?? new Set<string>();
+    set.add(s.id); owners.set(keyOf(s), set);
   }
-  return (s: Shipment) => !trackingChannels.includes(s.channel) || !s.parcel ? null
-    : owners.get(JSON.stringify([s.channel, s.account, s.parcel]))!.size === 1 ? s.parcel : null;
+  return (s: Shipment) => !s.trackingNumber?.trim() ? null : owners.get(keyOf(s))!.size === 1 ? s.trackingNumber.trim() : null;
 }
 
 function base(s: Shipment, l: SalesLine, tracking: (s: Shipment) => string | null): Omit<SalesLineRow, "state" | "unitCost" | "cost" | "commission" | "commissionSource" | "shipping" | "profit" | "estimated"> {
@@ -81,23 +81,37 @@ export function salesLineReport({shipments, products, entries, commission}: Sale
         continue;
       }
       if (policy === "pending") {
-        rows.push({...common, state: "pending", unitCost: null, cost: null, commission: null, commissionSource: "missing",
-          commissionNote: "Sipariş onay bekliyor", shipping: null, profit: null, estimated: false, profitNote: "Finansal veri bekleniyor"});
+        // Onay bekleyen kalem kimliğiyle tabloda kalır; gerçekleşmiş adet ve satış değildir, toplama girmez.
+        rows.push({...common, units: null, sales: null, unitSale: null, state: "pending", unitCost: null, cost: null, commission: null,
+          commissionSource: "missing", commissionNote: "Sipariş onay bekliyor", shipping: null, profit: null, estimated: false,
+          profitNote: "Onay bekliyor: gerçekleşmiş satış yok"});
         continue;
       }
       const r = priced.get(common.key);
-      const sameCurrency = !l.currency || l.currency === s.currency;
+      if (l.currency && l.currency !== s.currency) {
+        // Para birimi siparişinkiyle aynı olmayan satırın tutarları doğrulanamaz: hücrede ve dip toplamda yer almaz.
+        rows.push({...common, sales: null, unitSale: null, state: policy === "returned" ? "returned" : l.units !== null && l.units < l.ordered ? "partial" : "sale",
+          unitCost: null, cost: null, commission: null, commissionSource: "missing", commissionNote: "Para birimi doğrulanamadı",
+          shipping: null, profit: null, estimated: false, profitNote: "Satır para birimi (" + l.currency + ") siparişten farklı"});
+        continue;
+      }
+      // Pakette para birimi farklı bir satır varsa ortak kargo paylaştırması karışık tutarlarla yapılmıştır; yalnız
+      // doğrudan satıra girilen kargo geçerlidir.
+      const mixed = lines.some(x => x.currency && x.currency !== s.currency);
+      const lineFreight = mixed ? entries.find(e => e.kind === "freight-line" && e.channel === s.channel && e.account === s.account &&
+        e.currency === s.currency && e.key === lineKey(s.id, l.id))?.amount ?? null : null;
+      const shipping = mixed ? lineFreight : r?.shipping ?? null;
       const sales = r?.line.sales ?? l.sales;
-      const shared = {...common, sales, unitSale: perUnit(sales, l.units), unitCost: r?.unitCost ?? null, cost: r?.cost ?? null,
-        shipping: r?.shipping ?? null};
+      const shared = {...common, sales, unitSale: perUnit(sales, l.units), unitCost: r?.unitCost ?? null, cost: r?.cost ?? null, shipping};
       if (policy === "returned") {
-        // Mevcut politika: tam iadede zarar yalnızca doğrulanmış satıcı kargo payıdır; tahmini paket zararı yüklenmez.
-        const shipping = shared.shipping;
+        // Mevcut politika: tam iadede net adet, net satış ve maliyet sıfırdır; zarar yalnızca doğrulanmış satıcı kargo
+        // payıdır. Kanal kalemi pozitif adet taşısa da (ör. Shopify currentQuantity) iade satırı satış sayılmaz.
         const result = s.channel === "manual" ? undefined : commission(s, l);
-        rows.push({...shared, state: "returned", commission: s.channel === "manual" ? 0 : result?.amount ?? null,
+        rows.push({...shared, units: 0, sales: 0, unitSale: null, cost: 0, state: "returned",
+          commission: s.channel === "manual" ? 0 : result?.amount ?? null,
           commissionSource: s.channel === "manual" ? "direct" : result?.amount == null ? "missing" : result.source === "verified" ? "verified" : "rule",
           commissionNote: result?.amount == null ? result?.reason : undefined,
-          profit: shipping === null || !sameCurrency ? null : shipping === 0 ? 0 : -shipping, estimated: false,
+          profit: shipping === null ? null : shipping === 0 ? 0 : -shipping, estimated: false,
           profitNote: shipping === null ? "İade: satıcı kargo payı doğrulanmadı" : "İade: satıcı kargo payı"});
         continue;
       }
@@ -112,10 +126,11 @@ export function salesLineReport({shipments, products, entries, commission}: Sale
         note = result?.amount == null && !cancelledLine ? result?.reason ?? "Komisyon eksik" : undefined;
       }
       const state: LineState = l.units !== null && l.units < l.ordered ? "partial" : "sale";
-      const profit = !r || r.profit === null || amount === null || !sameCurrency ? null : r.profit - amount;
+      const profit = !r || r.profit === null || amount === null || shipping === null ? null
+        : (mixed ? (sales ?? 0) - (r.cost ?? 0) - shipping : r.profit) - amount;
       rows.push({...shared, state, commission: amount, commissionSource: source, commissionNote: note,
         profit: profit !== null && Number.isSafeInteger(profit) ? profit : null, estimated: profit !== null && source === "rule",
-        profitNote: !sameCurrency ? "Satır para birimi siparişten farklı" : profit === null ? "Eksik veri" : undefined});
+        profitNote: profit === null ? (mixed && shipping === null ? "Pakette farklı para birimli satır var; kargo payı doğrulanamadı" : "Eksik veri") : undefined});
     }
   }
   rows.sort((a, b) => b.shipment.at - a.shipment.at || a.shipment.number.localeCompare(b.shipment.number, "tr")
@@ -172,10 +187,10 @@ export function salesLinesDemo(now: number): SalesLineInput {
     ty("pkg-2044", "ÖRN-2044", at(1, 11), "delivered", [
       line("1", "EV-207", "Taş seramik kupa · Adaçayı", 2, 80000),
       line("2", "MT-132", "Meşe servis tahtası", 1, 40000, board),
-    ], {invoiceNumber: "ÖRN-FTR-000044", parcel: "ÖRN-TAKİP-7001"}),
+    ], {invoiceNumber: "ÖRN-FTR-000044", parcel: "ÖRN-TAKİP-7001", trackingNumber: "ÖRN-TAKİP-7001"}),
     // Aynı sipariş iki pakette: paketler ayrı satır ve ayrı takip numarasıyla görünür.
-    ty("pkg-2045-1", "ÖRN-2045", at(2, 15), "shipped", [line("1", "EV-405", "Amber kokulu mum", 1, 38000)], {parcel: "ÖRN-TAKİP-7002"}),
-    ty("pkg-2045-2", "ÖRN-2045", at(2, 15), "shipped", [line("2", "EV-207", "Taş seramik kupa · Adaçayı", 1, 30750)], {parcel: "ÖRN-TAKİP-7003"}),
+    ty("pkg-2045-1", "ÖRN-2045", at(2, 15), "shipped", [line("1", "EV-405", "Amber kokulu mum", 1, 38000)], {parcel: "ÖRN-TAKİP-7002", trackingNumber: "ÖRN-TAKİP-7002"}),
+    ty("pkg-2045-2", "ÖRN-2045", at(2, 15), "shipped", [line("2", "EV-207", "Taş seramik kupa · Adaçayı", 1, 30750)], {parcel: "ÖRN-TAKİP-7003", trackingNumber: "ÖRN-TAKİP-7003"}),
     // Kısmi iade: doğrulanmış net adet ve net satış; komisyon kesintisi doğrulanmış.
     ty("pkg-2046", "ÖRN-2046", at(3, 10), "delivered", [line("1", "EV-405", "Amber kokulu mum", 1, 38000, cup, {ordered: 2, shippedValue: 76000})]),
     ty("pkg-2047", "ÖRN-2047", at(4, 13), "returned", [line("1", "MT-132", "Meşe servis tahtası", 0, 0, board, {ordered: 1, shippedValue: 58000})]),

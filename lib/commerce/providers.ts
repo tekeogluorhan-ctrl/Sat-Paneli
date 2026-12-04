@@ -180,6 +180,7 @@ async function loadTrendyol(c: Credentials, now: number): Promise<Snapshot> {
     orders.set(identifier,{id:identifier,number:row.orderNumber,channel:"trendyol",at,
       amount:row.packageTotalPrice,currency:row.currencyCode,status:tyMap[raw]||"other",raw:short(raw),
       title:short(line?.productName),sku:short(line?.stockCode),parcel:row.cargoTrackingNumber??undefined,
+      trackingNumber:row.cargoTrackingNumber??undefined,
       lines:row.lines?.map((l,i)=>trendSalesLine(l,"line-"+i,raw,lineReturns(l.lineId),row.currencyCode))});
   }
   const stockOrdersPartial=partial;
