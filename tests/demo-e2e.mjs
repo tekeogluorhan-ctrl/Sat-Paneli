@@ -2,7 +2,9 @@
 // 1. Demo derlenir ve Sites'a yüklenecek son TAR arşivi belgelerdeki komutla (scripts/pack-demo.mjs) yerel deneme
 //    kimliğiyle üretilir. Arşiv dosyası yayın kapısının denetiminden geçirilir; gerçek demo/site.json boşken aynı
 //    dosya kapı komutunda (scripts/publish-guard.mjs) reddedilmelidir. Çalışma ağacı temiz olmalıdır (kaynak commit).
-// 2. Aynı arşiv sistemin tar aracıyla açılır; açılan dist/ yalnızca dosya sunan yerel bir sunucudan (bilinmeyen yol 404) sunulur.
+// 2. Aynı arşiv sistemin tar aracıyla açılır; açılan dist/ yalnızca dosya sunan yerel bir sunucudan sunulur. Sunucu bulunmayan
+//    yolları arşivdeki `.openai/hosting.json` `static.not_found_handling` ayarına göre yanıtlar ("none": 404; başka değer:
+//    Sites'ın eski davranışı gibi ana sayfaya düşme). /, /api/market, /api/profits, /mcp ve eksik varlık yanıtları denetlenir (#40).
 // 3. Playwright, çerez ve kimlik başlığı olmadan 1280 px masaüstü ve 360 px mobilde üç ekranı dolaşır. Tüm istekler
 //    kaydedilir: yalnızca aynı kaynaktan, arşivde bulunan dosyalara GET izinlidir; CSP ihlali sayılır.
 // 4. Sonda arşiv dosyasının SHA-256'sı yeniden ölçülür: denetlenen dosya değişmemiş olmalıdır.
@@ -14,7 +16,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkDemoArchive, manifestName, readTar, sha256 } from "../scripts/demo-package.mjs";
+import { checkDemoArchive, hostingName, manifestName, readTar, sha256 } from "../scripts/demo-package.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const testId = "appgprj_0123456789abcdef0123456789abcdef";
@@ -37,6 +39,10 @@ const hash = sha256(archive);
 log(archivePath.endsWith(".tar") && hash === info.sha256 && info.sourceCommit === commit, "pack-demo TAR üretti; özet ve kaynak commit çıktıyla aynı: " + path.basename(archivePath));
 const gate = checkDemoArchive(archive, {target: testId, commit, expectedSha256: hash, approvedDemoId: testId, productionId});
 log(gate.ok && gate.summary.format === "tar", "son TAR arşivi kapı denetimi (deneme kimliğiyle): " + (gate.ok ? hash : gate.errors.join(" | ")));
+log(gate.summary.notFoundHandling === "none", "son TAR'da static.not_found_handling \"none\" (bulunmayan yollar 404)");
+const hostingCopy = readFileSync(path.resolve(root, info.hosting));
+log(sha256(hostingCopy) === gate.summary.hostingSha256 && info.hostingSha256 === gate.summary.hostingSha256,
+  "Sites kaynak hazırlığı için yazılan Sites manifesti arşivdekiyle bayt bayt aynı: " + path.basename(info.hosting));
 if (!approvedDemoId) {
   const cli = spawnSync(process.execPath, [path.join(root, "scripts/publish-guard.mjs"), "demo", "--archive", archivePath, "--target", testId, "--commit", commit, "--sha256", hash], {cwd: root, encoding: "utf8"});
   log(cli.status === 1 && /Onaylı demo kimliği yok/.test(cli.stdout) && /YAYINLAMA: kapı geçmedi/.test(cli.stdout), "demo/site.json boşken aynı dosya kapı komutunda reddedilir");
@@ -56,12 +62,15 @@ log(extracted.join("\n") === Object.keys(manifest.files).sort().join("\n") && ex
   "tar ile açılan dosyalar demo manifestindeki özetlerle aynı");
 const served = new Map(extracted.filter(n => n.startsWith("dist/")).map(n => ["/" + n.slice(5), readFileSync(path.join(extractDir, n))]));
 served.set("/", served.get("/index.html"));
+const notFoundHandling = JSON.parse(readFileSync(path.join(extractDir, hostingName), "utf8")).static?.not_found_handling;
 const types = {html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml"};
 const serverLog = [];
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
-  const body = req.method === "GET" || req.method === "HEAD" ? served.get(url.pathname) : undefined;
-  serverLog.push({method: req.method, path: url.pathname, status: body ? 200 : 404});
+  const get = req.method === "GET" || req.method === "HEAD";
+  // Arşivdeki ayar "none" değilse bulunmayan yol ana sayfaya düşer (canlıda #35 sonrası görülen davranış).
+  const body = get ? served.get(url.pathname) ?? (notFoundHandling === "none" ? undefined : served.get("/index.html")) : undefined;
+  serverLog.push({method: req.method, path: url.pathname, status: body ? 200 : 404, missing: !served.has(url.pathname)});
   if (!body) { res.writeHead(404, {"content-type": "text/plain"}); res.end("Not found"); return; }
   res.writeHead(200, {"content-type": types[url.pathname.split(".").pop()] ?? types.html});
   res.end(req.method === "HEAD" ? undefined : body);
@@ -120,7 +129,9 @@ async function run(label, options) {
   log(/34 adet/.test(ty) && /₺15\.810,00/.test(ty) && /%10 · ₺1\.581,00/.test(ty) && /₺2\.006,00/.test(ty) && /₺510,00/.test(ty) && /Toplam tahmini kâr₺4\.233,00/.test(ty),
     tag + "EV-405 Trendyol senaryosu: 34 adet, ₺15.810,00 satış, ₺4.233,00 kâr");
   log(/34 adet/.test(sh) && /%3 · ₺474,30/.test(sh) && /Toplam tahmini kâr₺5\.679,70/.test(sh), tag + "EV-405 Shopify senaryosu: 34 adet, ₺5.679,70 kâr");
-  log(await card("Doğrudan satış").count() === 1 && /bir adet için bir birim satıcı kargosu/i.test(detail), tag + "Doğrudan satış ayrı kart; kargo varsayımı yazılı");
+  const direct = (await card("Doğrudan satış").textContent()) ?? "";
+  log(await card("Doğrudan satış").count() === 1 && /34 adet/.test(direct) && /Toplam tahmini kâr₺5\.644,00/.test(direct) && /bir adet için bir birim satıcı kargosu/i.test(detail),
+    tag + "EV-405 Doğrudan satış ayrı kart: 34 adet, ₺5.644,00 kâr; kargo varsayımı yazılı");
   const clipped = await dialog.locator(".scenario-card dd, .scenario-card dt, .scenario-reasons li").evaluateAll(els =>
     els.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth + 1).map(e => e.textContent));
   log(clipped.length === 0, tag + "senaryo tutarları ve gerekçeleri taşmadan okunur " + JSON.stringify(clipped.slice(0, 3)));
@@ -186,8 +197,17 @@ async function run(label, options) {
 try {
   await run("masaustu-1280", {viewport: {width: 1280, height: 900}});
   await run("mobil-360", {viewport: {width: 360, height: 780}, isMobile: true, hasTouch: true, deviceScaleFactor: 2});
-  const notFound = serverLog.filter(r => r.status !== 200);
+  const notFound = serverLog.filter(r => r.status !== 200 || r.missing);
   log(notFound.length === 0, "sunucu: yalnızca var olan statik dosyalar istendi " + JSON.stringify(notFound));
+  // Bulunmayan yollar: çerezsiz istekle ana sayfa 200, diğerleri 404 ve ana sayfa HTML'i veya API verisi yok.
+  const index = served.get("/index.html").toString("utf8");
+  const home = await fetch(origin + "/");
+  log(home.status === 200 && (await home.text()) === index, "çerezsiz ana sayfa 200");
+  for (const probe of ["/api/market", "/api/profits", "/mcp", "/assets/bulunmayan-varlik.js", "/urunler"]) {
+    const res = await fetch(origin + probe, {redirect: "manual"});
+    const text = await res.text();
+    log(res.status === 404 && !text.includes("<html") && !text.includes('id="root"') && !/^\s*[{[]/.test(text), probe + " → " + res.status + " (ana sayfa veya API verisi yok)");
+  }
 } catch (e) {
   log(false, "beklenmeyen hata: " + (e instanceof Error ? e.message : String(e)));
 } finally {

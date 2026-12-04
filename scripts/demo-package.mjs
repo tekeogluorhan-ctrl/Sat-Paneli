@@ -120,7 +120,22 @@ export function readTar(buf) {
 }
 
 // ── Manifestler ──────────────────────────────────────────────────────────────────────────────────────────────
-export const hostingJson = (projectId) => JSON.stringify({project_id: projectId, static: {directory: "dist"}}, null, 2) + "\n";
+/**
+ * Demo Sites manifesti: yalnızca proje kimliği ve onaylı statik yapılandırma. `not_found_handling: "none"` bulunmayan
+ * yolların (ör. /api/…, /mcp, eksik varlık) ana sayfaya düşmeden 404 dönmesini sağlar (#40). Demo Sites kaynak hazırlığı ve
+ * yükleme arşivi bu tek tanımı kullanır; elle yazılmaz.
+ */
+export const demoStatic = Object.freeze({directory: "dist", not_found_handling: "none"});
+export const hostingJson = (projectId) => JSON.stringify({project_id: projectId, static: {...demoStatic}}, null, 2) + "\n";
+/** Sites manifestindeki sorunlar (proje kimliği hariç): anahtarlar tam olarak project_id + static, static tam olarak demoStatic. */
+export function hostingProblems(hosting) {
+  if (!sameKeys(hosting, ["project_id", "static"])) return [hostingName + ": yalnızca project_id ve static içermeli (bilinmeyen veya eksik yapılandırma)"];
+  const st = hosting.static, problems = [];
+  if (!sameKeys(st, Object.keys(demoStatic))) problems.push(hostingName + ": static yalnızca directory ve not_found_handling içermeli (bilinmeyen veya eksik ayar)");
+  if (st?.directory !== demoStatic.directory) problems.push(hostingName + ": static.directory \"dist\" olmalı");
+  if (st?.not_found_handling !== demoStatic.not_found_handling) problems.push(hostingName + ": static.not_found_handling \"none\" olmalı (bulunmayan yollar 404 dönmeli; ana sayfaya düşme kapalı)");
+  return problems;
+}
 
 /** dist: [{name: "index.html" | "assets/…", data}] → arşiv girdileri (Sites manifesti ve demo manifesti dahil). */
 export function demoEntries({dist, projectId, commit}) {
@@ -166,7 +181,7 @@ export function textProblems(name, text) {
 
 /**
  * Sites'a yüklenecek demo arşivinin yayın kapısı. Kabul için hepsi gerekir: arşiv özeti beklenenle aynı; girdiler izin
- * listesinde; Sites manifesti yalnızca proje kimliği ve `static.directory: "dist"`; demo manifesti, kaynak commit'i ve
+ * listesinde; Sites manifesti yalnızca proje kimliği ve onaylı statik yapılandırma (`directory: "dist"`, `not_found_handling: "none"`); demo manifesti, kaynak commit'i ve
  * dosya özetleri tutarlı; hedef = onaylı demo kimliği = arşivdeki kimlikler ≠ üretim kimliği; HTML ve metin denetimleri temiz.
  */
 export function checkDemoArchive(archive, {target, commit, expectedSha256, approvedDemoId, productionId}) {
@@ -196,9 +211,9 @@ export function checkDemoArchive(archive, {target, commit, expectedSha256, appro
 
   const hosting = byName.has(hostingName) ? parseJson(byName.get(hostingName)) : undefined;
   if (byName.has(hostingName)) {
-    if (!sameKeys(hosting, ["project_id", "static"]) || !sameKeys(hosting.static, ["directory"]) || hosting.static.directory !== "dist")
-      fail(hostingName + ": yalnızca project_id ve static.directory \"dist\" içermeli");
-    else if (hosting.project_id !== target) fail(hostingName + ": proje kimliği hedefle aynı değil");
+    const problems = hostingProblems(hosting);
+    for (const p of problems) fail(p);
+    if (!problems.length && hosting.project_id !== target) fail(hostingName + ": proje kimliği hedefle aynı değil");
   }
   const manifest = byName.has(manifestName) ? parseJson(byName.get(manifestName)) : undefined;
   if (byName.has(manifestName)) {
@@ -216,7 +231,7 @@ export function checkDemoArchive(archive, {target, commit, expectedSha256, appro
   for (const {name, data} of entries) if (textPattern.test(name) && name !== manifestName && name !== hostingName) for (const p of textProblems(name, data.toString("utf8"))) fail(p);
 
   return {ok: errors.length === 0, errors, summary: {kind: manifest?.kind ?? null, projectId: hosting?.project_id ?? null, sourceCommit: manifest?.sourceCommit ?? null,
-    sha256: actual, files: entries.length, format: readOk ? "tar" : null}};
+    notFoundHandling: hosting?.static?.not_found_handling ?? null, hostingSha256: byName.has(hostingName) ? sha256(byName.get(hostingName)) : null, sha256: actual, files: entries.length, format: readOk ? "tar" : null}};
 }
 
 /**

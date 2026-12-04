@@ -35,7 +35,7 @@ const rejects = (result: {ok: boolean; errors: string[]}, pattern: RegExp) => {
   assert.ok(result.errors.some(e => pattern.test(e)), "beklenen hata yok: " + pattern + "\n" + result.errors.join("\n"));
 };
 
-test("geçerli demo arşivi kabul edilir; arşiv belirlenimcidir ve Sites manifesti yalnızca kimlik ve static.directory taşır", () => {
+test("geçerli demo arşivi kabul edilir; arşiv belirlenimcidir ve Sites manifesti yalnızca kimlik ve onaylı statik ayarı taşır", () => {
   const {archive, hash} = pack();
   const result = check(archive);
   assert.deepEqual(result.errors, []);
@@ -48,7 +48,28 @@ test("geçerli demo arşivi kabul edilir; arşiv belirlenimcidir ve Sites manife
   assert.deepEqual(files.map(e => e.name), [hostingName, manifestName, "dist/assets/index-abc.css", "dist/assets/index-abc.js", "dist/index.html"]);
   assert.deepEqual(dirs, [".openai/", "dist/", "dist/assets/"]);
   const hosting = JSON.parse(files.find(e => e.name === hostingName)!.data.toString());
-  assert.deepEqual(hosting, {project_id: demoId, static: {directory: "dist"}});
+  assert.deepEqual(hosting, {project_id: demoId, static: {directory: "dist", not_found_handling: "none"}});
+  assert.equal(result.summary.notFoundHandling, "none");
+  assert.equal(result.summary.hostingSha256, sha256(files.find(e => e.name === hostingName)!.data));
+});
+
+test("Sites manifesti: not_found_handling eksik, yanlış veya bilinmeyen ek yapılandırma varsa son TAR reddedilir (#40)", () => {
+  const withHosting = (value: unknown) => pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify(value))} : f)}).archive;
+  // Eksik: eski (#35) manifest → ana sayfaya düşme açık kalırdı.
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist"}})), /not_found_handling "none" olmalı/);
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist"}})), /static yalnızca directory ve not_found_handling/);
+  // Yanlış değerler.
+  for (const value of ["single-page-application", "404-page", "", null, false, "NONE"]) {
+    rejects(check(withHosting({project_id: demoId, static: {directory: "dist", not_found_handling: value}})), /not_found_handling "none" olmalı/);
+  }
+  // Bilinmeyen ek yapılandırma: static altında veya üst düzeyde.
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist", not_found_handling: "none", html_handling: "auto-trailing-slash"}})), /static yalnızca directory ve not_found_handling/);
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist", not_found_handling: "none"}, mcp: true})), /yalnızca project_id ve static içermeli/);
+  rejects(check(withHosting({project_id: demoId, static: "dist"})), /static yalnızca directory ve not_found_handling/);
+  // Anahtar sırası farklı ama içerik aynı: biçim değil içerik denetlenir.
+  // (Düzenleme manifest özetinden sonra yapıldığı için yalnızca özet hatası beklenir; Sites manifesti hatası yok.)
+  const reordered = check(withHosting({static: {not_found_handling: "none", directory: "dist"}, project_id: demoId}));
+  assert.deepEqual(reordered.errors, ["demo-manifest.json: .openai/hosting.json özeti tutmuyor"]);
 });
 
 test("demo kimliği boşken demo yayını reddedilir; geçerli üretim paketi kendi hedefiyle doğrulanır", () => {
@@ -102,10 +123,10 @@ test("izin verilmeyen dosya, Worker, sunucu çıktısı ve bağlantılı Sites m
   for (const name of ["index.js", "_worker.js", "wrangler.json", "dist/server/index.js", "dist/assets/app.wasm", "dist/api/market", ".openai/other.json", "dist/assets/a.map"]) {
     rejects(check(pack({edit: e => [...e, {name, data: Buffer.from("x")}]}).archive), new RegExp("İzin verilmeyen dosya: " + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
-  const withD1 = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "dist"}, d1: "DB"}))} : f)});
-  rejects(check(withD1.archive), /yalnızca project_id ve static.directory/);
-  const wrongDir = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "public"}}))} : f)});
-  rejects(check(wrongDir.archive), /yalnızca project_id ve static.directory/);
+  const withD1 = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "dist", not_found_handling: "none"}, d1: "DB"}))} : f)});
+  rejects(check(withD1.archive), /yalnızca project_id ve static içermeli/);
+  const wrongDir = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "public", not_found_handling: "none"}}))} : f)});
+  rejects(check(wrongDir.archive), /static.directory "dist" olmalı/);
 });
 
 test("üretim alan adı, API/MCP, giriş yolu ve üçüncü taraf adresi pakette bulunamaz", () => {

@@ -35,6 +35,7 @@ if (mode === "demo") {
   finish(errors.length === 0, errors, [
     "Paket: demo · " + (s.kind ?? "—"), "Hedef proje: " + (target ?? "—"), "Arşivdeki proje: " + (s.projectId ?? "—"),
     "Kaynak commit (Sites'a gönderilen): " + (s.sourceCommit ?? "—"),
+    "Bulunmayan yollar (static.not_found_handling): " + (s.notFoundHandling ?? "—") + " · Sites manifesti SHA-256: " + (s.hostingSha256 ?? "—"),
     "İncelenen commit (GitHub): " + (reviewed ?? "verilmedi") + (reviewed && reviewed !== commit ? " (kaynak commit'ten farklı; ikisi ayrı kaydedildi)" : ""),
     "Arşiv: " + (archivePath ?? "—") + " · biçim: " + (s.format ?? "okunamadı"), "Arşiv SHA-256: " + s.sha256, "Dosya sayısı: " + s.files,
   ]);
