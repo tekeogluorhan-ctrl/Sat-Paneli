@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, minorText, physicalTotals, physicalUnlinked, physicalValue } from "../lib/commerce/inventory";
+import { inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, liquidation, minorText, parseDiscountRate, physicalTotals, physicalUnlinked, physicalValue } from "../lib/commerce/inventory";
 import { recordKey, storeKey, type Connected, type Product } from "../lib/commerce/model";
 import { applySharedStock, directAccount, directStock, type DirectProduct } from "../lib/commerce/direct-sale";
 import { maxMoney } from "../lib/commerce/profit";
@@ -246,4 +246,89 @@ test("desteklenen en yüksek adet × maliyet kuruş kaybetmez",()=>{
   const sum=physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({id:"a",sku:"A",quantity:1_000_000_000,unitCost:maxMoney}),physicalItem({id:"b",sku:"B",quantity:1_000_000_000,unitCost:maxMoney})])));
   assert.equal(sum.value,BigInt("1999999998000000000"));
   assert.equal(minorText(physicalTotals([]).value),"₺0,00");
+});
+
+// ── Stok elden çıkarma senaryosu (#42) ──────────────────────────────────────────────────────────
+import { exampleWorkspace } from "../lib/commerce/demo";
+const rate = (text:string) => parseDiscountRate(text);
+const sell = (total:ReturnType<typeof physicalTotals>, text:string) => {
+  const {proceeds, loss, partial} = liquidation(total, parseDiscountRate(text).bp);
+  return [proceeds===null?null:minorText(proceeds), loss===null?null:minorText(loss), partial];
+};
+
+test("#42 oran girişi: 0–100, en fazla iki ondalık, virgül = nokta; boş, negatif, sınır dışı, üç ondalık ve harf hesaplanmaz",()=>{
+  assert.deepEqual(rate("12,50"),{bp:1250,error:null});
+  assert.deepEqual(rate("12.50"),rate("12,50"));
+  assert.deepEqual([rate("12,5").bp,rate("0").bp,rate("100").bp,rate("100,00").bp,rate(" 20 ").bp,rate("0,01").bp,rate("007").bp],[1250,0,10000,10000,2000,1,700]);
+  assert.deepEqual(rate(""),{bp:null,error:null});
+  assert.deepEqual(rate("   "),{bp:null,error:null});
+  for (const bad of ["-5","100,01","101","1000","12,505","12.555","abc","12a","%20","20%","1,2,3",",5","5,","1e2"]) {
+    const r = rate(bad);
+    assert.equal(r.bp,null,bad);
+    assert.ok(r.error,bad+" için açıklama");
+  }
+  assert.match(rate("-5").error!,/negatif/);
+  assert.match(rate("101").error!,/100'ü aşamaz/);
+  assert.match(rate("12,505").error!,/iki ondalık/);
+});
+
+test("#42 EV-405: 34 × 220,00 = 7.480,00; %20 → 5.984,00 / 1.496,00; %0 ve %100; demo ve üretim aynı hesap",()=>{
+  const ws = exampleWorkspace(Date.UTC(2026,11,4));
+  // Demo: örnek fiziki kartlarla aynı physicalTotals → liquidation.
+  const rows = inventoryPivot(inventoryRows(inventoryStores([],[],ws.physical)),"EV-405","all").rows;
+  const total = physicalTotals(rows);
+  assert.equal(minorText(total.value),"₺7.480,00");
+  assert.deepEqual(sell(total,"20"),["₺5.984,00","₺1.496,00",false]);
+  assert.deepEqual(sell(total,"0"),["₺7.480,00","₺0,00",false]);
+  assert.deepEqual(sell(total,"100"),["₺0,00","₺7.480,00",false]);
+  assert.deepEqual(sell(total,""),[null,null,false],"boş giriş: —");
+  assert.deepEqual(sell(total,"abc"),[null,null,false],"geçersiz giriş: —");
+  // Üretim benzeri: aynı fiziki kart gerçek kayıt olarak (Trendyol + Shopify ilanlarıyla) aynı sonucu verir.
+  const card = physicalItem({id:"ev",sku:"EV-405",name:"Amber kokulu mum",quantity:34,unitCost:22000});
+  const live = inventoryRows(inventoryStores([connection("1001",[item("1001",{id:"t",sku:"EV-405",quantity:32,price:465})]),shopify([item("global",{id:"s",channel:"shopify",sku:"EV-405",quantity:30,price:465})])],[],[card]));
+  assert.equal(live.length,1);
+  assert.deepEqual(sell(physicalTotals(live),"20"),["₺5.984,00","₺1.496,00",false],"aynı fiziki kartın ilanları matrahı çoğaltmaz");
+});
+
+test("#42 kuruş yuvarlaması toplam üzerinden bir kez (yarım kuruş yukarı); büyük toplam kayıpsız",()=>{
+  const one = physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({quantity:1,unitCost:101})])));
+  assert.deepEqual(sell(one,"50"),["₺0,51","₺0,50",false]);
+  // Satır bazında değil toplam üzerinden: 3 × 0,01 = 0,03; %50 → 0,015 → 0,02 (satır bazında 3 × 0,01 = 0,03 olurdu).
+  const three = physicalTotals(inventoryRows(inventoryStores([],[],["A","B","C"].map(k=>physicalItem({id:k,sku:k,quantity:1,unitCost:1})))));
+  assert.deepEqual(sell(three,"50"),["₺0,02","₺0,01",false]);
+  assert.deepEqual(sell(one,"33,33"),["₺0,67","₺0,34",false],"101 × 6667 / 10000 = 67,3367 → 67");
+  const big = physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({id:"a",sku:"A",quantity:999_999_999,unitCost:maxMoney})]))); // 9.999.999.980.000.000,01
+  const r = liquidation(big, rate("12,34").bp);
+  assert.equal(r.proceeds, (BigInt("999999998000000001")*BigInt(8766)+BigInt(5000))/BigInt(10000));
+  assert.equal(r.proceeds!+r.loss!, big.value);
+  assert.equal(minorText(r.proceeds!),"₺8.765.999.982.468.000,01");
+});
+
+test("#42 kapsam: tüm sayfalar, aynı fiziki kayıt bir kez; filtre değişince yeni kapsam; kısmi ve boş durumlar",()=>{
+  const cards = Array.from({length:14},(_,i)=>physicalItem({id:"p"+i,sku:"S-"+String(i).padStart(2,"0"),name:"Ürün "+i,quantity:1,unitCost:1000}));
+  const stores = inventoryStores([],[],cards);
+  const all = inventoryPivot(inventoryRows(stores),"","all").rows;
+  assert.equal(all.length,14,"12'lik sayfadan fazla");
+  assert.deepEqual(sell(physicalTotals(all),"10"),["₺126,00","₺14,00",false]);
+  // İkinci sayfadaki eşleşme dahil; filtre değişince oran aynı, tutar yeni kapsamla.
+  const page2 = inventoryPivot(inventoryRows(stores),"S-13","all").rows;
+  assert.deepEqual(sell(physicalTotals(page2),"10"),["₺9,00","₺1,00",false]);
+  // Kısmi: maliyet eksik pozitif stok ve sayım bekleyen kayıt; sonuç bilinen değerlerle.
+  const partial = physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({id:"a",sku:"A",quantity:2,unitCost:5000}),physicalItem({id:"b",sku:"B",quantity:3,unitCost:null}),physicalItem({id:"c",sku:"C",countedAt:null})])));
+  assert.deepEqual([partial.missingSkus,partial.missingUnits,partial.uncounted],[1,3,1]);
+  assert.deepEqual(sell(partial,"20"),["₺80,00","₺20,00",true]);
+  // Maliyeti eksik ama 0 adet: kapsam tam.
+  const zeroMissing = physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({id:"a",sku:"A",quantity:2,unitCost:5000}),physicalItem({id:"z",sku:"Z",quantity:0,unitCost:null})])));
+  assert.deepEqual(sell(zeroMissing,"20"),["₺80,00","₺20,00",false]);
+  // Değerlenebilen kayıt yok: iki tutar da —; yalnız sayım bekleyen veya yalnız maliyetsiz kayıt.
+  assert.deepEqual(sell(physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({countedAt:null})]))),"20"),[null,null,true]);
+  assert.deepEqual(sell(physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({unitCost:null})]))),"20"),[null,null,true]);
+  assert.deepEqual(sell(physicalTotals([]),"20"),[null,null,false]);
+  // Geçerli sıfırlar: 0 adet veya 0 maliyetli değerli kayıt → ₺0,00 tahsilat ve zarar.
+  assert.deepEqual(sell(physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({quantity:0})]))),"20"),["₺0,00","₺0,00",false]);
+  assert.deepEqual(sell(physicalTotals(inventoryRows(inventoryStores([],[],[physicalItem({unitCost:0})]))),"50"),["₺0,00","₺0,00",false]);
+  // Hesap girdiyi değiştirmez.
+  const before = JSON.stringify(cards.map(c=>({...c})));
+  liquidation(physicalTotals(all),2000);
+  assert.equal(JSON.stringify(cards),before);
 });
