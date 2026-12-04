@@ -316,3 +316,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: Bağlantı, pax/GNU uzantısı, bozuk sağlama toplamı, kesik arşiv ve sonda veri reddedilir. Ayrıntı `MIMARI.md` → "Statik demo (#35)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Sites yüklemesi yapılmadı; Sites'ın sıkıştırmasız TAR'ı kabul ettiği canlı yükleme adımında doğrulanmalı. `test:demo-e2e` temiz çalışma ağacı istiyor.
+
+## 2026-12-04 · #38 Fiziki stokun potansiyel satış tutarı ve mağaza bazında tahmini kâr · PR #39 · Yazan: Claude
+- Ne değişti:
+  - Ürün detayında "Stok satış senaryosu": her mağaza ve Doğrudan satış ayrı kart. Kartlarda fiziki adet, birim fiyat, potansiyel satış, toplam alış, komisyon oranı ve tutarı, kargo, diğer gider, birim ve toplam tahmini kâr var.
+  - Fiziki envanter görünümünde filtreye uyan tüm sayfaları kapsayan mağaza özeti; hesaplanan ve eksik kapsam ayrı; koşullu "En yüksek tahmini kâr" işareti.
+  - Eksik KDV esası, gider ve komisyon matrahı için bellekte geçici girişler.
+  - Statik demoda aynı arayüz örnek kayıtlarla: EV-405 Trendyol ₺4.233,00, Shopify ₺5.679,70.
+- Mimari kararlar / yeni kurallar: Hesap `lib/commerce/profit.ts` (`stockScenario`, `storeScenarioSummaries`); veri mevcut `GET /api/profits` ve `GET /api/commissions`. Ayrıntı `MIMARI.md` → "Stok satış senaryosu (#38)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan:
+  - Issue #38, Orhan'ın Claude Code'da doğrudan verdiği görevden Claude tarafından açıldı.
+  - Mağaza kataloglarında fiyatın KDV esası bilinmediği için gerçek hesapta senaryo, kullanıcı KDV hariç fiyatı veya KDV oranını girene kadar kâr hesaplamaz. Mağaza başına toplu KDV girişi bu sürümde yok.
