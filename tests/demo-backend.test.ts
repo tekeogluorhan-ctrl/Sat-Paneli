@@ -5,7 +5,9 @@ import { createDemoBackend, demoAccounts, failingSample } from "../demo/demo-bac
 import { applySharedStock, directAccount } from "../lib/commerce/direct-sale";
 import { stockDiffCount } from "../lib/commerce/inventory";
 import { dateFloor, istanbulDate } from "../lib/commerce/management";
-import { day, recordKey, since, type Connected } from "../lib/commerce/model";
+import { day, recordKey, since, storeKey, type Connected } from "../lib/commerce/model";
+import { listingLink } from "../lib/commerce/market";
+import { findRecord, priceMinor, rebuyScenario, stockScenario, storeScenarioSummaries } from "../lib/commerce/profit";
 import { cockpitSummary, panelReportInput, salesLineRange, salesLineReport } from "../lib/commerce/sales-lines";
 import type { DirectPanel } from "../lib/commerce/direct-sale";
 
@@ -163,4 +165,92 @@ test("rapor kaydı, ürün analizi ve piyasa örnekleri üretim kurallarıyla", 
   const none = await backend.client.market.search("bulunmayan ürün", new AbortController().signal);
   assert.equal(none.ok, false);
   assert.match(none.reply!.error!, /örnek teklif yok/);
+});
+
+// ── İnceleme düzeltmeleri (PR #49): örnek KDV esası, doğrulanmış giderler ve fiziki kârlılık kaydı ─────────────────
+async function scenarioOf(backend: ReturnType<typeof open>) {
+  const {channels, panel} = await snapshot(backend);
+  const stores = applySharedStock(channels, panel.storeStock), catalog = stores.flatMap(c => c.products);
+  const data = await backend.client.scenario(new AbortController().signal);
+  const scenarioStores = [...stores.map(c => ({key: storeKey(c.channel, c.label), channel: c.channel, account: c.label, label: c.channel as string})),
+    {key: storeKey("manual"), channel: "manual" as const, label: "Doğrudan satış"}];
+  const card = ev405(panel);
+  const one = (channel: string) => {
+    const listing = channel === "manual" ? card : catalog.find(p => p.channel === channel && p.sku === "EV-405")!;
+    return stockScenario({listing, physical: panel.products, storeCatalog: catalog.filter(p => p.channel === listing.channel), ...data, at: start});
+  };
+  const totals = storeScenarioSummaries({cards: [card], stores: scenarioStores, catalog, physical: panel.products, ...data, at: start, overrides: {}});
+  return {panel, data, card, one, totals: (channel: string) => totals.find(t => t.channel === channel)!};
+}
+
+test("EV-405 stok satış senaryosu girişsiz: Trendyol, Hepsiburada ve Doğrudan satış kârı; Shopify USD ayrı kalır", async () => {
+  const {one, totals} = await scenarioOf(open());
+  // Trendyol: ₺465 − %12 kural (₺55,80) − ₺220 maliyet − ₺45 kargo − ₺15 diğer = ₺129,20 × 34.
+  // Hepsiburada: ₺479 − %15 kural (₺71,85) − ₺220 − ₺49 − ₺15 = ₺123,15 × 34. Doğrudan satış: ₺465 − ₺220 − ₺60 − ₺19 = ₺166 × 34.
+  for (const [channel, unit, total] of [["trendyol", 12920, BigInt(439280)], ["hepsiburada", 12315, BigInt(418710)], ["manual", 16600, BigInt(564400)]] as const) {
+    const s = one(channel);
+    assert.deepEqual(s.gaps, [], channel + ": " + s.reasons.join(" "));
+    assert.equal(s.priceBasis, "net");
+    assert.equal(s.quantity, 34);
+    assert.equal(s.unitProfit, unit, channel);
+    assert.equal(s.profit, total, channel);
+    const t = totals(channel);
+    assert.equal(t.complete, true, channel);
+    assert.equal(t.profit, total, channel);
+  }
+  assert.equal(totals("manual").best, true, "aynı stok kümesinde tek en yüksek kâr");
+  assert.deepEqual(totals("trendyol").sales, [{currency: "TRY", basis: "net", amount: BigInt(1581000), skus: 1, units: 34}], "34 × ₺465 = ₺15.810");
+  // Shopify: USD ilan TRY maliyetiyle karışmaz; bilinen satış USD satırında, kâr yok.
+  const usd = one("shopify");
+  assert.equal(usd.currency, "USD");
+  assert.ok(usd.gaps.includes("currency"));
+  assert.equal(usd.profit, null);
+  const shop = totals("shopify");
+  assert.deepEqual(shop.sales, [{currency: "USD", basis: "net", amount: BigInt(40800), skus: 1, units: 34}]);
+  assert.equal(shop.skus, 0);
+  assert.equal(shop.complete, false);
+});
+
+test("üretim doğrulamaları korunur: düzenlenen örnek kayıt ve kullanıcının eklediği kart onay ister", async () => {
+  const backend = open();
+  const {data} = await scenarioOf(backend);
+  const seed = data.records.find(r => r.channel === "trendyol" && r.sku === "EV-405")!;
+  assert.equal(seed.expenseBasis, "net");
+  const edited = await backend.client.profits({action: "save", id: seed.id, revision: seed.revision, entry: {sku: "EV-405", name: seed.name, channel: "trendyol",
+    account: demoAccounts.trendyol, currency: "TRY", sale: 46500, purchase: 22000, shipping: 4500, extra: 1500, commissionBp: 1200, units: 10}});
+  assert.equal(edited.ok, true, JSON.stringify(edited.body));
+  const after = await scenarioOf(backend);
+  assert.equal(after.data.records.find(r => r.id === seed.id)!.expenseBasis, undefined, "düzenlenen kayıt doğrulanmış sayılmaz");
+  const ty = after.one("trendyol");
+  assert.ok(ty.gaps.includes("expense"));
+  assert.equal(ty.profit, null);
+  assert.deepEqual(ty.recordExpenses, {shipping: 4500, extra: 1500}, "kayıttaki giderler onay için gösterilir");
+  assert.deepEqual(after.one("manual").gaps, [], "diğer örnek kayıtlar etkilenmez");
+  // Kullanıcının eklediği fiziki kartta KDV esası yok: senaryo üretimdeki gibi KDV hariç fiyat veya KDV oranı ister.
+  const added = await backend.client.direct.save({action: "add-product", id: uuid(20), sku: "YENI-1", name: "Yeni ürün", barcode: "", price: 10000, unitCost: 5000, quantity: 3});
+  assert.equal(added.ok, true, JSON.stringify(added.body));
+  const card = added.body.panel!.products.find(p => p.sku === "YENI-1")!;
+  assert.equal((card as {priceBasis?: unknown}).priceBasis, undefined);
+  const s = stockScenario({listing: card, physical: added.body.panel!.products, storeCatalog: [], ...after.data, at: start});
+  assert.ok(s.gaps.includes("vat"));
+  assert.ok(s.gaps.includes("expense"));
+  assert.equal(s.profit, null);
+});
+
+test("Fiziki EV-405 → Piyasada ara: aynı çalışma alanının kaydıyla ₺166 birim kâr, ₺250 maliyette ₺136 ve +₺30 fark", async () => {
+  const backend = open();
+  const {card} = await scenarioOf(backend);
+  const found = await backend.client.market.search(card.name, new AbortController().signal);
+  assert.equal(found.ok, true);
+  const result = found.reply!.result!;
+  const records = await backend.client.market.records();
+  const listing = {id: recordKey(card), sku: card.sku, name: card.name, barcode: card.barcode, channel: card.channel, account: undefined,
+    currency: card.currency, price: priceMinor(card.price)};
+  const record = findRecord(records, listing);
+  assert.ok(record, "fiziki kartın doğrudan satış kaydı bulunur");
+  assert.deepEqual([record!.channel, record!.account, record!.currency], ["manual", undefined, "TRY"]);
+  const s = rebuyScenario({listing, record, result, cost: 25000, link: listingLink(listing, result), physicalCost: card.unitCost ?? null});
+  assert.equal(s.currentProfit, 16600);
+  assert.equal(s.profit, 13600);
+  assert.equal(s.physicalDiff, 3000);
 });

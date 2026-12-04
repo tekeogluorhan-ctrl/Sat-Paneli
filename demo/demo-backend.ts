@@ -16,7 +16,7 @@ import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, typ
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
 import { channelCommand, commissionCommand, directCommand, managementCommand, profitCommand } from "@/lib/commerce/panel-commands";
-import type { ProfitRecord } from "@/lib/commerce/profit";
+import type { PriceBasis, ProfitCommissionBasis, ProfitRecord, ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 
@@ -43,7 +43,9 @@ const credentialErrors: Record<Channel, string> = {
 const seedId = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const newId = () => crypto.randomUUID();
 
-type Physical = {id: string; sku: string; name: string; barcode: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string};
+/** priceBasis: yalnızca örnek kartlarda (fiyatlar KDV hariç); kullanıcının eklediği kartta yoktur, senaryo üretimdeki gibi KDV esası ister. */
+type Physical = {id: string; sku: string; name: string; barcode: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string;
+  priceBasis?: PriceBasis};
 type Sale = DirectSaleRecord & {hash: string};
 type Store = Connected;
 type Sample = {channel: Channel; account: string; snapshot: () => Snapshot};
@@ -57,10 +59,13 @@ export function demoSeed(start: number) {
   const today = startOfDay(start), at = (days: number, hour: number) => Math.min(start - 60_000, today - days * day + hour * 3600000);
   const catalog = exampleListings(demoData(start).products.filter(p => p.channel === "trendyol"));
   const item = (sku: string) => catalog.find(p => p.sku === sku)!;
+  // Örnek ilan fiyatları KDV hariçtir (#38): stok satış senaryosu bu esasla giriş istemeden hesaplanır. Gerçek mağaza
+  // kataloglarında esas bilinmez; bu işaret yalnızca örnek ilanlardadır.
   const listing = (channel: Channel, prefix: string, sku: string, quantity: number, price: number, currency = "TRY"): Product => {
     const base = item(sku);
-    return {id: prefix + sku, channel, account: demoAccounts[channel], name: base.name, sku, barcode: base.barcode, quantity, price, currency,
-      category: categoryOf[sku] ?? home};
+    const product: ScenarioProduct = {id: prefix + sku, channel, account: demoAccounts[channel], name: base.name, sku, barcode: base.barcode, quantity, price, currency,
+      category: categoryOf[sku] ?? home, priceBasis: "net"};
+    return product;
   };
   const lines = salesLinesDemo(start);
   const shipment = (channel: Channel, id: string, number: string, when: number, status: Status, items: SalesLine[], currency = "TRY", extra: Partial<Shipment> = {}): Shipment =>
@@ -93,7 +98,7 @@ export function demoSeed(start: number) {
 
   const physical: Physical[] = Object.entries(examplePhysicalSpec).map(([sku, spec], i) => ({id: seedId(200 + i), sku, name: item(sku).name,
     barcode: item(sku).barcode ?? "", price: Math.round((item(sku).price ?? 0) * 100), unitCost: spec.unitCost, received: spec.quantity,
-    countedAt: start - 3600000, revision: seedId(300 + i)}));
+    countedAt: start - 3600000, revision: seedId(300 + i), priceBasis: "net" as const}));
   const board132 = physical.find(p => p.sku === "MT-132")!;
   const sales: Sale[] = [{id: seedId(400), sourceChannel: "manual", sourceAccount: directAccount, currency: "TRY", at: at(2, 18), hash: "seed",
     lines: [{productId: board132.id, physicalProductId: board132.id, units: 1, price: 62400, vatBp: 2000, unitCost: 38000, name: board132.name, sku: "MT-132", barcode: board132.barcode}]}];
@@ -132,8 +137,14 @@ export function demoSeed(start: number) {
       sale: 46500, purchase: 22000, shipping: 4500, extra: 1500, commissionBp: 1200, units: 10},
     {id: seedId(902), revision: seedId(903), sku: "EV-405", name: "Amber kokulu mum", channel: "hepsiburada", account: demoAccounts.hepsiburada, currency: "TRY",
       sale: 47900, purchase: 22000, shipping: 4900, extra: 1500, commissionBp: 1500, units: 10},
+    // Fiziki kartın doğrudan satışı (mağaza yok, komisyon yok): stok satış senaryosu ve Piyasa'dan yeniden alım aynı kaydı okur.
+    {id: seedId(904), revision: seedId(905), sku: "EV-405", name: "Amber kokulu mum", channel: "manual", currency: "TRY",
+      sale: 46500, purchase: 22000, shipping: 6000, extra: 1900, commissionBp: 0, units: 34},
   ];
-  return {start, stores, samples, physical, sales, entries, rules, mappings: [] as CategoryMapping[], facts, profits,
+  // Örnek kayıtların giderleri ve oran matrahı KDV hariç doğrulanmıştır. Yalnızca değişmemiş örnek kayıt (aynı kimlik ve
+  // revizyon) bu işareti taşır; kullanıcının eklediği veya düzenlediği kayıt üretimdeki gibi onay ya da KDV hariç giriş ister.
+  const verified = new Map(profits.map(r => [r.id, r.revision]));
+  return {start, stores, samples, physical, sales, entries, rules, mappings: [] as CategoryMapping[], facts, profits, verified,
     sync: {running: false, finishedAt: null, stores: []} as StockSyncStatus};
 }
 
@@ -178,7 +189,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     const products: DirectProduct[] = [...s.physical].sort((a, b) => a.name.localeCompare(b.name)).map(p => {
       const b = balance(p);
       return {id: p.id, channel: "manual", account: directAccount, currency: "TRY", sku: p.sku, name: p.name, barcode: p.barcode,
-        revision: p.revision, countedAt: p.countedAt, quantity: Math.max(0, b), shortage: Math.max(0, -b), price: p.price / 100, unitCost: p.unitCost};
+        revision: p.revision, countedAt: p.countedAt, quantity: Math.max(0, b), shortage: Math.max(0, -b), price: p.price / 100, unitCost: p.unitCost,
+        ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
     });
     const storeStock = Object.fromEntries(s.stores.flatMap(c => c.products.map(product => {
       const {quantity, physical} = available(product);
@@ -437,7 +449,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       records: async () => structuredClone(s.profits),
     },
     async scenario() {
-      const data: ScenarioData = {records: structuredClone(s.profits), rules: structuredClone(s.rules), mappings: structuredClone(s.mappings)};
+      const records = s.profits.map((r): ProfitRecord & ProfitCommissionBasis =>
+        s.verified.get(r.id) === r.revision ? {...r, commissionBasis: "net", expenseBasis: "net"} : r);
+      const data: ScenarioData = {records: structuredClone(records), rules: structuredClone(s.rules), mappings: structuredClone(s.mappings)};
       return data;
     },
   };
