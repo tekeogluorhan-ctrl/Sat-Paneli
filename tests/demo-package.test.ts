@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  checkDemoArchive, checkProductionPackage, demoEntries, hostingName, manifestName, readTar, requiredFiles, sha256, writeTar,
+  archiveSourceProblems, checkDemoArchive, checkProductionPackage, demoEntries, hostingJson, hostingName, manifestName, readTar, requiredFiles, sha256,
+  sourceTreeProblems, writeTar,
 } from "../scripts/demo-package.mjs";
 
 const demoId = "appgprj_0123456789abcdef0123456789abcdef";
@@ -35,7 +36,7 @@ const rejects = (result: {ok: boolean; errors: string[]}, pattern: RegExp) => {
   assert.ok(result.errors.some(e => pattern.test(e)), "beklenen hata yok: " + pattern + "\n" + result.errors.join("\n"));
 };
 
-test("geçerli demo arşivi kabul edilir; arşiv belirlenimcidir ve Sites manifesti yalnızca kimlik ve static.directory taşır", () => {
+test("geçerli demo arşivi kabul edilir; arşiv belirlenimcidir ve Sites manifesti yalnızca kimlik ve onaylı statik ayarı taşır", () => {
   const {archive, hash} = pack();
   const result = check(archive);
   assert.deepEqual(result.errors, []);
@@ -48,7 +49,28 @@ test("geçerli demo arşivi kabul edilir; arşiv belirlenimcidir ve Sites manife
   assert.deepEqual(files.map(e => e.name), [hostingName, manifestName, "dist/assets/index-abc.css", "dist/assets/index-abc.js", "dist/index.html"]);
   assert.deepEqual(dirs, [".openai/", "dist/", "dist/assets/"]);
   const hosting = JSON.parse(files.find(e => e.name === hostingName)!.data.toString());
-  assert.deepEqual(hosting, {project_id: demoId, static: {directory: "dist"}});
+  assert.deepEqual(hosting, {project_id: demoId, static: {directory: "dist", not_found_handling: "none"}});
+  assert.equal(result.summary.notFoundHandling, "none");
+  assert.equal(result.summary.hostingSha256, sha256(files.find(e => e.name === hostingName)!.data));
+});
+
+test("Sites manifesti: not_found_handling eksik, yanlış veya bilinmeyen ek yapılandırma varsa son TAR reddedilir (#40)", () => {
+  const withHosting = (value: unknown) => pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify(value))} : f)}).archive;
+  // Eksik: eski (#35) manifest → ana sayfaya düşme açık kalırdı.
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist"}})), /not_found_handling "none" olmalı/);
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist"}})), /static yalnızca directory ve not_found_handling/);
+  // Yanlış değerler.
+  for (const value of ["single-page-application", "404-page", "", null, false, "NONE"]) {
+    rejects(check(withHosting({project_id: demoId, static: {directory: "dist", not_found_handling: value}})), /not_found_handling "none" olmalı/);
+  }
+  // Bilinmeyen ek yapılandırma: static altında veya üst düzeyde.
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist", not_found_handling: "none", html_handling: "auto-trailing-slash"}})), /static yalnızca directory ve not_found_handling/);
+  rejects(check(withHosting({project_id: demoId, static: {directory: "dist", not_found_handling: "none"}, mcp: true})), /yalnızca project_id ve static içermeli/);
+  rejects(check(withHosting({project_id: demoId, static: "dist"})), /static yalnızca directory ve not_found_handling/);
+  // Anahtar sırası farklı ama içerik aynı: biçim değil içerik denetlenir.
+  // (Düzenleme manifest özetinden sonra yapıldığı için yalnızca özet hatası beklenir; Sites manifesti hatası yok.)
+  const reordered = check(withHosting({static: {not_found_handling: "none", directory: "dist"}, project_id: demoId}));
+  assert.deepEqual(reordered.errors, ["demo-manifest.json: .openai/hosting.json özeti tutmuyor"]);
 });
 
 test("demo kimliği boşken demo yayını reddedilir; geçerli üretim paketi kendi hedefiyle doğrulanır", () => {
@@ -102,10 +124,10 @@ test("izin verilmeyen dosya, Worker, sunucu çıktısı ve bağlantılı Sites m
   for (const name of ["index.js", "_worker.js", "wrangler.json", "dist/server/index.js", "dist/assets/app.wasm", "dist/api/market", ".openai/other.json", "dist/assets/a.map"]) {
     rejects(check(pack({edit: e => [...e, {name, data: Buffer.from("x")}]}).archive), new RegExp("İzin verilmeyen dosya: " + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
-  const withD1 = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "dist"}, d1: "DB"}))} : f)});
-  rejects(check(withD1.archive), /yalnızca project_id ve static.directory/);
-  const wrongDir = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "public"}}))} : f)});
-  rejects(check(wrongDir.archive), /yalnızca project_id ve static.directory/);
+  const withD1 = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "dist", not_found_handling: "none"}, d1: "DB"}))} : f)});
+  rejects(check(withD1.archive), /yalnızca project_id ve static içermeli/);
+  const wrongDir = pack({edit: e => e.map(f => f.name === hostingName ? {...f, data: Buffer.from(JSON.stringify({project_id: demoId, static: {directory: "public", not_found_handling: "none"}}))} : f)});
+  rejects(check(wrongDir.archive), /static.directory "dist" olmalı/);
 });
 
 test("üretim alan adı, API/MCP, giriş yolu ve üçüncü taraf adresi pakette bulunamaz", () => {
@@ -192,4 +214,30 @@ test("üretilen TAR sistemin tar aracıyla aynı girdilerle açılır", () => {
   assert.deepEqual(listing, [...dirs, ...files.map(f => f.name)].sort());
   execFileSync("tar", ["-xf", file, "-C", dir]);
   for (const f of files) assert.equal(sha256(readFileSync(path.join(dir, f.name))), sha256(f.data), f.name);
+});
+
+test("ayrı Sites kaynağı: ağaç incelenen derleme ve üretilen Sites manifestiyle aynı olmalı; arşiv kaynakla bayt bayt aynı olmalı (#40)", () => {
+  const dist = [{name: "index.html", data: Buffer.from(html())}, {name: "assets/index-abc.js", data: Buffer.from(js)}];
+  const hosting = {name: hostingName, data: Buffer.from(hostingJson(demoId))};
+  const tree = [hosting, ...dist.map(f => ({name: "dist/" + f.name, data: f.data}))];
+  assert.deepEqual(sourceTreeProblems({files: tree, dist, projectId: demoId}), []);
+  // Eski manifest (not_found_handling yok), elle yazılmış farklı biçim, başka kimlik.
+  for (const data of [JSON.stringify({project_id: demoId, static: {directory: "dist"}}), JSON.stringify({project_id: demoId, static: {directory: "dist", not_found_handling: "none"}}), hostingJson(otherId)]) {
+    const problems = sourceTreeProblems({files: [{name: hostingName, data: Buffer.from(data)}, ...tree.slice(1)], dist, projectId: demoId});
+    assert.ok(problems.some(p => /bayt bayt aynı değil/.test(p)), data);
+  }
+  // Derlemeden farklı, eksik veya fazla dosya; yayımlanmayacak dosya.
+  assert.ok(sourceTreeProblems({files: [hosting, {name: "dist/index.html", data: Buffer.from(html() + " ")}, tree[2]], dist, projectId: demoId}).some(p => /incelenen derlemeden farklı/.test(p)));
+  assert.ok(sourceTreeProblems({files: tree.slice(0, 2), dist, projectId: demoId}).some(p => /eksik derleme dosyası: dist\/assets\/index-abc\.js/.test(p)));
+  assert.ok(sourceTreeProblems({files: [...tree, {name: "dist/assets/eski.js", data: Buffer.from("x")}], dist, projectId: demoId}).some(p => /derlemede olmayan dosya: dist\/assets\/eski\.js/.test(p)));
+  assert.ok(sourceTreeProblems({files: [...tree, {name: "README.md", data: Buffer.from("x")}], dist, projectId: demoId}).some(p => /yayımlanmayacak dosya: README\.md/.test(p)));
+  assert.ok(sourceTreeProblems({files: tree.slice(1), dist, projectId: demoId}).some(p => /hosting\.json yok/.test(p)));
+
+  // Arşiv ↔ kaynak: Sites SHA'sıyla paketlenmiş arşiv kaynakla aynı; demo manifesti yalnız arşivde.
+  const archiveFiles = demoEntries({dist, projectId: demoId, commit});
+  assert.deepEqual(archiveSourceProblems({archiveFiles, sourceFiles: tree}), []);
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [{name: hostingName, data: Buffer.from(hostingJson(otherId))}, ...tree.slice(1)]}).some(p => /hosting\.json Sites kaynağındakinden farklı/.test(p)));
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [...tree, {name: "dist/assets/ek.css", data: Buffer.from("a{}")}]}).some(p => /ek\.css arşivde yok/.test(p)));
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: tree.slice(0, 2)}).some(p => /index-abc\.js Sites kaynağında yok/.test(p)));
+  assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [...tree, {name: "notlar.txt", data: Buffer.from("x")}]}).some(p => /yayımlanmayacak dosya: notlar\.txt/.test(p)));
 });
