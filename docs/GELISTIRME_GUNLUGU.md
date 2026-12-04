@@ -387,3 +387,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok elden çıkarma senaryosu (#42)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Üretimde yetkili hesapla canlı doğrulama ChatGPT'de.
+
+## 2026-12-04 · #44 Yönetim Raporu → Satış Satırları · PR #45 · Yazan: Claude
+- Ne değişti:
+  - `lib/commerce/sales-lines.ts`: ürün satırı modeli (`salesLineReport`, `filterSalesLines`, `salesLineTotals`, `salesLinesDemo`). Kargo paylaştırması, maliyet ve net satış `reportRows`'tan bir kez, filtreden önce; komisyon doğrulanmış kesinti / kural ("Tahmini"); iptal, tam/kısmi iade ve bekleyen durumları sipariş kârı politikasıyla.
+  - `app/management/sales-lines.tsx` + `sales-lines.css`: ortak tablo (15 sütun, filtreler, arama, 20'lik sayfa, bütün filtreye ait dip toplam, 360 px açılır satır). Yönetim Raporu'nda "Kârlılık / Satış satırları" görünümü; statik demoda "Yönetim Raporu".
+  - Sipariş detayı penceresi `app/order-detail-view.tsx` dosyasına taşındı; canlı ayrıntı istemcisi (`/api/orders`) yalnızca panelde verilir, demo paketine girmez.
+  - `Order.invoiceNumber` (isteğe bağlı) eklendi; takip no yalnız Trendyol/n11 paket alanından ve belirsiz değilse.
+  - Testler: `tests/sales-lines.test.ts` (₺800/₺400 → ₺48/₺24, kâr ₺216 ürün filtresinde değişmez; kuruş kalanı; geçmiş maliyet; iptal/iade/kısmi iade/bekleyen; elden satış; bilinmeyen ve sıfır; oran/kesinti; paket, mağaza, kanal, para birimi ayrımı; fatura/takip; sayfalamadan bağımsız toplam; Türkiye saati). Demo E2E masaüstü ve 360 px satış satırı denetimleri.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış satırları (#44)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Bugün hiçbir kanal adaptörü doğrulanmış satış faturası numarası vermiyor; sütun "—". Gerçek mağaza verisiyle canlı doğrulama ChatGPT'nin yayınında.
