@@ -160,8 +160,8 @@ test("load/read error and loading show no financial amounts; order and stock cou
   assert.match(failed, /role="alert"/);
   assert.match(failed, /Rapor kayıtları yüklenemedi\. Finansal tutarlar gösterilmiyor\./);
   assert.doesNotMatch(failed, /₺|data-cockpit|Zarar eden|Alış maliyeti/);
-  assert.match(failed, /Hazırlanacak sipariş.*>3</s);
-  assert.match(failed, /Stok farkı.*>2</s);
+  assert.match(failed, /Hazırlanacak sipariş[\s\S]*>3</);
+  assert.match(failed, /Stok farkı[\s\S]*>2</);
   const loading = html({status: "loading"});
   assert.doesNotMatch(loading, /₺|data-cockpit/);
   const ready = html({status: "ready", summary: cockpitSummary(salesLineReport(base()), scope)});
