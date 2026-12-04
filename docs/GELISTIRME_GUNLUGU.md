@@ -490,3 +490,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #50 Trendyol Hakediş Mutabakatı · PR #? · Yazan: Claude
+- Ne değişti:
+  - Yönetim Raporu'na üçüncü görünüm "Hakediş" eklendi (`app/management/settlement.tsx`); saf hesap `lib/commerce/settlement.ts`. Sürümlü UTF-8 CSV şablonu ve sentetik örnek dosya, ödeme emri bazında ekstre neti, Trendyol ödeme bildirimi, elle banka tutarı/tarihi, Ödeme farkı ve Ekstre farkı; durumlar Ödeme bekliyor, Tahsilat teyidi bekliyor, Tutar farklı, Mutabık (kısmi veri: İnceleme gerekli).
+  - Örnek: ₺800 / ₺800 / ₺790 → −₺10,00 Tutar farklı; 800 → Mutabık.
+  - Üretim ve statik demo aynı bileşen ve hesabı kullanır; demo `settlementSample` ile örnek siparişlere eşleşen dosya üretir.
+  - Testler: `tests/settlement.test.ts` (7 test), demo E2E 1280 ve 360 px Hakediş akışı.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" (CSV sözleşmesi, durum önceliği, eşleşme kuralları). Yeni uç nokta yok; dosya ve banka girişleri yalnızca bellekte.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Trendyol satıcı paneli ekstresinin gerçek sütunlarıyla şablon eşlemesi Orhan'ın gerçek dosyasıyla denenmedi. Bu oturumda GitHub entegrasyonu PR açamadı ve etiket değiştiremedi (403) olabilir; PR numarası ChatGPT tarafından günlükte düzeltilmeli.
