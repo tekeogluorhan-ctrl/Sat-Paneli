@@ -196,6 +196,49 @@ async function run(label, options) {
   log((await text("tfoot")).includes(physicalTotal), tag + "Tüm envanter fiziki dip toplam ₺" + physicalTotal + " (aynı SKU'lu ilanlar çoğaltmaz)");
   await page.getByRole("button", {name: /Fiziki envanter/}).first().click();
   log((await text("tfoot")).includes(physicalTotal), tag + "Fiziki envanter dip toplam ₺" + physicalTotal);
+  // Stok elden çıkarma senaryosu (#42): dip toplam, oran girişi, filtre/görünüm değişiminde korunan oran, yenilemede boş giriş.
+  const liq = page.locator(".liquidation");
+  const rateBox = page.getByLabel("Maliyetten zarar oranı (%)");
+  const liqText = async () => ((await liq.textContent()) ?? "").replace(/\s+/g, " ");
+  const amounts = async () => { const t = await liqText(); return [/Tahmini tahsilat\s*(\S+)/.exec(t)?.[1], /Tahmini zarar\s*(\S+)/.exec(t)?.[1]]; };
+  log(await liq.count() === 1 && (await rateBox.inputValue()) === "" && JSON.stringify(await amounts()) === JSON.stringify(["—", "—"]) && /Dip toplam/.test(await liqText())
+    && /KDV, komisyon, kargo ve diğer satış giderleri hariç/.test(await liqText()), tag + "elden çıkarma: başlangıçta oran boş, tutarlar —, gider uyarısı yazılı");
+  await rateBox.fill("20");
+  log(JSON.stringify(await amounts()) === JSON.stringify(["₺71.672,00", "₺17.918,00"]), tag + "elden çıkarma: tüm fiziki stok ₺89.590,00 × %20 → tahsilat ₺71.672,00, zarar ₺17.918,00 " + JSON.stringify(await amounts()));
+  const search = page.getByPlaceholder("Ürün adı, SKU veya barkod ara");
+  await search.fill("EV-405");
+  log((await rateBox.inputValue()) === "20" && /Filtre toplamı/.test(await liqText()) && JSON.stringify(await amounts()) === JSON.stringify(["₺5.984,00", "₺1.496,00"]),
+    tag + "elden çıkarma: EV-405 filtresinde oran korunur; ₺7.480,00 → tahsilat ₺5.984,00, zarar ₺1.496,00 " + JSON.stringify(await amounts()));
+  await page.screenshot({path: path.join(shotDir, label + "-elden-cikarma.png"), fullPage: true});
+  const liqBox = await liq.boundingBox(), viewport = page.viewportSize();
+  log(!!liqBox && liqBox.x >= 0 && liqBox.x + liqBox.width <= viewport.width + 1 && await overflow() <= 0
+    && await liq.locator("dd, dt").evaluateAll(els => els.every(e => e.scrollWidth <= e.clientWidth + 1)), tag + "elden çıkarma bölümü yana kaydırmadan okunur");
+  await rateBox.fill("12.50");
+  const dot = await amounts();
+  await rateBox.fill("12,50");
+  log(JSON.stringify(dot) === JSON.stringify(await amounts()) && dot[0] === "₺6.545,00", tag + "elden çıkarma: 12.50 = 12,50 → ₺6.545,00");
+  for (const bad of ["101", "-5", "12,505", "abc"]) {
+    await rateBox.fill(bad);
+    log(JSON.stringify(await amounts()) === JSON.stringify(["—", "—"]) && await liq.getByRole("alert").count() === 1 && (await rateBox.getAttribute("aria-invalid")) === "true",
+      tag + "elden çıkarma: geçersiz oran " + bad + " → —, alan açıklaması");
+  }
+  await rateBox.fill("0");
+  log(JSON.stringify(await amounts()) === JSON.stringify(["₺7.480,00", "₺0,00"]), tag + "elden çıkarma: %0 → ₺7.480,00 / ₺0,00");
+  await rateBox.fill("100");
+  log(JSON.stringify(await amounts()) === JSON.stringify(["₺0,00", "₺7.480,00"]), tag + "elden çıkarma: %100 → ₺0,00 / ₺7.480,00");
+  await rateBox.fill("20");
+  // Görünüm değişimi: Tüm envanterde oran korunur (görünüm aramayı temizler); tek mağaza görünümünde senaryo yok.
+  await page.getByRole("button", {name: /Tüm envanter/}).click();
+  log((await rateBox.inputValue()) === "20" && JSON.stringify(await amounts()) === JSON.stringify(["₺71.672,00", "₺17.918,00"]), tag + "elden çıkarma: Tüm envanterde oran korunur, tutar yeni kapsamla");
+  await page.getByRole("button", {name: /Trendyol/}).first().click();
+  log(await liq.count() === 0, tag + "elden çıkarma: tek mağaza görünümünde gösterilmez");
+  await page.getByRole("button", {name: /Fiziki envanter/}).first().click();
+  log((await rateBox.inputValue()) === "20", tag + "elden çıkarma: mağaza görünümünden dönünce oran korunur");
+  // Yenileme: giriş boşalır.
+  await page.reload();
+  await page.getByRole("heading", {level: 1, name: "Ürünler ve stok"}).waitFor();
+  await page.getByRole("button", {name: /Fiziki envanter/}).first().click();
+  log((await rateBox.inputValue()) === "" && JSON.stringify(await amounts()) === JSON.stringify(["—", "—"]), tag + "elden çıkarma: sayfa yenilenince giriş boş");
   const forbiddenStock = await buttons();
   log(forbiddenStock.length === 0, tag + "Ürünler ve stok'ta kayıt/bağlantı/senkron eylemi yok " + JSON.stringify(forbiddenStock));
   log(await overflow() <= 0, tag + "Ürünler ve stok yatay taşma " + await overflow());
