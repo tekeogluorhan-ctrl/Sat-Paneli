@@ -110,8 +110,11 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
   // Tutarlar yalnızca rapor yanıtı panelin elindeki mağaza aktarımlarıyla aynıysa gösterilir (#46).
   const readiness=reportReadiness({needed:reportNeeded,status:report.status,problem:report.problem,revisions:report.revisions,connections:stocked});
   const [staleTries,setStaleTries]=useState(0);
+  // Mağaza kayıtlarını yenileme (salt okunur GET) başarısız olduysa arıza ve yeniden deneme gösterilir (PR #47 4800547935).
+  const [refreshProblem,setRefreshProblem]=useState("");
   const staleFailed=readiness.state==="stale"&&staleTries>=2;
-  const reportState=staleFailed?{state:"error" as const,message:"Mağaza verileri ile rapor kayıtları farklı aktarımlara ait; tutarlar gösterilmiyor."}:
+  const reportState=refreshProblem&&readiness.state!=="ready"?{state:"error" as const,message:refreshProblem}:
+    staleFailed?{state:"error" as const,message:"Mağaza verileri ile rapor kayıtları farklı aktarımlara ait; tutarlar gösterilmiyor."}:
     readiness.state==="stale"?{state:"loading" as const}:readiness;
   const finance:CockpitFinance=reportState.state==="error"?{status:"error",message:reportState.message}:
     reportState.state!=="ready"?{status:"loading"}:
@@ -143,7 +146,8 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
       return false;
     } finally {lock.current=false;setBusy(null);}
   }
-  const reloadStock=useCallback(async()=>{
+  /** Mağaza ve doğrudan satış kayıtlarını salt okunur yeniden okur; mağaza listesi alınabildiyse true döner. */
+  const reloadStock=useCallback(async():Promise<boolean>=>{
     const [panel,stores]=await Promise.allSettled([
       fetch("/api/direct-sales",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<DirectReply>:null),
       fetch("/api/channels",{cache:"no-store"}).then(r=>r.ok?r.json() as Promise<ChannelReply>:null),
@@ -151,19 +155,27 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     if(panel.status==="fulfilled"&&panel.value?.panel){setDirect(panel.value.panel);setDirectProblem("");}
     if(stores.status==="fulfilled"&&stores.value?.signedIn&&Array.isArray(stores.value.channels)){
       setConnected(stores.value.channels);setInitialProblem("");
+      return true;
     }
+    return false;
   },[]);
   // Aktarım uyuşmazlığında mağaza kayıtları salt okunur GET'lerle yenilenir; bağlantılar değişince rapor da yeniden okunur.
   // Sonsuz döngüye girmemek için en çok iki deneme; sonra arıza gösterilir.
   // Her uyuşmaz yanıt için en çok bir yenileme (aynı yanıtla tekrar tetiklenmez).
   const staleSeen=useRef<Record<string,string>|null>(null);
+  // Yenileme sonucu beklenir: mağaza listesi alınamazsa (ör. 503) tutarlar kapalı kalır, arıza ve yeniden deneme gösterilir.
+  const refreshStores=useCallback(async()=>{
+    setRefreshProblem("");
+    if(!await reloadStock())setRefreshProblem("Mağaza verileri yenilenemedi; tutarlar tutarlı veri gelene kadar gösterilmiyor.");
+  },[reloadStock]);
   useEffect(()=>{
-    if(readiness.state==="ready"){staleSeen.current=null;if(staleTries)setStaleTries(0);return;}
+    if(readiness.state==="ready"){staleSeen.current=null;if(staleTries)setStaleTries(0);if(refreshProblem)setRefreshProblem("");return;}
     if(readiness.state!=="stale"||staleTries>=2||staleSeen.current===report.revisions)return;
     staleSeen.current=report.revisions;
-    setStaleTries(n=>n+1);void reloadStock();
-  },[readiness.state,staleTries,reloadStock,report.revisions]);
-  const refreshReport=useCallback(()=>{staleSeen.current=null;setStaleTries(0);void reloadStock();},[reloadStock]);
+    setStaleTries(n=>n+1);void refreshStores();
+  },[readiness.state,staleTries,refreshStores,report.revisions,refreshProblem]);
+  // Kullanıcının yeniden denemesi: deneme sayısı sıfırlanır, mağaza kayıtları ve (bağlantılar değişince) rapor yeniden okunur.
+  const refreshReport=useCallback(()=>{setStaleTries(0);void refreshStores();},[refreshStores]);
   useEffect(()=>{
     if(!signedIn||!["dogrudan-satis","urunler","kanallar"].includes(page))return;
     const timer=window.setInterval(()=>{
@@ -210,7 +222,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}
-      cockpit={<Cockpit finance={finance} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} onOpen={openCockpit}
+      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} onOpen={openCockpit}
         period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected}/>}
@@ -230,7 +242,7 @@ export default function Dashboard({initial,initialError,initialDirect,initialDir
     {page==="yonetim"&&!loadFailed&&<ManagementTab connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
       readiness={reportState} refresh={refreshReport}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
-    {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")} reloadStock={reloadStock}/>}
+    {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} formError={problem} clearError={()=>setProblem("")} reloadStock={async()=>{await reloadStock();}}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{detail&&<OrderDetail o={detail} remote={!demo} close={()=>setDetail(null)}/>}</div>;
 }

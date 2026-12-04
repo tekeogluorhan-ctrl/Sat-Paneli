@@ -25,15 +25,16 @@ function Item({icon: Icon, label, value, note, onClick, disabled}: {
     <ChevronRight className="cockpit-chevron" size={16} aria-hidden="true"/>
   </button></li>;
 }
-function Problem({finance}: {finance: CockpitFinance}) {
+function Problem({finance, onRetry}: {finance: CockpitFinance; onRetry?: () => void}) {
   if (finance.status === "loading") return <p className="cockpit-state" role="status">Maliyet, kargo ve komisyon kayıtları okunuyor…</p>;
-  if (finance.status === "error") return <p className="cockpit-state cockpit-error" role="alert"><CircleAlert size={16} aria-hidden="true"/>
-    {finance.message} Finansal tutarlar gösterilmiyor.</p>;
+  if (finance.status === "error") return <div className="cockpit-state cockpit-error" role="alert"><CircleAlert size={16} aria-hidden="true"/>
+    <span>{finance.message} Finansal tutarlar gösterilmiyor.
+      {onRetry && <> <button type="button" className="text-btn cockpit-retry" onClick={onRetry}>Yeniden dene</button></>}</span></div>;
   return null;
 }
 
-export function Cockpit({finance, currency, period, openOrders, stockDiff, onOpen, demo = false}: {
-  finance: CockpitFinance; currency: string; period: string; openOrders: number; stockDiff: number;
+export function Cockpit({finance, onRetry, currency, period, openOrders, stockDiff, onOpen, demo = false}: {
+  finance: CockpitFinance; onRetry?: () => void; currency: string; period: string; openOrders: number; stockDiff: number;
   onOpen: (target: CockpitTarget) => void; demo?: boolean;
 }) {
   const s = finance.status === "ready" ? finance.summary : null;
@@ -50,7 +51,7 @@ export function Cockpit({finance, currency, period, openOrders, stockDiff, onOpe
           {profit.estimated ? <> · <span className="sales-line-badge">{countText(profit.estimated)} tahmini</span></> : null}</span>
         <progress value={profit.computed} max={Math.max(profit.total, 1)} aria-hidden="true"/>
         <span className="cockpit-link">Satış satırlarını aç <ChevronRight size={15} aria-hidden="true"/></span>
-      </button> : <Problem finance={finance}/>}
+      </button> : <Problem finance={finance} onRetry={onRetry}/>}
     </article>
     <article className="panel cockpit-area cockpit-todo" aria-labelledby="cockpit-todo-title">
       <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><ClipboardCheck size={18}/></span>

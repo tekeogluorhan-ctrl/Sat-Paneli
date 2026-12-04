@@ -283,3 +283,14 @@ test("4800304417: while the shared report is loading or failed the list shows no
   assert.match(ready, /₺294,00/, "başarılı okumada kartla aynı dip toplam");
   assert.match(ready, /Gideri tamamla/);
 });
+
+test("4800547935: failed store refresh shows the error with a retry option and no amounts", async () => {
+  const {createElement} = await import("react");
+  const {renderToStaticMarkup} = await import("react-dom/server");
+  const {Cockpit} = await import("../app/cockpit");
+  const html = renderToStaticMarkup(createElement(Cockpit, {finance: {status: "error", message: "Mağaza verileri yenilenemedi; tutarlar tutarlı veri gelene kadar gösterilmiyor."},
+    onRetry: () => {}, currency: "TRY", period: "28 Kas – 4 Ara", openOrders: 0, stockDiff: 0, onOpen: () => {}}));
+  assert.match(html, /role="alert"[^]*Mağaza verileri yenilenemedi/);
+  assert.equal((html.match(/>Yeniden dene</g) ?? []).length, 1);
+  assert.doesNotMatch(html, /₺|data-cockpit/);
+});

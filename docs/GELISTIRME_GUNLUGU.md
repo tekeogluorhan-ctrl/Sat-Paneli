@@ -437,3 +437,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel Bakış kokpiti (#46)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #46 PR #47 inceleme düzeltmesi: yenileme 503 dönünce arıza ve yeniden deneme · PR #47 · Yazan: Claude
+- Ne değişti:
+  - 4800547935: `reloadStock` mağaza listesini alıp alamadığını döndürüyor. Aktarım uyuşmazlığında yapılan yenileme başarısızsa kokpit ve Satış Satırları “Mağaza verileri yenilenemedi” arızası ve “Yeniden dene” gösteriyor; tutarlar kapalı. Yeniden deneme salt okunur.
+  - Regresyon: `tests/cockpit.test.ts` (arıza + tek “Yeniden dene”, tutar yok); yerel üretim tarayıcı denetimi (iki 503 → arıza, erişim gelince aynı filtrelerle ₺32,00; 1280 ve 360 px).
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
