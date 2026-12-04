@@ -98,7 +98,7 @@ if (approvedDemoId) {
   // Çalışma dizininde var, HEAD'de yok: HEAD yalnız Sites manifestini içerir; dist/ Git'çe yok sayılır (info/exclude).
   const ignoredDir = mkdtempSync(path.join(tmpdir(), "demo-sites-yoksayilan-"));
   const igit = (...a) => execFileSync("git", ["-C", ignoredDir, "-c", "user.name=demo", "-c", "user.email=demo@example.test", "-c", "commit.gpgsign=false", ...a], {encoding: "utf8"}).trim();
-  igit("init", "-q");
+  igit("init", "-q"); igit("commit", "-q", "--allow-empty", "-m", "başlangıç");
   writeFileSync(path.join(ignoredDir, ".git/info/exclude"), "dist/\n");
   log(/yok sayıyor/.test(node("prepare-demo-source.mjs", "--source-dir", ignoredDir).stderr), "Sites hazırlığı: Git'in yok saydığı dist/ baştan reddedilir");
   // Operatör dosyaları elle koymuş: manifest commit'te, dist/ yalnız çalışma dizininde; git status temiz görünür.
@@ -125,8 +125,9 @@ if (approvedDemoId) {
   // Desteklenmeyen Git dosya türü: dist/ içinde sembolik bağ commit'lenmiş.
   const linkDir = mkdtempSync(path.join(tmpdir(), "demo-sites-bag-"));
   const lgit = (...a) => execFileSync("git", ["-C", linkDir, "-c", "user.name=demo", "-c", "user.email=demo@example.test", "-c", "commit.gpgsign=false", ...a], {encoding: "utf8"}).trim();
-  lgit("init", "-q");
-  log(node("prepare-demo-source.mjs", "--source-dir", linkDir).status === 0, "Sites hazırlığı (bağ kurgusu)");
+  lgit("init", "-q"); lgit("commit", "-q", "--allow-empty", "-m", "başlangıç");
+  const linkPrep = node("prepare-demo-source.mjs", "--source-dir", linkDir);
+  log(linkPrep.status === 0, "Sites hazırlığı (bağ kurgusu) " + linkPrep.stderr);
   execFileSync("ln", ["-s", "index.html", path.join(linkDir, "dist/assets/bag.js")]);
   lgit("add", "-A"); lgit("commit", "-q", "-m", "bağ");
   const linkPack = node("pack-demo.mjs", "--source-dir", linkDir, "--reviewed", commit, "--out-dir", path.join(workDir, "bag"));
