@@ -95,12 +95,15 @@ export function salesLineReport({shipments, products, entries, commission}: Sale
           shipping: null, profit: null, estimated: false, profitNote: "Satır para birimi (" + l.currency + ") siparişten farklı"});
         continue;
       }
-      // Pakette para birimi farklı bir satır varsa ortak kargo paylaştırması karışık tutarlarla yapılmıştır; yalnız
-      // doğrudan satıra girilen kargo geçerlidir.
+      // Pakette para birimi farklı bir satır varsa ortak kargo paylaştırması karışık tutarlarla yapılmıştır; ortak pay
+      // kullanılmaz. Satıra doğrudan girilen kargo ise yalnızca `reportRows` gider doğrulamasından geçtiyse kullanılır:
+      // satır giderleri paket kargosunu aşıyorsa (veya paket tamamen satırlara dağıtılamıyorsa) `reportRows` doğrudan
+      // tutarı düşürür ve satırın kargosu null olur. Doğrudan kaydı olan satırda `reportRows` kargosu ya doğrulanmış
+      // doğrudan tutardır ya da null'dır; ortak paydan gelmez.
       const mixed = lines.some(x => x.currency && x.currency !== s.currency);
-      const lineFreight = mixed ? entries.find(e => e.kind === "freight-line" && e.channel === s.channel && e.account === s.account &&
-        e.currency === s.currency && e.key === lineKey(s.id, l.id))?.amount ?? null : null;
-      const shipping = mixed ? lineFreight : r?.shipping ?? null;
+      const hasLineFreight = mixed && entries.some(e => e.kind === "freight-line" && e.channel === s.channel && e.account === s.account &&
+        e.currency === s.currency && e.key === lineKey(s.id, l.id));
+      const shipping = mixed ? (hasLineFreight ? r?.shipping ?? null : null) : r?.shipping ?? null;
       const sales = r?.line.sales ?? l.sales;
       const shared = {...common, sales, unitSale: perUnit(sales, l.units), unitCost: r?.unitCost ?? null, cost: r?.cost ?? null, shipping};
       if (policy === "returned") {

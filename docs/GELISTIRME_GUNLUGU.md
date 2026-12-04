@@ -408,3 +408,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış satırları (#44)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek mağaza verisiyle canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #44 PR #45 inceleme düzeltmesi: karışık para birimli pakette satır kargosu doğrulaması · PR #45 · Yazan: Claude
+- Ne değişti:
+  - 4799114523: Farklı para birimli satır içeren pakette satır kargosu artık ham kayıttan değil, `reportRows`'un gider doğrulamasından geçmiş değerden alınıyor. Satır giderleri paket kargosunu aşarsa (ör. paket ₺10, satır ₺15) kargo ve kâr “—”, dip toplama girmiyor. Ortak pay yine kullanılmıyor.
+  - Regresyon testi: teslim ve tam iade kaydında çelişkili tutar hücrede ve dip toplamda yok, sipariş kârı da null; paketle uyumlu doğrudan kargo (₺40 paket, ₺15 satır) teslimde kâra, tam iadede −₺15 zarara giriyor.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış satırları (#44)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek mağaza verisiyle canlı doğrulama ChatGPT'nin yayınında.

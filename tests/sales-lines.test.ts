@@ -280,3 +280,33 @@ test("review 4798949892: pending Shopify items stay out of realised totals; full
   const order = calculateOrderProfits([returned], [product("MUM", {channel: "shopify", account: "Mağaza S"})], [e("freight", "r1", 1000)], []);
   assert.equal(order[orderProfitKey(returned)].amount, r.profit);
 });
+
+test("review 4799114523: in a mixed-currency package, line shipping is used only if the existing freight check accepts it", () => {
+  const tl = line("1", "KUPA", 40000), usd = line("2", "USD-SKU", 2500, 1, {currency: "USD"});
+  const lineFreight = (id: string, amount: number) => entry("freight-line", JSON.stringify([id, "1"]), amount);
+  const run = (s: Shipment, entries: ReportEntry[]) => {
+    const {rows} = salesLineReport({shipments: [s], products: [product("KUPA")], entries: [entry("cost", "KUPA", 22000), ...entries],
+      commission: commissions([[s, s.lines![0], 4800, "verified"]])});
+    return {row: byKey(rows, s, s.lines![0]), totals: salesLineTotals(filterSalesLines(rows, allFilter()))};
+  };
+  // Çelişkili: paket kargosu ₺10, TRY satır kargosu ₺15 → doğrulamadan geçmez; hücre ve dip toplamda yok.
+  const delivered = pkg("p-dl", [tl, usd]);
+  const conflict = run(delivered, [entry("freight", "p-dl", 1000), lineFreight("p-dl", 1500)]);
+  assert.deepEqual([conflict.row.shipping, conflict.row.profit], [null, null]);
+  assert.deepEqual([conflict.totals.shipping, conflict.totals.profit], [{amount: 0, known: 0}, {amount: 0, known: 0}]);
+  const returned = pkg("p-rt", [line("1", "KUPA", 0, 0, {ordered: 1, shippedValue: 40000}), {...usd, units: 0, sales: 0}], {status: "returned"});
+  const refund = run(returned, [entry("freight", "p-rt", 1000), lineFreight("p-rt", 1500)]);
+  assert.deepEqual([refund.row.state, refund.row.shipping, refund.row.profit], ["returned", null, null]);
+  assert.deepEqual([refund.totals.shipping, refund.totals.profit], [{amount: 0, known: 0}, {amount: 0, known: 0}]);
+  // Sipariş kârı da bu kayıtlarda hesaplanamaz.
+  const orders = calculateOrderProfits([delivered, returned], [product("KUPA")],
+    [entry("cost", "KUPA", 22000), entry("freight", "p-dl", 1000), lineFreight("p-dl", 1500), entry("freight", "p-rt", 1000), lineFreight("p-rt", 1500)], []);
+  assert.equal(orders[orderProfitKey(delivered)].amount, null);
+  // Paketle uyumlu doğrudan kargo (₺40 paket, ₺15 satır) kullanılır; teslimde kâr, tam iadede −₺15 zarar.
+  const ok = run(delivered, [entry("freight", "p-dl", 4000), lineFreight("p-dl", 1500)]);
+  assert.deepEqual([ok.row.shipping, ok.row.profit], [1500, 40000 - 22000 - 1500 - 4800]);
+  assert.deepEqual([ok.totals.shipping, ok.totals.profit], [{amount: 1500, known: 1}, {amount: 11700, known: 1}]);
+  const okRefund = run(returned, [entry("freight", "p-rt", 4000), lineFreight("p-rt", 1500)]);
+  assert.deepEqual([okRefund.row.shipping, okRefund.row.profit], [1500, -1500]);
+  assert.deepEqual([okRefund.totals.shipping, okRefund.totals.profit], [{amount: 1500, known: 1}, {amount: -1500, known: 1}]);
+});
