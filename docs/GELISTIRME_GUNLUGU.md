@@ -451,3 +451,42 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Regresyon: yerel üretim tarayıcı denetimi (1280 ve 360 px): ilk açılış, iki 503 sonrası yeniden deneme, yeni sipariş sonrası yenileme yalnız GET, facts 0, filtre ve dip toplam kokpitle aynı; menüden Kârlılık sabitlemeye devam ediyor. Önceki head derlemesinde başarısız.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek kayıtlarla canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #48 Demo dokuz sekmeyi üretimle eşitliyor · PR #49 · Yazan: Claude
+- Ne değişti:
+  - `app/panel-client.ts`: ekranların ortak veri istemcisi arayüzü ve bağlamı. Üretim istemcisi `app/panel-api.ts`, giriş noktası `app/panel.tsx`; sağlayıcı anahtar formu `app/channel-providers.ts`. `Dashboard` ve sekmeler (`records`, `management`, `profit`, `commissions`, `channel-settings`) artık `fetch` yerine bu istemciyi kullanıyor; davranış ve uç noktalar değişmedi.
+  - Rota gövde şemaları `lib/commerce/panel-commands.ts` içine taşındı. `directSaleOrder` (`direct-sale.ts`) ve `commissionShipments`, `commissionCandidates` ve `commissionOutcomes` (`commission.ts`) depolama kodundan ayrıldı. Üretim ve demo aynı doğrulama ve hesabı kullanıyor.
+  - `demo/demo-backend.ts`: tarayıcı belleğindeki örnek çalışma alanı. Kapsadığı akışlar:
+    - doğrudan satış, stok ekleme ve sayım, maliyet
+    - örnek mağaza bağlama, yenileme ve kaldırma; stok eşitleme
+    - rapor ve komisyon kayıtları, kârlılık kayıtları
+    - örnek Piyasa araması
+
+    `demo/demo-app.tsx` üretimdeki `Dashboard`'u bu istemciyle, örnek mağaza seçimiyle ve ortak demo bildirimiyle açıyor. Yenileme örnek verileri sıfırlıyor.
+  - `app/inventory.css`: matris kaydırma kutusu `position:relative`. 360 px'te ekran okuyucu etiketleri kutudan taşıp sayfayı yana kaydırıyordu; birden çok mağaza bağlı üretim hesabında da aynı sorun vardı.
+  - Testler:
+    - `tests/demo-backend.test.ts`: EV-405 34 → 32 ve yenilemede 34, yetersiz stok, tarih ve girdi doğrulaması, yalnız bir mağazayı etkileyen komisyon değişikliği ve TRY/USD ayrımı, bağlantı akışları, stok eşitleme.
+    - `tests/demo-e2e.mjs`: 1280 ve 360 px'te dokuz sekme ve uçtan uca akışlar.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi. Ekranlar ağ adresi bilmiyor; istemci dışarıdan veriliyor.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Sipariş kârı hesaplanırken orandan bulunan komisyon siparişe sabitleniyor (üretimdeki gibi). Bu yüzden demoda oranı değiştirdikten sonra yalnızca henüz raporlanmamış siparişler yeni oranla hesaplanıyor. Demo Sites yayını ChatGPT'de.
+
+## 2026-12-04 · #48 PR #49 inceleme düzeltmeleri: örnek KDV esası, doğrulanmış giderler ve fiziki kârlılık kaydı · PR #49 · Yazan: Claude
+- Ne değişti:
+  - 4804161946: `demo/demo-backend.ts` örnek ilanlara ve örnek fiziki kartlara KDV hariç fiyat esası ekliyor. `scenario()` değişmemiş örnek kârlılık kayıtlarını doğrulanmış KDV hariç gider ve oran matrahıyla veriyor; fiziki EV-405 doğrudan satış kaydı eklendi. Fiziki envanter → EV-405 (34 adet, ₺15.810,00 satış) girişsiz: Trendyol ₺4.392,80, Hepsiburada ₺4.187,10, Doğrudan satış ₺5.644,00 (en yüksek). Shopify USD satışı ($408,00) ayrı, kâr yok. Trendyol tutarı main'deki ₺4.233,00'ten farklı, çünkü demo artık Trendyol için %12 kupa komisyon kuralını ve ₺45 kargo kaydını kullanıyor.
+  - 4804161954: Piyasa kayıtları aynı çalışma alanından (`s.profits`) geliyor. Fiziki EV-405 → Piyasada ara: mevcut birim kâr ₺166,00, ₺250,00 maliyette ₺136,00, kayıtlı maliyete göre +₺30,00.
+  - Üretim doğrulamaları korunuyor: kullanıcının eklediği fiziki kart KDV esası, düzenlenen örnek kayıt gider onayı istiyor.
+  - Testler: `tests/demo-backend.test.ts` 3 yeni test; demo E2E 1280 ve 360 px'te iki akış (145/145).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında. Bu oturumda GitHub entegrasyonu issue etiketlerini değiştiremedi (403); #48 etiket geçişi ChatGPT/Orhan'da.
+
+## 2026-12-04 · #48 PR #49 inceleme düzeltmesi: filtresiz Fiziki envanter özetinin kâr kapsamı · PR #49 · Yazan: Claude
+- Ne değişti:
+  - 4804604728: `demo/demo-backend.ts` bağlı örnek mağazaların bütün TRY ilanları (Trendyol 12, Hepsiburada 4) ve 12 fiziki kart için doğrulanmış örnek gider kaydı kuruyor (Trendyol: kargo ₺45, diğer ₺15; Hepsiburada: ₺49 / ₺15; doğrudan satış: ₺60 / ₺19). EV-405'in mevcut kayıtları değişmedi.
+  - Filtresiz özet: Trendyol 12 SKU · 235 adet ₺40.412,14, Doğrudan satış 12 SKU · 235 adet ₺53.659,00 (en yüksek, ₺161.814,00 satış), Hepsiburada 4 SKU · 100 adet ₺15.250,40 (8 SKU · 135 adet "İlan yok"), Shopify yalnız USD $1.068,00 ve kâr yok.
+  - Korunanlar: USD ayrımı, EV-405 senaryo ve Piyasa akışı (₺166 / ₺136 / +₺30), kullanıcının eklediği veya düzenlediği kayıtların onay ve KDV doğrulaması.
+  - Testler: `tests/demo-backend.test.ts` filtresiz özet testi; demo E2E 1280 ve 360 px filtresiz kapsam ve toplamlar (153/153).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında.

@@ -2,9 +2,8 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { connect, listChannels, updateChannel } from "@/lib/commerce/storage";
 import { readDirectPanel } from "@/lib/commerce/direct-store";
 import { PanelError } from "@/lib/commerce/providers";
-import { channelIds } from "@/lib/commerce/model";
+import { channelCommand } from "@/lib/commerce/panel-commands";
 import { triggerStockSync } from "@/lib/commerce/stock-sync";
-import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 const json = (body: unknown, status=200) => Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
@@ -14,8 +13,7 @@ export async function GET() {
   if (!user) return json({signedIn:false,channels:[]});
   try { return json({signedIn:true,channels:await listChannels(user.userId)}); } catch(e) {return failure(e);}
 }
-const bodySchema = z.object({action:z.enum(["connect","sync","disconnect"]),channel:z.enum(channelIds),values:z.unknown().optional(),
-  revision:z.string().uuid().optional(),account:z.string().min(1).max(255).optional()});
+const bodySchema = channelCommand;
 export async function POST(request: Request) {
   const user=await getChatGPTUser();
   if (!user) return json({error:"Mağaza bağlamak için panelde oturum açın."},401);

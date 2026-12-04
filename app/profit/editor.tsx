@@ -10,7 +10,7 @@ import { categoryFor, selectCommissionRule, type CategoryMapping, type Commissio
 export type Editing = {id:string;original?:ProfitRecord;product?:Product;preset?:ProfitInputs;example:boolean};
 type Draft = {name:string;sku:string;channel:AnalysisChannel;account:string;currency:string;sale:string;purchase:string;shipping:string;extra:string;commissionBp:string;units:string};
 type Props = {
-  edit:Editing;catalog:Product[];known:ProfitRecord[];signedIn:boolean;busy:boolean;error:string;
+  edit:Editing;catalog:Product[];known:ProfitRecord[];signedIn:boolean;signInUrl:string;busy:boolean;error:string;
   connections:Connected[];commissionSettings:{rules:CommissionRule[];mappings:CategoryMapping[]};
   onSave:(p:ProfitInputs)=>void;onDelete:()=>void;onClose:()=>void;onSwitch:(edit:Editing)=>void;
 };
@@ -28,7 +28,7 @@ function numbers(d:Draft) {
   if(!/^\d+$/.test(d.units)||!Number.isSafeInteger(units)||units<1||units>maxUnits) return null;
   return {sale,purchase,shipping,extra,commissionBp,units};
 }
-export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections,commissionSettings,onSave,onDelete,onClose,onSwitch}:Props) {
+export function ProfitEditor({edit,catalog,known,signedIn,signInUrl,busy,error,connections,commissionSettings,onSave,onDelete,onClose,onSwitch}:Props) {
   const [draft,setDraft]=useState(()=>makeDraft(edit)),[invalid,setInvalid]=useState(""),[confirmDelete,setConfirmDelete]=useState(false);
   const [basis,setBasis]=useState<CommissionBasis|"">("");
   const shop=connections.find(c=>c.channel===draft.channel&&c.label===draft.account&&c.label===edit.product?.account);
@@ -109,6 +109,6 @@ export function ProfitEditor({edit,catalog,known,signedIn,busy,error,connections
           {edit.original&&!edit.example&&<button className="text-btn delete-link" type="button" disabled={busy} onClick={()=>setConfirmDelete(true)}><Trash2 size={15}/> Kaldır</button>}
           <button className="btn subtle" type="button" onClick={onClose} disabled={busy}>Vazgeç</button>
           {signedIn||edit.example?<button className="btn primary" type="submit" disabled={busy}><Check size={16}/>{busy?"Kaydediliyor…":edit.example?"Örneğe uygula":"Analizi kaydet"}</button>:
-            <a className="btn primary" target="_top" href="/signin-with-chatgpt?return_to=%2F%23karlilik">Kaydetmek için oturum aç</a>}</div>}
+            <a className="btn primary" target="_top" href={signInUrl}>Kaydetmek için oturum aç</a>}</div>}
     </form></Dialog>;
 }

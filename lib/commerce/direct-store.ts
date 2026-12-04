@@ -2,33 +2,13 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { channels, directProducts, directSales } from "@/db/schema";
 import {
-  directAccount, maxDirectStock, netDirectSale, stockSourceName,
+  directAccount, directSaleOrder, maxDirectStock,
   type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
 } from "./direct-sale";
-import { dateFloor, istanbulDate, type Shipment } from "./management";
+import { dateFloor, istanbulDate } from "./management";
 import { recordKey, type Channel, type Product, type Snapshot } from "./model";
 import { physicalStock, sharedStock } from "./physical-stock";
 import { PanelError } from "./provider-http";
-
-type Sale = typeof directSales.$inferSelect;
-
-function toOrder(sale:Sale):Shipment {
-  const source={channel:sale.sourceChannel,account:sale.sourceAccount};
-  const lines=sale.lines.map(line=>{
-    const gross=line.price*line.units;
-    return {
-      id:line.productId,variant:line.productId,name:line.name,sku:line.sku,barcode:line.barcode,
-      ordered:line.units,units:line.units,shippedValue:gross,unitCost:line.unitCost,
-      sales:netDirectSale(gross,line.vatBp),currency:sale.currency,
-    };
-  });
-  return {
-    id:sale.id,number:"DS-"+sale.id.replaceAll("-","").slice(0,12).toUpperCase(),channel:"manual",
-    account:stockSourceName(source),stockSource:source,at:sale.at,status:"delivered",
-    currency:sale.currency,amount:lines.reduce((sum,line)=>sum+line.shippedValue,0)/100,
-    raw:"Elden teslim",title:lines[0].name,sku:lines[0].sku,lines,customerShipping:0,
-  };
-}
 
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   const db=getDb();
@@ -62,7 +42,7 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   }
   return {
     products:products.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
-    orders:sales.map(toOrder),
+    orders:sales.map(directSaleOrder),
     deductions:Object.fromEntries(used),
     storeStock:Object.fromEntries(stores.map(store=>[
       recordKey(store),{quantity:store.quantity,linked:!!store.linked},

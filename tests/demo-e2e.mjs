@@ -5,8 +5,11 @@
 // 2. Aynı arşiv sistemin tar aracıyla açılır; açılan dist/ yalnızca dosya sunan yerel bir sunucudan sunulur. Sunucu bulunmayan
 //    yolları arşivdeki `.openai/hosting.json` `static.not_found_handling` ayarına göre yanıtlar ("none": 404; başka değer:
 //    Sites'ın eski davranışı gibi ana sayfaya düşme). /, /api/market, /api/profits, /mcp ve eksik varlık yanıtları denetlenir (#40).
-// 3. Playwright, çerez ve kimlik başlığı olmadan 1280 px masaüstü ve 360 px mobilde üç ekranı dolaşır. Tüm istekler
-//    kaydedilir: yalnızca aynı kaynaktan, arşivde bulunan dosyalara GET izinlidir; CSP ihlali sayılır.
+// 3. Playwright, çerez ve kimlik başlığı olmadan 1280 px masaüstü ve 360 px mobilde üretimdeki dokuz sekmeyi açar (#48):
+//    EV-405 örnek doğrudan satışı (34 → 32, sipariş, rapor satırı, sekmeler arası durum, yenilemede sıfırlanma), yetersiz
+//    stok, sipariş filtresi ve ayrıntısı, iki Yönetim raporu görünümü, yalnız bir mağazayı etkileyen komisyon değişikliği,
+//    TRY/USD ayrımı, örnek mağaza bağlama/yenileme/kaldırma, stok eşitleme, Piyasa araması ve eski demo bağlantıları.
+//    Tüm istekler kaydedilir: yalnızca aynı kaynaktan, arşivde bulunan dosyalara GET izinlidir; CSP ihlali sayılır.
 // 4. Sonda arşiv dosyasının SHA-256'sı yeniden ölçülür: denetlenen dosya değişmemiş olmalıdır.
 // 5. Ayrı Sites kaynağı (#40): geçici bir git deposu demo Sites kaynak dalını taklit eder. prepare:demo-source incelenen
 //    derlemeyi ve Sites manifestini yazar, commit Sites SHA'sını üretir; pack:demo --source-dir bu SHA'yla son TAR'ı
@@ -172,270 +175,254 @@ const require = createRequire(import.meta.url);
 let chromium;
 try { ({chromium} = require("playwright")); } catch { console.error("Playwright bulunamadı; bu test kurulu Playwright ister."); process.exit(2); }
 const browser = await chromium.launch();
-const physicalTotal = "89.590,00"; // 12 örnek SKU: Σ fiziki adet × birim alış maliyeti (examplePhysicalSpec)
-const forbiddenButtons = /^(Mağaza bağla|Doğrudan satış|Ürün ekle|Stok ekle|Sayım gir|Maliyeti düzenle|Düzenle|Ürün analizi ekle|Kaydet|Stokları eşitle|Senkronize et|ChatGPT ile giriş yap|Bağlantıları yönet)$/;
+// Dokuz sekme (#48): üretimdeki menü sırası ve sayfa başlıkları.
+const tabs = [["ozet", "Genel bakış", "Satış özeti"], ["siparisler", "Siparişler", "Siparişler"], ["dogrudan-satis", "Doğrudan satış", "Doğrudan satış"],
+  ["urunler", "Ürünler ve stok", "Ürünler ve stok"], ["karlilik", "Ürün kârlılığı", "Ürün kârlılığı"], ["piyasa", "Piyasa Analizi", "Piyasa Analizi"],
+  ["yonetim", "Yönetim raporu", "Yönetim raporu"], ["komisyonlar", "Komisyon oranları", "Komisyon oranları"], ["kanallar", "Bağlantılar", "Mağaza bağlantıları"]];
+const heading = Object.fromEntries(tabs.map(([id, , h1]) => [id, h1]));
+const demoNotice = "Demo: işlemler yalnızca bu sekmede, örnek verilerle yapılır. Sayfayı yenileyince örnek çalışma alanı başa döner; gerçek mağazaya bağlanılmaz ve sunucuya kayıt yapılmaz.";
 
 async function run(label, options) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
-  const requests = [];
+  const requests = [], errors = [];
   page.on("request", r => requests.push({method: r.method(), url: r.url()}));
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
   await page.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + e.blockedURI)); });
   const consoleCsp = [];
   page.on("console", m => { if (/Content Security Policy/i.test(m.text())) consoleCsp.push(m.text()); });
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  const buttons = async () => (await page.$$eval("button, a", els => els.filter(e => e.offsetParent !== null).map(e => (e.textContent || "").trim()))).filter(t => forbiddenButtons.test(t));
-  const text = async (sel) => (await page.locator(sel).first().textContent()) ?? "";
+  const squash = (s) => (s ?? "").replace(/\s+/g, " ").trim();
+  const text = async (target) => squash(await (typeof target === "string" ? page.locator(target) : target).first().textContent());
+  const h1 = (id) => page.getByRole("heading", {level: 1, name: heading[id], exact: true});
+  const nav = page.locator("nav[aria-label='Ana menü'] a");
+  const open = async (id) => { await nav.and(page.locator(`[href='#${id}']`)).click(); await h1(id).waitFor(); };
+  const mobile = (options.viewport?.width ?? 1280) < 700;
   const tag = label + ": ";
 
-  // Ürünler ve stok
+  // Menü, demo işareti ve dokuz sekme
   await page.goto(origin + "/");
-  await page.getByRole("heading", {level: 1, name: "Ürünler ve stok"}).waitFor();
+  await h1("ozet").waitFor();
   log(/Demo · örnek veriler · kayıt yapılmaz/.test(await text(".demo-badge")), tag + "demo işareti görünür");
-  log(await page.locator(".inventory-example").count() === 1, tag + "örnek veri notu görünür");
-  log((await text("tfoot")).includes(physicalTotal), tag + "Tüm envanter fiziki dip toplam ₺" + physicalTotal + " (aynı SKU'lu ilanlar çoğaltmaz)");
-  await page.getByRole("button", {name: /Fiziki envanter/}).first().click();
-  log((await text("tfoot")).includes(physicalTotal), tag + "Fiziki envanter dip toplam ₺" + physicalTotal);
-  // Stok elden çıkarma senaryosu (#42): dip toplam, oran girişi, filtre/görünüm değişiminde korunan oran, yenilemede boş giriş.
-  const liq = page.locator(".liquidation");
-  const rateBox = page.getByLabel("Maliyetten zarar oranı (%)");
-  const liqText = async () => ((await liq.textContent()) ?? "").replace(/\s+/g, " ");
-  const amount = async (name) => ((await liq.locator(".liquidation-values > div").filter({has: page.locator("dt", {hasText: name})}).locator("dd b").textContent()) ?? "").trim();
-  const amounts = async () => [await amount("Tahmini tahsilat"), await amount("Tahmini zarar")];
-  log(await liq.count() === 1 && (await rateBox.inputValue()) === "" && JSON.stringify(await amounts()) === JSON.stringify(["—", "—"]) && /Dip toplam/.test(await liqText())
-    && /KDV, komisyon, kargo ve diğer satış giderleri hariç/.test(await liqText()), tag + "elden çıkarma: başlangıçta oran boş, tutarlar —, gider uyarısı yazılı");
-  await rateBox.fill("20");
-  log(JSON.stringify(await amounts()) === JSON.stringify(["₺71.672,00", "₺17.918,00"]), tag + "elden çıkarma: tüm fiziki stok ₺89.590,00 × %20 → tahsilat ₺71.672,00, zarar ₺17.918,00 " + JSON.stringify(await amounts()));
-  const search = page.getByPlaceholder("Ürün adı, SKU veya barkod ara");
-  await search.fill("EV-405");
-  log((await rateBox.inputValue()) === "20" && /Filtre toplamı/.test(await liqText()) && JSON.stringify(await amounts()) === JSON.stringify(["₺5.984,00", "₺1.496,00"]),
-    tag + "elden çıkarma: EV-405 filtresinde oran korunur; ₺7.480,00 → tahsilat ₺5.984,00, zarar ₺1.496,00 " + JSON.stringify(await amounts()));
-  await page.screenshot({path: path.join(shotDir, label + "-elden-cikarma.png"), fullPage: true});
-  const liqBox = await liq.boundingBox(), viewport = page.viewportSize();
-  log(!!liqBox && liqBox.x >= 0 && liqBox.x + liqBox.width <= viewport.width + 1 && await overflow() <= 0
-    && await liq.locator("dd, dt").evaluateAll(els => els.every(e => e.scrollWidth <= e.clientWidth + 1)), tag + "elden çıkarma bölümü yana kaydırmadan okunur");
-  await rateBox.fill("12.50");
-  const dot = await amounts();
-  await rateBox.fill("12,50");
-  log(JSON.stringify(dot) === JSON.stringify(await amounts()) && dot[0] === "₺6.545,00", tag + "elden çıkarma: 12.50 = 12,50 → ₺6.545,00");
-  for (const bad of ["101", "-5", "12,505", "abc"]) {
-    await rateBox.fill(bad);
-    log(JSON.stringify(await amounts()) === JSON.stringify(["—", "—"]) && await liq.getByRole("alert").count() === 1 && (await rateBox.getAttribute("aria-invalid")) === "true",
-      tag + "elden çıkarma: geçersiz oran " + bad + " → —, alan açıklaması");
+  log(await text(".demo-notice") === demoNotice && await page.locator(".demo-notice[role=note]").count() === 1, tag + "ortak demo bildirimi: işlemler geçici, yenilemede başa döner");
+  const labels = (await nav.allTextContents()).map(squash);
+  log(JSON.stringify(labels) === JSON.stringify(tabs.map(([, name]) => name)), tag + "menü üretimdeki dokuz sekme ve sırayla aynı " + JSON.stringify(labels));
+  for (const [id] of tabs) {
+    await open(id);
+    await page.waitForLoadState("networkidle");
+    log(await overflow() <= 0 && await page.locator(".demo-notice").count() === 1, tag + id + " açılır, demo bildirimi görünür, yatay taşma " + await overflow());
+    await page.screenshot({path: path.join(shotDir, label + "-" + id + ".png"), fullPage: true});
   }
-  await rateBox.fill("0");
-  log(JSON.stringify(await amounts()) === JSON.stringify(["₺7.480,00", "₺0,00"]), tag + "elden çıkarma: %0 → ₺7.480,00 / ₺0,00");
-  await rateBox.fill("100");
-  log(JSON.stringify(await amounts()) === JSON.stringify(["₺0,00", "₺7.480,00"]), tag + "elden çıkarma: %100 → ₺0,00 / ₺7.480,00");
-  await rateBox.fill("20");
-  // Görünüm değişimi: Tüm envanterde oran korunur (görünüm aramayı temizler); tek mağaza görünümünde senaryo yok.
-  await page.getByRole("button", {name: /Tüm envanter/}).click();
-  log((await rateBox.inputValue()) === "20" && JSON.stringify(await amounts()) === JSON.stringify(["₺71.672,00", "₺17.918,00"]), tag + "elden çıkarma: Tüm envanterde oran korunur, tutar yeni kapsamla");
-  await page.getByRole("button", {name: /Trendyol/}).first().click();
-  log(await liq.count() === 0, tag + "elden çıkarma: tek mağaza görünümünde gösterilmez");
-  await page.getByRole("button", {name: /Fiziki envanter/}).first().click();
-  log((await rateBox.inputValue()) === "20", tag + "elden çıkarma: mağaza görünümünden dönünce oran korunur");
-  // Yenileme: giriş boşalır.
-  await page.reload();
-  await page.getByRole("heading", {level: 1, name: "Ürünler ve stok"}).waitFor();
-  await page.getByRole("button", {name: /Fiziki envanter/}).first().click();
-  log((await rateBox.inputValue()) === "" && JSON.stringify(await amounts()) === JSON.stringify(["—", "—"]), tag + "elden çıkarma: sayfa yenilenince giriş boş");
-  const forbiddenStock = await buttons();
-  log(forbiddenStock.length === 0, tag + "Ürünler ve stok'ta kayıt/bağlantı/senkron eylemi yok " + JSON.stringify(forbiddenStock));
-  log(await overflow() <= 0, tag + "Ürünler ve stok yatay taşma " + await overflow());
-  // Stok satış senaryosu (#38): filtreye uyan bütün fiziki ürünler, mağaza başına ayrı özet.
-  const summary = page.locator(".scenario-summary");
-  const summaryCards = summary.locator(".scenario-card");
-  const summaryText = (await summary.textContent()) ?? "";
-  // Her kartta iki kez: bilinen satış satırı ve kâr kapsamı.
-  log(await summaryCards.count() === 3 && (summaryText.match(/12 SKU · 235 adet/g) ?? []).length === 6
-    && (summaryText.match(/Bilinen satış · TRY/g) ?? []).length === 3 && (summaryText.match(/Kâr kapsamı/g) ?? []).length >= 3,
-    tag + "mağaza özeti: Trendyol, Shopify ve Doğrudan satış ayrı; her birinde bilinen satış ve kâr kapsamı 12 SKU · 235 adet");
-  log(await summary.locator(".scenario-best").count() === 1, tag + "mağaza özetinde tek “En yüksek tahmini kâr” işareti");
-  await page.screenshot({path: path.join(shotDir, label + "-urunler.png"), fullPage: true});
-  await page.getByRole("button", {name: "Amber kokulu mum"}).first().click();
+  // Eski demo bağlantıları
+  for (const [hash, id] of [["genel", "ozet"], ["urunler", "urunler"], ["piyasa", "piyasa"], ["karlilik", "karlilik"], ["yonetim", "yonetim"]]) {
+    await page.goto(origin + "/#" + hash);
+    await h1(id).waitFor();
+    log(true, tag + "eski bağlantı #" + hash + " → " + heading[id]);
+  }
+
+  // EV-405 örnek doğrudan satış: 34 → 32, sipariş ve rapor satırı, sekmeler arası korunur, yenilemede sıfırlanır.
+  const stockLine = () => page.locator(".direct-stock-list > li").filter({hasText: "EV-405"});
+  const physical = async () => squash(await stockLine().locator(".direct-stock-actions b").textContent());
+  await open("dogrudan-satis");
+  log(await physical() === "34 adet", tag + "EV-405 fiziki stok 34 adet");
+  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
+  const productSelect = page.locator(".direct-line select").first();
+  await productSelect.selectOption(await productSelect.locator("option", {hasText: "EV-405"}).first().getAttribute("value"));
+  const units = page.getByRole("spinbutton", {name: "Adet"});
+  await units.fill("35");
+  await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+  log(/mevcut stoğu kontrol edin/.test(await text(page.getByRole("alert"))) && await physical() === "34 adet", tag + "35 adet (stoktan fazla) reddedilir, stok 34 kalır");
+  await units.fill("2");
+  await page.getByRole("textbox", {name: /Birim satış/}).fill("465");
+  await page.getByRole("textbox", {name: /KDV oranı/}).fill("20");
+  await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+  const receipt = page.locator(".direct-success");
+  await receipt.waitFor();
+  const saleNo = (await text(receipt)).match(/DS-[0-9A-F]+/)?.[0] ?? "";
+  log(!!saleNo && /kaydedildi\. Stok düşüldü\./.test(await text(receipt)) && await physical() === "32 adet", tag + "2 adet satış " + saleNo + " kaydedildi, fiziki stok 34 → 32");
+  // Ürünler ve stok
+  await open("urunler");
+  const evRow = page.locator("tbody tr").filter({hasText: "EV-405"}).first();
+  const evCells = (await evRow.locator("td").allTextContents()).map(squash);
+  log(evCells[0] === "32" && evCells.some(c => c.startsWith("₺7.040,00")), tag + "Ürünler ve stok: EV-405 fiziki 32, değer ₺7.040,00 " + JSON.stringify(evCells));
+  // Siparişler: kanal filtresi, arama ve ayrıntı
+  await open("siparisler");
+  await page.getByRole("group", {name: "Satış kanalı"}).getByRole("button", {name: /Doğrudan satış/}).click();
+  const orderRows = page.locator("tr.order-row");
+  log(await orderRows.count() === 2 && await orderRows.filter({hasText: saleNo}).count() === 1, tag + "Siparişler: Doğrudan satış filtresinde örnek satış ve yeni satış");
+  await page.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara").fill(saleNo);
+  log(await orderRows.count() === 1 && (await text(orderRows.first())).includes("₺930,00"), tag + "Siparişler: arama yeni satışı bulur, tutar ₺930,00");
+  await orderRows.first().getByRole("button", {name: saleNo}).click();
   const dialog = page.getByRole("dialog");
-  const detail = (await dialog.textContent()) ?? "";
-  log(/Birim alış maliyeti/.test(detail) && /220,00/.test(detail) && /34/.test(detail), tag + "ürün detayı fiziki adet 34 ve birim maliyet 220,00");
-  const card = (name) => dialog.locator(".scenario-card").filter({has: page.locator(".scenario-card-head", {hasText: name})});
-  const ty = (await card("Trendyol").textContent()) ?? "", sh = (await card("Shopify").textContent()) ?? "";
-  log(/34 adet/.test(ty) && /₺15\.810,00/.test(ty) && /%10 · ₺1\.581,00/.test(ty) && /₺2\.006,00/.test(ty) && /₺510,00/.test(ty) && /Toplam tahmini kâr₺4\.233,00/.test(ty),
-    tag + "EV-405 Trendyol senaryosu: 34 adet, ₺15.810,00 satış, ₺4.233,00 kâr");
-  log(/34 adet/.test(sh) && /%3 · ₺474,30/.test(sh) && /Toplam tahmini kâr₺5\.679,70/.test(sh), tag + "EV-405 Shopify senaryosu: 34 adet, ₺5.679,70 kâr");
-  const direct = (await card("Doğrudan satış").textContent()) ?? "";
-  log(await card("Doğrudan satış").count() === 1 && /34 adet/.test(direct) && /Toplam tahmini kâr₺5\.644,00/.test(direct) && /bir adet için bir birim satıcı kargosu/i.test(detail),
-    tag + "EV-405 Doğrudan satış ayrı kart: 34 adet, ₺5.644,00 kâr; kargo varsayımı yazılı");
-  const clipped = await dialog.locator(".scenario-card dd, .scenario-card dt, .scenario-reasons li").evaluateAll(els =>
-    els.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth + 1).map(e => e.textContent));
-  log(clipped.length === 0, tag + "senaryo tutarları ve gerekçeleri taşmadan okunur " + JSON.stringify(clipped.slice(0, 3)));
-  await dialog.locator(".scenario").screenshot({path: path.join(shotDir, label + "-senaryo.png")});
-  await dialog.getByRole("button", {name: "Piyasada ara"}).first().click();
-
-  // Piyasa Analizi
-  await page.waitForSelector("#market-product");
-  const option = await page.$eval("#market-product", s => ({text: s.options[s.selectedIndex].textContent, group: s.options[s.selectedIndex].parentElement.label}));
-  log(/^EV-405 · Amber kokulu mum/.test(option.text) && option.group === "Doğrudan satış", tag + "fiziki kayıttan Piyasada ara doğru SKU: " + option.text + " / " + option.group);
-  await page.getByRole("button", {name: "Ara", exact: true}).click();
-  await page.waitForSelector(".market-sample");
-  const advice = await text(".market-advice:not(.market-rebuy)");
-  log(/Mevcut birim kâr₺166,00/.test(advice), tag + "fiyat ve kâr önerisi: mevcut birim kâr ₺166,00");
-  await page.fill("#market-rebuy-cost", "250,00");
-  const rebuy = await text(".market-rebuy");
-  log(/Senaryoda birim kâr₺136,00/.test(rebuy) && /Kayıtlı maliyete göre fark\+₺30,00/.test(rebuy), tag + "250,00 TL senaryosu: birim kâr ₺136,00, fark +₺30,00");
-  log(await page.locator(".market-stats").count() === 1, tag + "piyasa özeti görünür");
-  log(await overflow() <= 0, tag + "Piyasa Analizi yatay taşma " + await overflow());
-  await page.screenshot({path: path.join(shotDir, label + "-piyasa.png"), fullPage: true});
-  await page.selectOption("#market-product", "");
-  await page.fill("#market-query", "  taş SERAMİK kupa   adaçayı ");
-  await page.getByRole("button", {name: "Ara", exact: true}).click();
-  await page.waitForSelector(".market-sample");
-  const cup = await page.$eval("#market-product", s => s.options[s.selectedIndex].textContent);
-  log(/^EV-207/.test(cup), tag + "yazım farkıyla ad araması yerel örnek: " + cup);
-  const barcode = (await page.$eval("#market-product", s => s.options[s.selectedIndex].parentElement.label)) && (await text(".market-catalog .market-hint")).match(/barkod (\d+)/)?.[1];
-  await page.fill("#market-query", barcode ?? "");
-  await page.getByRole("button", {name: "Ara", exact: true}).click();
-  await page.waitForFunction(b => document.querySelector(".market-summary")?.textContent?.includes(b), barcode);
-  log(!!barcode && await page.locator(".market-sample").count() === 1, tag + "barkodla arama yerel örnek: " + barcode);
-  await page.fill("#market-query", "Apple iPhone 15");
-  await page.getByRole("button", {name: "Ara", exact: true}).click();
-  await page.waitForSelector(".market-offline");
-  log(/Canlı arama bu demoda kapalı/.test(await text(".market-offline")) && await page.locator(".market-advice").count() === 0, tag + "bağımsız arama: canlı arama kapalı uyarısı, kart yok");
-  const forbiddenMarket = await buttons();
-  log(forbiddenMarket.length === 0, tag + "Piyasa Analizi'nde giriş/kayıt eylemi yok " + JSON.stringify(forbiddenMarket));
-
-  // Ürün kârlılığı
-  await page.getByRole("link", {name: "Ürün kârlılığı"}).click();
-  await page.getByRole("heading", {level: 1, name: "Ürün kârlılığı"}).waitFor();
-  await page.locator(".profit-table tbody tr button, tbody tr button").first().click().catch(() => {});
-  const forbiddenProfit = await buttons();
-  log(await page.locator("table tbody tr").count() > 0, tag + "örnek kârlılık raporu görünür");
-  log(forbiddenProfit.length === 0, tag + "kârlılık raporu salt okunur " + JSON.stringify(forbiddenProfit));
-  log(await overflow() <= 0, tag + "Ürün kârlılığı yatay taşma " + await overflow());
-  await page.screenshot({path: path.join(shotDir, label + "-karlilik.png"), fullPage: true});
-  // Yenileme: adres #karlilik ile doğrudan açılır.
-  await page.reload();
-  await page.getByRole("heading", {level: 1, name: "Ürün kârlılığı"}).waitFor();
-
-  // Yönetim Raporu → Satış Satırları (#44): ortak tablo, örnek iki ürünlü paket; ürün filtresi kargo payını ve kârı değiştirmez.
-  await page.getByRole("link", {name: "Yönetim Raporu"}).click();
-  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
-  const mobile = (options.viewport?.width ?? 1280) < 700;
+  await dialog.waitFor();
+  log(/Amber kokulu mum/.test(await text(dialog)) && (await text(dialog)).includes(saleNo), tag + "Siparişler: ayrıntı penceresi yeni satışı açar");
+  await page.screenshot({path: path.join(shotDir, label + "-siparis-detayi.png"), fullPage: true});
+  await dialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+  await page.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara").fill("");
+  await page.getByRole("group", {name: "Satış kanalı"}).getByRole("button", {name: /Tüm kanallar/}).click();
+  log(await orderRows.count() > 2, tag + "Siparişler: arama ve kanal filtresi geri alınır");
+  // Yönetim raporu: Kârlılık ve Satış satırları
+  await open("yonetim");
+  log(await page.getByRole("region", {name: "Kârlılık özeti"}).count() + await page.locator("[aria-label='Kârlılık özeti']").count() > 0, tag + "Yönetim raporu: Kârlılık görünümü açılır");
+  await page.getByRole("group", {name: "Yönetim raporu görünümü"}).getByRole("button", {name: "Satış satırları"}).click();
   const lines = page.locator(mobile ? ".sales-line-cards > li" : "tr.sales-line-row");
   const lineOf = (product, order) => lines.filter({hasText: product}).filter({hasText: order}).first();
-  const field = async (row, label) => ((mobile
-    ? await row.locator("dl > div").filter({has: page.locator("dt", {hasText: new RegExp("^" + label + "$")})}).locator("dd").textContent()
-    : await row.locator("td[data-label='" + label + "']").textContent()) ?? "").replace(/\s+/g, " ").trim();
-  const kupa = () => lineOf("Taş seramik kupa", "ÖRN-2044");
-  const before = [await field(kupa(), "Satıcı kargo gideri"), await field(kupa(), "Net kâr/zarar"), await field(kupa(), "Komisyon"), await field(kupa(), "Toplam alış maliyeti")];
-  log(before[0] === "₺48,00" && before[1].startsWith("₺216,00") && before[2].startsWith("₺96,00") && before[3] === "₺440,00",
-    tag + "satış satırları: ₺800 + ₺400 paketinde kupa satırı kargo ₺48,00, maliyet ₺440,00, komisyon ₺96,00, kâr ₺216,00 " + JSON.stringify(before));
-  const tahta = lineOf("Meşe servis tahtası", "ÖRN-2044");
-  log(await field(tahta, "Satıcı kargo gideri") === "₺24,00" && /Tahmini/.test(await field(tahta, "Net kâr/zarar")), tag + "satış satırları: ikinci ürün kargo ₺24,00, orandan komisyonlu kâr “Tahmini”");
-  log(/ÖRN-FTR-000044/.test(await field(kupa(), "Fatura no")) && await field(lineOf("Amber kokulu mum", "ÖRN-2046"), "Fatura no") === "—"
-    && await field(lineOf("Amber kokulu mum", "ÖRN-2046"), "Kargo takip no") === "—", tag + "satış satırları: paylaşılmayan fatura ve takip no “—”");
-  log(await lines.filter({hasText: "Doğrudan satış"}).count() === 1, tag + "satış satırları: elden satış “Doğrudan satış” olarak görünür");
-  log(await page.locator(".sales-lines-coverage").filter({hasText: "1 kayıtta ürün satırı yok"}).count() === 1, tag + "satış satırları: ürün satırı olmayan kayıt için kapsam uyarısı");
-  if (!mobile) log(await page.locator(".sales-lines-table thead th").count() === 15, tag + "satış satırları: masaüstünde 15 sütun");
-  await page.getByPlaceholder("Ürün adı, SKU veya sipariş no ara").fill("seramik");
-  const after = [await field(kupa(), "Satıcı kargo gideri"), await field(kupa(), "Net kâr/zarar")];
-  log(JSON.stringify(after) === JSON.stringify(before.slice(0, 2)) && await lines.filter({hasText: "Meşe servis tahtası"}).count() === 0,
-    tag + "satış satırları: ürün filtresinde kargo payı ve kâr değişmez " + JSON.stringify(after));
-  log(/Filtre toplamı · 3 satır/.test((await page.locator(mobile ? ".sales-line-card-total" : ".sales-lines-table tfoot").textContent()) ?? ""), tag + "satış satırları: filtre toplamı filtrelenmiş satırları sayar");
-  await page.getByPlaceholder("Ürün adı, SKU veya sipariş no ara").fill("");
-  if (mobile) { await kupa().locator("summary").click(); await kupa().locator("details[open]").waitFor(); }
+  const field = async (row, name) => squash(mobile
+    ? await row.locator("dl > div").filter({has: page.locator("dt", {hasText: new RegExp("^" + name + "$")})}).locator("dd").textContent()
+    : await row.locator("td[data-label='" + name + "']").textContent());
+  await lineOf("Amber kokulu mum", saleNo).waitFor();
+  const sold = [await field(lineOf("Amber kokulu mum", saleNo), "Net adet"), await field(lineOf("Amber kokulu mum", saleNo), "Net satış tutarı"),
+    await field(lineOf("Amber kokulu mum", saleNo), "Net kâr/zarar")];
+  log(sold[0] === "2" && sold[1] === "₺775,00" && sold[2].startsWith("₺335,00"), tag + "Satış satırları: yeni satış 2 adet, net ₺775,00, kâr ₺335,00 " + JSON.stringify(sold));
   await page.screenshot({path: path.join(shotDir, label + "-satis-satirlari.png"), fullPage: true});
-  const dd = await page.locator(mobile ? ".sales-line-cards details[open] dd" : ".sales-lines").evaluateAll(els => els.filter(e => e.getBoundingClientRect().right > window.innerWidth + 1).length);
-  log(await overflow() <= 0 && dd === 0, tag + "Satış satırları yatay taşma " + await overflow());
-  if (mobile) await kupa().getByRole("button", {name: "Sipariş detayını aç"}).click();
-  else await kupa().click();
-  const order = page.getByRole("dialog");
-  await order.getByRole("heading", {name: "Sipariş detayı · ÖRN-2044"}).waitFor();
-  log(/Taş seramik kupa/.test((await order.textContent()) ?? ""), tag + "satış satırları: satır tıklaması doğru sipariş detayını açar");
-  await order.getByRole("button", {name: "Kapat", exact: true}).last().click();
-  const forbiddenSales = await buttons();
-  log(forbiddenSales.length === 0, tag + "Satış satırları salt okunur " + JSON.stringify(forbiddenSales));
+  log(await overflow() <= 0, tag + "Satış satırları yatay taşma " + await overflow());
+  // Yenileme: örnek çalışma alanı başa döner.
+  await open("dogrudan-satis");
+  log(await physical() === "32 adet", tag + "sekmeler arasında gezinince stok 32 kalır");
+  await page.reload();
+  await h1("dogrudan-satis").waitFor();
+  log(await physical() === "34 adet" && await page.locator(".direct-success").count() === 0, tag + "yenileme: EV-405 stoku yeniden 34");
 
-  // Genel Bakış kokpiti (#46): panelle aynı bileşen ve hesap; her sayı örnek filtreli listeyi açar, kart = dip toplam.
-  const openOverview = async () => {
-    await page.getByRole("link", {name: "Genel bakış"}).click();
-    await page.getByRole("heading", {level: 1, name: "Genel bakış"}).waitFor();
-  };
-  await openOverview();
-  const areas = page.locator(".cockpit-area");
-  const titles = await areas.locator("h2").allTextContents();
-  const boxes = await areas.evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width}; }));
-  const stacked = boxes.length === 3 && boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y && boxes.every(b => Math.abs(b.x - boxes[0].x) < 1);
-  const row = boxes.length === 3 && boxes.every(b => Math.abs(b.y - boxes[0].y) < 1) && boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x;
-  log(JSON.stringify(titles) === JSON.stringify(["Net kâr", "Bugün yapılacaklar", "Eksik giderler"]) && (mobile ? stacked : row),
-    tag + "kokpit: " + (mobile ? "360 px'te alt alta Net kâr → Bugün yapılacaklar → Eksik giderler" : "masaüstünde üç alan yan yana") + " " + JSON.stringify(titles));
-  const cardProfit = (await text("[data-cockpit=profit]")).trim();
-  const cardCoverage = (await text("[data-cockpit=coverage]")).replace(/\s+/g, " ").trim();
-  log(cardProfit === "₺523,40" && cardCoverage === "7 / 9 satır hesaplandı · 3 tahmini", tag + "kokpit: net kâr ₺523,40 · 7 / 9 satır · 3 tahmini " + JSON.stringify([cardProfit, cardCoverage]));
-  const item = (name) => page.locator(".cockpit-item").filter({hasText: name});
-  const itemValue = async (name) => ((await item(name).locator(".cockpit-item-value").textContent()) ?? "").trim();
-  const counts = {open: await itemValue("Hazırlanacak sipariş"), stock: await itemValue("Stok farkı"), loss: await itemValue("Zarar eden"),
-    cost: await itemValue("Alış maliyeti"), shipping: await itemValue("Satıcı kargosu"), commission: await itemValue("Komisyon")};
-  log(JSON.stringify(counts) === JSON.stringify({open: "1", stock: counts.stock, loss: "1", cost: "2", shipping: "0", commission: "0"})
-    && /2 satırda gider eksik/.test(await text(".cockpit-missing")), tag + "kokpit: 1 hazırlanacak, 1 zarar, 2 eksik maliyet, kargo/komisyon eksiği 0 " + JSON.stringify(counts));
-  log(await overflow() <= 0, tag + "kokpit yatay taşma " + await overflow());
-  await page.screenshot({path: path.join(shotDir, label + "-kokpit.png"), fullPage: true});
-  const footer = async () => ((await page.locator(mobile ? ".sales-line-card-total" : ".sales-lines-table tfoot").textContent()) ?? "").replace(/\s+/g, " ");
-  const focus = async () => page.getByLabel("Satır kapsamı").inputValue();
-  // Net kâr kartı → Satış satırları, aynı dönem ve para birimi; dip toplam kartla aynı.
-  await page.locator(".cockpit-profit-card").click();
-  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
-  const coverageFooter = await footer();
-  log(await focus() === "coverage" && coverageFooter.includes("₺523,40") && /7 \/ 9 satırda kâr hesaplandı · 3 tahmini/.test(coverageFooter) && /9 satır/.test(coverageFooter),
-    tag + "kokpit → Satış satırları: kapsam filtresi, dip toplam ₺523,40 · 7 / 9 · 3 tahmini");
-  log(await page.getByLabel("Satır para birimi").inputValue() === "TRY", tag + "kokpit → Satış satırları: para birimi TRY taşınır");
-  // PR #47 4800304392: karttan geçişte tarih, kapsam ve para birimi korunur; kullanıcı para birimini elle değiştirebilir.
-  const dates = await page.locator(".sales-lines-grid input[type=date]").evaluateAll(els => els.map(e => e.value));
-  const expectedDates = await page.evaluate(() => {
-    const day = (t) => new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Istanbul"}).format(t);
-    return [day(Date.now() - 6 * 86400000), day(Date.now())];
-  });
-  log(JSON.stringify(dates) === JSON.stringify(expectedDates), tag + "kokpit → Satış satırları: tarih aralığı taşınır " + JSON.stringify(dates));
-  await page.getByLabel("Satır para birimi").selectOption("USD");
-  const usdFooter = await footer();
-  log(await focus() === "coverage" && await lines.filter({hasText: "#1901"}).count() === 1 && /\$/.test(usdFooter) && !usdFooter.includes("₺"),
-    tag + "Satış satırları: para birimi elle USD'ye geçer, kapsam korunur");
-  await page.getByLabel("Satır para birimi").selectOption("TRY");
-  log((await footer()).includes("₺523,40"), tag + "Satış satırları: TRY'ye dönünce dip toplam kartla aynı");
-  await page.screenshot({path: path.join(shotDir, label + "-kokpit-net-kar-listesi.png"), fullPage: true});
-  // Eksik alış maliyeti → yalnızca maliyeti boş satırlar.
-  await openOverview();
-  await item("Alış maliyeti").click();
-  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
-  const costRows = await lines.count();
-  const costCells = [];
-  for (let i = 0; i < costRows; i++) costCells.push(await field(lines.nth(i), "Toplam alış maliyeti"));
-  log(await focus() === "missing-cost" && costRows === 2 && costCells.every(c => c === "—") && await lines.filter({hasText: "Keten peçete"}).count() === 2
-    && /Filtre toplamı · 2 satır/.test(await footer()), tag + "kokpit → eksik alış maliyeti: 2 satır, ikisi de maliyetsiz " + JSON.stringify(costCells));
-  // Zarar eden satırlar → kârı hesaplanabilen negatif satır.
-  await openOverview();
-  await item("Zarar eden").click();
-  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
-  log(await focus() === "loss" && await lines.count() === 1 && (await field(lines.first(), "Net kâr/zarar")).startsWith("-₺55,00"),
-    tag + "kokpit → zarar eden satırlar: tam iade, kâr -₺55,00 " + JSON.stringify(await field(lines.first(), "Net kâr/zarar")));
-  // Hazırlanacak sipariş → örnek hazırlanıyor siparişi.
-  await openOverview();
-  await item("Hazırlanacak sipariş").click();
-  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
-  log(await focus() === "open" && await lines.count() === 1 && await lines.filter({hasText: "ÖRN-2051"}).count() === 1, tag + "kokpit → hazırlanacak: ÖRN-2051");
-  log(await overflow() <= 0, tag + "kokpit hedef listesi yatay taşma " + await overflow());
-  // Menüden Yönetim Raporu açılışı hedef filtreyi taşımaz.
-  await page.getByRole("link", {name: "Yönetim Raporu"}).click();
-  log(await focus() === "all", tag + "menüden açılan Satış satırları varsayılan kapsamda");
-  // Stok farkı → Ürünler ve stok, aynı filtre ve aynı sayı.
-  await openOverview();
-  await item("Stok farkı").click();
-  await page.getByRole("heading", {level: 1, name: "Ürünler ve stok"}).waitFor();
-  const diffButton = page.locator(".inventory-filter-diff");
-  log((await diffButton.getAttribute("aria-pressed")) === "true" && ((await diffButton.locator("b").textContent()) ?? "").trim() === counts.stock,
-    tag + "kokpit → stok farkı: Ürünler ve stok “Stok farkı” filtresi, sayı " + counts.stock);
-  await openOverview();
-  const forbiddenCockpit = await buttons();
-  log(forbiddenCockpit.length === 0, tag + "kokpit salt okunur " + JSON.stringify(forbiddenCockpit));
+  // Komisyon: Hepsiburada ev tekstili oranı %13 → %20; yalnızca HB satırı değişir. Siparişler ve Yönetim raporu sipariş kârını
+  // hesaplarken orandan bulunan komisyonu siparişe sabitler (üretimdeki gibi); bu yüzden oran, yenilemeden sonra bu ekranlardan önce değişir.
+  await open("komisyonlar");
+  await page.getByRole("combobox", {name: "Komisyon mağazası"}).selectOption({label: "Hepsiburada · Örnek HB mağazası"});
+  const homeRule = () => page.locator(".commission-table tbody tr").filter({hasText: "Ev tekstili ve dekor"}).first();
+  await homeRule().getByRole("button", {name: "Bitiş ata"}).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Kaydet"}).click();
+  await page.getByRole("dialog").waitFor({state: "detached"});
+  await homeRule().getByRole("button", {name: "Yeni dönem"}).click();
+  await page.getByRole("dialog").getByRole("textbox", {name: "Komisyon oranı (%)"}).fill("20");
+  await page.getByRole("dialog").getByRole("button", {name: "Kaydet"}).click();
+  await page.getByRole("dialog").waitFor({state: "detached"});
+  const homeRates = (await page.locator(".commission-table tbody tr").filter({hasText: "Ev tekstili ve dekor"}).allTextContents()).map(squash);
+  log(homeRates.some(r => /%20/.test(r)) && homeRates.some(r => /%13/.test(r)), tag + "Komisyon: HB ev tekstili eski dönem kapandı, %20 yeni dönem eklendi " + JSON.stringify(homeRates));
+  await open("yonetim");
+  await page.getByRole("group", {name: "Yönetim raporu görünümü"}).getByRole("button", {name: "Satış satırları"}).click();
+  await lineOf("Keten masa örtüsü", "HB-3003").waitFor();
+  const commissions = [await field(lineOf("Keten masa örtüsü", "HB-3003"), "Komisyon"), await field(lineOf("Keten peçete", "ÖRN-2051"), "Komisyon")];
+  log(commissions[0].startsWith("₺144,00") && commissions[1].startsWith("₺65,76"), tag + "Komisyon: HB-3003 ₺93,60 → ₺144,00, Trendyol ÖRN-2051 ₺65,76 değişmez " + JSON.stringify(commissions));
+  const total = () => text(page.locator(mobile ? ".sales-line-card-total" : ".sales-lines-table tfoot"));
+  const try_ = await total();
+  log(await lines.filter({hasText: saleNo}).count() === 0, tag + "yenileme: satış rapordan kalkar");
+  await open("siparisler");
+  log(await orderRows.filter({hasText: saleNo}).count() === 0, tag + "yenileme: satış siparişlerden kalkar");
+  await open("yonetim");
+  await page.getByRole("group", {name: "Yönetim raporu görünümü"}).getByRole("button", {name: "Satış satırları"}).click();
+  await page.getByRole("combobox", {name: "Satır para birimi"}).selectOption("USD");
+  const usd = await total();
+  log(try_.includes("₺") && !try_.includes("$") && await lines.filter({hasText: "#1901"}).count() === 1 && /\$/.test(usd) && !usd.includes("₺"),
+    tag + "TRY ve USD dip toplamları ayrı: " + JSON.stringify([try_.slice(0, 60), usd.slice(0, 60)]));
+
+  // Bağlantılar: örnek n11 mağazası, hata örneği, yenileme, kaldırma, stok eşitleme.
+  await open("kanallar");
+  await page.getByRole("button", {name: "n11 bağlantısı ekle"}).click();
+  const connect = page.getByRole("dialog");
+  log(await connect.locator("input[type=password], input[name*=key i], input[name*=secret i]").count() === 0, tag + "örnek mağaza bağlama anahtar istemez");
+  await connect.getByRole("combobox", {name: "Örnek mağaza"}).selectOption({label: "Örnek: hatalı anahtar (hata örneği)"});
+  await connect.getByRole("button", {name: "Örnek mağazayı bağla"}).click();
+  await page.waitForTimeout(300);
+  const failure = await text(connect.locator(".inline-error, [role=alert], [role=status]"));
+  log(failure.length > 0, tag + "hata örneği bağlanmaz: " + failure);
+  await connect.getByRole("combobox", {name: "Örnek mağaza"}).selectOption({index: 0});
+  await connect.getByRole("button", {name: "Örnek mağazayı bağla"}).click();
+  await connect.waitFor({state: "detached"});
+  const n11Sync = page.getByRole("button", {name: "n11 Örnek n11 mağazası verilerini yenile"});
+  log(await n11Sync.count() === 1, tag + "n11 örnek mağazası bağlandı");
+  await n11Sync.click();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", {name: "n11 Örnek n11 mağazası bağlantısını kaldır"}).click();
+  await page.getByRole("dialog").getByRole("button", {name: "Bağlantıyı kaldır"}).click();
+  await page.getByRole("dialog").waitFor({state: "detached"});
+  log(await n11Sync.count() === 0, tag + "n11 örnek bağlantısı kaldırıldı");
+  await page.getByRole("button", {name: "Stokları eşitle"}).click();
+  await page.waitForTimeout(500);
+  log(/ilan gönderildi/.test(await text("main")), tag + "Stokları eşitle örnek mağazalara sonuç yazar");
+  await page.screenshot({path: path.join(shotDir, label + "-baglantilar.png"), fullPage: true});
+
+  // Piyasa Analizi: örnek ürün araması ve eşleşmeyen arama.
+  await open("piyasa");
+  await page.locator("#market-query").fill("Amber kokulu mum");
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  await page.waitForTimeout(500);
+  const market = await text("main");
+  log(!/Bu arama için örnek teklif yok/.test(market) && /Amber/.test(market), tag + "Piyasa: örnek ürün araması teklif gösterir");
+  await page.locator("#market-query").fill("Apple iPhone 15");
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  log(/Bu arama için örnek teklif yok/.test(await text(page.getByRole("alert"))), tag + "Piyasa: eşleşmeyen arama örnek teklif yok der");
+  log(await overflow() <= 0, tag + "Piyasa yatay taşma " + await overflow());
+  // Stok satış senaryosu (PR #49 inceleme 4804161946): örnek ilan ve fiziki kart fiyatı KDV hariç, örnek giderler doğrulanmış;
+  // EV-405 TRY kanalları giriş gerektirmeden sayısal kâr gösterir, Shopify USD ayrı kalır. Yenileme örnek çalışma alanını sıfırlar.
+  await page.reload();
+  await h1("piyasa").waitFor();
+  await open("urunler");
+  await page.getByRole("group", {name: "Envanter görünümü"}).getByRole("button", {name: /Fiziki envanter/}).click();
+  const summary = page.locator(".scenario-summary");
+  await summary.locator(".scenario-card").first().waitFor();
+  const storeCard = (name) => summary.locator(".scenario-card").filter({has: page.locator(".scenario-card-head", {hasText: name})});
+  // Filtresiz özet (PR #49 inceleme 4804604728): bütün örnek TRY ilanlar ve fiziki kartlar doğrulanmış örnek giderle kâr kapsamında.
+  const full = {};
+  for (const name of ["Trendyol", "Hepsiburada", "Doğrudan satış", "Shopify"]) full[name] = squash(await storeCard(name).textContent());
+  const profitOf = (t) => t.match(/Tahmini kâr(—|[−-]?₺[\d.,]+)/)?.[1] ?? "";
+  const scope = (t) => t.match(/Kâr kapsamı(\d+ SKU · \d+ adet)/)?.[1] ?? "";
+  log(scope(full.Trendyol) === "12 SKU · 235 adet" && /Kapsam tam/.test(full.Trendyol) && profitOf(full.Trendyol) === "₺40.412,14"
+    && scope(full["Doğrudan satış"]) === "12 SKU · 235 adet" && /Kapsam tam/.test(full["Doğrudan satış"]) && profitOf(full["Doğrudan satış"]) === "₺53.659,00"
+    && /Bilinen satış · TRY₺161\.814,00/.test(full.Trendyol) && /Bilinen satış · TRY₺161\.814,00/.test(full["Doğrudan satış"]),
+    tag + "filtresiz özet: Trendyol 12 SKU · 235 adet ₺40.412,14, Doğrudan satış 12 SKU · 235 adet ₺53.659,00 (₺161.814,00 satış) "
+      + JSON.stringify([scope(full.Trendyol), profitOf(full.Trendyol), scope(full["Doğrudan satış"]), profitOf(full["Doğrudan satış"])]));
+  log(scope(full.Hepsiburada) === "4 SKU · 100 adet" && profitOf(full.Hepsiburada) === "₺15.250,40" && /İlan yok/.test(full.Hepsiburada) && /8 SKU · 135 adet/.test(full.Hepsiburada),
+    tag + "filtresiz özet: Hepsiburada 4 TRY ilan (4 SKU · 100 adet) ₺15.250,40; ilanı olmayan 8 SKU · 135 adet ayrı " + JSON.stringify([scope(full.Hepsiburada), profitOf(full.Hepsiburada)]));
+  log(/Bilinen satış · USD\$1\.068,00/.test(full.Shopify) && profitOf(full.Shopify) === "—" && /Farklı para birimi/.test(full.Shopify) && !/Bilinen satış · TRY/.test(full.Shopify),
+    tag + "filtresiz özet: Shopify yalnız USD $1.068,00, kâr —, Farklı para birimi");
+  log(await summary.locator(".scenario-best").count() === 1 && (await storeCard("Doğrudan satış").getAttribute("class")).includes("scenario-best"),
+    tag + "filtresiz özette tek “En yüksek tahmini kâr”: Doğrudan satış");
+  await page.screenshot({path: path.join(shotDir, label + "-urunler-ozet.png"), fullPage: true});
+  await page.getByPlaceholder("Ürün adı, SKU veya barkod ara").fill("EV-405");
+  await page.waitForFunction(() => /1 SKU · 34 adet/.test(document.querySelector(".scenario-summary")?.textContent ?? ""));
+  const sums = {};
+  for (const name of ["Trendyol", "Hepsiburada", "Doğrudan satış", "Shopify"]) sums[name] = squash(await storeCard(name).textContent());
+  log(/Tahmini kâr₺4\.392,80/.test(sums.Trendyol) && /Tahmini kâr₺4\.187,10/.test(sums.Hepsiburada) && /Tahmini kâr₺5\.644,00/.test(sums["Doğrudan satış"])
+    && /Bilinen satış · TRY.*₺15\.810,00/.test(sums.Trendyol) && /1 SKU · 34 adet/.test(sums.Trendyol),
+    tag + "mağaza özeti EV-405: Trendyol ₺4.392,80, Hepsiburada ₺4.187,10, Doğrudan satış ₺5.644,00 (34 adet, ₺15.810,00 satış) " + JSON.stringify(sums).slice(0, 400));
+  log(/Bilinen satış · USD.*\$408,00/.test(sums.Shopify) && !/₺/.test(sums.Shopify.match(/Bilinen satış · USD[^A-Za-zÇ]*/)?.[0] ?? "₺") && /Tahmini kâr—/.test(sums.Shopify)
+    && /Farklı para birimi/.test(sums.Shopify), tag + "Shopify USD ayrı: $408,00 satış, kâr —, Farklı para birimi");
+  log(await summary.locator(".scenario-best").count() === 1 && (await storeCard("Doğrudan satış").getAttribute("class")).includes("scenario-best"),
+    tag + "EV-405 mağaza özetinde tek “En yüksek tahmini kâr”: Doğrudan satış");
+  await page.locator(".inventory-panel").getByRole("button", {name: "Amber kokulu mum"}).first().click();
+  const stockDialog = page.getByRole("dialog");
+  await stockDialog.locator(".scenario-card").first().waitFor();
+  const scenarioCard = (name) => stockDialog.locator(".scenario-card").filter({has: page.locator(".scenario-card-head", {hasText: name})});
+  const ty = squash(await scenarioCard("Trendyol").textContent()), hb = squash(await scenarioCard("Hepsiburada").textContent()),
+    ds = squash(await scenarioCard("Doğrudan satış").textContent()), sh = squash(await scenarioCard("Shopify").textContent());
+  log(/34 adet/.test(ty) && /₺15\.810,00/.test(ty) && /Toplam tahmini kâr₺4\.392,80/.test(ty) && /Toplam tahmini kâr₺4\.187,10/.test(hb)
+    && /Toplam tahmini kâr₺5\.644,00/.test(ds)
+    && (await Promise.all(["Trendyol", "Hepsiburada", "Doğrudan satış"].map(n => scenarioCard(n).locator(".scenario-inputs input, .scenario-inputs select").count()))).every(n => n === 0),
+    tag + "EV-405 senaryo kartları girişsiz: Trendyol ₺4.392,80, Hepsiburada ₺4.187,10, Doğrudan satış ₺5.644,00 " + JSON.stringify([ty, hb, ds].map(t => t.slice(-160))));
+  log(/Farklı para birimi|Kur varsayılmaz/.test(sh) && !/Toplam tahmini kâr₺/.test(sh), tag + "EV-405 Shopify USD kartı TRY maliyetiyle hesaplanmaz");
+  const clippedScenario = await stockDialog.locator(".scenario-card dd, .scenario-card dt, .scenario-reasons li").evaluateAll(els =>
+    els.filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > window.innerWidth + 1).map(e => e.textContent));
+  log(clippedScenario.length === 0, tag + "senaryo tutarları taşmadan okunur " + JSON.stringify(clippedScenario.slice(0, 3)));
+  await stockDialog.locator(".scenario").screenshot({path: path.join(shotDir, label + "-senaryo.png")});
+
+  // Fiziki EV-405 → Piyasada ara (PR #49 inceleme 4804161954): fiziki kartın doğrudan satış kaydıyla birim kâr ve yeniden alım.
+  await stockDialog.locator(".inventory-detail-list > li").filter({has: page.locator(".inventory-detail-heading", {hasText: "Fiziki envanter"})})
+    .getByRole("button", {name: "Piyasada ara"}).click();
+  await h1("piyasa").waitFor();
+  const option = await page.$eval("#market-product", s => ({text: s.options[s.selectedIndex].textContent, group: s.options[s.selectedIndex].parentElement.label}));
+  log(/EV-405/.test(option.text) && /Amber kokulu mum/.test(option.text) && /Doğrudan satış|Fiziki/.test(option.group ?? ""),
+    tag + "fiziki kayıttan Piyasada ara doğru kayıt: " + option.text + " / " + option.group);
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
+  await page.waitForSelector(".market-rebuy");
+  const advice = await text(".market-advice:not(.market-rebuy)");
+  log(/Mevcut birim kâr₺166,00/.test(advice), tag + "fiyat ve kâr önerisi: mevcut birim kâr ₺166,00 " + advice.slice(0, 160));
+  await page.fill("#market-rebuy-cost", "250,00");
+  const rebuy = await text(".market-rebuy");
+  log(/Mevcut birim kâr₺166,00/.test(rebuy) && /Senaryoda birim kâr₺136,00/.test(rebuy) && /Kayıtlı maliyete göre fark\+₺30,00/.test(rebuy),
+    tag + "₺250,00 yeniden alım: birim kâr ₺136,00, fark +₺30,00");
+  log(await overflow() <= 0, tag + "Piyasa (fiziki kısayol) yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-piyasa-fiziki.png"), fullPage: true});
+  log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];

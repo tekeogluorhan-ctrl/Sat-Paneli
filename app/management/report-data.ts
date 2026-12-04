@@ -3,11 +3,11 @@
 // kokpit ve Satış Satırları aynı kayıtları gösterir. Kaydetme başarılı olunca ikisi birlikte güncellenir.
 // - "read": kokpit açılışı. `GET /api/management?view=cockpit` salt okunurdur; komisyon kuralı sabitlenmez.
 // - "pin": Yönetim Raporu açılışı ve komisyon doğrulaması sonrası; mevcut rapor akışı (kural sabitleme dahil).
-// En son başlatılan istek kazanır. Bu modül ağ isteği içerir; statik demoya verilmez.
+// En son başlatılan istek kazanır. İstekler panel istemcisiyle yapılır (#48): üretimde `/api/*`, statik demoda bellek.
 import { useCallback, useRef, useState } from "react";
 import type { CommissionResult } from "@/lib/commerce/commission";
 import type { ReportEntry } from "@/lib/commerce/management";
-import { commissionRequest } from "../commissions/client";
+import { commissionRequest, type ManagementReply, type PanelClient } from "../panel-client";
 
 export type ReportMode = "read" | "pin";
 export type ReportData = {
@@ -21,24 +21,21 @@ export type ReportStore = ReportData & {
   /** Başarılı kayıt yanıtını yerel kayıtlara işler (aynı anahtar ve tarih yerine geçer). */
   saved: (entry: ReportEntry) => void;
 };
-type Reply = {entries?: ReportEntry[]; commissions?: CommissionResult[]; revisions?: Record<string, string>; error?: string};
-
-async function read(url: string) {
-  const response = await fetch(url, {cache: "no-store"});
-  const reply = await response.json().catch(() => ({})) as Reply;
-  if (!response.ok) throw new Error(reply.error || "Rapor kayıtları yüklenemedi.");
-  return reply;
+async function read(client: PanelClient, view?: "cockpit"): Promise<ManagementReply> {
+  const response = await client.management({view});
+  if (!response.ok) throw new Error(response.body.error || "Rapor kayıtları yüklenemedi.");
+  return response.body;
 }
 const message = (reason: unknown) => reason instanceof Error ? reason.message : "Rapor açılamadı.";
 
-export function useReportData(): ReportStore {
+export function useReportData(client: PanelClient): ReportStore {
   const [data, setData] = useState<ReportData>({entries: [], commissions: [], revisions: null, status: "idle", problem: ""});
   const latest = useRef(0);
   const load = useCallback((mode: ReportMode) => {
     const id = ++latest.current;
     setData(d => ({...d, revisions: null, status: "loading", problem: ""}));
     if (mode === "read") {
-      read("/api/management?view=cockpit").then(reply => {
+      read(client, "cockpit").then(reply => {
         if (id !== latest.current) return;
         if (!Array.isArray(reply.entries) || !Array.isArray(reply.commissions) || !reply.revisions) throw new Error("Rapor yanıtı doğrulanamadı.");
         setData({entries: reply.entries, commissions: reply.commissions, revisions: reply.revisions, status: "ready", problem: ""});
@@ -46,7 +43,7 @@ export function useReportData(): ReportStore {
       return;
     }
     // Mevcut Yönetim Raporu davranışı: kayıtlar okunamazsa eski kayıtlar kalır, komisyonlar okunamazsa boşalır.
-    void Promise.allSettled([read("/api/management"), commissionRequest({action: "report"})]).then(([report, commissions]) => {
+    void Promise.allSettled([read(client), commissionRequest(client, {action: "report"})]).then(([report, commissions]) => {
       if (id !== latest.current) return;
       const failed = report.status === "rejected" ? report.reason : commissions.status === "rejected" ? commissions.reason : null;
       setData(d => ({
@@ -56,7 +53,7 @@ export function useReportData(): ReportStore {
         status: failed === null ? "ready" : "error", problem: failed === null ? "" : message(failed),
       }));
     });
-  }, []);
+  }, [client]);
   const saved = useCallback((entry: ReportEntry) => setData(d => ({...d, entries: [...d.entries.filter(e =>
     e.channel !== entry.channel || e.account !== entry.account || e.currency !== entry.currency || e.kind !== entry.kind ||
     e.key !== entry.key || e.effective !== entry.effective), entry]})), []);

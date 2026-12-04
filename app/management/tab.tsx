@@ -7,7 +7,7 @@ import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
 import type { ReportStore } from "./report-data";
-import { commissionRequest } from "../commissions/client";
+import { commissionRequest, usePanelClient, type ManagementReply, type PanelClient } from "../panel-client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
@@ -18,16 +18,14 @@ import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/
 import { panelReportInput, type SalesLineRow } from "@/lib/commerce/sales-lines";
 
 type Draft={row:ReportRow;kind:EntryKind};
-type Reply={entries?:ReportEntry[];entry?:ReportEntry;amount?:number;error?:string};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
 const simplify=(s:string)=>s.trim().toLocaleLowerCase("tr");
 const orderTotal=(rows:ReportRow[],choose:(r:ReportRow)=>number|null)=>rows.every(r=>choose(r)!==null)
   ?rows.reduce((sum,r)=>sum+(choose(r)??0),0):null;
-async function requestData(body?:unknown){
-  const response=await fetch("/api/management",body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
-  const reply=await response.json() as Reply;
-  if(!response.ok)throw new Error(reply.error||"Rapor işlemi tamamlanamadı.");
-  return reply;
+async function requestData(client:PanelClient,body?:unknown):Promise<ManagementReply>{
+  const response=await client.management({body});
+  if(!response.ok)throw new Error(response.body.error||"Rapor işlemi tamamlanamadı.");
+  return response.body;
 }
 function EntryEditor({draft,entries,onClose,save}:{draft:Draft;entries:ReportEntry[];onClose:()=>void;save:(p:ReportInput&{invoice?:string;vat?:number})=>Promise<void>}){
   const {row,kind}=draft,s=row.shipment;
@@ -39,7 +37,7 @@ function EntryEditor({draft,entries,onClose,save}:{draft:Draft;entries:ReportEnt
   const [amount,setAmount]=useState(prior?inputMinor(prior.amount):""),[serial,setSerial]=useState(""),[vat,setVat]=useState("0");
   const [imported,setImported]=useState<{serial:string;vat:number}|null>(null);
   const [problem,setProblem]=useState(""),[busy,setBusy]=useState(false);
-  const lock=useRef(false);
+  const lock=useRef(false),client=usePanelClient();
   async function run(action:()=>Promise<void>){
     if(lock.current)return;
     lock.current=true;setBusy(true);setProblem("");
@@ -72,7 +70,7 @@ function EntryEditor({draft,entries,onClose,save}:{draft:Draft;entries:ReportEnt
         const rate=parseMinor(vat);
         if(!/^[A-Za-z0-9-]{1,50}$/.test(serial.trim())||rate===null||rate>10000)throw new Error("Fatura seri numarasını ve KDV oranını kontrol edin.");
         const item={serial:serial.trim(),vat:rate/100};
-        const r=await requestData({action:"invoice",key,channel:s.channel,account:s.account,currency:s.currency,...item});
+        const r=await requestData(client,{action:"invoice",key,channel:s.channel,account:s.account,currency:s.currency,...item});
         if(r.amount===undefined)throw new Error("Fatura tutarı doğrulanamadı.");
         setAmount(inputMinor(r.amount));setImported(item);
       })}>Faturayı sorgula</button>
@@ -90,7 +88,7 @@ const afterCommission=(row:ReportRow,result:CommissionResult|undefined)=>
 
 function VerifyCommission({result,onClose,onSaved}:{result:CommissionResult;onClose:()=>void;onSaved:()=>void}){
   const [problem,setProblem]=useState(""),[busy,setBusy]=useState(false);
-  const lock=useRef(false);
+  const lock=useRef(false),client=usePanelClient();
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
     if(lock.current)return;
@@ -100,7 +98,7 @@ function VerifyCommission({result,onClose,onSaved}:{result:CommissionResult;onCl
     if(amount===null||!reference){setProblem("Tutarı ve hakediş veya fatura referansını gir.");return;}
     lock.current=true;setBusy(true);setProblem("");
     try{
-      await commissionRequest({action:"verify",key:result.key,snapshot:result.snapshot,revision:result.revision??null,amount,reference});
+      await commissionRequest(client,{action:"verify",key:result.key,snapshot:result.snapshot,revision:result.revision??null,amount,reference});
       onSaved();
     }catch(e){setProblem(e instanceof Error?e.message:"Kesinti kaydedilemedi.");}
     finally{lock.current=false;setBusy(false);}
@@ -200,7 +198,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const [changed,setChanged]=useState("");
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
   const [view,setView]=useState<"karlilik"|"satirlar">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
-  const {load}=report;
+  const {load}=report,client=usePanelClient();
   // Menüden açılış: mevcut Yönetim Raporu akışı (komisyon raporu, kural sabitleme dahil).
   // Kokpit kartından açılış (#46, PR #47 4801604141): ilk yükleme, yeniden deneme ve mağaza yenilemesi sonrası okuma
   // kokpitle aynı salt okunur yoldan (`GET /api/management?view=cockpit`) yapılır; komisyon kuralı sabitlenmez.
@@ -261,7 +259,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     pickPeriod(7);setChannel("all");setStore("all");setCurrency("TRY");setStatus("all");setTerm("");setOrderNo("");
   }
   async function save(input:ReportInput&{invoice?:string;vat?:number}){
-    const r=await requestData({action:"save",...input});
+    const r=await requestData(client,{action:"save",...input});
     const saved=r.entry;
     if(!saved)throw new Error("Kayıt yanıtı alınamadı.");
     report.saved(saved);

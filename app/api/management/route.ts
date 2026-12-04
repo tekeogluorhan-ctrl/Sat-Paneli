@@ -1,11 +1,12 @@
-import { channelIds, storeKey } from "@/lib/commerce/model";
+import { storeKey } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
 import { readCommissionReport } from "@/lib/commerce/commission-store";
 import { storeRevisions } from "@/lib/commerce/sales-lines";
 import { listChannels } from "@/lib/commerce/storage";
 import { and, eq, getTableColumns } from "drizzle-orm";
 import { env } from "cloudflare:workers";
-import { z } from "zod";
+import type { z } from "zod";
+import { managementCommand } from "@/lib/commerce/panel-commands";
 import { getDb } from "@/db";
 import { channels, managementEntries as table } from "@/db/schema";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
@@ -16,17 +17,7 @@ import { lineKey, minor } from "@/lib/commerce/management";
 
 export const dynamic="force-dynamic";
 const respond=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
-const selector=z.object({channel:z.enum(channelIds),account:z.string().min(1).max(255),
-  currency:z.string().regex(/^[A-Z]{3}$/),key:z.string().min(1).max(400)});
-const command=z.discriminatedUnion("action",[
-  z.object({action:z.literal("order-profits")}).strict(),
-  selector.extend({action:z.literal("save"),kind:z.enum(["cost","cost-line","freight","freight-line","sales-line"]),
-    effective:z.number().int().nonnegative(),amount:z.number().int().nonnegative().max(999_999_999),
-    revision:z.string().uuid().optional(),invoice:z.string().regex(/^[A-Za-z0-9-]{1,50}$/).optional(),
-    vat:z.number().min(0).max(100).optional()}),
-  selector.extend({action:z.literal("invoice"),serial:z.string().regex(/^[A-Za-z0-9-]{1,50}$/),
-    vat:z.number().min(0).max(100)}),
-]);
+const command=managementCommand;
 const {owner:_,...publicColumns}=getTableColumns(table);
 export async function GET(request:Request){
   const user=await getChatGPTUser();
