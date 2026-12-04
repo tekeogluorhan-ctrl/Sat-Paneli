@@ -388,6 +388,19 @@ async function run(label, options) {
   log(await focus() === "coverage" && coverageFooter.includes("₺523,40") && /7 \/ 9 satırda kâr hesaplandı · 3 tahmini/.test(coverageFooter) && /9 satır/.test(coverageFooter),
     tag + "kokpit → Satış satırları: kapsam filtresi, dip toplam ₺523,40 · 7 / 9 · 3 tahmini");
   log(await page.getByLabel("Satır para birimi").inputValue() === "TRY", tag + "kokpit → Satış satırları: para birimi TRY taşınır");
+  // PR #47 4800304392: karttan geçişte tarih, kapsam ve para birimi korunur; kullanıcı para birimini elle değiştirebilir.
+  const dates = await page.locator(".sales-lines-grid input[type=date]").evaluateAll(els => els.map(e => e.value));
+  const expectedDates = await page.evaluate(() => {
+    const day = (t) => new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/Istanbul"}).format(t);
+    return [day(Date.now() - 6 * 86400000), day(Date.now())];
+  });
+  log(JSON.stringify(dates) === JSON.stringify(expectedDates), tag + "kokpit → Satış satırları: tarih aralığı taşınır " + JSON.stringify(dates));
+  await page.getByLabel("Satır para birimi").selectOption("USD");
+  const usdFooter = await footer();
+  log(await focus() === "coverage" && await lines.filter({hasText: "#1901"}).count() === 1 && /\$/.test(usdFooter) && !usdFooter.includes("₺"),
+    tag + "Satış satırları: para birimi elle USD'ye geçer, kapsam korunur");
+  await page.getByLabel("Satır para birimi").selectOption("TRY");
+  log((await footer()).includes("₺523,40"), tag + "Satış satırları: TRY'ye dönünce dip toplam kartla aynı");
   await page.screenshot({path: path.join(shotDir, label + "-kokpit-net-kar-listesi.png"), fullPage: true});
   // Eksik alış maliyeti → yalnızca maliyeti boş satırlar.
   await openOverview();
