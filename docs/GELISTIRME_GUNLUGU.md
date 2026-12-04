@@ -358,3 +358,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35)" (bulunmayan yollar), `IS_AKISI.md` → "Ortak özellikleri iki hedefe aynı kaynak commit'ten yayımlama (#40)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Sites'ın `not_found_handling: "none"` ayarını canlıda uyguladığı, ChatGPT'nin onaylı demo yayını sonrası doğrulanacak; beklenen sonuç alınmazsa issue `soru-var`. Üretim yeniden yayımlanmadı.
+
+## 2026-12-04 · #40 PR #41 inceleme düzeltmeleri: ayrı Sites kaynak SHA'sı ve canlı 404 geri dönüş etiketleri · PR #41 · Yazan: Claude
+- Ne değişti:
+  - `npm run prepare:demo-source -- --source-dir <ağaç>`: incelenen demo derlemesini ve üretilen Sites manifestini demo Sites kaynak ağacına bayt bayt yazar; ağaçta başka dosya varsa yazmaz.
+  - `pack:demo --source-dir <ağaç> --reviewed <GitHub SHA>`: son TAR'ı Sites ağacının commit'lenmiş dosyalarından, kaynak commit = Sites SHA ile üretir; iki ağacın temizliğini ve Sites ağacının derleme/manifestle aynılığını denetler. Üretim kimliği GitHub deposundan okunur.
+  - Kapı `--source-dir`: Sites HEAD = `--commit`, temiz ağaç, arşiv ↔ kaynak bayt eşitliği; `--reviewed` ≠ `--commit` iken `--source-dir` zorunlu.
+  - `IS_AKISI.md`: A (aynı SHA) / B (ayrı Sites SHA) paketleme adımları; demo geri dönüşünde kapalı issue `inceleme-bekliyor` → (yok), `soru-var` yalnızca takip issue'sunda; yalnız demo geri alınır, üretim kapsam dışı.
+  - Testler: kaynak ağacı ve arşiv ↔ kaynak birim testleri; demo E2E'de geçici git deposuyla ayrı Sites kaynağı akışı.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35)" (ayrı Sites kaynak SHA'sı), `IS_AKISI.md` → "Statik demo yayını ve yayın kapısı" 2–4 ve 7. adımlar.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek demo Sites kaynak dalıyla hazırlık ve canlı 404 doğrulaması ChatGPT'nin onaylı yayınında yapılacak.
