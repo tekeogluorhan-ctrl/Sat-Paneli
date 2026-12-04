@@ -276,6 +276,8 @@
 }
 
 .inventory-matrix-scroll {
+  /* Hücrelerdeki ekran okuyucu metinleri (`.sr-only`, mutlak konum) kaydırma alanında kalır; dar ekranda sayfa yana taşmaz (#48). */
+  position: relative;
   overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: #c9bddf transparent;

@@ -1,25 +1,12 @@
-import { channelIds } from "@/lib/commerce/model";
 import { and, eq } from "drizzle-orm";
-import { z } from "zod";
+import type { z } from "zod";
+import { profitCommand } from "@/lib/commerce/panel-commands";
 import { getDb } from "@/db";
 import { channels, productAnalyses as table } from "@/db/schema";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { maxMoney, maxUnits } from "@/lib/commerce/profit";
 
 export const dynamic = "force-dynamic";
-const numeric = z.number().int().nonnegative().max(maxMoney);
-const inputs = z.object({
-  sku:z.string().trim().min(1).max(150), name:z.string().trim().min(1).max(180),
-  channel:z.enum([...channelIds,"manual"]),currency:z.string().regex(/^[A-Z]{3}$/),
-  account:z.string().min(1).max(255).optional(),
-  sale:numeric,purchase:numeric,shipping:numeric,extra:numeric,commissionBp:z.number().int().min(0).max(10000),
-  units:z.number().int().min(1).max(maxUnits),
-}).strict();
-const uuid=z.string().uuid();
-const mutation=z.discriminatedUnion("action",[
-  z.object({action:z.literal("save"),id:uuid,revision:uuid.nullable(),entry:inputs}).strict(),
-  z.object({action:z.literal("remove"),id:uuid,revision:uuid}).strict(),
-]);
+const mutation=profitCommand;
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
 const unauth=()=>json({error:"Analizlerinizi kaydetmek için hesabınızla oturum açın."},401);
 const stale=()=>json({error:"Bu analiz başka bir oturumda değişti. Güncel kaydı yeniden açın."},409);

@@ -1,0 +1,446 @@
+// Statik demonun bellek içi örnek çalışma alanı (#48). Üretim panelinin istemci arayüzünü (`PanelClient`) uygular;
+// yanıtlar üretim uçlarının JSON gövdeleriyle aynı biçimdedir. Ağ isteği, kimlik bilgisi veya kalıcı kayıt yoktur:
+// durum yalnızca bu sayfa açıkken bellekte tutulur, sayfa yenilenince başlangıç örnekleri geri gelir.
+// Doğrulamalar (`lib/commerce/panel-commands.ts`), stok, komisyon, sipariş kârı ve rapor hesapları üretimle ortaktır.
+import type { PanelClient, Reply } from "@/app/panel-client";
+import type { ScenarioData } from "@/app/stock-scenario";
+import {
+  commissionCandidates, commissionKey, commissionOutcomes, commissionShipments, commissionSnapshot, sampleCommissionRules,
+  type CategoryMapping, type CommissionFact, type CommissionRule,
+} from "@/lib/commerce/commission";
+import { exampleListings, exampleMarket, exampleText, demoData, examplePhysicalSpec } from "@/lib/commerce/demo";
+import {
+  directAccount, directSaleOrder, maxDirectStock, type DirectPanel, type DirectProduct, type DirectSaleLine, type DirectSaleRecord,
+} from "@/lib/commerce/direct-sale";
+import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, type Shipment } from "@/lib/commerce/management";
+import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
+import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
+import { channelCommand, commissionCommand, directCommand, managementCommand, profitCommand } from "@/lib/commerce/panel-commands";
+import type { ProfitRecord } from "@/lib/commerce/profit";
+import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
+import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
+
+// ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
+const cup = {id: "demo-cups", name: "Kupa ve fincan"}, board = {id: "demo-boards", name: "Sunum ve servis"},
+  home = {id: "demo-home", name: "Ev tekstili ve dekor"};
+const categoryOf: Record<string, typeof cup> = {"EV-207": cup, "EV-405": cup, "EV-118": cup, "MT-132": board, "MT-306": board, "MT-218": board};
+export const demoAccounts = {trendyol: "Örnek mağaza", hepsiburada: "Örnek HB mağazası", shopify: "Örnek Shopify", n11: "Örnek n11 mağazası"} as const;
+/** Bağlantı formunda hatalı anahtar örneği: üretimdeki doğrulama mesajı gösterilir, kayıt yapılmaz. */
+export const failingSample = "Örnek: hatalı anahtar";
+const credentialErrors: Record<Channel, string> = {
+  trendyol: "Sayısal satıcı ID’sini ve Trendyol API bilgilerini kontrol edin.",
+  hepsiburada: "Hepsiburada satıcı ID, servis anahtarı ve entegratör adını kontrol edin.",
+  n11: "n11 sayısal satıcı ID, AppKey ve AppSecret bilgilerini kontrol edin.",
+  shopify: "Mağazanızın magaza.myshopify.com biçimindeki Shopify adresini girin.",
+};
+/** Belirlenimci UUID biçimli kimlik (örnek kayıtlar); yeni kayıtlar tarayıcıda rastgele kimlik alır. */
+const seedId = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+const newId = () => crypto.randomUUID();
+
+type Physical = {id: string; sku: string; name: string; barcode: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string};
+type Sale = DirectSaleRecord & {hash: string};
+type Store = Connected;
+type Sample = {channel: Channel; account: string; snapshot: () => Snapshot};
+
+function line(id: string, sku: string, name: string, units: number, sales: number, extra: Partial<SalesLine> = {}): SalesLine {
+  return {id, sku, name, variant: undefined, ordered: units, units, sales, shippedValue: sales, category: categoryOf[sku] ?? home, ...extra};
+}
+
+/** Başlangıç örnek çalışma alanı. Saat `start` anına göre kurulur; aynı `start` aynı veriyi verir. */
+export function demoSeed(start: number) {
+  const today = startOfDay(start), at = (days: number, hour: number) => Math.min(start - 60_000, today - days * day + hour * 3600000);
+  const catalog = exampleListings(demoData(start).products.filter(p => p.channel === "trendyol"));
+  const item = (sku: string) => catalog.find(p => p.sku === sku)!;
+  const listing = (channel: Channel, prefix: string, sku: string, quantity: number, price: number, currency = "TRY"): Product => {
+    const base = item(sku);
+    return {id: prefix + sku, channel, account: demoAccounts[channel], name: base.name, sku, barcode: base.barcode, quantity, price, currency,
+      category: categoryOf[sku] ?? home};
+  };
+  const lines = salesLinesDemo(start);
+  const shipment = (channel: Channel, id: string, number: string, when: number, status: Status, items: SalesLine[], currency = "TRY", extra: Partial<Shipment> = {}): Shipment =>
+    ({id, number, channel, account: demoAccounts[channel], at: when, status, currency, raw: "", amount: items.reduce((s, l) => s + (l.shippedValue ?? 0), 0) / 100,
+      title: items[0]?.name ?? "", sku: items[0]?.sku ?? "", lines: items, ...extra});
+  // Trendyol: Yönetim Raporu örneğinin paketleri (#44, #46) ve 12 ürünlük örnek katalog.
+  const trendyolOrders = lines.shipments.filter(s => s.channel === "trendyol").map(s => ({...s, amount: (s.lines ?? []).reduce((n, l) => n + (l.shippedValue ?? 0), 0) / 100}));
+  const trendyol: Snapshot = {partial: false, orders: trendyolOrders,
+    products: catalog.map(p => listing("trendyol", "v-", p.sku, p.quantity ?? 0, p.price ?? 0))};
+  // Hepsiburada: aynı SKU'lar (EV-405, EV-207), farklı komisyon oranları.
+  const hepsiburada: Snapshot = {partial: false, products: [
+    listing("hepsiburada", "hb-", "EV-405", 34, 479), listing("hepsiburada", "hb-", "EV-207", 16, 379),
+    listing("hepsiburada", "hb-", "MT-132", 20, 710), listing("hepsiburada", "hb-", "EV-104", 30, 869),
+  ], orders: [
+    shipment("hepsiburada", "hb-3001", "HB-3001", at(1, 14), "delivered", [line("1", "EV-405", "Amber kokulu mum", 1, 40000, {variant: "hb-EV-405"})]),
+    shipment("hepsiburada", "hb-3002", "HB-3002", at(2, 10), "shipped", [line("1", "EV-207", "Taş seramik kupa · Adaçayı", 2, 62000, {variant: "hb-EV-207"})]),
+    shipment("hepsiburada", "hb-3003", "HB-3003", start - 2 * 3600000, "preparing", [line("1", "EV-104", "Keten masa örtüsü · Kum", 1, 72000, {variant: "hb-EV-104"})]),
+  ]};
+  // Shopify: USD mağaza; toplamlar TRY ile birleşmez.
+  const usd = lines.shipments.find(s => s.channel === "shopify")!;
+  const shopify: Snapshot = {partial: false, products: [listing("shopify", "sh-", "EV-405", 34, 12, "USD"), listing("shopify", "sh-", "EV-104", 30, 22, "USD")],
+    orders: [{...usd, account: demoAccounts.shopify, amount: 48, lines: usd.lines!.map(l => ({...l, variant: "sh-EV-405"}))}]};
+  // n11: başlangıçta bağlı değil; Bağlantılar'dan örnek mağaza olarak eklenebilir.
+  const n11: Snapshot = {partial: false, products: [listing("n11", "n11-", "EV-502", 40, 549), listing("n11", "n11-", "EV-118", 26, 339)],
+    orders: [shipment("n11", "n11-4001", "N11-4001", at(1, 16), "delivered", [line("1", "EV-502", "Bambu düzenleyici", 1, 45000, {variant: "n11-EV-502"})])]};
+  const snapshots: Record<Channel, Snapshot> = {trendyol, hepsiburada, shopify, n11};
+  const samples: Sample[] = (Object.keys(demoAccounts) as Channel[]).map(channel => ({channel, account: demoAccounts[channel], snapshot: () => structuredClone(snapshots[channel])}));
+  const stores: Store[] = (["hepsiburada", "shopify", "trendyol"] as const).map((channel, i) => ({...structuredClone(snapshots[channel]),
+    channel, label: demoAccounts[channel], syncedAt: start - (i + 1) * 900_000, revision: seedId(100 + i), error: null}));
+
+  const physical: Physical[] = Object.entries(examplePhysicalSpec).map(([sku, spec], i) => ({id: seedId(200 + i), sku, name: item(sku).name,
+    barcode: item(sku).barcode ?? "", price: Math.round((item(sku).price ?? 0) * 100), unitCost: spec.unitCost, received: spec.quantity,
+    countedAt: start - 3600000, revision: seedId(300 + i)}));
+  const board132 = physical.find(p => p.sku === "MT-132")!;
+  const sales: Sale[] = [{id: seedId(400), sourceChannel: "manual", sourceAccount: directAccount, currency: "TRY", at: at(2, 18), hash: "seed",
+    lines: [{productId: board132.id, physicalProductId: board132.id, units: 1, price: 62400, vatBp: 2000, unitCost: 38000, name: board132.name, sku: "MT-132", barcode: board132.barcode}]}];
+  // Fiziki stok: satıştan önceki sayım (MT-132'de örnek satış düşülür).
+  board132.received += 1;
+
+  const e = (channel: Channel, currency = "TRY") => ({channel, account: demoAccounts[channel], currency, source: "Örnek kayıt", revision: seedId(500)});
+  let entryNo = 500;
+  const entries: ReportEntry[] = [
+    ...lines.entries.map(x => ({...x, revision: seedId(++entryNo)})),
+    {...e("hepsiburada"), kind: "cost", key: "EV-405", effective: 0, amount: 22000}, {...e("hepsiburada"), kind: "cost", key: "EV-207", effective: 0, amount: 21000},
+    {...e("hepsiburada"), kind: "cost", key: "EV-104", effective: 0, amount: 46000},
+    {...e("hepsiburada"), kind: "freight", key: "hb-3001", effective: 0, amount: 4900}, {...e("hepsiburada"), kind: "freight", key: "hb-3002", effective: 0, amount: 4900},
+    {...e("shopify", "USD"), kind: "cost", key: "EV-405", effective: 0, amount: 520}, {...e("shopify", "USD"), kind: "freight", key: usd.id, effective: 0, amount: 600},
+  ].map(x => ({...x, revision: x.revision === seedId(500) ? seedId(++entryNo) : x.revision}) as ReportEntry);
+
+  let ruleNo = 600;
+  const rule = (channel: Channel, c: {id: string; name: string}, rateBp: number, currency = "TRY", extra: Partial<CommissionRule> = {}): CommissionRule => ({
+    id: seedId(++ruleNo), revision: seedId(700 + ruleNo), channel, account: demoAccounts[channel], categoryId: c.id, categoryName: c.name, currency,
+    from: 0, until: null, minimum: 0, maximum: null, basis: "net", rateBp, includedVatBp: 0, note: "Temsili oran", ...extra});
+  const rules: CommissionRule[] = [
+    ...sampleCommissionRules(demoAccounts.trendyol).map(r => ({...r, id: seedId(++ruleNo), revision: seedId(700 + ruleNo)})),
+    rule("trendyol", home, 1000),
+    rule("hepsiburada", cup, 1500), rule("hepsiburada", board, 1400), rule("hepsiburada", home, 1300),
+    rule("shopify", cup, 200, "USD"), rule("shopify", home, 200, "USD"),
+    rule("n11", home, 1100), rule("n11", cup, 1150),
+  ];
+  // Doğrulanmış örnek hakediş kesintileri (Yönetim Raporu örneğiyle aynı).
+  const facts = new Map<string, CommissionFact & {at: number}>();
+  for (const [index, amount] of [[0, 9600], [3, 4560]] as const) {
+    const s = trendyolOrders[index], l = s.lines![0];
+    facts.set(commissionKey(s, l), {key: commissionKey(s, l), at: s.at, amount, reference: "Örnek hakediş", snapshot: commissionSnapshot(s, l), revision: seedId(800 + index)});
+  }
+  const profits: ProfitRecord[] = [
+    {id: seedId(900), revision: seedId(901), sku: "EV-405", name: "Amber kokulu mum", channel: "trendyol", account: demoAccounts.trendyol, currency: "TRY",
+      sale: 46500, purchase: 22000, shipping: 4500, extra: 1500, commissionBp: 1200, units: 10},
+    {id: seedId(902), revision: seedId(903), sku: "EV-405", name: "Amber kokulu mum", channel: "hepsiburada", account: demoAccounts.hepsiburada, currency: "TRY",
+      sale: 47900, purchase: 22000, shipping: 4900, extra: 1500, commissionBp: 1500, units: 10},
+  ];
+  return {start, stores, samples, physical, sales, entries, rules, mappings: [] as CategoryMapping[], facts, profits,
+    sync: {running: false, finishedAt: null, stores: []} as StockSyncStatus};
+}
+
+// ── Çalışma alanı ─────────────────────────────────────────────────────────────────────────────────────────────
+type Fail = {status: number; error: string};
+class DemoError extends Error { constructor(public status: number, message: string) { super(message); } }
+const reply = <T>(body: T, status = 200): Reply<T> => ({ok: status < 300, status, body: structuredClone(body)});
+const failure = <T>(e: unknown, fallback: Fail): Reply<T> => {
+  const f = e instanceof DemoError ? {status: e.status, error: e.message} : fallback;
+  return {ok: false, status: f.status, body: {error: f.error} as T};
+};
+/** İstek gövdesi üretimdeki gibi JSON'a çevrilip doğrulanır (bellekteki nesne paylaşılmaz). */
+const json = (body: unknown) => JSON.parse(JSON.stringify(body ?? null)) as unknown;
+
+export type DemoBackend = ReturnType<typeof createDemoBackend>;
+/**
+ * Örnek çalışma alanını ve onu okuyan/yazan istemciyi kurar. `clock` işlem anıdır (testte sabitlenir).
+ * Durum yalnızca dönen nesnede tutulur: sayfa yenilenince `createDemoBackend` yeniden çağrılır ve örnekler sıfırlanır.
+ */
+export function createDemoBackend(start: number, clock: () => number = () => Date.now()) {
+  const s = demoSeed(start);
+  const balance = (p: Physical) => p.received - s.sales.reduce((sum, sale) => sum + sale.lines
+    .filter(l => (l.physicalProductId ?? (sale.sourceChannel === "manual" ? l.productId : undefined)) === p.id).reduce((n, l) => n + l.units, 0), 0);
+  const counted = (sku: string) => s.physical.find(p => p.sku === sku && p.countedAt !== null);
+  const available = (product: Product) => {
+    const p = counted(product.sku);
+    return {quantity: product.quantity !== null && p ? Math.max(0, balance(p)) : null, physical: p};
+  };
+  function channels(): Connected[] {
+    return [...s.stores].sort((a, b) => a.channel.localeCompare(b.channel) || a.label.localeCompare(b.label))
+      .map(c => ({...c, orders: c.orders.map(o => ({...o, account: c.label})), products: c.products.map(p => ({...p, account: c.label}))}));
+  }
+  function panel(): DirectPanel {
+    const used = new Map<string, number>();
+    for (const sale of s.sales) {
+      if (sale.sourceChannel === "manual") continue;
+      for (const l of sale.lines) {
+        const key = recordKey({channel: sale.sourceChannel, account: sale.sourceAccount, id: l.productId});
+        used.set(key, (used.get(key) ?? 0) + l.units);
+      }
+    }
+    const products: DirectProduct[] = [...s.physical].sort((a, b) => a.name.localeCompare(b.name)).map(p => {
+      const b = balance(p);
+      return {id: p.id, channel: "manual", account: directAccount, currency: "TRY", sku: p.sku, name: p.name, barcode: p.barcode,
+        revision: p.revision, countedAt: p.countedAt, quantity: Math.max(0, b), shortage: Math.max(0, -b), price: p.price / 100, unitCost: p.unitCost};
+    });
+    const storeStock = Object.fromEntries(s.stores.flatMap(c => c.products.map(product => {
+      const {quantity, physical} = available(product);
+      return [recordKey({channel: c.channel, account: c.label, id: product.id}), {quantity, linked: !!physical}];
+    })));
+    return {products, orders: [...s.sales].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)).map(directSaleOrder),
+      deductions: Object.fromEntries(used), storeStock};
+  }
+  function report(pin: boolean) {
+    const stores = channels(), shipments = commissionShipments(stores);
+    const candidates = commissionCandidates(shipments, s.rules, s.mappings, s.facts);
+    if (pin) for (const c of candidates) if (c.rule) {
+      const fact = s.facts.get(c.key);
+      if (!fact?.ruleId) s.facts.set(c.key, {...fact, key: c.key, at: c.shipment.at, ruleId: c.rule.id});
+    }
+    return commissionOutcomes(candidates, s.facts, s.rules, pin);
+  }
+  const store = (channel: string, account: string) => s.stores.find(c => c.channel === channel && c.label === account);
+  const changed = () => new DemoError(409, "Bu bağlantı başka bir işlemde değişti. Paneli yenileyip tekrar deneyin.");
+
+  function sell(input: Extract<ReturnType<typeof directCommand.parse>, {action: "sell"}>): string {
+    const hash = JSON.stringify([input.source, input.currency, input.date, input.lines]);
+    const prior = s.sales.find(sale => sale.id === input.id);
+    if (prior) {
+      if (prior.hash !== hash) throw new DemoError(409, "Bu işlem numarasıyla bir satış kaydedilmiş. Siparişler listesini kontrol edin.");
+      return input.id;
+    }
+    const now = clock(), today = istanbulDate(now), dateAt = dateFloor(input.date);
+    if (!Number.isFinite(dateAt) || input.date > today || istanbulDate(dateAt) !== input.date) throw new DemoError(422, "Bugün veya daha önceki bir satış tarihi girin.");
+    const manual = input.source.channel === "manual";
+    let catalog: Pick<Product, "id" | "name" | "sku" | "barcode" | "currency" | "quantity">[];
+    if (manual) {
+      if (input.source.account !== directAccount || input.currency !== "TRY") throw new DemoError(422, "Fiziki envanteri ve para birimini kontrol edin.");
+      catalog = s.physical.map(p => ({...p, currency: "TRY", quantity: 0}));
+    } else {
+      const shop = store(input.source.channel, input.source.account);
+      if (!shop) throw new DemoError(404, "Seçilen mağaza bağlantısı bulunamadı.");
+      catalog = shop.products;
+    }
+    const items: DirectSaleLine[] = input.lines.map(l => {
+      const matches = catalog.filter(p => p.id === l.productId);
+      if (matches.length !== 1 || matches[0].currency !== input.currency) throw new DemoError(422, "Ürün, mağaza veya para birimi doğrulanamadı.");
+      const {name, sku, barcode} = matches[0];
+      const physical = s.physical.find(p => p.sku === sku);
+      if (!physical) throw new DemoError(422, "Önce bu SKU’yu fiziki envantere ekleyin.");
+      return {...l, name, sku, barcode, physicalProductId: physical.id};
+    });
+    // Aynı fiziki ürüne düşen adetler birlikte denetlenir (üretimdeki tek yazımlı stok denetimiyle aynı kural).
+    const need = new Map<string, number>();
+    for (const l of items) need.set(l.physicalProductId!, (need.get(l.physicalProductId!) ?? 0) + l.units);
+    for (const [id, units] of need) {
+      const p = s.physical.find(x => x.id === id)!;
+      const stock = manual ? balance(p) : (() => {
+        const product = catalog.find(x => items.some(l => l.productId === x.id && l.physicalProductId === id)) as Product;
+        const a = available(product);
+        return a.physical?.id === id ? a.quantity : null;
+      })();
+      if (stock === null || stock < units) throw new DemoError(409, "Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.");
+    }
+    s.sales.push({id: input.id, hash, sourceChannel: input.source.channel, sourceAccount: input.source.account, currency: input.currency,
+      at: input.date === today ? now : dateAt, lines: items});
+    return input.id;
+  }
+
+  const client: PanelClient = {
+    channels: {
+      list: async () => reply({signedIn: true, channels: channels()}),
+      async act(command) {
+        const input = channelCommand.safeParse(json(command));
+        if (!input.success) return reply({error: "Bağlantı formu geçersiz."}, 400);
+        try {
+          const {action, channel} = input.data;
+          if (action === "connect") {
+            const account = (input.data.values as {account?: unknown} | undefined)?.account;
+            if (typeof account !== "string" || account === failingSample) throw new DemoError(422, credentialErrors[channel]);
+            if (store(channel, account)) throw new DemoError(409, "Bu mağaza zaten bağlı. Güncel kayıtları almak için verileri yenileyin.");
+            const sample = s.samples.find(x => x.channel === channel && x.account === account);
+            if (!sample) throw new DemoError(422, credentialErrors[channel]);
+            s.stores.push({...sample.snapshot(), channel, label: account, syncedAt: clock(), revision: newId(), error: null});
+          } else {
+            const shop = input.data.revision ? s.stores.find(c => c.channel === channel && c.label === input.data.account && c.revision === input.data.revision) : undefined;
+            if (!input.data.revision) return reply({error: "Paneli yenileyip tekrar deneyin."}, 409);
+            if (!shop) throw changed();
+            if (action === "disconnect") s.stores.splice(s.stores.indexOf(shop), 1);
+            else Object.assign(shop, {revision: newId(), syncedAt: clock(), error: null});
+          }
+          return reply({signedIn: true, channels: channels(), panel: panel()});
+        } catch (e) { return failure(e, {status: 503, error: "Panel verilerine erişilemedi. Biraz sonra yeniden deneyin."}); }
+      },
+    },
+    direct: {
+      read: async () => reply({panel: panel()}),
+      async save(command) {
+        const input = directCommand.safeParse(json(command));
+        if (!input.success) return reply({error: "Ürün kodu, satış tutarı, tarih veya adet geçersiz."}, 400);
+        try {
+          const c = input.data;
+          let saleId: string | undefined;
+          const own = (id: string, revision: string, message: string) => {
+            const p = s.physical.find(x => x.id === id && x.revision === revision);
+            if (!p) throw new DemoError(409, message);
+            return p;
+          };
+          if (c.action === "sell") saleId = sell(c);
+          else if (c.action === "add-stock") {
+            const p = own(c.id, c.revision, "Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.");
+            if (balance(p) + c.units > maxDirectStock) throw new DemoError(409, "Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.");
+            Object.assign(p, {received: p.received + c.units, revision: newId()});
+          } else if (c.action === "count-stock") {
+            const p = own(c.id, c.revision, "Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.");
+            if (balance(p) !== c.balance) throw new DemoError(409, "Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.");
+            Object.assign(p, {received: p.received + c.quantity - c.balance, revision: newId(), countedAt: clock()});
+          } else if (c.action === "set-cost") {
+            Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel maliyeti kontrol edip yeniden kaydedin."), {unitCost: c.unitCost, revision: newId()});
+          } else {
+            const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
+            if (prior) {
+              if (!(prior.id === c.id && prior.sku === c.sku && prior.name === c.name && prior.barcode === c.barcode && prior.price === c.price && prior.unitCost === c.unitCost))
+                throw new DemoError(409, "Fiziki envanterde bu ürün kodu zaten kullanılıyor.");
+            } else s.physical.push({id: c.id, sku: c.sku, name: c.name, barcode: c.barcode, price: c.price, unitCost: c.unitCost,
+              received: c.quantity, countedAt: clock(), revision: newId()});
+          }
+          return reply({panel: panel(), saleId});
+        } catch (e) { return failure(e, {status: 503, error: "Kayıt doğrulanamadı. Aynı formu tekrar gönderin."}); }
+      },
+    },
+    stockSync: {
+      read: async () => reply(s.sync),
+      async run() {
+        const finishedAt = clock();
+        s.sync = {running: false, finishedAt, stores: s.stores.map(c => {
+          let linked = 0, sent = 0;
+          for (const product of c.products) {
+            const {quantity, physical} = available(product);
+            if (!physical || quantity === null) continue;
+            linked++;
+            if (product.quantity !== quantity) { product.quantity = quantity; sent++; }
+          }
+          if (sent) Object.assign(c, {revision: newId(), syncedAt: finishedAt});
+          const detail = sent ? sent + " ilan gönderildi." : linked ? linked + " ilanın stoğu fiziki adetle eşleşiyor." : "Fiziki sayımı girilmiş eşleşen SKU bekleniyor.";
+          return {channel: c.channel, account: c.label, state: sent || linked ? "matched" as const : "waiting" as const, detail, updatedAt: finishedAt};
+        })};
+        return reply(s.sync);
+      },
+    },
+    async management({view, body}) {
+      if (body === undefined) {
+        if (view === "cockpit") return reply({entries: s.entries, commissions: report(false), revisions: storeRevisions(channels())});
+        return reply({entries: s.entries});
+      }
+      const input = managementCommand.safeParse(json(body));
+      if (!input.success) return reply({error: "Tutar veya rapor alanları geçersiz."}, 400);
+      const c = input.data;
+      if (c.action === "order-profits") {
+        const stores = channels(), shipments = stores.flatMap(st => st.orders.map(o => ({...o, account: st.label})));
+        const revisions = storeRevisions(stores);
+        if (!shipments.length) return reply({profits: {}, revisions, charges: {}});
+        const commissions = report(true), products = stores.flatMap(st => st.products);
+        return reply({profits: calculateOrderProfits(shipments, products, s.entries, commissions), revisions,
+          charges: calculateOrderCharges(shipments, products, s.entries, commissions)});
+      }
+      const shop = store(c.channel, c.account);
+      if (!shop) return reply({error: "Bağlı mağaza bulunamadı."}, 404);
+      if (c.action === "invoice" || c.invoice) return reply({error: "Örnek çalışma alanında kargo faturası sorgulanmaz. Doğrulanmış tutarı elle girin."}, 422);
+      const {orders, products} = shop, order = orders.find(o => o.id === c.key && o.currency === c.currency);
+      if (c.kind === "cost") {
+        if (c.effective !== startOfDay(c.effective) || !products.some(p => p.sku === c.key && p.currency === c.currency) &&
+          !orders.some(o => o.currency === c.currency && o.lines?.some(l => l.sku === c.key)))
+          return reply({error: "Ürün kodu, para birimi veya maliyet tarihi doğrulanamadı."}, 422);
+      } else if (c.effective !== 0 || (c.kind === "freight" ? !order : !orders.some(o => o.currency === c.currency &&
+        o.lines?.some(l => lineKey(o.id, l.id) === c.key && (c.kind !== "sales-line" || l.sales === null && l.units !== null))))) {
+        return reply({error: "Gönderi veya ürün satırı bulunamadı."}, 422);
+      }
+      const same = (x: ReportEntry) => x.channel === c.channel && x.account === c.account && x.currency === c.currency && x.kind === c.kind && x.key === c.key && x.effective === c.effective;
+      const prior = s.entries.find(same);
+      if (c.revision ? prior?.revision !== c.revision : prior) return reply({error: "Bu kayıt zaten mevcut veya başka oturumda değişti. Listeyi yenileyin."}, 409);
+      const entry: ReportEntry = {channel: c.channel, account: c.account, currency: c.currency, kind: c.kind, key: c.key, effective: c.effective,
+        amount: c.amount, source: "Elle doğrulandı", revision: newId()};
+      s.entries = [...s.entries.filter(x => !same(x)), entry];
+      return reply({entry});
+    },
+    async commissions(body) {
+      if (body === undefined) return reply({rules: [...s.rules].sort((a, b) => b.from - a.from), mappings: s.mappings});
+      const input = commissionCommand.safeParse(json(body));
+      if (!input.success) return reply({error: "Komisyon formundaki alanları kontrol edin."}, 400);
+      const c = input.data;
+      if (c.action === "close") {
+        const r = s.rules.find(x => x.id === c.id && x.revision === c.revision && x.from < c.until && (x.until === null || c.until < x.until));
+        if (!r) return reply({error: "Bitiş tarihini ve kaydın hâlâ güncel olduğunu kontrol edin."}, 409);
+        Object.assign(r, {until: c.until, revision: newId()});
+        return reply({saved: true});
+      }
+      const stores = channels();
+      if (c.action === "report") return reply({results: report(true), revisions: storeRevisions(stores)});
+      if (c.action === "verify") {
+        for (const st of stores) for (const o of st.orders) {
+          const shipment = {...o, account: st.label}, l = o.lines?.find(x => commissionKey(shipment, x) === c.key);
+          if (!l) continue;
+          if (o.status === "pending" || l.currency && l.currency !== o.currency) return reply({error: "Sipariş satırı doğrulanamadı."}, 422);
+          if (commissionSnapshot(shipment, l) !== c.snapshot) return reply({error: "Sipariş satırı değişti. Raporu yenileyin."}, 409);
+          const fact = s.facts.get(c.key);
+          if ((fact?.revision ?? null) !== c.revision) return reply({error: "Kesinti kaydı başka bir oturumda değişti. Raporu yenileyin."}, 409);
+          s.facts.set(c.key, {...fact, key: c.key, at: shipment.at, amount: c.amount, reference: c.reference, snapshot: c.snapshot, revision: newId()});
+          return reply({saved: true});
+        }
+        return reply({error: "Sipariş satırı bulunamadı."}, 404);
+      }
+      const shop = stores.find(st => st.channel === c.channel && st.label === c.account);
+      if (!shop) return reply({error: "Bağlı mağaza bulunamadı."}, 404);
+      if (c.action === "map") {
+        if (!shop.products.some(p => p.id === c.productId)) return reply({error: "Ürün mağaza kataloğunda bulunamadı."}, 404);
+        const {action: _, ...mapping} = c;
+        s.mappings = [...s.mappings.filter(m => !(m.channel === c.channel && m.account === c.account && m.productId === c.productId)), mapping];
+        return reply({saved: true});
+      }
+      if (c.until !== null && c.until <= c.from || c.maximum !== null && c.maximum <= c.minimum)
+        return reply({error: "Bitiş, başlangıçtan ve üst fiyat, alt fiyattan büyük olmalı."}, 422);
+      const overlap = s.rules.some(x => x.channel === c.channel && x.account === c.account && x.categoryId === c.categoryId && x.currency === c.currency &&
+        (x.until === null || c.from < x.until) && (c.until === null || x.from < c.until) &&
+        (x.basis !== c.basis || (x.maximum === null || c.minimum < x.maximum) && (c.maximum === null || x.minimum < c.maximum)));
+      if (overlap) return reply({error: "Aynı mağaza, kategori ve para biriminde çakışan bir dönem veya fiyat aralığı var."}, 409);
+      const {action: _, ...rule} = c;
+      s.rules.push({...rule, id: newId(), revision: newId()});
+      return reply({saved: true}, 201);
+    },
+    async profits(body) {
+      if (body === undefined) return reply({records: [...s.profits].sort((a, b) => a.sku.localeCompare(b.sku) || a.channel.localeCompare(b.channel))});
+      const input = profitCommand.safeParse(json(body));
+      if (!input.success) return reply({error: "Ürün, tutar, oran veya adet geçersiz. Girdiğiniz değerleri kontrol edin."}, 400);
+      const m = input.data, prior = s.profits.find(r => r.id === m.id);
+      const stale = () => reply({error: "Bu analiz başka bir oturumda değişti. Güncel kaydı yeniden açın."}, 409);
+      if (m.action === "remove") {
+        if (prior && prior.revision !== m.revision) return stale();
+        s.profits = s.profits.filter(r => r.id !== m.id);
+        return reply({removed: m.id});
+      }
+      const entry = {...m.entry, account: m.entry.account || undefined};
+      if (entry.account && (entry.channel === "manual" || !store(entry.channel, entry.account)) &&
+        (!m.revision || prior?.account !== entry.account || prior?.channel !== entry.channel)) return reply({error: "Analiz için seçilen mağaza bulunamadı."}, 422);
+      if (m.revision ? prior?.revision !== m.revision : prior) return stale();
+      if (s.profits.some(r => r.id !== m.id && r.sku === entry.sku && r.channel === entry.channel && (r.account ?? "") === (entry.account ?? "") && r.currency === entry.currency))
+        return reply({error: "Bu ürün kodu, mağaza ve para birimi için bir analiz zaten var. Rapordaki mevcut kaydı düzenleyin."}, 409);
+      const record: ProfitRecord = {...entry, id: m.id, revision: newId()};
+      s.profits = [...s.profits.filter(r => r.id !== m.id), record];
+      return reply({record});
+    },
+    market: {
+      async search(query) {
+        const text = exampleText(query);
+        const product = text ? channels().flatMap(c => c.products).concat(panel().products)
+          .find(p => exampleText(p.name) === text || !!p.barcode && p.barcode === text) : undefined;
+        const result = product ? exampleMarket({...product, example: true, priceBasis: "net"} as Product, clock()) : null;
+        if (!result) return {ok: false, reply: {error: "Bu arama için örnek teklif yok. Örnek katalogdaki bir ürünün adını veya barkodunu arayın.", code: "no_example"}};
+        return {ok: true, reply: structuredClone({result})};
+      },
+      records: async () => structuredClone(s.profits),
+    },
+    async scenario() {
+      const data: ScenarioData = {records: structuredClone(s.profits), rules: structuredClone(s.rules), mappings: structuredClone(s.mappings)};
+      return data;
+    },
+  };
+  const samples = Object.fromEntries((Object.keys(names) as Channel[]).map(channel => [channel, [
+    ...s.samples.filter(x => x.channel === channel).map(x => ({account: x.account, label: x.account})),
+    {account: failingSample, label: failingSample + " (hata örneği)"},
+  ]])) as Record<Channel, {account: string; label: string}[]>;
+  return {client, samples, initialTime: start, initial: {channels: channels(), panel: panel()},
+    /** Test ve hata ayıklama için anlık görüntü (kopya). */
+    peek: () => structuredClone({channels: channels(), panel: panel(), rules: s.rules, entries: s.entries}),
+    stores: () => s.stores.map(c => storeKey(c.channel, c.label))};
+}

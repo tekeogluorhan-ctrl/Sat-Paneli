@@ -1,14 +1,17 @@
-// Statik demo giriş noktası (#35). Yalnızca örnek veriler ve tarayıcıda çalışan hesaplar; sunucu, kimlik veya ağ kodu yok.
+// Statik demo giriş noktası (#35, #48). Üretim panelinin ortak bileşenleri, bellek içi örnek çalışma alanıyla; sunucu,
+// kimlik veya ağ kodu yok. Stil sırası üretimdeki `app/layout.tsx` ile aynıdır.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../app/globals.css";
 import "../app/inventory.css";
+import "../app/direct-sales.css";
+import "../app/order-detail.css";
 import "../app/market-analysis.css";
 import "../app/profit/profit.css";
-import "../app/order-detail.css";
 import "../app/management/management.css";
 import "../app/management/sales-lines.css";
 import "../app/cockpit.css";
+import "../app/commissions/commissions.css";
 import "./demo.css";
 import DemoApp from "./demo-app";
 

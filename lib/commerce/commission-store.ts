@@ -1,8 +1,8 @@
 import { and, eq, getTableColumns, gte, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { commissionRules as rules, commissionCategories as categories, commissionFacts as facts } from "@/db/schema";
-import { commissionEligible, commissionKey, commissionProduct, commissionReview, commissionSnapshot,
-  categoryFor, hasRefund, selectCommissionRule, type CategoryMapping, type CommissionResult, type CommissionRule } from "./commission";
+import { commissionCandidates, commissionKey, commissionOutcomes, commissionShipments, commissionSnapshot,
+  type CategoryMapping, type CommissionFact, type CommissionResult, type CommissionRule } from "./commission";
 import { type Shipment, type SalesLine } from "./management";
 import type { Connected } from "./model";
 
@@ -72,26 +72,14 @@ export async function saveVerifiedCommission(owner:string,s:Shipment,l:SalesLine
  * sonucu döner (source "rule", tahmini).
  */
 export async function readCommissionReport(owner:string,connections:Connected[],{pin=true}:{pin?:boolean}={}):Promise<CommissionResult[]>{
-  const shipments=connections.flatMap(c=>c.orders.filter(o=>o.status!=="pending").map(o=>({
-    shipment:{...o,account:c.label},products:c.products,
-  })));
+  const shipments=commissionShipments(connections);
   if(!shipments.length)return [];
   const db=getDb(),first=Math.min(...shipments.map(s=>s.shipment.at));
   const [{rules:available,mappings},saved]=await Promise.all([
     commissionSettings(owner),db.select().from(facts).where(and(eq(facts.owner,owner),gte(facts.at,first))),
   ]);
-  const byId=new Map(available.map(rule=>[rule.id,rule]));
-  const pinned=new Map(saved.map(fact=>[fact.key,fact]));
-  const candidates=shipments.flatMap(({shipment,products})=>(shipment.lines??[]).map(line=>{
-    const key=commissionKey(shipment,line);
-    const category=line.category??categoryFor(commissionProduct(shipment,line,products),shipment,mappings);
-    let rule:CommissionRule|undefined;
-    if(category&&commissionEligible(shipment,line)&&!hasRefund(shipment,line)&&line.units!==null&&!pinned.get(key)?.ruleId){
-      rule=selectCommissionRule(available,{...shipment,categoryId:category.id, at:shipment.commissionAt??shipment.at,
-        units:line.units,net:line.sales,gross:line.commissionGross??null});
-    }
-    return {key,shipment,line,category,rule};
-  }));
+  const pinned=new Map<string,CommissionFact>(saved.map(fact=>[fact.key,fact]));
+  const candidates=commissionCandidates(shipments,available,mappings,pinned);
   const inserts=pin?candidates.flatMap(c=>c.rule?[{key:c.key,at:c.shipment.at,ruleId:c.rule.id}]:[]):[];
   if(inserts.length){
     // One JSON binding per chunk stays within the D1 bind limit for multi-line orders.
@@ -107,14 +95,5 @@ export async function readCommissionReport(owner:string,connections:Connected[],
     const current=await db.select().from(facts).where(and(eq(facts.owner,owner),gte(facts.at,first)));
     for(const fact of current)pinned.set(fact.key,fact);
   }
-  return candidates.map(({key,shipment,line,category,rule:selected})=>{
-    const fact=pinned.get(key),rule=fact?.ruleId?byId.get(fact.ruleId):pin?undefined:selected;
-    const result=commissionReview(shipment,line,rule,category);
-    if(fact?.amount!=null&&fact.snapshot===result.snapshot){
-      return {...result,amount:fact.amount,source:"verified",reason:undefined,verifiedNote:fact.reference??undefined,
-        revision:fact.revision??undefined};
-    }
-    if(fact?.revision)return {...result,amount:null,source:"missing",reason:"Satış değişti, kesinti yeniden teyit edilmeli",revision:fact.revision};
-    return result;
-  });
+  return commissionOutcomes(candidates,pinned,available,pin);
 }

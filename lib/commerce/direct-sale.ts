@@ -1,4 +1,4 @@
-import { recordKey, salesNames, type Connected, type Product, type StockSource } from "./model";
+import { recordKey, salesNames, type Connected, type Product, type SalesChannel, type StockSource } from "./model";
 import type { Shipment } from "./management";
 
 export const directAccount = "İşletme stoğu";
@@ -47,4 +47,24 @@ export function netDirectSale(gross:number, vatBp:number|null):number|null {
   if(vatBp===null)return null;
   const divisor=BigInt(10_000+vatBp);
   return Number((BigInt(gross)*BigInt(10_000)+divisor/BigInt(2))/divisor);
+}
+
+/** Kayıtlı doğrudan satışın sipariş görünümü (#48'de direct-store.ts'ten ayrıldı; panel ve statik demo ortak). */
+export type DirectSaleRecord = {id:string; sourceChannel:SalesChannel; sourceAccount:string; currency:string; at:number; lines:DirectSaleLine[]};
+export function directSaleOrder(sale:DirectSaleRecord):Shipment {
+  const source={channel:sale.sourceChannel,account:sale.sourceAccount};
+  const lines=sale.lines.map(line=>{
+    const gross=line.price*line.units;
+    return {
+      id:line.productId,variant:line.productId,name:line.name,sku:line.sku,barcode:line.barcode,
+      ordered:line.units,units:line.units,shippedValue:gross,unitCost:line.unitCost,
+      sales:netDirectSale(gross,line.vatBp),currency:sale.currency,
+    };
+  });
+  return {
+    id:sale.id,number:"DS-"+sale.id.replaceAll("-","").slice(0,12).toUpperCase(),channel:"manual",
+    account:stockSourceName(source),stockSource:source,at:sale.at,status:"delivered",
+    currency:sale.currency,amount:lines.reduce((sum,line)=>sum+line.shippedValue,0)/100,
+    raw:"Elden teslim",title:lines[0].name,sku:lines[0].sku,lines,customerShipping:0,
+  };
 }

@@ -1,4 +1,4 @@
-import type { Channel, Product, ProductCategory, StockSource } from "./model";
+import type { Channel, Connected, Product, ProductCategory, StockSource } from "./model";
 import type { SalesLine, Shipment } from "./management";
 
 export type Shop = {channel:Channel; account:string};
@@ -85,4 +85,43 @@ export function commissionTotals(rows:{profit:number|null;sales:number|null;comm
     if(row.commission?.source==="rule")estimated++;
   }
   return {complete,estimated,commission,profit,known,margin:sales>0?100*profit/sales:null};
+}
+
+// ── Komisyon raporu değerlendirmesi (#48'de commission-store.ts'ten ayrıldı) ─────────────────────────────────────
+// Üretim (D1 kayıtlarıyla) ve statik demo (bellekteki kayıtlarla) aynı adımları kullanır. Öncelik: geçerli doğrulanmış
+// kesinti → sabitlenmiş kural → seçilen kural (tahmini).
+/** Satır kaydı: sabitlenmiş kural ve/veya doğrulanmış kesinti. */
+export type CommissionFact={key:string;ruleId?:string|null;amount?:number|null;reference?:string|null;snapshot?:string|null;revision?:string|null};
+export type CommissionCandidate={key:string;shipment:Shipment;line:SalesLine;category:ProductCategory|undefined;rule:CommissionRule|undefined};
+/** Komisyonu değerlendirilecek paketler (onay bekleyenler hariç), mağaza kataloğuyla. */
+export const commissionShipments=(connections:Connected[])=>connections.flatMap(c=>c.orders.filter(o=>o.status!=="pending").map(o=>({
+  shipment:{...o,account:c.label} as Shipment,products:c.products,
+})));
+/** Her satır için kategori ve (sabitlenmemişse) seçilen kural. */
+export function commissionCandidates(shipments:{shipment:Shipment;products:Product[]}[],available:CommissionRule[],mappings:CategoryMapping[],
+  pinned:Map<string,CommissionFact>):CommissionCandidate[]{
+  return shipments.flatMap(({shipment,products})=>(shipment.lines??[]).map(line=>{
+    const key=commissionKey(shipment,line);
+    const category=line.category??categoryFor(commissionProduct(shipment,line,products),shipment,mappings);
+    let rule:CommissionRule|undefined;
+    if(category&&commissionEligible(shipment,line)&&!hasRefund(shipment,line)&&line.units!==null&&!pinned.get(key)?.ruleId){
+      rule=selectCommissionRule(available,{...shipment,categoryId:category.id, at:shipment.commissionAt??shipment.at,
+        units:line.units,net:line.sales,gross:line.commissionGross??null});
+    }
+    return {key,shipment,line,category,rule};
+  }));
+}
+/** Satır sonuçları: `pin` ise yalnızca sabitlenmiş kural, değilse seçilen kural (salt okunur, tahmini) uygulanır. */
+export function commissionOutcomes(candidates:CommissionCandidate[],pinned:Map<string,CommissionFact>,available:CommissionRule[],pin:boolean):CommissionResult[]{
+  const byId=new Map(available.map(rule=>[rule.id,rule]));
+  return candidates.map(({key,shipment,line,category,rule:selected})=>{
+    const fact=pinned.get(key),rule=fact?.ruleId?byId.get(fact.ruleId):pin?undefined:selected;
+    const result=commissionReview(shipment,line,rule,category);
+    if(fact?.amount!=null&&fact.snapshot===result.snapshot){
+      return {...result,amount:fact.amount,source:"verified",reason:undefined,verifiedNote:fact.reference??undefined,
+        revision:fact.revision??undefined};
+    }
+    if(fact?.revision)return {...result,amount:null,source:"missing",reason:"Satış değişti, kesinti yeniden teyit edilmeli",revision:fact.revision};
+    return result;
+  });
 }

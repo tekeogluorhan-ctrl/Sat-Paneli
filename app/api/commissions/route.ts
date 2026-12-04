@@ -1,32 +1,16 @@
 import { storeRevisions } from "@/lib/commerce/sales-lines";
-import { channelIds } from "@/lib/commerce/model";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { commissionKey, commissionSnapshot } from "@/lib/commerce/commission";
 import { closeCommissionRule, commissionSettings, readCommissionReport, saveCategoryMapping,
   saveCommissionRule, saveVerifiedCommission } from "@/lib/commerce/commission-store";
-import { startOfDay } from "@/lib/commerce/model";
-import { maxMoney } from "@/lib/commerce/profit";
 import { listChannels } from "@/lib/commerce/storage";
-import { z } from "zod";
+import type { z } from "zod";
+import { commissionCommand } from "@/lib/commerce/panel-commands";
 
 export const dynamic="force-dynamic";
 const respond=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
 const fail=(error:string,status:number)=>respond({error},status);
-const shop=z.object({channel:z.enum(channelIds),account:z.string().min(1).max(255)});
-const category=z.object({categoryId:z.string().trim().min(1).max(220),categoryName:z.string().trim().min(1).max(150)});
-const amount=z.number().int().min(0).max(maxMoney);
-const date=z.number().int().min(0).max(Date.UTC(9999,11,31)).refine(n=>n===startOfDay(n));
-const bp=z.number().int().min(0).max(10000);
-const inputSchema=z.discriminatedUnion("action",[
-  shop.merge(category).extend({action:z.literal("save"),currency:z.string().regex(/^[A-Z]{3}$/),
-    from:date,until:date.nullable(),minimum:amount,maximum:amount.nullable(),basis:z.enum(["net","gross"]),
-    rateBp:bp,includedVatBp:bp,note:z.string().trim().max(240)}).strict(),
-  z.object({action:z.literal("close"),id:z.string().uuid(),revision:z.string().uuid(),until:date}).strict(),
-  shop.merge(category).extend({action:z.literal("map"),productId:z.string().min(1).max(255)}).strict(),
-  z.object({action:z.literal("report")}).strict(),
-  z.object({action:z.literal("verify"),key:z.string().min(1).max(1350),amount,
-    snapshot:z.string().min(1).max(420),reference:z.string().trim().min(1).max(180),revision:z.string().uuid().nullable()}).strict(),
-]);
+const inputSchema=commissionCommand;
 
 export async function GET(){
   const user=await getChatGPTUser();
