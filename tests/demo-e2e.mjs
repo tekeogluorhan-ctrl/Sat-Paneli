@@ -355,6 +355,75 @@ async function run(label, options) {
   const forbiddenSales = await buttons();
   log(forbiddenSales.length === 0, tag + "Satış satırları salt okunur " + JSON.stringify(forbiddenSales));
 
+  // Genel Bakış kokpiti (#46): panelle aynı bileşen ve hesap; her sayı örnek filtreli listeyi açar, kart = dip toplam.
+  const openOverview = async () => {
+    await page.getByRole("link", {name: "Genel bakış"}).click();
+    await page.getByRole("heading", {level: 1, name: "Genel bakış"}).waitFor();
+  };
+  await openOverview();
+  const areas = page.locator(".cockpit-area");
+  const titles = await areas.locator("h2").allTextContents();
+  const boxes = await areas.evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width}; }));
+  const stacked = boxes.length === 3 && boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y && boxes.every(b => Math.abs(b.x - boxes[0].x) < 1);
+  const row = boxes.length === 3 && boxes.every(b => Math.abs(b.y - boxes[0].y) < 1) && boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x;
+  log(JSON.stringify(titles) === JSON.stringify(["Net kâr", "Bugün yapılacaklar", "Eksik giderler"]) && (mobile ? stacked : row),
+    tag + "kokpit: " + (mobile ? "360 px'te alt alta Net kâr → Bugün yapılacaklar → Eksik giderler" : "masaüstünde üç alan yan yana") + " " + JSON.stringify(titles));
+  const cardProfit = (await text("[data-cockpit=profit]")).trim();
+  const cardCoverage = (await text("[data-cockpit=coverage]")).replace(/\s+/g, " ").trim();
+  log(cardProfit === "₺523,40" && cardCoverage === "7 / 9 satır hesaplandı · 3 tahmini", tag + "kokpit: net kâr ₺523,40 · 7 / 9 satır · 3 tahmini " + JSON.stringify([cardProfit, cardCoverage]));
+  const item = (name) => page.locator(".cockpit-item").filter({hasText: name});
+  const itemValue = async (name) => ((await item(name).locator(".cockpit-item-value").textContent()) ?? "").trim();
+  const counts = {open: await itemValue("Hazırlanacak sipariş"), stock: await itemValue("Stok farkı"), loss: await itemValue("Zarar eden"),
+    cost: await itemValue("Alış maliyeti"), shipping: await itemValue("Satıcı kargosu"), commission: await itemValue("Komisyon")};
+  log(JSON.stringify(counts) === JSON.stringify({open: "1", stock: counts.stock, loss: "1", cost: "2", shipping: "0", commission: "0"})
+    && /2 satırda gider eksik/.test(await text(".cockpit-missing")), tag + "kokpit: 1 hazırlanacak, 1 zarar, 2 eksik maliyet, kargo/komisyon eksiği 0 " + JSON.stringify(counts));
+  log(await overflow() <= 0, tag + "kokpit yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-kokpit.png"), fullPage: true});
+  const footer = async () => ((await page.locator(mobile ? ".sales-line-card-total" : ".sales-lines-table tfoot").textContent()) ?? "").replace(/\s+/g, " ");
+  const focus = async () => page.getByLabel("Satır kapsamı").inputValue();
+  // Net kâr kartı → Satış satırları, aynı dönem ve para birimi; dip toplam kartla aynı.
+  await page.locator(".cockpit-profit-card").click();
+  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
+  const coverageFooter = await footer();
+  log(await focus() === "coverage" && coverageFooter.includes("₺523,40") && /7 \/ 9 satırda kâr hesaplandı · 3 tahmini/.test(coverageFooter) && /9 satır/.test(coverageFooter),
+    tag + "kokpit → Satış satırları: kapsam filtresi, dip toplam ₺523,40 · 7 / 9 · 3 tahmini");
+  log(await page.getByLabel("Satır para birimi").inputValue() === "TRY", tag + "kokpit → Satış satırları: para birimi TRY taşınır");
+  await page.screenshot({path: path.join(shotDir, label + "-kokpit-net-kar-listesi.png"), fullPage: true});
+  // Eksik alış maliyeti → yalnızca maliyeti boş satırlar.
+  await openOverview();
+  await item("Alış maliyeti").click();
+  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
+  const costRows = await lines.count();
+  const costCells = [];
+  for (let i = 0; i < costRows; i++) costCells.push(await field(lines.nth(i), "Toplam alış maliyeti"));
+  log(await focus() === "missing-cost" && costRows === 2 && costCells.every(c => c === "—") && await lines.filter({hasText: "Keten peçete"}).count() === 2
+    && /Filtre toplamı · 2 satır/.test(await footer()), tag + "kokpit → eksik alış maliyeti: 2 satır, ikisi de maliyetsiz " + JSON.stringify(costCells));
+  // Zarar eden satırlar → kârı hesaplanabilen negatif satır.
+  await openOverview();
+  await item("Zarar eden").click();
+  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
+  log(await focus() === "loss" && await lines.count() === 1 && (await field(lines.first(), "Net kâr/zarar")).startsWith("-₺55,00"),
+    tag + "kokpit → zarar eden satırlar: tam iade, kâr -₺55,00 " + JSON.stringify(await field(lines.first(), "Net kâr/zarar")));
+  // Hazırlanacak sipariş → örnek hazırlanıyor siparişi.
+  await openOverview();
+  await item("Hazırlanacak sipariş").click();
+  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
+  log(await focus() === "open" && await lines.count() === 1 && await lines.filter({hasText: "ÖRN-2051"}).count() === 1, tag + "kokpit → hazırlanacak: ÖRN-2051");
+  log(await overflow() <= 0, tag + "kokpit hedef listesi yatay taşma " + await overflow());
+  // Menüden Yönetim Raporu açılışı hedef filtreyi taşımaz.
+  await page.getByRole("link", {name: "Yönetim Raporu"}).click();
+  log(await focus() === "all", tag + "menüden açılan Satış satırları varsayılan kapsamda");
+  // Stok farkı → Ürünler ve stok, aynı filtre ve aynı sayı.
+  await openOverview();
+  await item("Stok farkı").click();
+  await page.getByRole("heading", {level: 1, name: "Ürünler ve stok"}).waitFor();
+  const diffButton = page.locator(".inventory-filter-diff");
+  log((await diffButton.getAttribute("aria-pressed")) === "true" && ((await diffButton.locator("b").textContent()) ?? "").trim() === counts.stock,
+    tag + "kokpit → stok farkı: Ürünler ve stok “Stok farkı” filtresi, sayı " + counts.stock);
+  await openOverview();
+  const forbiddenCockpit = await buttons();
+  log(forbiddenCockpit.length === 0, tag + "kokpit salt okunur " + JSON.stringify(forbiddenCockpit));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });
