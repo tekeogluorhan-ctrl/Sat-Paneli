@@ -22,3 +22,21 @@ export function gitState(dir) {
     return {top: path.resolve(top), head: git("rev-parse", "HEAD"), dirty: git("status", "--porcelain", "--untracked-files=all")};
   } catch { return null; }
 }
+
+/**
+ * Bir commit'in Git ağacındaki dosyalar: [{name, data}] blob baytlarıyla (çalışma dizini okunmaz). Yalnızca normal dosya
+ * blob'ları (mod 100644) kabul edilir; çalıştırılabilir dosya, sembolik bağ, alt modül veya başka tür `problems` içinde
+ * döner ve dosya listesine alınmaz.
+ */
+export function readCommitTree(dir, commit) {
+  const git = (args, encoding = "utf8") => execFileSync("git", ["-C", dir, ...args], {encoding, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024});
+  const files = [], problems = [];
+  const listing = git(["ls-tree", "-r", "-z", "--full-tree", commit]);
+  for (const line of listing.split("\0").filter(Boolean)) {
+    const tab = line.indexOf("\t");
+    const [mode, type, oid] = line.slice(0, tab).split(" "), name = line.slice(tab + 1);
+    if (type !== "blob" || mode !== "100644") { problems.push(`Sites commit'inde desteklenmeyen Git dosya türü: ${name} (${type} ${mode})`); continue; }
+    files.push({name, data: git(["cat-file", "blob", oid], "buffer")});
+  }
+  return {files: files.sort((a, b) => a.name < b.name ? -1 : 1), problems};
+}

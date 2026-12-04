@@ -4,6 +4,7 @@
 // bayt bayt kopyalanır, `.openai/hosting.json` scripts/demo-package.mjs içindeki tek tanımdan (demo kimliği +
 // not_found_handling "none") yazılır. Sites ağacında `.git`, `.openai/hosting.json` ve `dist/` dışında dosya varsa hiçbir
 // şey yazılmaz. Commit ve push operatöre bırakılır; ardından: npm run pack:demo -- --source-dir <aynı klasör>.
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +37,9 @@ if (!dist.length) die("dist-demo/ boş.");
 const foreign = readTree(sourceDir).filter(f => !isSourceEntry(f.name) && !f.name.startsWith("dist/"));
 if (foreign.length) die("Sites ağacında yayımlanmayacak dosya var; Sites kaynak dalından kaldırın: " + foreign.map(f => f.name).join(", "));
 
+// Git'in yok saydığı dist/ commit'e girmez; arşiv yalnızca commit ağacından üretildiği için baştan durdurulur.
+const ignored = spawnSync("git", ["-C", sourceDir, "check-ignore", "-q", "--no-index", "dist/index.html", hostingName]);
+if (ignored.status === 0) die("Sites deposu dist/ veya " + hostingName + " dosyasını yok sayıyor (.gitignore / info/exclude); bu dosyalar commit'e girmeli.");
 rmSync(path.join(sourceDir, "dist"), {recursive: true, force: true});
 for (const f of dist) { const p = path.join(sourceDir, "dist", f.name); mkdirSync(path.dirname(p), {recursive: true}); writeFileSync(p, f.data); }
 const hosting = Buffer.from(hostingJson(projectId));

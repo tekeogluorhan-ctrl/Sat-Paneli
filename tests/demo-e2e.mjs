@@ -11,7 +11,9 @@
 // 5. Ayrı Sites kaynağı (#40): geçici bir git deposu demo Sites kaynak dalını taklit eder. prepare:demo-source incelenen
 //    derlemeyi ve Sites manifestini yazar, commit Sites SHA'sını üretir; pack:demo --source-dir bu SHA'yla son TAR'ı
 //    üretir; kapı --commit Sites SHA, --reviewed GitHub SHA ve --source-dir ile geçer. Yanlış SHA, kaynak ağacı vermeden
-//    farklı SHA, kirli ağaç, sonradan değişen Sites commit'i ve yayımlanmayacak dosya reddedilir.
+//    farklı SHA, kirli ağaç, sonradan değişen Sites commit'i ve yayımlanmayacak dosya reddedilir. Arşiv ve kapı çalışma
+//    dizinini değil Sites HEAD commit'inin blob'larını kullanır: çalışma dizininde olup commit'te olmayan (yok sayılan)
+//    dist/ ve sembolik bağ reddedilir.
 // Ağ dışına çıkmaz. Playwright ortamda kurulu olmalıdır (require("playwright")).
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +22,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkDemoArchive, hostingName, manifestName, readTar, sha256 } from "../scripts/demo-package.mjs";
+import { checkDemoArchive, demoEntries, hostingName, manifestName, readTar, sha256, writeTar } from "../scripts/demo-package.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const testId = "appgprj_0123456789abcdef0123456789abcdef";
@@ -92,6 +94,44 @@ if (approvedDemoId) {
     log(sha256(readFileSync(siteTar)) === siteHash, "Sites SHA'lı son TAR denetimlerden sonra değişmedi");
   }
   rmSync(sitesDir, {recursive: true, force: true});
+
+  // Çalışma dizininde var, HEAD'de yok: HEAD yalnız Sites manifestini içerir; dist/ Git'çe yok sayılır (info/exclude).
+  const ignoredDir = mkdtempSync(path.join(tmpdir(), "demo-sites-yoksayilan-"));
+  const igit = (...a) => execFileSync("git", ["-C", ignoredDir, "-c", "user.name=demo", "-c", "user.email=demo@example.test", "-c", "commit.gpgsign=false", ...a], {encoding: "utf8"}).trim();
+  igit("init", "-q");
+  writeFileSync(path.join(ignoredDir, ".git/info/exclude"), "dist/\n");
+  log(/yok sayıyor/.test(node("prepare-demo-source.mjs", "--source-dir", ignoredDir).stderr), "Sites hazırlığı: Git'in yok saydığı dist/ baştan reddedilir");
+  // Operatör dosyaları elle koymuş: manifest commit'te, dist/ yalnız çalışma dizininde; git status temiz görünür.
+  const built = readFileSync(path.join(root, "dist-demo/index.html"));
+  mkdirSync(path.join(ignoredDir, ".openai")); mkdirSync(path.join(ignoredDir, "dist/assets"), {recursive: true});
+  writeFileSync(path.join(ignoredDir, hostingName), readFileSync(path.resolve(root, info.hosting)).toString().replace(testId, approvedDemoId));
+  execFileSync("cp", ["-R", path.join(root, "dist-demo/."), path.join(ignoredDir, "dist")]);
+  igit("add", "-A"); igit("commit", "-q", "-m", "yalnız manifest");
+  const headOnly = igit("rev-parse", "HEAD");
+  log(igit("ls-tree", "-r", "--name-only", "HEAD") === hostingName && igit("status", "--porcelain") === "" && readFileSync(path.join(ignoredDir, "dist/index.html")).equals(built),
+    "kurgu: HEAD yalnız Sites manifesti, dist/ çalışma dizininde ve git status temiz");
+  const ignoredPack = node("pack-demo.mjs", "--source-dir", ignoredDir, "--reviewed", commit, "--out-dir", path.join(workDir, "yoksayilan"));
+  log(ignoredPack.status === 1 && /eksik derleme dosyası: dist\/index\.html/.test(ignoredPack.stderr), "pack:demo --source-dir: çalışma dizininde olup HEAD'de olmayan dist/ ile TAR üretilmez");
+  // Çalışma dizininden (eski davranış) üretilmiş TAR: kapı HEAD blob'larıyla karşılaştırır ve reddeder.
+  const fromWorkdir = writeTar(demoEntries({dist: execFileSync("find", [path.join(ignoredDir, "dist"), "-type", "f"], {encoding: "utf8"}).trim().split("\n")
+    .map(p => ({name: path.relative(path.join(ignoredDir, "dist"), p), data: readFileSync(p)})), projectId: approvedDemoId, commit: headOnly}));
+  const workTar = path.join(workDir, "calisma-dizini.tar");
+  writeFileSync(workTar, fromWorkdir);
+  const workGate = node("publish-guard.mjs", "demo", "--archive", workTar, "--target", approvedDemoId, "--commit", headOnly, "--sha256", sha256(fromWorkdir), "--reviewed", commit, "--source-dir", ignoredDir);
+  log(workGate.status === 1 && /dist\/index\.html Sites kaynağında yok/.test(workGate.stdout) && !/GEÇTİ/.test(workGate.stdout),
+    "kapı: çalışma dizinindeki dist/ ile üretilmiş TAR, HEAD commit'inde olmadığı için reddedilir");
+  rmSync(ignoredDir, {recursive: true, force: true});
+
+  // Desteklenmeyen Git dosya türü: dist/ içinde sembolik bağ commit'lenmiş.
+  const linkDir = mkdtempSync(path.join(tmpdir(), "demo-sites-bag-"));
+  const lgit = (...a) => execFileSync("git", ["-C", linkDir, "-c", "user.name=demo", "-c", "user.email=demo@example.test", "-c", "commit.gpgsign=false", ...a], {encoding: "utf8"}).trim();
+  lgit("init", "-q");
+  log(node("prepare-demo-source.mjs", "--source-dir", linkDir).status === 0, "Sites hazırlığı (bağ kurgusu)");
+  execFileSync("ln", ["-s", "index.html", path.join(linkDir, "dist/assets/bag.js")]);
+  lgit("add", "-A"); lgit("commit", "-q", "-m", "bağ");
+  const linkPack = node("pack-demo.mjs", "--source-dir", linkDir, "--reviewed", commit, "--out-dir", path.join(workDir, "bag"));
+  log(linkPack.status === 1 && /desteklenmeyen Git dosya türü: dist\/assets\/bag\.js \(blob 120000\)/.test(linkPack.stderr), "pack:demo --source-dir: commit'teki sembolik bağ reddedilir");
+  rmSync(linkDir, {recursive: true, force: true});
 }
 
 // ── 2. Aynı arşivi sistemin tar aracıyla aç ve yalnızca açılan dosyaları sun ─────────────────────────────────
