@@ -316,6 +316,45 @@ async function run(label, options) {
   await page.reload();
   await page.getByRole("heading", {level: 1, name: "Ürün kârlılığı"}).waitFor();
 
+  // Yönetim Raporu → Satış Satırları (#44): ortak tablo, örnek iki ürünlü paket; ürün filtresi kargo payını ve kârı değiştirmez.
+  await page.getByRole("link", {name: "Yönetim Raporu"}).click();
+  await page.getByRole("heading", {level: 1, name: /Yönetim Raporu/}).waitFor();
+  const mobile = (options.viewport?.width ?? 1280) < 700;
+  const lines = page.locator(mobile ? ".sales-line-cards > li" : "tr.sales-line-row");
+  const lineOf = (product, order) => lines.filter({hasText: product}).filter({hasText: order}).first();
+  const field = async (row, label) => ((mobile
+    ? await row.locator("dl > div").filter({has: page.locator("dt", {hasText: new RegExp("^" + label + "$")})}).locator("dd").textContent()
+    : await row.locator("td[data-label='" + label + "']").textContent()) ?? "").replace(/\s+/g, " ").trim();
+  const kupa = () => lineOf("Taş seramik kupa", "ÖRN-2044");
+  const before = [await field(kupa(), "Satıcı kargo gideri"), await field(kupa(), "Net kâr/zarar"), await field(kupa(), "Komisyon"), await field(kupa(), "Toplam alış maliyeti")];
+  log(before[0] === "₺48,00" && before[1].startsWith("₺216,00") && before[2].startsWith("₺96,00") && before[3] === "₺440,00",
+    tag + "satış satırları: ₺800 + ₺400 paketinde kupa satırı kargo ₺48,00, maliyet ₺440,00, komisyon ₺96,00, kâr ₺216,00 " + JSON.stringify(before));
+  const tahta = lineOf("Meşe servis tahtası", "ÖRN-2044");
+  log(await field(tahta, "Satıcı kargo gideri") === "₺24,00" && /Tahmini/.test(await field(tahta, "Net kâr/zarar")), tag + "satış satırları: ikinci ürün kargo ₺24,00, orandan komisyonlu kâr “Tahmini”");
+  log(/ÖRN-FTR-000044/.test(await field(kupa(), "Fatura no")) && await field(lineOf("Amber kokulu mum", "ÖRN-2046"), "Fatura no") === "—"
+    && await field(lineOf("Amber kokulu mum", "ÖRN-2046"), "Kargo takip no") === "—", tag + "satış satırları: paylaşılmayan fatura ve takip no “—”");
+  log(await lines.filter({hasText: "Doğrudan satış"}).count() === 1, tag + "satış satırları: elden satış “Doğrudan satış” olarak görünür");
+  log(await page.locator(".sales-lines-coverage").filter({hasText: "1 kayıtta ürün satırı yok"}).count() === 1, tag + "satış satırları: ürün satırı olmayan kayıt için kapsam uyarısı");
+  if (!mobile) log(await page.locator(".sales-lines-table thead th").count() === 15, tag + "satış satırları: masaüstünde 15 sütun");
+  await page.getByPlaceholder("Ürün adı, SKU veya sipariş no ara").fill("seramik");
+  const after = [await field(kupa(), "Satıcı kargo gideri"), await field(kupa(), "Net kâr/zarar")];
+  log(JSON.stringify(after) === JSON.stringify(before.slice(0, 2)) && await lines.filter({hasText: "Meşe servis tahtası"}).count() === 0,
+    tag + "satış satırları: ürün filtresinde kargo payı ve kâr değişmez " + JSON.stringify(after));
+  log(/Filtre toplamı · 3 satır/.test((await page.locator(mobile ? ".sales-line-card-total" : ".sales-lines-table tfoot").textContent()) ?? ""), tag + "satış satırları: filtre toplamı filtrelenmiş satırları sayar");
+  await page.getByPlaceholder("Ürün adı, SKU veya sipariş no ara").fill("");
+  if (mobile) { await kupa().locator("summary").click(); await kupa().locator("details[open]").waitFor(); }
+  await page.screenshot({path: path.join(shotDir, label + "-satis-satirlari.png"), fullPage: true});
+  const dd = await page.locator(mobile ? ".sales-line-cards details[open] dd" : ".sales-lines").evaluateAll(els => els.filter(e => e.getBoundingClientRect().right > window.innerWidth + 1).length);
+  log(await overflow() <= 0 && dd === 0, tag + "Satış satırları yatay taşma " + await overflow());
+  if (mobile) await kupa().getByRole("button", {name: "Sipariş detayını aç"}).click();
+  else await kupa().click();
+  const order = page.getByRole("dialog");
+  await order.getByRole("heading", {name: "Sipariş detayı · ÖRN-2044"}).waitFor();
+  log(/Taş seramik kupa/.test((await order.textContent()) ?? ""), tag + "satış satırları: satır tıklaması doğru sipariş detayını açar");
+  await order.getByRole("button", {name: "Kapat", exact: true}).last().click();
+  const forbiddenSales = await buttons();
+  log(forbiddenSales.length === 0, tag + "Satış satırları salt okunur " + JSON.stringify(forbiddenSales));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });

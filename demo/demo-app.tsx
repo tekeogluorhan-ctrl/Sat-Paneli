@@ -1,21 +1,28 @@
 // Girişsiz, salt okunur statik demo (#35): Ürünler ve stok, Piyasa Analizi ve Ürün kârlılığı. PR #34'ün örnek
-// kataloğu, fiziki kartları, yerel teklifleri ve kârlılık girdileri tarayıcı belleğinde kullanılır. Canlı istemci
+// kataloğu, fiziki kartları, yerel teklifleri ve kârlılık girdileri tarayıcı belleğinde kullanılır. Yönetim Raporu →
+// Satış Satırları (#44) panelle aynı tablo bileşenini örnek satırlarla gösterir; sipariş detayı istemcisiz açılır. Canlı istemci
 // (`app/market-client.ts`) verilmez; kayıt, bağlantı, stok senkronu ve giriş akışı yoktur.
 import { useEffect, useMemo, useState } from "react";
-import { Boxes, Calculator, ChartNoAxesCombined, ChevronRight, FlaskConical, PanelLeft } from "lucide-react";
+import { Boxes, Calculator, ChartNoAxesCombined, ChevronRight, FlaskConical, ListOrdered, PanelLeft } from "lucide-react";
 import type { StockFilter } from "@/lib/commerce/inventory";
-import type { Product } from "@/lib/commerce/model";
+import type { Order, Product } from "@/lib/commerce/model";
 import { exampleCatalog, exampleProfitRecords, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { Brand } from "@/app/panel-ui";
 import { Inventory } from "@/app/inventory";
 import MarketAnalysis from "@/app/market-analysis";
 import { ProfitReport } from "@/app/profit/report";
+import { SalesLines } from "@/app/management/sales-lines";
+import { OrderDetailView } from "@/app/order-detail-view";
+import type { Shipment } from "@/lib/commerce/management";
+import { salesLinesDemo } from "@/lib/commerce/sales-lines";
+import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
 
-export type DemoView = "urunler" | "piyasa" | "karlilik";
+export type DemoView = "urunler" | "piyasa" | "karlilik" | "yonetim";
 export const demoViews: {id: DemoView; label: string; title: string; text: string; icon: typeof Boxes}[] = [
   {id: "urunler", label: "Ürünler ve stok", title: "Ürünler ve stok", text: "Örnek mağaza ilanları, fiziki sayım, birim alış maliyeti, stok değeri ve stok satış senaryosu.", icon: Boxes},
   {id: "piyasa", label: "Piyasa Analizi", title: "Piyasa Analizi", text: "Örnek ürünler için yerel teklifler, fiyat ve kâr önerisi ile yeniden alım senaryosu.", icon: ChartNoAxesCombined},
   {id: "karlilik", label: "Ürün kârlılığı", title: "Ürün kârlılığı", text: "Örnek kârlılık girdileriyle salt okunur rapor.", icon: Calculator},
+  {id: "yonetim", label: "Yönetim Raporu", title: "Yönetim Raporu · Satış satırları", text: "Örnek siparişlerin ürün satırları: maliyet, komisyon, satıcı kargo payı ve net kâr/zarar.", icon: ListOrdered},
 ];
 const viewOf = (hash: string): DemoView => (demoViews.find(v => "#" + v.id === hash)?.id ?? "urunler");
 const noop = () => {};
@@ -31,6 +38,15 @@ export default function DemoApp() {
   const [stockFilter, setStockFilter] = useState<StockFilter>("all");
   const [request, setRequest] = useState<Product | null>(null);
   const [currency, setCurrency] = useState("TRY");
+  // Satış satırları (#44): yerel örnek veri ve örnek komisyon kuralları; canlı istek yok.
+  const sales = useMemo(() => salesLinesDemo(now), [now]);
+  const [opened, setOpened] = useState<Shipment | null>(null);
+  const orderMoney = useMemo(() => {
+    const results = sales.shipments.flatMap(s => (s.lines ?? []).map(l => sales.commission(s, l))).filter(r => r !== undefined);
+    const profits = calculateOrderProfits(sales.shipments, sales.products, sales.entries, results);
+    const charges = calculateOrderCharges(sales.shipments, sales.products, sales.entries, results);
+    return (o: Order) => ({profit: profits[orderProfitKey(o)], charges: charges[orderProfitKey(o)]});
+  }, [sales]);
   useEffect(() => {
     const sync = () => setView(viewOf(window.location.hash));
     window.addEventListener("hashchange", sync);
@@ -65,6 +81,14 @@ export default function DemoApp() {
         {view === "piyasa" && <MarketAnalysis example signedIn={false} catalog={catalog} physical={workspace.physical}
           request={request} clearRequest={() => setRequest(null)}/>}
         {view === "karlilik" && <ProfitReport records={records} example currency={currency} onCurrency={setCurrency}/>}
+        {view === "yonetim" && <div className="view-stack management-view">
+          <p className="notice">Bu demo örnek verilerle çalışır: maliyet, kargo ve komisyon kayıtları temsilidir; kayıt yapılmaz, mağaza bağlantısı yoktur.</p>
+          <SalesLines input={sales} now={now} demo onOpen={setOpened}
+            warnings={["Örnek aktarım son 14 günü kapsar; daha eski satışlar tabloda yer almaz."]}/>
+        </div>}
+        {opened && <OrderDetailView o={opened} close={() => setOpened(null)}
+          parts={sales.shipments.filter(o => o.channel === opened.channel && o.account === opened.account && o.number === opened.number)
+            .map(o => ({order: o, ...orderMoney(o)}))}/>}
       </main>
     </div>
   </div>;

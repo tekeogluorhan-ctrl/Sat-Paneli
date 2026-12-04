@@ -43,7 +43,7 @@ const n11Line = z.object({
 const n11Package = z.object({
   id:id.nullish(), orderNumber:id, sellerId:id, shipmentPackageStatus:z.string(),
   packageHistories:z.array(z.object({status:z.string(),createdDate:z.number().int().safe()})).nullish(),
-  lines:z.array(n11Line), cargoTrackingNumber:id.nullish(), totalAmount:nonnegative, micro:z.boolean().nullish(),
+  lines:z.array(n11Line), cargoTrackingNumber:id.nullish(), cargoSenderNumber:id.nullish(), totalAmount:nonnegative, micro:z.boolean().nullish(),
 });
 const n11Product = z.object({
   n11ProductId:id, sellerId:id, stockCode:id.nullish(), title:text, barcode:id.nullish(),
@@ -91,7 +91,9 @@ export async function loadN11(c: Credentials, now:number):Promise<Snapshot> {
       const first=lines[0];
       const gross=sum(row.lines.map(l=>cancelled(statusOf(l.orderItemLineItemStatusName??""))?0:l.sellerInvoiceAmount));
       orders.set(identifier,{id:identifier,number:row.orderNumber,channel:"n11",at,status,raw,currency:"TRY",
-        amount:gross??row.totalAmount,title:first?.name??"",sku:first?.sku??"",lines,parcel:row.cargoTrackingNumber??undefined});
+        amount:gross??row.totalAmount,title:first?.name??"",sku:first?.sku??"",lines,parcel:row.cargoTrackingNumber??undefined,
+        // n11: cargoTrackingNumber barkod/kampanya kodu, cargoSenderNumber kargo takip numarasıdır (order-detail.ts ile aynı ayrım).
+        trackingNumber:row.cargoSenderNumber??undefined});
     }
     if(!result.content.length||page+1>=result.totalPages)break;
     if(page===3)partial=true;

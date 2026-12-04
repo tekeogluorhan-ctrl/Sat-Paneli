@@ -17,6 +17,13 @@ export type Order = {
   id: string; number: string; channel: SalesChannel; account?: string; at: number; status: Status; commissionAt?:number;
   amount: number | null; currency: string; raw: string; title: string; sku: string; lines?: SalesLine[]; parcel?: string; customerShipping?: number | null;
   stockSource?: StockSource;
+  /** Sağlayıcının bu sipariş/paket için doğrulanmış alanla verdiği satış faturası numarası (#44). Adres, sipariş no veya kargo faturası değildir. */
+  invoiceNumber?: string;
+  /**
+   * Sağlayıcının paket kaydında doğrulanmış kargo takip numarası (#44): Trendyol `cargoTrackingNumber`, n11 `cargoSenderNumber`.
+   * `parcel` kanal içi paket/kampanya kodu olabilir (n11 `cargoTrackingNumber`, Hepsiburada barkod); takip numarası sayılmaz.
+   */
+  trackingNumber?: string;
 };
 export type ProductCategory = {id:string; name:string};
 export type Product = {
