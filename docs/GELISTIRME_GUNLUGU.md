@@ -650,3 +650,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Panel kurulumu (#73)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #80 (#72), #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #74 Katlanır açıklamalar ve veri tamlığı rozeti · PR #? · Yazan: Claude
+- Ne değişti:
+  - `HowCalculated` ve `Completeness` (`app/management/insight-ui.tsx`, `insights.css`); `completeness` (`lib/commerce/insights.ts`).
+  - Hesap açıklamaları yedi yerde "Nasıl hesaplanır?" arkasında; Kanallar, Dönemler, İşletme ve Nakit'te tek tip rozet. İşletme'deki eksik satır uyarısı ve Nakit'teki hesaplanamayan satır notu rozete dönüştü.
+  - "Tamamla": `ManagementTab.openLines` Satış satırlarını görünümün dönemi, para birimi ve eksik gider süzgeciyle açar.
+  - Testler: `tests/insights.test.ts` 1 yeni test (999/1000 → %99, %99,6 → %99, 0/0 → yok), demo E2E açıklamanın kapalı başlaması, tıklama/klavye, dört rozetin tablo notlarıyla tutarlılığı ve Kanallar → Tamamla (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Katlanır açıklamalar ve veri tamlığı rozeti (#74)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #81 (#73), #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Satış satırları son 14 günün aktarımını gösterdiği için rozetin daha eski eksik satırları orada görünmez.
