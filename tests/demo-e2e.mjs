@@ -835,6 +835,49 @@ async function run(label, options) {
   const cashRequests = requests.slice(beforeCash).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(cashRequests.length === 0 && errors.length === 0, tag + "Nakit akışında veri isteği ve hata yok " + JSON.stringify([cashRequests.slice(0, 3), errors.slice(0, 3)]));
 
+  // Simülasyon (#59): EV-405'in üç kaydına (Trendyol 10, Hepsiburada 10, doğrudan satış 34 adet) %5 indirim ve kargo +₺10;
+  // kayıtlar ve rapor değişmez; geçersiz girdi hesap üretmez.
+  const beforeSimulation = requests.length;
+  await open("karlilik");
+  const simulation = page.locator("section[aria-labelledby='simulasyon-title']");
+  await simulation.waitFor();
+  // Rapor toplamları (Toplam kâr, satış, maliyet, marj) simülasyondan sonra aynı kalmalı.
+  const reportTotals = page.locator(".profit-totals");
+  const reportBefore = squash(await reportTotals.textContent());
+  await page.getByRole("combobox", {name: "Simülasyon ürünü"}).selectOption(JSON.stringify(["TRY", "EV-405"]));
+  const simRows = simulation.locator("tbody tr");
+  const simRow = (name) => simRows.filter({hasText: name});
+  const simCell = async (name, label) => squash(await simRow(name).locator("td[data-label='" + label + "']").textContent());
+  log(await simRows.count() === 3 && /10 adet/.test(await text(simRow("Trendyol"))) && /10 adet/.test(await text(simRow("Hepsiburada"))) && /34 adet/.test(await text(simRow("Doğrudan satış"))),
+    tag + "Simülasyon: EV-405 üç kanal kaydı ayrı satır (10, 10, 34 adet)");
+  await simulation.getByLabel("Fiyat değişimi", {exact: true}).fill("-5");
+  await simulation.getByText("önce ₺465,00").first().waitFor();
+  log(await simCell("Trendyol", "Satış fiyatı") === "₺441,75önce ₺465,00" && await simCell("Trendyol", "Birim kâr") === "₺108,74önce ₺129,20"
+    && await simCell("Trendyol", "Başabaş fiyatı") === "₺318,18" && await simCell("Trendyol", "Aynı toplam kâr için") === "12 adet",
+    tag + "Simülasyon: Trendyol %5 indirim → ₺441,75, birim kâr ₺129,20 → ₺108,74, başabaş ₺318,18, 12 adet");
+  log(await simCell("Hepsiburada", "Birim kâr") === "₺102,79önce ₺123,15" && await simCell("Hepsiburada", "Aynı toplam kâr için") === "12 adet"
+    && await simCell("Doğrudan satış", "Birim kâr") === "₺142,75önce ₺166,00" && await simCell("Doğrudan satış", "Aynı toplam kâr için") === "40 adet",
+    tag + "Simülasyon: Hepsiburada ₺102,79 (12 adet), doğrudan satış ₺142,75 (40 adet)");
+  await simulation.getByLabel("Fiyat değişimi", {exact: true}).fill("");
+  await simulation.getByLabel("Kargo değişimi (TRY)").fill("10");
+  await simulation.getByText("önce ₺129,20").first().waitFor();
+  log(await simCell("Trendyol", "Birim kâr") === "₺119,20önce ₺129,20" && await simCell("Trendyol", "Satış fiyatı") === "₺465,00", tag + "Simülasyon: kargo +₺10 → Trendyol birim kâr ₺119,20");
+  await simulation.getByLabel("Fiyat değişimi", {exact: true}).fill("-30");
+  await simRow("Trendyol").getByText("Kârla korunamaz").waitFor();
+  log(await simCell("Trendyol", "Aynı toplam kâr için") === "—Kârla korunamaz", tag + "Simülasyon: %30 indirimde Trendyol Kârla korunamaz");
+  await simulation.getByLabel("Fiyat değişimi", {exact: true}).fill("abc");
+  await simulation.getByRole("alert").waitFor();
+  log(await simRows.count() === 0 && /sayı olarak girin/.test(await text(simulation.getByRole("alert"))), tag + "Simülasyon: geçersiz girdi hesap üretmez");
+  await simulation.getByLabel("Fiyat değişimi", {exact: true}).fill("-5");
+  await simRows.first().waitFor();
+  log(await overflow() <= 0, tag + "Simülasyon yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-simulasyon.png"), fullPage: true});
+  await simulation.getByRole("button", {name: "Sıfırla"}).click();
+  log(await simulation.getByLabel("Fiyat değişimi", {exact: true}).inputValue() === "" && squash(await reportTotals.textContent()) === reportBefore,
+    tag + "Simülasyon: Sıfırla; kârlılık raporu ve kayıtlar değişmedi");
+  const simulationRequests = requests.slice(beforeSimulation).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(simulationRequests.length === 0 && errors.length === 0, tag + "Simülasyon akışında veri isteği ve hata yok " + JSON.stringify([simulationRequests.slice(0, 3), errors.slice(0, 3)]));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });
