@@ -622,7 +622,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: `0012_recurring_expenses` (yeni sütun).
 - Dikkat / açık kalan: #77 (#69), #76 (#68) ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0012 yayından önce uygulanmalı.
 
-## 2026-12-05 · #71 Sipariş önerisi · PR #? · Yazan: Claude
+## 2026-12-05 · #71 Sipariş önerisi · PR #79 · Yazan: Claude
 - Ne değişti:
   - `direct_products.lead_days` (`drizzle/0013_lead_time.sql`), `set-lead-time` komutu ve `setLeadTime` (revizyonlu, kullanıcıya sınırlı).
   - `stockCoverage` sipariş önerisi (`Reorder`, `reorderSafetyDays` = 7): önerilen adet, Hemen/en geç tarih, tedarik fiyatı veya alış maliyetiyle tutar; özet (`reorder`).
