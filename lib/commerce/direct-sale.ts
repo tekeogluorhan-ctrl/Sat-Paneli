@@ -9,6 +9,8 @@ export const maxDirectStock = 1_000_000_000;
 export type DirectProduct = Product & {
   channel:"manual"; account:string; quantity:number; revision:string; unitCost:number|null;
   countedAt:number|null; shortage:number;
+  /** Güncel tedarik fiyatı (#56, yerine koyma maliyeti): KDV hariç TRY kuruş ve giriş zamanı. */
+  replacementCost?:number|null; replacementAt?:number|null;
 };
 export type DirectSaleLineInput = {
   productId:string; units:number; price:number; vatBp:number|null; unitCost:number|null;
@@ -25,7 +27,8 @@ export type DirectCommand =
   | (DirectProductInput & {action:"add-product"})
   | {action:"add-stock"; id:string; revision:string; units:number}
   | {action:"count-stock"; id:string; revision:string; balance:number; quantity:number}
-  | {action:"set-cost"; id:string; revision:string; unitCost:number|null};
+  | {action:"set-cost"; id:string; revision:string; unitCost:number|null}
+  | {action:"set-replacement"; id:string; revision:string; replacementCost:number|null};
 
 export type StoreStock = {quantity:number|null; linked:boolean};
 export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>};

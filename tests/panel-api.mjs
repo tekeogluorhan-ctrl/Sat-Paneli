@@ -368,6 +368,23 @@ try {
   assert.equal((await fizProduct()).unitCost,null);
   assert.equal((await direct(costUser,{action:"set-cost",id:fiz.id,revision:(await fizProduct()).revision,unitCost:0})).status,200);
   assert.equal((await fizProduct()).unitCost,0,"açıkça kaydedilen 0,00 TL");
+  // #56: güncel tedarik fiyatı (yerine koyma maliyeti) revizyonlu; kayıtlı maliyet, adet ve satışlar değişmez.
+  const plain=await fizProduct();
+  assert.deepEqual([plain.replacementCost,plain.replacementAt],[null,null]);
+  const setReplacement={action:"set-replacement",id:fiz.id,revision:plain.revision,replacementCost:70000};
+  assert.equal((await direct(null,setReplacement)).status,401);
+  assert.equal((await direct(costUser,setReplacement,"http://wrong.example")).status,403);
+  assert.equal((await direct("beta",setReplacement)).status,409,"başka kullanıcının kaydı");
+  assert.equal((await direct(costUser,{...setReplacement,replacementCost:700.5})).status,400);
+  assert.equal((await fizProduct()).replacementCost,null,"reddedilen istekler değer yazmaz");
+  const replaced=await direct(costUser,setReplacement);
+  assert.equal(replaced.status,200,JSON.stringify(replaced.result));
+  const withReplacement=await fizProduct();
+  assert.deepEqual([withReplacement.replacementCost,withReplacement.unitCost,withReplacement.quantity],[70000,0,9]);
+  assert.ok(Math.abs(withReplacement.replacementAt-Date.now())<60_000,"giriş zamanı kaydedilir");
+  assert.equal((await direct(costUser,setReplacement)).status,409,"eski revizyon");
+  assert.equal((await direct(costUser,{...setReplacement,revision:withReplacement.revision,replacementCost:null})).status,200);
+  assert.deepEqual([(await fizProduct()).replacementCost,(await fizProduct()).replacementAt],[null,null],"temizleme");
 
   const stockUser="inventory-qa";
   async function connectShop(account){

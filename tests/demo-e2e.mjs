@@ -271,6 +271,30 @@ async function run(label, options) {
   await h1("urunler").waitFor();
   await coverage.waitFor();
   log(await coverage.isVisible(), tag + "Tükenmek üzere → Ürünler ve stok · Stok yeterliliği");
+  // Yerine koyma maliyeti (#56): kayıtlı maliyet ve tedarik fiyatıyla stok değeri; tedarik fiyatı girişi ilanı zarara çevirir.
+  const replacement = page.locator("#yerine-koyma");
+  await replacement.locator("tbody tr").first().waitFor();
+  const evReplacement = (await replacement.locator("table").first().locator("tbody tr").filter({hasText: "EV-405"}).locator("td").allTextContents()).map(squash);
+  log(evReplacement[0] === "32 adet" && evReplacement[1] === "₺220,00" && evReplacement[2].startsWith("₺265,00") && /\+%20,45/.test(evReplacement[3])
+    && /₺7\.040,00 → ₺8\.480,00\+₺1\.440,00/.test(evReplacement[4]), tag + "Yerine koyma: EV-405 ₺220,00 → ₺265,00 (+%20,45), stok değeri iki esasla " + JSON.stringify(evReplacement));
+  const replacementChips = page.getByRole("group", {name: "Yerine koyma ilan kapsamı"});
+  const lossCount = async () => Number((await text(replacementChips.getByRole("button", {name: /^Tedarik fiyatıyla zarar/}))).match(/(\d+)$/)?.[1]);
+  const lossesBefore = await lossCount();
+  await page.getByRole("button", {name: "Amber kokulu mum için güncel tedarik fiyatını düzenle"}).click();
+  const replacementDialog = page.getByRole("dialog");
+  await replacementDialog.getByLabel(/Güncel tedarik fiyatı/).fill("480,00");
+  await replacementDialog.getByRole("button", {name: "Kaydet"}).click();
+  await replacementDialog.waitFor({state: "detached"});
+  await page.waitForFunction((n) => {
+    const b = [...document.querySelectorAll("[aria-label='Yerine koyma ilan kapsamı'] button")].find(x => x.textContent.startsWith("Tedarik fiyatıyla zarar"));
+    return !!b && Number(b.textContent.match(/(\d+)$/)?.[1]) > n;
+  }, lossesBefore);
+  const tyLoss = (await replacement.locator("table").nth(1).locator("tbody tr").filter({hasText: "Amber kokulu mum"}).filter({hasText: "Trendyol"}).locator("td").allTextContents()).map(squash);
+  log(tyLoss[0] === "₺465,00" && tyLoss[1] === "₺129,20" && tyLoss[2] === "−₺130,80" && /Tedarik fiyatıyla zarar/.test(tyLoss[3]),
+    tag + "Yerine koyma: EV-405 tedarik ₺480,00 → Trendyol ₺129,20 yerine −₺130,80, zarar listesinde " + JSON.stringify(tyLoss));
+  log(/Güncel tedarik fiyatı ₺480,00/.test(await text(page.locator(".direct-stock-list > li").filter({hasText: "EV-405"}))) && await overflow() <= 0,
+    tag + "Yerine koyma: fiziki kartta güncel tedarik fiyatı, yatay taşma " + await overflow());
+  await replacement.screenshot({path: path.join(shotDir, label + "-yerine-koyma.png")});
   // Siparişler: kanal filtresi, arama ve ayrıntı
   await open("siparisler");
   await page.getByRole("group", {name: "Satış kanalı"}).getByRole("button", {name: /Doğrudan satış/}).click();
@@ -445,6 +469,16 @@ async function run(label, options) {
   const rebuy = await text(".market-rebuy");
   log(/Mevcut birim kâr₺166,00/.test(rebuy) && /Senaryoda birim kâr₺136,00/.test(rebuy) && /Kayıtlı maliyete göre fark\+₺30,00/.test(rebuy),
     tag + "₺250,00 yeniden alım: birim kâr ₺136,00, fark +₺30,00");
+  // #56: senaryo tutarı kullanıcı onayıyla fiziki kartın güncel tedarik fiyatı olur; kayıtlı maliyet değişmez.
+  await page.getByRole("button", {name: "Tedarik fiyatı olarak kaydet"}).click();
+  const confirmReplacement = page.getByRole("group", {name: "Tedarik fiyatı onayı"});
+  log(/₺250,00, Amber kokulu mum fiziki kartına güncel tedarik fiyatı/.test(await text(confirmReplacement)), tag + "Piyasa: tedarik fiyatı kaydı onay ister");
+  await confirmReplacement.getByRole("button", {name: "Evet, kaydet"}).click();
+  await page.getByRole("status").filter({hasText: "güncel tedarik fiyatı olarak kaydedildi"}).waitFor();
+  await open("urunler");
+  const savedReplacement = (await page.locator("#yerine-koyma table").first().locator("tbody tr").filter({hasText: "EV-405"}).locator("td").allTextContents()).map(squash);
+  log(savedReplacement[1] === "₺220,00" && savedReplacement[2].startsWith("₺250,00"), tag + "Piyasa → Yerine koyma: EV-405 tedarik fiyatı ₺250,00, kayıtlı maliyet ₺220,00 " + JSON.stringify(savedReplacement.slice(0, 3)));
+  await open("piyasa");
   log(await overflow() <= 0, tag + "Piyasa (fiziki kısayol) yatay taşma " + await overflow());
   await page.screenshot({path: path.join(shotDir, label + "-piyasa-fiziki.png"), fullPage: true});
   log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
