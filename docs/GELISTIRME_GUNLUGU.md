@@ -491,7 +491,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında.
 
-## 2026-12-04 · #50 Trendyol Hakediş Mutabakatı · PR #? · Yazan: Claude
+## 2026-12-04 · #50 Trendyol Hakediş Mutabakatı · PR #51 · Yazan: Claude
 - Ne değişti:
   - Yönetim Raporu'na üçüncü görünüm "Hakediş" eklendi (`app/management/settlement.tsx`); saf hesap `lib/commerce/settlement.ts`. Sürümlü UTF-8 CSV şablonu ve sentetik örnek dosya, ödeme emri bazında ekstre neti, Trendyol ödeme bildirimi, elle banka tutarı/tarihi, Ödeme farkı ve Ekstre farkı; durumlar Ödeme bekliyor, Tahsilat teyidi bekliyor, Tutar farklı, Mutabık (kısmi veri: İnceleme gerekli).
   - Örnek: ₺800 / ₺800 / ₺790 → −₺10,00 Tutar farklı; 800 → Mutabık.
