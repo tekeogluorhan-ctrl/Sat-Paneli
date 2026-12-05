@@ -530,7 +530,7 @@ test("#71 sipariş önerisi: hedef, öneri, Hemen ve en geç tarih; tedarik fiya
     pkg("hepsiburada", "2026-12-01", line("EV-207", 20, 1)), pkg("trendyol", "2026-11-15", line("MT-1", 1, 1))];
   const rows = salesLineReport({shipments: sales, products: [], entries: [], commission: () => undefined}).rows;
   const card = {id: "1", sku: "EV-207", name: "Kupa", quantity: 20, unitCost: 22_000, leadDays: 10, replacementCost: 32_000};
-  const run = (patch: Partial<typeof card> & {replacementCost?: number | null; unitCost?: number | null; leadDays?: number | null}) =>
+  const run = (patch: {quantity?: number; unitCost?: number | null; leadDays?: number | null; replacementCost?: number | null}) =>
     stockCoverage({rows, cards: [{...card, ...patch}], stores, windows, now});
   const today = Date.parse("2026-12-05T00:00:00+03:00");
   // Stok 20, tedarik 10: hedef ⌈2 × 17⌉ = 34 → 14 adet; kalan 10 gün ≤ 10 → Hemen; ₺320 × 14 = ₺4.480.
