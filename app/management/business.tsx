@@ -7,6 +7,7 @@ import { Building2, CircleAlert, Info, Megaphone, Pencil, Plus, Trash2 } from "l
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import { monthScope, scopeMonth, type ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryIds, expenseCategoryNames, monthPattern, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "@/lib/commerce/expenses";
 import { businessMonth, monthOf, monthPeriod, shiftMonth, type AdTarget } from "@/lib/commerce/insights";
@@ -17,12 +18,16 @@ type Expenses = {status: "loading"} | {status: "error"; message: string} | {stat
 type Editing = {expense: BusinessExpense | null};
 const monthName = (month: string) => dateTime(monthPeriod(month).start + 12 * 3_600_000, {month: "long", year: "numeric"});
 
-export default function Business({connections, direct, now, demo}: {
+export default function Business({connections, direct, now, demo, scope, onScope}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
+  /** Ortak dönem ve para birimi (#69). */
+  scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
 }) {
   const client = usePanelClient();
-  const [month, setMonth] = useState(() => monthOf(now));
-  const [chosen, setCurrency] = useState("TRY");
+  // Ay ortak dönemin bitiş ayıdır (#69); ay değişince ortak dönem o ay olur.
+  const month = scopeMonth(scope, now), chosen = scope.currency;
+  const setMonth = (next: string) => { if (monthPattern.test(next)) onScope(monthScope(next, now)); };
+  const setCurrency = (currency: string) => onScope({currency});
   const [expenses, setExpenses] = useState<Expenses>({status: "loading"});
   const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState<Editing | null>(null);

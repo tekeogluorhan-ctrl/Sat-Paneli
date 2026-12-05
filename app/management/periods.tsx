@@ -6,10 +6,11 @@ import { CalendarRange, CircleAlert, Info } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import { customPeriod, presetPatch, type ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import {
-  comparePeriods, periodCoverage, periodOf, periodPresets, periodText, presetPeriods,
-  type Change, type Period, type PeriodCoverage, type PeriodPreset, type PeriodSummary,
+  comparePeriods, periodCoverage, periodPresets, periodText, presetPeriods,
+  type Change, type Period, type PeriodCoverage, type PeriodSummary,
 } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
 import { money, percent } from "@/lib/commerce/profit";
@@ -19,20 +20,24 @@ const range = (p: Period) => dateTime(p.start, {day: "numeric", month: "short", 
 const coverageText = (c: PeriodCoverage) => c.status === "full" ? "Tam geçmiş" : c.status === "none" ? "Geçmiş yok" :
   "Kısmi geçmiş · " + countText(c.missingDays) + " mağaza-gün eksik";
 
-export default function Periods({connections, direct, now, demo}: {
+export default function Periods({connections, direct, now, demo, scope, onScope}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
+  /** Ortak dönem ve para birimi (#69). */
+  scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
 }) {
   const client = usePanelClient();
-  const [preset, setPreset] = useState<PeriodPreset | "custom">("last-30");
-  const initial = presetPeriods("last-30", now);
-  const [custom, setCustom] = useState({a: periodText(initial.a), b: periodText(initial.b)});
-  const [chosen, setCurrency] = useState("TRY");
+  // A dönemi ortak seçimdir (#69); özel tarihte B varsayılan olarak A'dan hemen önceki eş uzunlukta dönemdir ve burada değiştirilebilir.
+  const preset = scope.preset, chosen = scope.currency;
+  const setCurrency = (currency: string) => onScope({currency});
+  const [customB, setCustomB] = useState<{start: string; end: string} | null>(null);
   const periods = useMemo(() => {
     if (preset !== "custom") return presetPeriods(preset, now);
-    const a = periodOf(custom.a.start, custom.a.end), b = periodOf(custom.b.start, custom.b.end);
-    const valid = (p: Period) => Number.isFinite(p.start) && Number.isFinite(p.end) && p.end > p.start && p.end - p.start <= 400 * day;
-    return valid(a) && valid(b) ? {a, b} : null;
-  }, [preset, custom, now]);
+    const a = customPeriod(scope.start, scope.end);
+    if (!a) return null;
+    const b = customB ? customPeriod(customB.start, customB.end) : {start: a.start - (a.end - a.start), end: a.start};
+    return b ? {a, b} : null;
+  }, [preset, scope.start, scope.end, customB, now]);
+  const shownB = customB ?? (periods ? periodText(periods.b) : {start: "", end: ""});
   const span = useMemo(() => periods ? {start: Math.min(periods.a.start, periods.b.start), end: Math.max(periods.a.end, periods.b.end)} : null, [periods]);
   const tooLong = !!span && span.end - span.start > 400 * day;
   const history = useHistory(client, demo || tooLong ? null : span, connections, direct);
@@ -78,17 +83,21 @@ export default function Periods({connections, direct, now, demo}: {
         <p>Dönem A seçtiğiniz ana dönem, Dönem B karşılaştırma dönemidir. Değişim = A − B. Tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       <div className="insight-filters">
-        <Select value={preset} label="Dönem seçimi" onChange={v => setPreset(v as PeriodPreset | "custom")}>
+        <Select value={preset} label="Dönem seçimi" onChange={v => onScope(presetPatch(v, scope, now))}>
           {Object.entries(periodPresets).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           <option value="custom">Özel tarih</option>
         </Select>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
       </div>
       {preset === "custom" && <div className="insight-dates">
-        {(["a", "b"] as const).map(k => <fieldset key={k}><legend>Dönem {k.toUpperCase()}</legend>
-          <label>Başlangıç<input type="date" value={custom[k].start} onChange={e => setCustom({...custom, [k]: {...custom[k], start: e.target.value}})}/></label>
-          <label>Bitiş<input type="date" value={custom[k].end} onChange={e => setCustom({...custom, [k]: {...custom[k], end: e.target.value}})}/></label>
-        </fieldset>)}
+        <fieldset><legend>Dönem A</legend>
+          <label>Başlangıç<input type="date" value={scope.start} onChange={e => onScope({start: e.target.value})}/></label>
+          <label>Bitiş<input type="date" value={scope.end} onChange={e => onScope({end: e.target.value})}/></label>
+        </fieldset>
+        <fieldset><legend>Dönem B</legend>
+          <label>Başlangıç<input type="date" value={shownB.start} onChange={e => setCustomB({...shownB, start: e.target.value})}/></label>
+          <label>Bitiş<input type="date" value={shownB.end} onChange={e => setCustomB({...shownB, end: e.target.value})}/></label>
+        </fieldset>
       </div>}
       {periods && <p className="insight-periods"><b>A:</b> {range(periods.a)} <span aria-hidden="true">·</span> <b>B:</b> {range(periods.b)}</p>}
       {!periods && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Geçerli başlangıç ve bitiş tarihleri girin (her dönem en çok 400 gün).</p>}

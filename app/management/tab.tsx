@@ -8,7 +8,7 @@ import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
 import Settlement, { emptySettlement, type SettlementState } from "./settlement";
 import { reportLoadDue, type ManagementView, type ReportLoadKey, type ReportStore } from "./report-data";
-import { viewFromHash, viewGroups, viewHash } from "./views";
+import { defaultScope, scopeFromHash, scopeQuery, viewFromHash, viewGroups, viewHash, type ReportScope } from "./views";
 import Periods from "./periods";
 import Business from "./business";
 import Channels from "./channels";
@@ -207,15 +207,24 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Görünüm adreste (#68): `#yonetim/<görünüm>`; geri/ileri ve bağlantı aynı görünümü açar. Kokpitten açılış Satış satırlarıdır.
   const [view,setView]=useState<ManagementView>(()=>target?"satirlar":typeof window==="undefined"?"karlilik":viewFromHash(window.location.hash)??"karlilik");
   const [opened,setOpened]=useState<Shipment|null>(null);
+  // Ortak dönem ve para birimi (#69): Dönemler, Kanallar, İadeler, İşletme ve Nakit aynı seçimi kullanır; adreste `?donem=…&para=…`.
+  const [scope,setScopeState]=useState<ReportScope>(()=>typeof window==="undefined"?defaultScope(now):scopeFromHash(window.location.hash,now));
+  function setScope(patch:Partial<ReportScope>){
+    const next={...scope,...patch};
+    setScopeState(next);
+    // Seçim değişikliği geçmişe kayıt eklemez; yalnız mevcut adres güncellenir.
+    window.history.replaceState(null,"","#"+viewHash(view)+scopeQuery(next));
+  }
   useEffect(()=>{
-    const read=()=>{const next=viewFromHash(window.location.hash);if(next)setView(next);};
+    const read=()=>{const next=viewFromHash(window.location.hash);if(next){setView(next);setScopeState(scopeFromHash(window.location.hash,now));}};
     window.addEventListener("hashchange",read);window.addEventListener("popstate",read);
     return()=>{window.removeEventListener("hashchange",read);window.removeEventListener("popstate",read);};
-  },[]);
+  },[now]);
   function pickView(next:ManagementView){
     setView(next);
     // Tarayıcı geçmişine kayıt eklenir; geri/ileri `popstate` ve `hashchange` ile aynı görünümü açar.
-    if(window.location.hash.slice(1)!==viewHash(next))window.history.pushState(null,"","#"+viewHash(next));
+    const hash=viewHash(next)+scopeQuery(scope);
+    if(window.location.hash.slice(1)!==hash)window.history.pushState(null,"","#"+hash);
   }
   // Hakediş (#50): dosya ve banka girdisi yalnızca bu sekmenin belleğinde; görünüm değişiminde korunur, yenilemede silinir.
   const [settlement,setSettlement]=useState<SettlementState>(emptySettlement);
@@ -365,27 +374,27 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
   if(view==="donemler")return <div className="view-stack management-view">
     {tabs}
-    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
   </div>;
   // Kanallar (#55): ürün bazında mağaza karşılaştırması; geçmişin salt okunur okuması.
   if(view==="kanallar")return <div className="view-stack management-view">
     {tabs}
-    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
   </div>;
   // İadeler (#57): ürün ve mağaza bazında iade dökümü; geçmişin salt okunur okuması.
   if(view==="iadeler")return <div className="view-stack management-view">
     {tabs}
-    <Returns connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+    <Returns connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
   </div>;
   // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
   if(view==="isletme")return <div className="view-stack management-view">
     {tabs}
-    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
   </div>;
   // Nakit (#58): geçmişin salt okunur okuması ve giderler; yalnız mağaza ödeme vadesi yazar.
   if(view==="nakit")return <div className="view-stack management-view">
     {tabs}
-    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
   </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}

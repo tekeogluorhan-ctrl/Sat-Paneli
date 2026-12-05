@@ -7,6 +7,7 @@ import { CircleAlert, Info, Pencil, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import type { ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryNames, type BusinessExpense } from "@/lib/commerce/expenses";
 import { cashForecast, cashLookback, type CashStore } from "@/lib/commerce/insights";
@@ -18,14 +19,17 @@ type Load<T> = {status: "loading"} | {status: "error"; message: string} | {statu
 type Shop = {channel: Channel; account: string};
 const short = (t: number) => dateTime(t, {day: "numeric", month: "short"});
 
-export default function Cash({connections, direct, now, demo}: {
+export default function Cash({connections, direct, now, demo, scope, onScope}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
+  /** Ortak para birimi (#69); Nakit her zaman önümüzdeki 8 haftadır, dönemi kullanmaz. */
+  scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
 }) {
   const client = usePanelClient();
   const [terms, setTerms] = useState<Load<PayoutTerm>>({status: "loading"});
   const [expenses, setExpenses] = useState<Load<BusinessExpense>>({status: "loading"});
   const [attempt, setAttempt] = useState(0);
-  const [chosen, setCurrency] = useState("TRY");
+  const chosen = scope.currency;
+  const setCurrency = (currency: string) => onScope({currency});
   const [editing, setEditing] = useState<Shop | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);

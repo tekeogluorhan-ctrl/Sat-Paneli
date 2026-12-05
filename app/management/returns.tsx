@@ -7,29 +7,28 @@ import { CircleAlert, Info, Undo2 } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import { presetPatch, scopePeriod, singlePreset, type ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
-import { periodCoverage, periodOf, periodText, presetPeriods, returnAnalysis, type PartialAmount, type Period, type ReturnFigures } from "@/lib/commerce/insights";
+import { periodCoverage, returnAnalysis, type PartialAmount, type ReturnFigures  } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
 import { money, percent } from "@/lib/commerce/profit";
 
 const presets = {"last-30": "Son 30 gün", "month-to-date": "Bu ay", "last-month": "Geçen ay"} as const;
-type Preset = keyof typeof presets | "custom";
 const scopes = {high: "Yüksek iade", returned: "İade alanlar", all: "Tüm ürünler"} as const;
 type Scope = keyof typeof scopes;
 const pageSize = 20;
 
-export default function Returns({connections, direct, now, demo}: {
+export default function Returns({connections, direct, now, demo, scope, onScope}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
+  /** Ortak dönem ve para birimi (#69). */
+  scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
 }) {
   const client = usePanelClient();
-  const [preset, setPreset] = useState<Preset>("last-30");
-  const [custom, setCustom] = useState(() => periodText(presetPeriods("last-30", now).a));
-  const [chosen, setCurrency] = useState("TRY");
-  const [scope, setScope] = useState<Scope>("returned");
+  const preset = singlePreset(scope), chosen = scope.currency;
+  const setCurrency = (currency: string) => onScope({currency});
+  const [kind, setKind] = useState<Scope>("returned");
   const [shown, setShown] = useState(pageSize);
-  const candidate = preset === "custom" ? periodOf(custom.start, custom.end) : presetPeriods(preset, now).a;
-  const valid = Number.isFinite(candidate.start) && Number.isFinite(candidate.end) && candidate.end > candidate.start && candidate.end - candidate.start <= 400 * day;
-  const period: Period | null = valid ? candidate : null;
+  const period = scopePeriod(scope, now);
   const history = useHistory(client, demo ? null : period, connections, direct);
 
   if (demo) return <section className="panel insight" aria-labelledby="iadeler-title">
@@ -43,7 +42,7 @@ export default function Returns({connections, direct, now, demo}: {
   const result = ready && period ? returnAnalysis(ready.report.rows, period, currency) : null;
   const coverage = ready && period ? periodCoverage(period, connections, ready.windows, now) : null;
   const counts = result ? {high: result.skus.filter(s => s.high).length, returned: result.skus.filter(s => s.returned > 0).length, all: result.skus.length} : null;
-  const skus = result ? result.skus.filter(s => scope === "all" || (scope === "high" ? s.high : s.returned > 0)) : [];
+  const skus = result ? result.skus.filter(s => kind === "all" || (kind === "high" ? s.high : s.returned > 0)) : [];
   const amount = (a: PartialAmount) => a.of === 0 ? "—" : <>{a.known ? money(a.amount, currency) : "—"}
     {a.known < a.of && <small>{countText(a.known)} / {countText(a.of)} satır</small>}</>;
   const cells = (f: ReturnFigures) => <>
@@ -66,15 +65,15 @@ export default function Returns({connections, direct, now, demo}: {
         <p>Hangi ürün ve mağaza çok iade alıyor, iadenin kargo zararı ne kadar. Tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       <div className="insight-filters">
-        <Select value={preset} label="Dönem" onChange={v => { setPreset(v as Preset); setShown(pageSize); }}>
+        <Select value={preset} label="Dönem" onChange={v => { onScope(presetPatch(v, scope, now)); setShown(pageSize); }}>
           {Object.entries(presets).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           <option value="custom">Özel tarih</option>
         </Select>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
       </div>
       {preset === "custom" && <div className="insight-dates"><fieldset><legend>Dönem</legend>
-        <label>Başlangıç<input type="date" value={custom.start} onChange={e => setCustom({...custom, start: e.target.value})}/></label>
-        <label>Bitiş<input type="date" value={custom.end} onChange={e => setCustom({...custom, end: e.target.value})}/></label>
+        <label>Başlangıç<input type="date" value={scope.start} onChange={e => onScope({start: e.target.value})}/></label>
+        <label>Bitiş<input type="date" value={scope.end} onChange={e => onScope({end: e.target.value})}/></label>
       </fieldset></div>}
       {period ? <p className="insight-periods">{dateTime(period.start, {day: "numeric", month: "short", year: "numeric"})} – {dateTime(period.end - day, {day: "numeric", month: "short", year: "numeric"})}
         {coverage && <> · {coverage.status === "full" ? "Tam geçmiş" : coverage.status === "none" ? "Geçmiş yok" : "Kısmi geçmiş · " + countText(coverage.missingDays) + " mağaza-gün eksik"}</>}</p>
@@ -101,8 +100,8 @@ export default function Returns({connections, direct, now, demo}: {
       <section className="panel insight-table-panel" aria-labelledby="iadeler-urun">
         <h3 id="iadeler-urun">Ürün ve mağaza bazında iadeler</h3>
         <div className="insight-filters" role="group" aria-label="İade kapsamı">
-          {(Object.keys(scopes) as Scope[]).map(id => <button key={id} type="button" className="btn subtle insight-chip" aria-pressed={scope === id}
-            onClick={() => { setScope(id); setShown(pageSize); }}>{scopes[id]} <b>{countText(counts[id])}</b></button>)}
+          {(Object.keys(scopes) as Scope[]).map(id => <button key={id} type="button" className="btn subtle insight-chip" aria-pressed={kind === id}
+            onClick={() => { setKind(id); setShown(pageSize); }}>{scopes[id]} <b>{countText(counts[id])}</b></button>)}
         </div>
         {skus.length ? <div className="insight-scroll"><table className="insight-table">
           <thead>{head("Ürün ve mağaza")}</thead>
@@ -110,7 +109,7 @@ export default function Returns({connections, direct, now, demo}: {
             <th scope="row">{s.name}<small className="mono">{s.sku || "SKU yok"}</small>
               <small><ChannelName channel={s.channel}/> · {s.account}</small>
               {s.high && <span className="insight-badge" data-tone="warn">Yüksek iade</span>}</th>{cells(s)}</tr>)}</tbody>
-        </table></div> : <p className="insight-muted">{scope === "high" ? "Bu dönemde yüksek iadeli ürün yok." : scope === "returned" ? "Bu dönemde iade yok." : "Bu dönemde satış yok."}</p>}
+        </table></div> : <p className="insight-muted">{kind === "high" ? "Bu dönemde yüksek iadeli ürün yok." : kind === "returned" ? "Bu dönemde iade yok." : "Bu dönemde satış yok."}</p>}
         {skus.length > shown && <button type="button" className="btn subtle" onClick={() => setShown(n => n + pageSize)}>Daha fazla göster ({countText(skus.length - shown)})</button>}
         <p className="insight-hint">Bekleyen ve iptal edilen paketler hariçtir. İade adedi, tam iade paketinde sipariş edilen adedin tamamı, diğer
           satırlarda sipariş edilen adetten iade veya iptalle düşen adettir. Net adedi bilinmeyen satır iade sayılmaz, “Sonuç bekliyor”da kalır.

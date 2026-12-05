@@ -6,27 +6,26 @@ import { CircleAlert, Info, Network } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import { presetPatch, scopePeriod, singlePreset, type ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
-import { channelComparison, periodCoverage, periodOf, periodText, presetPeriods, type ChannelStats, type Period } from "@/lib/commerce/insights";
+import { channelComparison, periodCoverage, type ChannelStats } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
 import { money, percent } from "@/lib/commerce/profit";
 
 const presets = {"last-30": "Son 30 gün", "month-to-date": "Bu ay", "last-month": "Geçen ay"} as const;
-type Preset = keyof typeof presets | "custom";
 const pageSize = 20;
 
-export default function Channels({connections, direct, now, demo}: {
+export default function Channels({connections, direct, now, demo, scope, onScope}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
+  /** Ortak dönem ve para birimi (#69). */
+  scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
 }) {
   const client = usePanelClient();
-  const [preset, setPreset] = useState<Preset>("last-30");
-  const [custom, setCustom] = useState(() => periodText(presetPeriods("last-30", now).a));
-  const [chosen, setCurrency] = useState("TRY");
+  const preset = singlePreset(scope), chosen = scope.currency;
+  const setCurrency = (currency: string) => onScope({currency});
   const [multi, setMulti] = useState(true);
   const [shown, setShown] = useState(pageSize);
-  const candidate = preset === "custom" ? periodOf(custom.start, custom.end) : presetPeriods(preset, now).a;
-  const valid = Number.isFinite(candidate.start) && Number.isFinite(candidate.end) && candidate.end > candidate.start && candidate.end - candidate.start <= 400 * day;
-  const period: Period | null = valid ? candidate : null;
+  const period = scopePeriod(scope, now);
   const history = useHistory(client, demo ? null : period, connections, direct);
 
   if (demo) return <section className="panel insight" aria-labelledby="kanallar-title">
@@ -63,15 +62,15 @@ export default function Channels({connections, direct, now, demo}: {
         <p>Aynı ürünün hangi mağazada daha çok kazandırdığı. Kâr komisyon sonrasıdır; tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       <div className="insight-filters">
-        <Select value={preset} label="Dönem" onChange={v => { setPreset(v as Preset); setShown(pageSize); }}>
+        <Select value={preset} label="Dönem" onChange={v => { onScope(presetPatch(v, scope, now)); setShown(pageSize); }}>
           {Object.entries(presets).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           <option value="custom">Özel tarih</option>
         </Select>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
       </div>
       {preset === "custom" && <div className="insight-dates"><fieldset><legend>Dönem</legend>
-        <label>Başlangıç<input type="date" value={custom.start} onChange={e => setCustom({...custom, start: e.target.value})}/></label>
-        <label>Bitiş<input type="date" value={custom.end} onChange={e => setCustom({...custom, end: e.target.value})}/></label>
+        <label>Başlangıç<input type="date" value={scope.start} onChange={e => onScope({start: e.target.value})}/></label>
+        <label>Bitiş<input type="date" value={scope.end} onChange={e => onScope({end: e.target.value})}/></label>
       </fieldset></div>}
       {period ? <p className="insight-periods">{dateTime(period.start, {day: "numeric", month: "short", year: "numeric"})} – {dateTime(period.end - day, {day: "numeric", month: "short", year: "numeric"})}
         {coverage && <> · {coverage.status === "full" ? "Tam geçmiş" : coverage.status === "none" ? "Geçmiş yok" : "Kısmi geçmiş · " + countText(coverage.missingDays) + " mağaza-gün eksik"}</>}</p>
