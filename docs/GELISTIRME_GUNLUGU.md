@@ -555,7 +555,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #62 (#54), #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli.
 
-## 2026-12-05 · #56 Yerine koyma maliyeti · PR #? · Yazan: Claude
+## 2026-12-05 · #56 Yerine koyma maliyeti · PR #64 · Yazan: Claude
 - Ne değişti:
   - `direct_products` yeni sütunlar (`drizzle/0010_replacement_cost.sql`), `set-replacement` komutu ve `setReplacementCost` (revizyonlu, kullanıcıya sınırlı).
   - `replacementProfit` ve `replacementTotals` (`lib/commerce/profit.ts`): iki esasla stok değeri ve mağaza ilanlarında birim kâr; eksik kayıtta gerekçe.
