@@ -545,3 +545,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "İşletme giderleri ve işletme net kârı (#54)".
 - Şema: `0009_business_expenses` (yeni tablo).
 - Dikkat / açık kalan: #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0009 yayından önce uygulanmalı.
+
+## 2026-12-05 · #55 Kanal karşılaştırması · PR #? · Yazan: Claude
+- Ne değişti:
+  - `channelComparison` ve `returnStats` (`lib/commerce/insights.ts`): ürün bazında mağaza net adet, satış, kâr, birim net kâr, marj, iade oranı, hız; en yüksek birim kâr işareti yalnız karşılaştırılabilir durumda.
+  - Yönetim Raporu → Kanallar görünümü (`app/management/channels.tsx`).
+  - Testler: `tests/insights.test.ts` 1 yeni test (EV-207 Trendyol 3 adet ₺900 / kâr ₺210 / birim ₺70; Hepsiburada 2 adet ₺640 / kâr ₺180 / birim ₺90 → Hepsiburada; tek kanallı ürün, eşit birim kâr ve kârı hesaplanamayan mağaza işaretsiz; USD ayrı; iade oranı), demo E2E Kanallar (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kanal karşılaştırması (#55)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #62 (#54), #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli.
