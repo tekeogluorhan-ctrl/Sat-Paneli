@@ -69,3 +69,6 @@
 .field-check small {display:block;margin-top:2px;color:var(--muted);font-weight:500;font-size:.8rem}
 .insight-table tr[data-planned] td,.insight-table tr[data-planned] th {background:#fbf8ff}
 .insight-table th .insight-badge {margin-left:6px}
+/* Sipariş önerisi (#71) */
+.coverage-lead {display:inline-flex;align-items:center;gap:4px;margin-top:4px;padding:0;font-size:.78rem}
+.insight-table td .insight-badge {margin-left:6px}

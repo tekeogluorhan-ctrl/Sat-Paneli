@@ -266,6 +266,36 @@ async function run(label, options) {
     tag + "Stok yeterliliği: Atıl süzgeci " + idleCount + " / " + coverageTotal + " ürün, bağlı sermaye tutarlı");
   await coverageChips.getByRole("button", {name: /^Tümü/}).click();
   log(await coverage.locator("tbody tr").count() === coverageTotal && await overflow() <= 0, tag + "Stok yeterliliği: tüm ürünler, yatay taşma " + await overflow());
+  // Sipariş önerisi (#71): EV-207 (tedarik 14 gün) 5 adet en geç 2 gün içinde ₺1.800; MT-132 (45 gün) 8 adet Hemen ₺3.280;
+  // EV-405'e 45 gün girilince 10 adet Hemen ₺2.650; geçersiz süre reddedilir; süre kaldırılınca öneri kalkar.
+  const reorderRow = (sku) => coverage.locator("tbody tr").filter({hasText: sku});
+  const reorderCell = async (sku) => text(reorderRow(sku).locator("td[data-label='Sipariş önerisi']"));
+  log(await chipCount("Sipariş ver") === 2 && /Sipariş önerisi: 2 ürün · ₺5\.080,00 · 3 satan üründe tedarik süresi girilmedi/.test(await text(coverage.locator(".insight-coverage"))),
+    tag + "Sipariş önerisi: 2 ürün, ₺5.080,00; 3 satan üründe tedarik süresi yok");
+  await coverageChips.getByRole("button", {name: /^Sipariş ver/}).click();
+  const reorderSkus = (await coverage.locator("tbody th small.mono").allTextContents()).map(squash);
+  const ev207 = await reorderCell("EV-207"), mt132 = await reorderCell("MT-132");
+  log(JSON.stringify(reorderSkus) === JSON.stringify(["EV-207", "MT-132"]) && /^5 adet\s?en geç \d+ \S+₺1\.800,00/.test(ev207) && /^8 adetHemen₺3\.280,00/.test(mt132),
+    tag + "Sipariş ver süzgeci: EV-207 " + ev207 + " · MT-132 " + mt132);
+  await coverageChips.getByRole("button", {name: /^Tümü/}).click();
+  log(/Tedarik süresi girilmedi/.test(await reorderCell("EV-405")), tag + "EV-405: Tedarik süresi girilmedi");
+  await reorderRow("EV-405").getByRole("button", {name: /tedarik süresini gir$/}).click();
+  const leadDialog = page.getByRole("dialog", {name: "Tedarik süresi"});
+  await leadDialog.getByLabel("Tedarik süresi (gün)").fill("0");
+  await leadDialog.getByRole("button", {name: "Kaydet"}).click();
+  log(/1 ile 180 gün/.test(await text(leadDialog.getByRole("alert"))), tag + "Tedarik süresi 0 reddedilir");
+  await leadDialog.getByLabel("Tedarik süresi (gün)").fill("45");
+  await leadDialog.getByRole("button", {name: "Kaydet"}).click();
+  await leadDialog.waitFor({state: "hidden"});
+  await reorderRow("EV-405").getByText("Hemen").waitFor();
+  log(/^10 adetHemen₺2\.650,00/.test(await reorderCell("EV-405")) && await chipCount("Sipariş ver") === 3 && /₺7\.730,00/.test(await text(coverage.locator(".insight-coverage"))),
+    tag + "EV-405 tedarik 45 gün → 10 adet Hemen ₺2.650,00; toplam 3 ürün ₺7.730,00");
+  log(await overflow() <= 0, tag + "Sipariş önerisi yatay taşma " + await overflow());
+  await reorderRow("EV-405").getByRole("button", {name: /tedarik süresini düzenle$/}).click();
+  await leadDialog.getByRole("button", {name: "Süreyi kaldır"}).click();
+  await leadDialog.waitFor({state: "hidden"});
+  await reorderRow("EV-405").getByText("Tedarik süresi girilmedi").waitFor();
+  log(await chipCount("Sipariş ver") === 2, tag + "tedarik süresi kaldırılınca öneri kalkar");
   await coverage.screenshot({path: path.join(shotDir, label + "-stok-yeterliligi.png")});
   await open("ozet");
   const lowItem = page.locator(".cockpit-item").filter({hasText: "Tükenmek üzere"});

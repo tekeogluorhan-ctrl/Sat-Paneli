@@ -48,7 +48,7 @@ const newId = () => crypto.randomUUID();
 
 /** priceBasis: yalnızca örnek kartlarda (fiyatlar KDV hariç); kullanıcının eklediği kartta yoktur, senaryo üretimdeki gibi KDV esası ister. */
 type Physical = {id: string; sku: string; name: string; barcode: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string;
-  priceBasis?: PriceBasis; replacementCost?: number | null; replacementAt?: number | null};
+  priceBasis?: PriceBasis; replacementCost?: number | null; replacementAt?: number | null; leadDays?: number | null};
 type Sale = DirectSaleRecord & {hash: string};
 type Store = Connected;
 type Sample = {channel: Channel; account: string; snapshot: () => Snapshot};
@@ -129,6 +129,8 @@ export function demoSeed(start: number) {
   // Güncel tedarik fiyatları (#56): üç örnek kartta yerine koyma maliyeti; biri bir ilanı zarara çevirir.
   for (const [sku, cost] of [["EV-405", 26500], ["EV-207", 36000], ["MT-132", 41000]] as const)
     Object.assign(physical.find(p => p.sku === sku)!, {replacementCost: cost, replacementAt: start - 2 * day});
+  // Tedarik süreleri (#71): EV-207 14 gün (2 gün içinde sipariş), MT-132 45 gün (hemen sipariş); diğerlerinde girilmemiş.
+  for (const [sku, days] of [["EV-207", 14], ["MT-132", 45]] as const) Object.assign(physical.find(p => p.sku === sku)!, {leadDays: days});
   const board132 = physical.find(p => p.sku === "MT-132")!;
   const sales: Sale[] = [{id: seedId(400), sourceChannel: "manual", sourceAccount: directAccount, currency: "TRY", at: at(2, 18), hash: "seed",
     lines: [{productId: board132.id, physicalProductId: board132.id, units: 1, price: 62400, vatBp: 2000, unitCost: 38000, name: board132.name, sku: "MT-132", barcode: board132.barcode}]}];
@@ -257,7 +259,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       const b = balance(p);
       return {id: p.id, channel: "manual", account: directAccount, currency: "TRY", sku: p.sku, name: p.name, barcode: p.barcode,
         revision: p.revision, countedAt: p.countedAt, quantity: Math.max(0, b), shortage: Math.max(0, -b), price: p.price / 100, unitCost: p.unitCost,
-        replacementCost: p.replacementCost ?? null, replacementAt: p.replacementAt ?? null, ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
+        replacementCost: p.replacementCost ?? null, replacementAt: p.replacementAt ?? null, leadDays: p.leadDays ?? null, ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
     });
     const storeStock = Object.fromEntries(s.stores.flatMap(c => c.products.map(product => {
       const {quantity, physical} = available(product);
@@ -385,6 +387,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
           } else if (c.action === "set-replacement") {
             Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik fiyatını kontrol edip yeniden kaydedin."),
               {replacementCost: c.replacementCost, replacementAt: c.replacementCost === null ? null : clock(), revision: newId()});
+          } else if (c.action === "set-lead-time") {
+            Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin."), {leadDays: c.leadDays, revision: newId()});
           } else {
             const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
             if (prior) {

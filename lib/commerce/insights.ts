@@ -161,7 +161,16 @@ export type CoverageState = keyof typeof coverageStates;
 const stateOrder: CoverageState[] = ["out", "critical", "low", "idle", "ok", "unknown"];
 /** Satış hızının hesaplanabilmesi için gereken en az gözlem günü. */
 export const minCoverageDays = 7;
-export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null};
+export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null;
+  /** Sipariş önerisi (#71): tedarik süresi (gün) ve güncel tedarik fiyatı (kuruş, KDV hariç TRY). */
+  leadDays?: number | null; replacementCost?: number | null};
+/** Sipariş önerisinin güvenlik payı (gün, #71). */
+export const reorderSafetyDays = 7;
+/**
+ * Sipariş önerisi (#71): adet, en geç sipariş günü (null = hemen) ve tutar. Tutar tedarik fiyatıyla; yoksa birim alış
+ * maliyetiyle (`basis`); ikisi de yoksa null.
+ */
+export type Reorder = {quantity: number; by: number | null; cost: number | null; basis: "replacement" | "purchase" | null};
 export type CoverageItem = CoverageCard & {
   /** Penceredeki net satış adedi (iade düşülmüş, bütün kanallar); net adedi bilinmeyen satırlar `unknown`. */
   units: number; unknown: number;
@@ -172,6 +181,8 @@ export type CoverageItem = CoverageCard & {
   state: CoverageState;
   /** Atıl stokta bağlı sermaye (kuruş, KDV hariç TRY); maliyet yoksa null. */
   idleValue: bigint | null;
+  /** Sipariş önerisi (#71); öneri yoksa (yeterli stok, satış yok, hız veya tedarik süresi bilinmiyor) null. */
+  reorder: Reorder | null;
 };
 export type StockCoverage = {
   /** Gözlem penceresi [start, end) ve gün sayısı; mağaza geçmişi kısa ise başlangıç geçmişin başladığı gündür. */
@@ -183,6 +194,8 @@ export type StockCoverage = {
   idle: {amount: bigint; missingCost: number};
   /** Pencerede ürün kodu olmayan (hiçbir fiziki karta bağlanamayan) satış satırı sayısı. */
   unmatched: number;
+  /** Sipariş önerisi özeti (#71): öneri sayısı, bilinen tutarların toplamı, tutarı olmayan öneri ve tedarik süresi eksik satan ürün. */
+  reorder: {count: number; cost: number; missingCost: number; missingLead: number};
 };
 /**
  * Fiziki kartların son `days` gündeki satış hızına göre stok yeterliliği. Satış adedi Satış Satırları'ndan (bekleyen ve
@@ -213,6 +226,7 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
   }
   const counts = Object.fromEntries(stateOrder.map(s => [s, 0])) as Record<CoverageState, number>;
   const idle = {amount: BigInt(0), missingCost: 0};
+  const reorderSummary = {count: 0, cost: 0, missingCost: 0, missingLead: 0};
   const items = cards.map((card): CoverageItem => {
     const s = sold.get(card.sku) ?? {units: 0, unknown: 0};
     const enough = span >= minCoverageDays;
@@ -223,10 +237,26 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     const idleValue = state === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
     if (state === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
     counts[state]++;
-    return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, idleValue};
+    // Sipariş önerisi (#71): hedef = ⌈satış × (tedarik + güvenlik) ÷ gün⌉ tam sayı aritmetiğiyle; öneri = hedef − stok.
+    let reorder: Reorder | null = null;
+    const lead = card.leadDays ?? null, stock = Math.max(0, card.quantity);
+    if (enough && s.units > 0 && lead === null) reorderSummary.missingLead++;
+    if (enough && s.units > 0 && lead !== null) {
+      const target = Math.floor((s.units * (lead + reorderSafetyDays) + span - 1) / span), quantity = target - stock;
+      if (quantity > 0) {
+        // Kalan gün tedarik süresinden az veya eşitse hemen; değilse bugün + ⌊kalan gün⌋ − tedarik süresi.
+        const by = stock * span <= lead * s.units ? null : startOfDay(now) + (Math.floor(stock * span / s.units) - lead) * day;
+        const unit = card.replacementCost ?? card.unitCost ?? null;
+        reorder = {quantity, by, cost: unit === null ? null : quantity * unit,
+          basis: card.replacementCost != null ? "replacement" : card.unitCost != null ? "purchase" : null};
+        reorderSummary.count++;
+        if (reorder.cost === null) reorderSummary.missingCost++; else reorderSummary.cost += reorder.cost;
+      }
+    }
+    return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, idleValue, reorder};
   }).sort((x, y) => stateOrder.indexOf(x.state) - stateOrder.indexOf(y.state) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
     || x.name.localeCompare(y.name, "tr"));
-  return {start, end, days: span, gaps, items, counts, idle, unmatched};
+  return {start, end, days: span, gaps, items, counts, idle, unmatched, reorder: reorderSummary};
 }
 
 // ── İşletme net kârı ve reklam (#54) ───────────────────────────────────────────────────────────────────────────
