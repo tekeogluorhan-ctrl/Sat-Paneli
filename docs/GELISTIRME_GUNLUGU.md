@@ -583,3 +583,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit akışı takvimi (#58)".
 - Şema: `0011_payout_terms` (yeni tablo).
 - Dikkat / açık kalan: #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0011 yayından önce uygulanmalı.
+
+## 2026-12-05 · #59 Fiyat simülasyonu · PR #? · Yazan: Claude
+- Ne değişti:
+  - `parseSigned`, `simulate`, `simulateSku` ve `simulationSkus` (`lib/commerce/profit.ts`): mevcut `measure` ve `requiredSale` ile yeni birim kâr, marj, başabaş, toplam kâr ve aynı toplam kâr için gereken adet; geçersiz sonuçta gerekçe.
+  - Ürün kârlılığı → Simülasyon bölümü (`app/profit/simulation.tsx`, `app/profit/tab.tsx`, `app/profit/profit.css`).
+  - Testler: yeni `tests/simulation.test.ts` (3 test: ₺1.000 / ₺600 / ₺60 / ₺40 / %10 × 10 adet → ₺200; %5 indirim → ₺950, komisyon ₺95, ₺155, 13 adet, başabaş ₺777,78; kargo +₺10 → ₺190; Kârla korunamaz; geçersiz sonuçlar; girdi ayrıştırma; aynı SKU'nun Trendyol 10, Hepsiburada 4, doğrudan satış 34 adetlik kayıtları ve USD ayrı), demo E2E Simülasyon (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Fiyat simülasyonu (#59)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #66, #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli.
