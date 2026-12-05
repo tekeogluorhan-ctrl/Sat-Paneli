@@ -513,3 +513,44 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" güncellendi (açık esas zorunluluğu, kimlik alanlarıyla komisyon bağı, bozuk tırnak, rapor yüklemesi erteleme).
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Trendyol ekstresiyle şablon eşlemesi denenmedi.
+
+## 2026-12-05 · #52 Kalıcı sipariş geçmişi ve Dönemler · PR #60 · Yazan: Claude
+- Not: ChatGPT'nin limiti dolu olduğu için Orhan'ın onayıyla mimari ve issue'lar (#52–#59) Claude tarafından yazıldı; ChatGPT'ye yalnız birleştirme ve yayın kalıyor.
+- Ne değişti:
+  - `order_history` ve `order_history_windows` tabloları (`drizzle/0008_order_history.sql`). Bağlantı/yenileme batch'inde arşivleme (revizyon denetimli), kaldırmada silme (`lib/commerce/history-store.ts`).
+  - `GET /api/management?view=history` salt okunur geçmiş okuması (400 gün, 5.000 paket, `pin:false` komisyon).
+  - `lib/commerce/insights.ts`: dönem hesabı (`periodSummary`, `comparePeriods`), hazır dönemler, geçmiş kapsamı (`periodCoverage`).
+  - Yönetim Raporu → Dönemler (`app/management/periods.tsx`, `history-data.ts`, `insights.css`); statik demoda 120 günlük örnek geçmiş.
+  - Testler: `tests/insights.test.ts` (5), `tests/panel-api.mjs` geçmiş bloğu (arşiv, çoğaltmama, düşen paket, eski revizyon, kaldırma, kullanıcı sınırı, pin yok), demo E2E Dönemler (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kalıcı sipariş geçmişi ve Dönemler (#52)". Karar analizleri `lib/commerce/insights.ts` içinde, Satış Satırları satırlarından.
+- Şema: `0008_order_history` (yeni tablolar).
+- Dikkat / açık kalan: Geçmiş bu sürümden sonraki yenilemelerle dolar; mağaza en az 14 günde bir yenilenmezse boşluk kalır (ekranda gösterilir). Canlı D1'de migration 0008 yayından önce uygulanmalı.
+
+## 2026-12-05 · #53 Stok yeterliliği ve atıl stok · PR #61 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage` (`lib/commerce/insights.ts`): son 30 günde (geçmiş daha kısaysa mevcut gün, en az 7) bütün kanalların net satış hızı, kaç gün yeteceği, durum ve atıl stok sermayesi; ürün kodu olmayan satırlar ayrıca sayılır.
+  - Ürünler ve stok → Stok yeterliliği bölümü (`app/stock-coverage.tsx`), Genel Bakış kokpitinde "Tükenmek üzere" sayısı ve geçiş.
+  - Statik demoda Shopify için de haftalık aktarım pencereleri (geçmişte örnek satış yok), böylece demo 30 günlük pencereyi gösterir.
+  - Testler: `tests/insights.test.ts` 2 yeni test (EV-207 18 adet → 0,6/gün, 9 adet → 15 gün Yeterli, 4 adet → Kritik; MT-132 7 × ₺250 → ₺1.750 Atıl; 5 günlük geçmiş → Veri yetersiz; ürün kodu olmayan satır), demo E2E Stok yeterliliği ve kokpit geçişi (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok yeterliliği ve atıl stok (#53)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #60 (#52) üzerine kuruludur; önce #60 birleştirilmeli. Gerçek veride hız, geçmiş biriktikçe 30 güne ulaşır.
+
+## 2026-12-05 · #54 İşletme giderleri ve reklam · PR #62 · Yazan: Claude
+- Ne değişti:
+  - `business_expenses` tablosu (`drizzle/0009_business_expenses.sql`), `lib/commerce/expenses.ts` (kategoriler), `lib/commerce/expense-store.ts` ve `app/api/expenses/route.ts` (revizyonlu ekleme/düzenleme/silme, kullanıcı sınırı, mağaza denetimi).
+  - `businessMonth` (`lib/commerce/insights.ts`): ürün kârı − giderler = işletme net kârı, kategori dökümü, mağaza ve SKU bazında ACoS ve reklam sonrası kâr.
+  - Yönetim Raporu → İşletme görünümü (`app/management/business.tsx`); statik demoda bu ay ve geçen ay örnek giderler.
+  - Testler: `tests/insights.test.ts` 3 yeni test (₺12.000 − ₺4.000 − ₺1.500 − ₺500 = ₺6.000; ACoS %5,00; USD ayrı; aynı SKU'nun iki kanalına ayrı reklam; kârı hesaplanamayan ay; komut doğrulaması), `tests/panel-api.mjs` gider bloğu (401/403/400/409/404/422, yeniden gönderim, kullanıcı sınırı), demo E2E İşletme akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "İşletme giderleri ve işletme net kârı (#54)".
+- Şema: `0009_business_expenses` (yeni tablo).
+- Dikkat / açık kalan: #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0009 yayından önce uygulanmalı.
+
+## 2026-12-05 · #55 Kanal karşılaştırması · PR #63 · Yazan: Claude
+- Ne değişti:
+  - `channelComparison` ve `returnStats` (`lib/commerce/insights.ts`): ürün bazında mağaza net adet, satış, kâr, birim net kâr, marj, iade oranı, hız; en yüksek birim kâr işareti yalnız karşılaştırılabilir durumda.
+  - Yönetim Raporu → Kanallar görünümü (`app/management/channels.tsx`).
+  - Testler: `tests/insights.test.ts` 1 yeni test (EV-207 Trendyol 3 adet ₺900 / kâr ₺210 / birim ₺70; Hepsiburada 2 adet ₺640 / kâr ₺180 / birim ₺90 → Hepsiburada; tek kanallı ürün, eşit birim kâr ve kârı hesaplanamayan mağaza işaretsiz; USD ayrı; iade oranı), demo E2E Kanallar (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kanal karşılaştırması (#55)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #62 (#54), #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli.

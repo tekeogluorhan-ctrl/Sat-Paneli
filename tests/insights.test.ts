@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
+import { addMonths, businessMonth, change, channelComparison, comparePeriods, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
+  monthOf, monthPeriod, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
+import type { BusinessExpense } from "../lib/commerce/expenses";
+import { expenseCommand } from "../lib/commerce/panel-commands";
+import type { ReportEntry, SalesLine, Shipment } from "../lib/commerce/management";
+import { day, type Product, type SalesChannel } from "../lib/commerce/model";
+import { salesLineReport } from "../lib/commerce/sales-lines";
+import { createDemoBackend, demoAccounts } from "../demo/demo-backend";
+
+const now = Date.parse("2026-12-05T15:00:00+03:00");
+const accounts: Record<string, string> = {trendyol: "TY Mağaza", hepsiburada: "HB Mağaza", shopify: "Shop"};
+const line = (sku: string, units: number, sales: number | null): SalesLine =>
+  ({id: "1", sku, name: "Ürün " + sku, variant: "v-" + sku, ordered: units, units, sales, shippedValue: sales});
+let seq = 0;
+const pkg = (channel: SalesChannel, date: string, l: SalesLine, extra: Partial<Shipment> = {}): Shipment =>
+  ({id: "p" + ++seq, number: "S-" + seq, channel, account: accounts[channel], at: Date.parse(date + "T12:00:00+03:00"), status: "delivered",
+    currency: "TRY", raw: "", amount: null, title: "", sku: l.sku, lines: [l], ...extra});
+const entry = (s: Shipment, kind: ReportEntry["kind"], key: string, amount: number): ReportEntry =>
+  ({channel: s.channel as ReportEntry["channel"], account: s.account, currency: s.currency, kind, key, effective: 0, amount, source: "test", revision: "r"});
+const product = (channel: SalesChannel, sku: string, currency = "TRY"): Product =>
+  ({id: "v-" + sku, channel, account: accounts[channel], name: "Ürün " + sku, sku, quantity: 5, price: 100, currency});
+
+// Kabul ölçütü örneği: aynı SKU Trendyol'da 2, Hepsiburada'da 3 adet.
+// Dönem A (Kasım 16–30): ₺1.000 + ₺1.500; Dönem B (Kasım 1–15): ₺800 + ₺1.500 → +₺200 (+%8,70).
+const a = periodOf("2026-11-16", "2026-11-30"), b = periodOf("2026-11-01", "2026-11-15");
+const tyA = pkg("trendyol", "2026-11-20", line("EV-207", 2, 100000)), hbA = pkg("hepsiburada", "2026-11-21", line("EV-207", 3, 150000));
+const tyB = pkg("trendyol", "2026-11-05", line("EV-207", 2, 80000)), hbB = pkg("hepsiburada", "2026-11-06", line("EV-207", 3, 150000));
+// Komisyonu bilinmeyen satır kâr kapsamı dışında; USD satır TRY toplamına girmez; iptal ve bekleyen hariç.
+const noCommission = pkg("trendyol", "2026-11-22", line("MT-132", 1, 40000));
+const usd = pkg("shopify", "2026-11-23", line("EV-207", 1, 5000), {currency: "USD"});
+const cancelled = pkg("trendyol", "2026-11-24", line("EV-207", 0, 0), {status: "cancelled"});
+const shipments = [tyA, hbA, tyB, hbB, noCommission, usd, cancelled];
+const entries = shipments.flatMap(s => [entry(s, "cost", s.sku, 20000), entry(s, "freight", s.id, 4500)]);
+const commissionOf = new Map<string, number>([[tyA.id, 15000], [hbA.id, 22500], [tyB.id, 12000], [hbB.id, 22500], [usd.id, 500]]);
+const report = salesLineReport({shipments, products: [product("trendyol", "EV-207"), product("trendyol", "MT-132"), product("hepsiburada", "EV-207"), product("shopify", "EV-207", "USD")],
+  entries, commission: (s, l) => commissionOf.has(s.id)
+    ? {key: commissionKey(s, l), amount: commissionOf.get(s.id)!, source: "verified", snapshot: ""} as CommissionResult : undefined});
+
+test("#52 dönem özeti: aynı SKU'nun iki kanal ve farklı adetleri, TRY ayrı, komisyonu eksik satır kâr kapsamı dışında", () => {
+  const sa = periodSummary(report.rows, a, "TRY");
+  assert.equal(sa.orders, 3); // TY, HB ve komisyonu eksik paket; iptal hariç
+  assert.deepEqual(sa.units, {amount: 6, known: 3});
+  assert.deepEqual(sa.sales, {amount: 290000, known: 3});
+  // Kâr: TY 100000 − 2×20000 − 4500 − 15000 = 40500; HB 150000 − 3×20000 − 4500 − 22500 = 63000.
+  assert.deepEqual(sa.profit, {amount: 103500, known: 2});
+  assert.equal(sa.margin, 100 * 103500 / 250000);
+  const usdSummary = periodSummary(report.rows, a, "USD");
+  assert.deepEqual(usdSummary.sales, {amount: 5000, known: 1});
+});
+
+test("#52 dönem karşılaştırması: değişim A − B, yüzde B'ye göre", () => {
+  const onlyEv = report.rows.filter(r => r.line.sku === "EV-207");
+  const c = comparePeriods(onlyEv, a, b, "TRY");
+  assert.equal(c.changes.sales.delta, 20000);
+  assert.equal(c.changes.sales.percent!.toFixed(2), "8.70");
+  assert.equal(c.changes.orders.delta, 0);
+  // Kâr B: TY 80000 − 40000 − 4500 − 12000 = 23500; HB 63000 → 86500; A 103500 → +17000.
+  assert.equal(c.changes.profit.delta, 17000);
+  assert.deepEqual(c.stores.map(s => [s.channel, s.a.sales.amount, s.b.sales.amount]), [["hepsiburada", 150000, 150000], ["trendyol", 100000, 80000]]);
+  assert.deepEqual(c.products.map(p => [p.sku, p.profit.a, p.profit.b, p.profit.delta]), [["EV-207", 103500, 86500, 17000]]);
+  // Ürünün bir satırının kârı bilinmiyorsa ürün listesine girmez (kısmi toplam yanıltıcıdır).
+  const withMissing = comparePeriods(report.rows, a, b, "TRY");
+  assert.ok(!withMissing.products.some(p => p.sku === "MT-132"));
+  assert.deepEqual(change(5, 0), {a: 5, b: 0, delta: 5, percent: null});
+  assert.deepEqual(change(null, 3), {a: null, b: 3, delta: null, percent: null});
+});
+
+test("#52 hazır dönemler Türkiye saatine göre ve ay sonu kırpmasıyla", () => {
+  const text = (p: {a: ReturnType<typeof periodOf>; b: ReturnType<typeof periodOf>}) => [periodText(p.a), periodText(p.b)];
+  assert.deepEqual(text(presetPeriods("month-to-date", now)), [{start: "2026-12-01", end: "2026-12-05"}, {start: "2026-11-01", end: "2026-11-05"}]);
+  assert.deepEqual(text(presetPeriods("last-30", now)), [{start: "2026-11-06", end: "2026-12-05"}, {start: "2026-10-07", end: "2026-11-05"}]);
+  assert.deepEqual(text(presetPeriods("last-month", now)), [{start: "2026-11-01", end: "2026-11-30"}, {start: "2026-10-01", end: "2026-10-31"}]);
+  assert.deepEqual(text(presetPeriods("year-over-year", now)), [{start: "2026-12-01", end: "2026-12-05"}, {start: "2025-12-01", end: "2025-12-05"}]);
+  assert.equal(addMonths("2026-03-31", -1), "2026-02-28");
+  assert.equal(addMonths("2024-03-31", -1), "2024-02-29");
+  // Gece yarısından hemen sonra (İstanbul) yeni gün başlar.
+  const lateNight = Date.parse("2026-11-30T21:30:00Z"); // 1 Aralık 00:30 TSİ
+  assert.deepEqual(periodText(presetPeriods("month-to-date", lateNight).a), {start: "2026-12-01", end: "2026-12-01"});
+});
+
+test("#52 geçmiş kapsamı: başlangıç öncesi Geçmiş yok, boşluk ve son aktarım sonrası eksik gün, aktarım sınırı", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}, {channel: "hepsiburada" as const, label: "HB Mağaza"}];
+  const w = (channel: "trendyol" | "hepsiburada", synced: string, from: string, partial = false): CoverageWindow =>
+    ({channel, account: channel === "trendyol" ? "TY Mağaza" : "HB Mağaza", syncedAt: Date.parse(synced), from: Date.parse(from + "T00:00:00+03:00"), partial});
+  const windows = [
+    w("trendyol", "2026-11-14T10:00:00+03:00", "2026-11-01"), w("trendyol", "2026-12-05T10:00:00+03:00", "2026-11-22"),
+    w("hepsiburada", "2026-12-05T10:00:00+03:00", "2026-11-22", true),
+  ];
+  assert.deepEqual(periodCoverage(periodOf("2026-10-01", "2026-10-31"), stores, windows, now).status, "none");
+  const nov = periodCoverage(periodOf("2026-11-01", "2026-11-30"), stores, windows, now);
+  // Trendyol 15–21 Kasım boşluğu (7 gün); Hepsiburada 1–21 Kasım (21 gün).
+  assert.equal(nov.status, "partial");
+  assert.deepEqual(nov.stores.map(s => s.missingDays), [7, 21]);
+  assert.equal(nov.limited, true);
+  const recent = periodCoverage(periodOf("2026-11-22", "2026-12-05"), stores, windows, now);
+  assert.equal(recent.status, "full");
+  // Bugünden sonraki günler sayılmaz; son aktarımdan sonraki bugün ise aktarımın günü olduğu için kapsanır.
+  assert.equal(periodCoverage(periodOf("2026-12-05", "2026-12-20"), stores, windows, now).missingDays, 0);
+  assert.equal(periodCoverage(periodOf("2026-12-05", "2026-12-05"), stores, [], now).status, "none");
+});
+
+test("#52 statik demo geçmişi: 14 günden eski paketler, son aktarım önceliği, bağlantı kaldırılınca geçmiş silinir", async () => {
+  const start = Date.parse("2026-12-04T15:00:00+03:00");
+  const backend = createDemoBackend(start, () => start);
+  const res = await backend.client.history({start: "2026-08-01", end: "2026-12-04"});
+  assert.equal(res.ok, true);
+  const orders = res.body.orders!;
+  assert.ok(orders.some(o => o.at < start - 30 * day && o.channel === "trendyol"));
+  assert.ok(orders.some(o => o.at < start - 30 * day && o.channel === "hepsiburada"));
+  assert.equal(new Set(orders.map(o => o.channel + o.account + o.id)).size, orders.length);
+  assert.ok(res.body.windows!.length > 10);
+  assert.equal((await backend.client.history({start: "2025-01-01", end: "2026-12-04"})).status, 400);
+  const list = await backend.client.channels.list();
+  const hb = list.body.channels!.find(c => c.channel === "hepsiburada")!;
+  await backend.client.channels.act({action: "disconnect", channel: "hepsiburada", account: demoAccounts.hepsiburada, revision: hb.revision});
+  const after = await backend.client.history({start: "2026-08-01", end: "2026-12-04"});
+  assert.ok(!after.body.orders!.some(o => o.channel === "hepsiburada"));
+  assert.ok(!after.body.windows!.some(w => w.channel === "hepsiburada"));
+});
+
+// ── #53 Stok yeterliliği ──
+test("#53 stok yeterliliği: bütün kanallardan net satış hızı, kalan gün, durumlar ve atıl sermaye", () => {
+  const today = "2026-12-05";
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}, {channel: "hepsiburada" as const, label: "HB Mağaza"}];
+  const full = (channel: "trendyol" | "hepsiburada"): CoverageWindow =>
+    ({channel, account: accounts[channel], syncedAt: now - 3_600_000, from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false});
+  const sales: Shipment[] = [];
+  // EV-207: 30 günde Trendyol 12 + Hepsiburada 6 = 18 adet → 0,6/gün.
+  for (let i = 0; i < 6; i++) sales.push(pkg("trendyol", `2026-11-${String(10 + i).padStart(2, "0")}`, line("EV-207", 2, 60000)));
+  for (let i = 0; i < 3; i++) sales.push(pkg("hepsiburada", `2026-11-${String(20 + i).padStart(2, "0")}`, line("EV-207", 2, 60000)));
+  // Pencere dışı, bekleyen ve iptal satırlar sayılmaz; kısmi iadede net adet.
+  sales.push(pkg("trendyol", "2026-10-20", line("EV-207", 5, 150000)));
+  sales.push(pkg("trendyol", "2026-12-04", line("EV-207", 3, 90000), {status: "pending"}));
+  sales.push(pkg("trendyol", "2026-12-04", line("EV-207", 0, 0), {status: "cancelled"}));
+  sales.push(pkg("trendyol", "2026-12-03", {...line("TS-310", 1, 30000), ordered: 2}));
+  // KP-9: net adedi bilinmeyen tek satır → Veri yetersiz, atıl sayılmaz.
+  sales.push(pkg("hepsiburada", "2026-12-01", line("KP-9", 1, null)));
+  const unknownUnits = sales.at(-1)!; unknownUnits.lines![0].units = null;
+  const rows = salesLineReport({shipments: sales, products: [], entries: [], commission: () => undefined}).rows;
+  const cards = [
+    {id: "1", sku: "EV-207", name: "Kupa", quantity: 9, unitCost: 22000},
+    {id: "2", sku: "EV-207B", name: "Kupa B", quantity: 4, unitCost: null},
+    {id: "3", sku: "MT-132", name: "Tahta", quantity: 7, unitCost: 25000},
+    {id: "4", sku: "TS-310", name: "Tabak", quantity: 0, unitCost: 1000},
+    {id: "5", sku: "KP-9", name: "Kapak", quantity: 3, unitCost: 1000},
+    {id: "6", sku: "MT-999", name: "Maliyetsiz", quantity: 2, unitCost: null},
+  ];
+  const c = stockCoverage({rows, cards, stores, windows: [full("trendyol"), full("hepsiburada")], now});
+  assert.equal(c.days, 30);
+  assert.equal(periodText({start: c.start, end: c.end}).end, today);
+  const by = Object.fromEntries(c.items.map(i => [i.sku, i]));
+  assert.equal(by["EV-207"].units, 18);
+  assert.equal(by["EV-207"].daily, 0.6);
+  assert.equal(by["EV-207"].remaining, 15);
+  assert.equal(by["EV-207"].state, "ok");
+  assert.equal(by["MT-132"].state, "idle");
+  assert.equal(by["MT-132"].idleValue, BigInt(175000));
+  assert.equal(by["TS-310"].state, "out");
+  assert.equal(by["TS-310"].units, 1, "kısmi iadede net adet");
+  assert.equal(by["KP-9"].state, "unknown");
+  assert.equal(by["MT-999"].idleValue, null);
+  assert.equal(by["EV-207B"].state, "idle");
+  assert.deepEqual(c.idle, {amount: BigInt(175000), missingCost: 2}, "maliyeti eksik atıl kartlar ayrı sayılır");
+  assert.equal(c.items[0].state, "out", "Tükendi önce sıralanır");
+  // Aynı satış hızında stok 4 → 6,67 gün → Kritik; 8 → 13,3 gün → Az.
+  const critical = stockCoverage({rows, cards: [{...cards[0], quantity: 4}], stores, windows: [full("trendyol"), full("hepsiburada")], now});
+  assert.equal(critical.items[0].state, "critical");
+  assert.equal(Math.floor(critical.items[0].remaining!), 6);
+  assert.equal(stockCoverage({rows, cards: [{...cards[0], quantity: 8}], stores, windows: [full("trendyol"), full("hepsiburada")], now}).items[0].state, "low");
+  // Hepsiburada geçmişi 5 gün önce başladıysa pencere 5 güne kırpılır → Veri yetersiz; boşluk yok.
+  const short = stockCoverage({rows, cards, stores, windows: [full("trendyol"), {...full("hepsiburada"), from: Date.parse("2026-12-01T00:00:00+03:00")}], now});
+  assert.equal(short.days, 5);
+  assert.equal(short.items.find(i => i.sku === "EV-207")!.state, "unknown");
+  assert.equal(short.items.find(i => i.sku === "TS-310")!.state, "out");
+  // Mağazasız hesapta (yalnız doğrudan satış) pencere tam 30 gündür.
+  assert.equal(stockCoverage({rows, cards, stores: [], windows: [], now}).days, 30);
+});
+
+test("#53 ürün kodu olmayan satır sessizce düşmez", () => {
+  const noSku = pkg("trendyol", "2026-12-02", line("", 2, 20000));
+  const rows = salesLineReport({shipments: [noSku], products: [], entries: [], commission: () => undefined}).rows;
+  const c = stockCoverage({rows, cards: [{id: "1", sku: "EV-207", name: "Kupa", quantity: 5, unitCost: 100}], stores: [], windows: [], now});
+  assert.equal(c.unmatched, 1);
+  assert.equal(c.items[0].state, "idle");
+});
+
+// ── #54 İşletme giderleri ve reklam ──
+test("#54 işletme net kârı: ürün kârı − giderler, ACoS, para birimi ayrı, aynı SKU'nun iki kanalına ayrı reklam", () => {
+  // Trendyol EV-207 10 adet ₺30.000 net satış; maliyet 10 × ₺1.000, kargo ₺3.000, komisyon ₺5.000 → kâr ₺12.000.
+  const ty = pkg("trendyol", "2026-11-10", line("EV-207", 10, 3_000_000));
+  // Aralık satırı ve USD satır Kasım TRY hesabına girmez.
+  const dec = pkg("trendyol", "2026-12-01", line("EV-207", 1, 300_000));
+  const usdSale = pkg("shopify", "2026-11-12", line("EV-207", 1, 5_000), {currency: "USD"});
+  const all = [ty, dec, usdSale];
+  const entries = all.flatMap(s => [entry(s, "cost", s.sku, 100_000), entry(s, "freight", s.id, s === ty ? 300_000 : 0)]);
+  const fee = new Map([[ty.id, 500_000], [dec.id, 50_000], [usdSale.id, 500]]);
+  const rows = salesLineReport({shipments: all, products: [], entries,
+    commission: (s, l) => ({key: commissionKey(s, l), amount: fee.get(s.id)!, source: "verified", snapshot: ""}) as CommissionResult}).rows;
+  const expense = (category: BusinessExpense["category"], amount: number, extra: Partial<BusinessExpense> = {}): BusinessExpense =>
+    ({id: "e" + ++seq, revision: "r", month: "2026-11", category, channel: null, account: null, sku: null, currency: "TRY", amount, note: "", ...extra});
+  const expenses = [
+    expense("rent", 400_000), expense("packaging", 50_000),
+    expense("ads", 150_000, {channel: "trendyol", account: accounts.trendyol}),
+    expense("ads", 9_999, {currency: "USD", channel: "shopify", account: accounts.shopify}),
+    expense("rent", 400_000, {month: "2026-12"}),
+  ];
+  const m = businessMonth({rows, expenses, month: "2026-11", currency: "TRY"});
+  assert.deepEqual(m.summary.profit, {amount: 1_200_000, known: 1});
+  assert.equal(m.expenses, 600_000);
+  assert.equal(m.ads, 150_000);
+  assert.equal(m.other, 450_000);
+  assert.equal(m.net, 600_000, "₺12.000 − ₺4.000 − ₺1.500 − ₺500 = ₺6.000");
+  assert.deepEqual(m.categories.map(c => [c.category, c.amount]), [["rent", 400_000], ["packaging", 50_000], ["ads", 150_000]]);
+  assert.equal(m.stores.length, 1);
+  assert.equal(m.stores[0].sales.amount, 3_000_000);
+  assert.equal(m.stores[0].acos!.toFixed(2), "5.00");
+  assert.equal(m.stores[0].afterAds, 1_050_000);
+  assert.equal(m.acos!.toFixed(2), "5.00");
+  // USD ayrı: TRY gideri USD sonucuna girmez.
+  const usdMonth = businessMonth({rows, expenses, month: "2026-11", currency: "USD"});
+  assert.equal(usdMonth.expenses, 9_999);
+  assert.equal(usdMonth.net, (5_000 - 100_000 - 500) - 9_999);
+
+  // Aynı SKU'nun iki kanalına ayrı reklam: her biri kendi kanalının satışıyla oranlanır.
+  const hb = pkg("hepsiburada", "2026-11-15", line("EV-207", 4, 1_000_000));
+  const both = salesLineReport({shipments: [ty, hb], products: [], entries: [...entries, entry(hb, "cost", hb.sku, 100_000), entry(hb, "freight", hb.id, 0)],
+    commission: (s, l) => ({key: commissionKey(s, l), amount: s === hb ? 150_000 : 500_000, source: "verified", snapshot: ""}) as CommissionResult}).rows;
+  const split = businessMonth({rows: both, month: "2026-11", currency: "TRY", expenses: [
+    expense("ads", 60_000, {channel: "trendyol", account: accounts.trendyol, sku: "EV-207"}),
+    expense("ads", 50_000, {channel: "hepsiburada", account: accounts.hepsiburada, sku: "EV-207"}),
+    expense("ads", 20_000)]});
+  assert.deepEqual(split.skus.map(s => [s.channel, s.sku, s.sales.amount, s.acos!.toFixed(2), s.afterAds]),
+    [["trendyol", "EV-207", 3_000_000, "2.00", 1_140_000], ["hepsiburada", "EV-207", 1_000_000, "5.00", 1_000_000 - 400_000 - 150_000 - 50_000]]);
+  assert.equal(split.general, 20_000);
+  assert.equal(split.net, 1_200_000 + 450_000 - 130_000);
+});
+
+test("#54 kârı hesaplanamayan ayda işletme net kârı tahmin edilmez; satışsız ayda yalnız gider", () => {
+  const s = pkg("trendyol", "2026-11-03", line("MT-132", 1, 40_000));
+  const rows = salesLineReport({shipments: [s], products: [], entries: [], commission: () => undefined}).rows;
+  const rent: BusinessExpense = {id: "x", revision: "r", month: "2026-11", category: "rent", channel: null, account: null, sku: null, currency: "TRY", amount: 100_000, note: ""};
+  assert.equal(businessMonth({rows, expenses: [rent], month: "2026-11", currency: "TRY"}).net, null);
+  assert.equal(businessMonth({rows, expenses: [{...rent, month: "2026-10"}], month: "2026-10", currency: "TRY"}).net, -100_000);
+  assert.deepEqual([monthPeriod("2026-12").start, monthPeriod("2026-12").end].map(n => periodText({start: n, end: n + day}).start), ["2026-12-01", "2027-01-01"]);
+  assert.equal(shiftMonth("2026-01", -1), "2025-12");
+  assert.equal(monthOf(Date.parse("2026-11-30T21:30:00Z")), "2026-12");
+});
+
+test("#54 gider komutu: kanal/mağaza birlikte, yalnız reklamda; SKU mağazaya bağlı; ay ve tutar sınırları", () => {
+  const base = {action: "save", id: "6f1c2e8a-1b2c-4d5e-8f90-123456789abc", revision: null,
+    entry: {month: "2026-11", category: "ads", channel: "trendyol", account: "TY", sku: "EV-207", currency: "TRY", amount: 150_000, note: ""}};
+  const ok = (entry: object) => expenseCommand.safeParse({...base, entry: {...base.entry, ...entry}}).success;
+  assert.ok(ok({}));
+  assert.ok(ok({channel: null, account: null, sku: null}));
+  assert.ok(!ok({account: null}), "kanal mağazasız olmaz");
+  assert.ok(!ok({channel: null, account: null}), "SKU mağazasız olmaz");
+  assert.ok(!ok({category: "rent"}), "kira mağazaya bağlanmaz");
+  assert.ok(ok({category: "rent", channel: null, account: null, sku: null}));
+  assert.ok(!ok({month: "2026-13"}));
+  assert.ok(!ok({amount: 0}));
+  assert.ok(!ok({amount: 12.5}));
+  assert.ok(!ok({currency: "try"}));
+  assert.ok(!expenseCommand.safeParse({...base, owner: "başka"}).success, "fazla alan reddedilir");
+});
+
+// ── #55 Kanal karşılaştırması ──
+test("#55 kanal karşılaştırması: aynı SKU'nun kanal ve adetleri, birim kâr, en iyi kanal yalnız karşılaştırılabilirse", () => {
+  const nov = periodOf("2026-11-01", "2026-11-30");
+  // EV-207: Trendyol 3 adet ₺900 net, kâr ₺210 (birim ₺70); Hepsiburada 2 adet ₺640, kâr ₺180 (birim ₺90).
+  const ty1 = pkg("trendyol", "2026-11-03", line("EV-207", 2, 60_000)), ty2 = pkg("trendyol", "2026-11-04", line("EV-207", 1, 30_000));
+  const hb1 = pkg("hepsiburada", "2026-11-05", line("EV-207", 2, 64_000));
+  // Hepsiburada'da 1 adedi iade edilen satır: sipariş 2, net 1 → iade oranı.
+  const hbReturn = pkg("hepsiburada", "2026-11-06", {...line("EV-207", 0, 0), ordered: 1}, {status: "returned"});
+  // Tek kanallı SKU ve USD satırı.
+  const solo = pkg("trendyol", "2026-11-07", line("MT-132", 1, 40_000));
+  const usdLine = pkg("shopify", "2026-11-08", line("EV-207", 1, 5_000), {currency: "USD"});
+  const shipmentsAll = [ty1, ty2, hb1, hbReturn, solo, usdLine];
+  // Maliyet birim ₺200 (TY) ve ₺200 (HB); kargo ve komisyon paket bazında: TY 2 paket toplam ₺90 → ₺900 − ₺600 − ₺90 = ₺210.
+  const fees: Record<string, [number, number]> = {[ty1.id]: [3000, 3000], [ty2.id]: [1500, 1500], [hb1.id]: [3000, 3000], [hbReturn.id]: [0, 0], [solo.id]: [1000, 1000], [usdLine.id]: [0, 100]};
+  const entriesAll = shipmentsAll.flatMap(s => [entry(s, "cost", s.sku, 20_000), entry(s, "freight", s.id, fees[s.id][0])]);
+  const rows = salesLineReport({shipments: shipmentsAll, products: [], entries: entriesAll,
+    commission: (s, l) => ({key: commissionKey(s, l), amount: fees[s.id][1], source: "verified", snapshot: ""}) as CommissionResult}).rows;
+  const c = channelComparison(rows, nov, "TRY", now);
+  assert.equal(c.days, 30);
+  const ev = c.skus.find(s => s.sku === "EV-207")!;
+  assert.ok(ev.comparable);
+  const [hb, ty] = [ev.stores.find(s => s.channel === "hepsiburada")!, ev.stores.find(s => s.channel === "trendyol")!];
+  assert.deepEqual([ty.units.amount, ty.sales.amount, ty.profit.amount, ty.unitProfit], [3, 90_000, 21_000, 7_000]);
+  assert.deepEqual([hb.units.amount, hb.sales.amount, hb.profit.amount, hb.unitProfit], [2, 64_000, 18_000, 9_000]);
+  assert.ok(hb.best && !ty.best, "en iyi Hepsiburada");
+  assert.equal(hb.returns.rate!.toFixed(2), "33.33");
+  assert.equal(ty.returns.rate, 0);
+  assert.equal(ty.daily, 0.1);
+  assert.equal(ty.margin!.toFixed(2), (100 * 21_000 / 90_000).toFixed(2));
+  const soloSku = c.skus.find(s => s.sku === "MT-132")!;
+  assert.ok(!soloSku.comparable && !soloSku.stores[0].best, "tek kanallı SKU işaretlenmez");
+  assert.ok(!c.skus.some(s => s.stores.some(x => x.channel === "shopify")), "USD satırı TRY tablosuna girmez");
+  assert.deepEqual(c.totals.map(t => [t.channel, t.sales.amount]), [["trendyol", 130_000], ["hepsiburada", 64_000]]);
+  assert.deepEqual(channelComparison(rows, nov, "USD", now).totals.map(t => t.channel), ["shopify"]);
+  // Eşit birim kârda işaret yok; kârı hesaplanamayan mağaza karşılaştırmaya girmez.
+  const tyTie = pkg("trendyol", "2026-11-10", line("KP-1", 1, 50_000)), hbTie = pkg("hepsiburada", "2026-11-11", line("KP-1", 1, 50_000));
+  const tieRows = salesLineReport({shipments: [tyTie, hbTie], products: [], entries: [tyTie, hbTie].flatMap(s => [entry(s, "cost", s.sku, 20_000), entry(s, "freight", s.id, 5_000)]),
+    commission: (s, l) => ({key: commissionKey(s, l), amount: 5_000, source: "verified", snapshot: ""}) as CommissionResult}).rows;
+  const tie = channelComparison(tieRows, nov, "TRY", now).skus[0];
+  assert.ok(tie.comparable && tie.stores.every(s => s.unitProfit === 20_000 && !s.best), "eşit birim kârda işaret yok");
+  const unpriced = salesLineReport({shipments: [ty1, hb1], products: [], entries: entriesAll, commission: (s, l) => s === ty1
+    ? {key: commissionKey(s, l), amount: 3000, source: "verified", snapshot: ""} as CommissionResult : undefined}).rows;
+  const one = channelComparison(unpriced, nov, "TRY", now).skus[0];
+  assert.ok(!one.comparable && one.stores.every(s => !s.best), "yalnız bir mağazada birim kâr hesaplanabiliyorsa işaret yok");
+  assert.equal(one.stores.find(s => s.channel === "hepsiburada")!.unitProfit, null);
+});
