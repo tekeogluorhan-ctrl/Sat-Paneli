@@ -612,7 +612,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #76 (#68) ve öncesi (#60–#67) üzerine kuruludur; sırayla birleştirilmeli.
 
-## 2026-12-05 · #70 Tekrar eden giderler · PR #? · Yazan: Claude
+## 2026-12-05 · #70 Tekrar eden giderler · PR #78 · Yazan: Claude
 - Ne değişti:
   - `business_expenses.recurring` (`drizzle/0012_recurring_expenses.sql`), komut alanı (`recurring`, varsayılan false) ve depo okuması.
   - `expenseKey`, `plannedExpenses`, `monthExpenses` (`lib/commerce/insights.ts`); `businessMonth` ve `cashForecast` planlı giderleri katar.
