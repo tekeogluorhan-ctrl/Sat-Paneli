@@ -454,8 +454,8 @@ async function run(label, options) {
   await h1("piyasa").waitFor();
   await open("yonetim");
   const hkViews = page.getByRole("group", {name: "Yönetim raporu görünümü"});
-  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "İşletme", "Hakediş"]),
-    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, İşletme, Hakediş");
+  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İşletme", "Hakediş"]),
+    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Kanallar, İşletme, Hakediş");
   const beforeHakedis = requests.length;
   await hkViews.getByRole("button", {name: "Hakediş"}).click();
   await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
@@ -616,12 +616,47 @@ async function run(label, options) {
   log(periodRequests.length === 0, tag + "Dönemler akışında veri isteği yok " + JSON.stringify(periodRequests.slice(0, 3)));
   log(errors.length === 0, tag + "Dönemler sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
+  const lira = (t) => { const m = (t ?? "").match(/(−?)₺([\d.]+),(\d\d)/); return m ? (m[1] ? -1 : 1) * (Number(m[2].replace(/\./g, "")) * 100 + Number(m[3])) : NaN; };
+  // Kanallar (#55): ürün bazında mağaza karşılaştırması; en yüksek birim kâr işareti tek ve tutarlı; USD ayrı.
+  const beforeChannels = requests.length;
+  await hkViews.getByRole("button", {name: "Kanallar"}).click();
+  const channelTotals = page.locator("section[aria-labelledby='kanallar-toplam']");
+  await channelTotals.locator("tbody tr").first().waitFor();
+  const totalNames = (await channelTotals.locator("tbody th").allTextContents()).map(squash);
+  log(totalNames.some(n => /Trendyol/.test(n)) && totalNames.some(n => /Hepsiburada/.test(n)), tag + "Kanallar: kanal toplamları " + JSON.stringify(totalNames));
+  const skuCards = page.locator("section[aria-labelledby='kanallar-urun'] article.insight-sku");
+  const scopeChips = page.getByRole("group", {name: "Ürün kapsamı"});
+  const multiCount = Number((await text(scopeChips.getByRole("button", {name: /^Birden çok/}))).match(/(\d+)$/)?.[1]);
+  let consistent = multiCount > 0 && await skuCards.count() === Math.min(multiCount, 20);
+  for (let i = 0; i < await skuCards.count(); i++) {
+    const card = skuCards.nth(i), rowsInCard = card.locator("tbody tr");
+    const units = (await card.locator("td[data-label='Birim net kâr']").allTextContents()).map(t => lira(squash(t)));
+    const best = await card.locator("tr[data-best]").count();
+    if (await rowsInCard.count() < 2 || best > 1) consistent = false;
+    if (best === 1) {
+      const bestUnit = lira(squash(await card.locator("tr[data-best] td[data-label='Birim net kâr']").textContent()));
+      if (units.some(u => Number.isFinite(u) && u > bestUnit)) consistent = false;
+    }
+  }
+  log(consistent && await page.locator("section[aria-labelledby='kanallar-urun'] .insight-badge[data-tone='ok']").count() >= 1,
+    tag + "Kanallar: " + multiCount + " çok mağazalı ürün; her üründe en çok bir işaret ve işaretli mağazanın birim kârı en yüksek");
+  await scopeChips.getByRole("button", {name: /^Tüm ürünler/}).click();
+  const allCount = Number((await text(scopeChips.getByRole("button", {name: /^Tüm ürünler/}))).match(/(\d+)$/)?.[1]);
+  log(allCount >= multiCount && await skuCards.count() === Math.min(allCount, 20), tag + "Kanallar: Tüm ürünler " + allCount);
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
+  await channelTotals.getByText(/· USD$/).waitFor();
+  log(JSON.stringify((await channelTotals.locator("tbody th").allTextContents()).map(squash).map(n => /Shopify/.test(n))) === "[true]", tag + "Kanallar: USD tablosunda yalnız Shopify");
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("TRY");
+  log(await overflow() <= 0, tag + "Kanallar yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-kanallar.png"), fullPage: true});
+  const channelRequests = requests.slice(beforeChannels).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(channelRequests.length === 0 && errors.length === 0, tag + "Kanallar akışında veri isteği ve hata yok " + JSON.stringify([channelRequests.slice(0, 3), errors.slice(0, 3)]));
+
   // İşletme (#54): bellekteki örnek giderler; ekleme, düzenleme ve silme net kârı değiştirir; reklam/satış oranı; USD ayrı; önceki ay.
   const beforeBusiness = requests.length;
   await hkViews.getByRole("button", {name: "İşletme"}).click();
   const business = page.locator("section[aria-labelledby='isletme-ozet']");
   await business.locator("tr.insight-total").waitFor();
-  const lira = (t) => { const m = (t ?? "").match(/(−?)₺([\d.]+),(\d\d)/); return m ? (m[1] ? -1 : 1) * (Number(m[2].replace(/\./g, "")) * 100 + Number(m[3])) : NaN; };
   const businessRows = async () => (await business.locator("tbody tr").allTextContents()).map(squash);
   const netNow = async () => lira(await text(business.locator("tr.insight-total td")));
   const firstRows = await businessRows(), net0 = await netNow();
