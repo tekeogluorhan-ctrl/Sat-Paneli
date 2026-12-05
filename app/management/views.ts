@@ -80,3 +80,11 @@ export function monthScope(month: string, now: number): Pick<ReportScope, "prese
   if (month === current) return {preset: "month-to-date", ...periodText(presetPeriods("month-to-date", now).a)};
   return {preset: month === shiftMonth(current, -1) ? "last-month" : "custom", ...periodText(monthPeriod(month))};
 }
+
+// ── Bağlantıyla açılan İadeler kapsamı (#72) ──
+const returnKinds = {yuksek: "high", "iade-alanlar": "returned", tum: "all"} as const;
+/** `#yonetim/iadeler?kapsam=yuksek` → "high"; bilinmeyen veya yoksa null. */
+export function returnKindFromHash(hash: string): "high" | "returned" | "all" | null {
+  const kind = new URLSearchParams(hash.split("?")[1] ?? "").get("kapsam") ?? "";
+  return Object.hasOwn(returnKinds, kind) ? returnKinds[kind as keyof typeof returnKinds] : null;
+}

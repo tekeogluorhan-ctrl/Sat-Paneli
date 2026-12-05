@@ -642,3 +642,31 @@ export function cashForecast({rows, terms, expenses, stores, currency, now}: {
   return {currency, start, end, lookback: Math.max(0, ...terms.map(t => t.days)), weeks, stores: cash, unknown, pastExpenses,
     collections, expenses: spent, net: collections - spent};
 }
+
+// ── Bugün yapılacaklar kuralları (#72) ──────────────────────────────────────────────────────────────────────────
+/** Genel bakışta gösterilen en çok kural maddesi. */
+export const todoLimit = 3;
+export type TodoRule =
+  | {kind: "cash"; amount: number; week: number; currency: string}
+  | {kind: "reorder"; count: number; amount: number; missingCost: number}
+  | {kind: "returns"; count: number; currency: string}
+  | {kind: "idle"; count: number; amount: number; missingCost: number};
+/**
+ * Sabit kurallar, öncelik sırasıyla: 8 haftalık tahminde en düşük kümülatif nakit sıfırın altında; sipariş önerisi olan
+ * ürün; yüksek iadeli ürün; atıl stok. Sayısı sıfır olan veya kaynağı okunamayan (null) madde yoktur; en çok `todoLimit`.
+ * Her madde hesaplandığı görünümün sonucunu aynen kullanır (yeni eşik yoktur).
+ */
+export function todoRules({cash, coverage, returns}: {cash: CashForecast | null; coverage: StockCoverage | null; returns: ReturnAnalysis | null}): TodoRule[] {
+  const out: TodoRule[] = [];
+  if (cash && cash.weeks.length) {
+    const low = cash.weeks.reduce((m, w) => w.cumulative < m.cumulative ? w : m);
+    if (low.cumulative < 0) out.push({kind: "cash", amount: low.cumulative, week: low.start, currency: cash.currency});
+  }
+  if (coverage && coverage.reorder.count > 0)
+    out.push({kind: "reorder", count: coverage.reorder.count, amount: coverage.reorder.cost, missingCost: coverage.reorder.missingCost});
+  const high = returns ? returns.skus.filter(s => s.high).length : 0;
+  if (returns && high > 0) out.push({kind: "returns", count: high, currency: returns.currency});
+  if (coverage && coverage.counts.idle > 0)
+    out.push({kind: "idle", count: coverage.counts.idle, amount: Number(coverage.idle.amount), missingCost: coverage.idle.missingCost});
+  return out.slice(0, todoLimit);
+}

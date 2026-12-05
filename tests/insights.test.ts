@@ -573,3 +573,33 @@ test("#71 tedarik süresi komutu: 1–180 gün tam sayı veya temizleme", () => 
   for (const leadDays of [0, 181, 2.5, "10", undefined]) assert.equal(directCommand.safeParse({...base, leadDays}).success, false, String(leadDays));
   assert.equal(directCommand.safeParse({...base, leadDays: 10, extra: 1}).success, false, "fazla alan");
 });
+
+import { todoLimit, todoRules, type CashForecast, type ReturnAnalysis, type StockCoverage } from "../lib/commerce/insights";
+
+test("#72 bugün yapılacaklar: öncelik sırası, en çok üç madde, sıfır ve okunamayan kaynak yok", () => {
+  // Kurallar yalnız görünümlerin sonuç alanlarını okur; fikstür bu alanlarla sınırlıdır.
+  const cash = (cumulative: number[], currency = "TRY") =>
+    ({currency, weeks: cumulative.map((c, i) => ({start: i * 7 * day, cumulative: c}))}) as unknown as CashForecast;
+  const coverage = (reorder: number, idle: number) => ({
+    reorder: {count: reorder, cost: reorder * 10_000, missingCost: reorder ? 1 : 0, missingLead: 2},
+    counts: {idle}, idle: {amount: BigInt(idle * 5_000), missingCost: 0},
+  }) as unknown as StockCoverage;
+  const returns = (high: number, currency = "TRY") =>
+    ({currency, skus: [...Array.from({length: high}, () => ({high: true})), {high: false}]}) as unknown as ReturnAnalysis;
+
+  const all = todoRules({cash: cash([500, -1, -300, 200]), coverage: coverage(2, 4), returns: returns(1)});
+  assert.equal(todoLimit, 3);
+  assert.deepEqual(all.map(r => r.kind), ["cash", "reorder", "returns"], "atıl stok dördüncü: sınırın dışında");
+  assert.deepEqual(all[0], {kind: "cash", amount: -300, week: 14 * day, currency: "TRY"}, "en düşük kümülatif hafta");
+  assert.deepEqual(all[1], {kind: "reorder", count: 2, amount: 20_000, missingCost: 1});
+  assert.deepEqual(all[2], {kind: "returns", count: 1, currency: "TRY"});
+
+  // Kümülatif tam sıfır eksiye düşmek değildir; −1 kuruş maddedir.
+  assert.deepEqual(todoRules({cash: cash([100, 0]), coverage: null, returns: null}), []);
+  assert.equal(todoRules({cash: cash([100, -1, 50]), coverage: null, returns: null})[0].kind, "cash");
+  // Sayısı sıfır olan madde yok; boş tahmin madde üretmez.
+  assert.deepEqual(todoRules({cash: cash([]), coverage: coverage(0, 0), returns: returns(0)}), []);
+  // Okunamayan kaynak (null) atlanır; kalanlar sırasını korur.
+  assert.deepEqual(todoRules({cash: null, coverage: coverage(0, 3), returns: returns(2, "USD")}),
+    [{kind: "returns", count: 2, currency: "USD"}, {kind: "idle", count: 3, amount: 15_000, missingCost: 0}]);
+});

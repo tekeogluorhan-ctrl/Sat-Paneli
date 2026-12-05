@@ -7,7 +7,7 @@ import { CircleAlert, Info, Undo2 } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
-import { presetPatch, scopePeriod, singlePreset, type ReportScope } from "./views";
+import { presetPatch, returnKindFromHash, scopePeriod, singlePreset, type ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { periodCoverage, returnAnalysis, type PartialAmount, type ReturnFigures  } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
@@ -26,7 +26,8 @@ export default function Returns({connections, direct, now, demo, scope, onScope}
   const client = usePanelClient();
   const preset = singlePreset(scope), chosen = scope.currency;
   const setCurrency = (currency: string) => onScope({currency});
-  const [kind, setKind] = useState<Scope>("returned");
+  // Genel bakıştaki "Yüksek iadeli ürün" maddesi (#72) `?kapsam=yuksek` ile açar.
+  const [kind, setKind] = useState<Scope>(() => (typeof window === "undefined" ? null : returnKindFromHash(window.location.hash)) ?? "returned");
   const [shown, setShown] = useState(pageSize);
   const period = scopePeriod(scope, now);
   const history = useHistory(client, demo ? null : period, connections, direct);

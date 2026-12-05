@@ -74,3 +74,13 @@ test("İşletme ayı ↔ ortak dönem; yıl sınırı (#69)", () => {
   assert.deepEqual(monthScope("2026-12", january), {preset: "last-month", start: "2026-12-01", end: "2026-12-31"}, "Ocak'ta Aralık geçen aydır");
   assert.equal(scopeMonth({...defaultScope(january), preset: "last-month"}, january), "2026-12");
 });
+
+import { returnKindFromHash } from "../app/management/views";
+
+test("Bugün yapılacaklar → İadeler kapsamı adresten (#72)", () => {
+  assert.equal(returnKindFromHash("#yonetim/iadeler?kapsam=yuksek"), "high");
+  assert.equal(returnKindFromHash("#yonetim/iadeler?donem=bu-ay&kapsam=tum&para=USD"), "all");
+  assert.equal(returnKindFromHash("#yonetim/iadeler?kapsam=iade-alanlar"), "returned");
+  assert.equal(returnKindFromHash("#yonetim/iadeler?kapsam=toString"), null, "nesne özelliği kapsam değildir");
+  assert.equal(returnKindFromHash("#yonetim/iadeler"), null);
+});
