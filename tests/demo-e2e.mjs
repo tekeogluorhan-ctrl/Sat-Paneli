@@ -488,8 +488,8 @@ async function run(label, options) {
   await h1("piyasa").waitFor();
   await open("yonetim");
   const hkViews = page.getByRole("group", {name: "Yönetim raporu görünümü"});
-  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İşletme", "Hakediş"]),
-    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Kanallar, İşletme, Hakediş");
+  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İadeler", "İşletme", "Hakediş"]),
+    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Kanallar, İadeler, İşletme, Hakediş");
   const beforeHakedis = requests.length;
   await hkViews.getByRole("button", {name: "Hakediş"}).click();
   await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
@@ -685,6 +685,54 @@ async function run(label, options) {
   await page.screenshot({path: path.join(shotDir, label + "-kanallar.png"), fullPage: true});
   const channelRequests = requests.slice(beforeChannels).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(channelRequests.length === 0 && errors.length === 0, tag + "Kanallar akışında veri isteği ve hata yok " + JSON.stringify([channelRequests.slice(0, 3), errors.slice(0, 3)]));
+
+  // İadeler (#57): mağaza ortalamaları, ürün × mağaza iadeleri; Yüksek iade işareti kurala uygun, toplamlar tutarlı, USD ayrı.
+  const beforeReturns = requests.length;
+  await hkViews.getByRole("button", {name: "İadeler"}).click();
+  const returnStores = page.locator("section[aria-labelledby='iadeler-kanal']");
+  await returnStores.locator("tbody tr").first().waitFor();
+  const pct = (t) => { const m = (t ?? "").match(/%(\d+)(?:,(\d+))?/); return m ? Number(m[1] + "." + (m[2] ?? "0")) : NaN; };
+  const storeRows = returnStores.locator("tbody tr:not(.insight-total)");
+  const storeRates = {};
+  let storeShipping = 0, storeReturned = 0;
+  for (let i = 0; i < await storeRows.count(); i++) {
+    const row = storeRows.nth(i), name = squash(await row.locator("th").textContent());
+    storeRates[/Trendyol/.test(name) ? "Trendyol" : /Hepsiburada/.test(name) ? "Hepsiburada" : name] = pct(await text(row.locator("td[data-label='İade oranı']")));
+    const ship = lira(squash(await row.locator("td[data-label='İade kargo zararı']").textContent()));
+    if (Number.isFinite(ship)) storeShipping += ship;
+    storeReturned += Number((await text(row.locator("td[data-label='İade adedi']"))).match(/^\d+/)?.[0] ?? 0);
+  }
+  const returnLine = squash(await returnStores.locator(".insight-coverage").textContent());
+  const totalShipping = lira(returnLine.match(/İade kargo zararı:\s*(−?₺[\d.,]+)/)?.[1]);
+  const totalReturned = Number(returnLine.match(/İade:\s*(\d+) \//)?.[1]);
+  log("Trendyol" in storeRates && "Hepsiburada" in storeRates && /Genel iade oranı: %/.test(returnLine) && totalShipping === storeShipping && totalShipping < 0
+    && totalReturned === storeReturned && totalReturned > 0, tag + "İadeler: mağaza ortalamaları ve genel oran; kargo zararı ve iade adedi toplamları tutarlı " + JSON.stringify([storeRates, totalShipping, totalReturned]));
+  const returnScope = page.getByRole("group", {name: "İade kapsamı"});
+  const returnRows = page.locator("section[aria-labelledby='iadeler-urun'] tbody tr");
+  const chipCount = async (name) => Number((await text(returnScope.getByRole("button", {name: new RegExp("^" + name)}))).match(/(\d+)$/)?.[1]);
+  const highCount = await chipCount("Yüksek iade"), returnedCount = await chipCount("İade alanlar");
+  let ruleOk = await returnRows.count() === Math.min(returnedCount, 20) && highCount >= 1, badges = 0, rowsReturned = 0;
+  for (let i = 0; i < await returnRows.count(); i++) {
+    const row = returnRows.nth(i), head = squash(await row.locator("th").textContent());
+    const returned = Number((await text(row.locator("td[data-label='İade adedi']"))).match(/^\d+/)?.[0]), rate = pct(await text(row.locator("td[data-label='İade oranı']")));
+    const avg = storeRates[/Trendyol/.test(head) ? "Trendyol" : "Hepsiburada"], high = await row.locator(".insight-badge[data-tone='warn']").count() === 1;
+    const expected = returned >= 2 && rate >= 10 && rate >= 1.5 * avg - 0.01;
+    if (high !== expected || returned < 1) ruleOk = false;
+    badges += high ? 1 : 0; rowsReturned += returned;
+  }
+  log(ruleOk && badges === highCount && rowsReturned === totalReturned, tag + "İadeler: " + returnedCount + " iade alan satır, " + highCount + " Yüksek iade; işaret kurala uygun (≥2 iade, ≥%10, ≥1,5 × mağaza ortalaması)");
+  await returnScope.getByRole("button", {name: /^Yüksek iade/}).click();
+  log(await returnRows.count() === highCount && await page.locator("section[aria-labelledby='iadeler-urun'] tbody tr:not([data-high])").count() === 0, tag + "İadeler: Yüksek iade süzgeci");
+  await returnScope.getByRole("button", {name: /^Tüm ürünler/}).click();
+  log(await returnRows.count() === Math.min(await chipCount("Tüm ürünler"), 20) && await chipCount("Tüm ürünler") > returnedCount, tag + "İadeler: Tüm ürünler " + await chipCount("Tüm ürünler"));
+  log(await overflow() <= 0, tag + "İadeler yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-iadeler.png"), fullPage: true});
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
+  await returnStores.getByText(/· USD$/).waitFor();
+  log(JSON.stringify((await storeRows.locator("th").allTextContents()).map(squash).map(n => /Shopify/.test(n))) === "[true]", tag + "İadeler: USD tablosunda yalnız Shopify");
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("TRY");
+  const returnRequests = requests.slice(beforeReturns).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(returnRequests.length === 0 && errors.length === 0, tag + "İadeler akışında veri isteği ve hata yok " + JSON.stringify([returnRequests.slice(0, 3), errors.slice(0, 3)]));
 
   // İşletme (#54): bellekteki örnek giderler; ekleme, düzenleme ve silme net kârı değiştirir; reklam/satış oranı; USD ayrı; önceki ay.
   const beforeBusiness = requests.length;
