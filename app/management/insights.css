@@ -61,3 +61,5 @@
 .insight-sku h4 small {color:var(--muted, #667085);font-weight:500}
 .insight-table tr[data-best] th, .insight-table tr[data-best] td {background:color-mix(in srgb, #1f9d6b 7%, transparent)}
 .insight-table th .insight-badge {margin-left:6px}
+.insight-link {margin:0;font-size:.85rem}
+.insight-link a {color:var(--report-accent);font-weight:650;text-decoration:underline;text-underline-offset:2px}
