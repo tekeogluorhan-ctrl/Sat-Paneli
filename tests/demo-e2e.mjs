@@ -243,7 +243,7 @@ async function run(label, options) {
   log(!!saleNo && /kaydedildi\. Stok düşüldü\./.test(await text(receipt)) && await physical() === "32 adet", tag + "2 adet satış " + saleNo + " kaydedildi, fiziki stok 34 → 32");
   // Ürünler ve stok
   await open("urunler");
-  const evRow = page.locator("tbody tr").filter({hasText: "EV-405"}).first();
+  const evRow = page.locator(".inventory-table tbody tr").filter({hasText: "EV-405"}).first();
   const evCells = (await evRow.locator("td").allTextContents()).map(squash);
   log(evCells[0] === "32" && evCells.some(c => c.startsWith("₺7.040,00")), tag + "Ürünler ve stok: EV-405 fiziki 32, değer ₺7.040,00 " + JSON.stringify(evCells));
   // Stok yeterliliği (#53): 30 günlük örnek geçmişten satış hızı, durum süzgeci ve atıl stok sermayesi; kokpitten geçiş.
