@@ -564,3 +564,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Yerine koyma maliyeti (#56)".
 - Şema: `0010_replacement_cost` (iki yeni sütun).
 - Dikkat / açık kalan: #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0010 yayından önce uygulanmalı.
+
+## 2026-12-05 · #57 İade analizi · PR #65 · Yazan: Claude
+- Ne değişti:
+  - `lineReturn`, `returnAnalysis` ve `highReturn` (`lib/commerce/insights.ts`): mağaza ve SKU × mağaza bazında sipariş edilen adet, tam/kısmi iade, oran, iade edilen satış, tam iade paketlerinin kargo zararı, "Sonuç bekliyor" ve Yüksek iade işareti. `returnStats` (Kanallar) aynı satır kuralını kullanır.
+  - Yönetim Raporu → İadeler görünümü (`app/management/returns.tsx`); görünüm düğmeleri dar orta genişlikte satıra sarılır.
+  - Testler: `tests/insights.test.ts` 2 yeni test (TS-310 Trendyol 10 adet, 3 iade %30,00, ₺45 + ₺45 = ₺90 kargo zararı, Trendyol ortalaması %12,00 → Yüksek iade; Hepsiburada 5 adet 0 iade ve net adedi bilinmeyen paket "Sonuç bekliyor"; USD ayrı; kural sınırları; adet taşıyan tam iade satırı), demo E2E İadeler akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "İade analizi (#57)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. İade nedeni kapsam dışı.
