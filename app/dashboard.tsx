@@ -25,7 +25,8 @@ import { PanelClientProvider, type PanelClient } from "./panel-client";
 import { useHistory } from "./management/history-data";
 import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
 import ReplacementSection from "./replacement";
-import { cashForecast, cashLookback, presetPeriods, returnAnalysis, stockCoverage, todoRules } from "@/lib/commerce/insights";
+import { cashForecast, cashLookback, presetPeriods, returnAnalysis, setupChecklist, stockCoverage, todoRules, type SetupStepId } from "@/lib/commerce/insights";
+import { SetupCard } from "./setup";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
 
@@ -140,25 +141,36 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     coverageHistory.status!=="ready"?{status:"loading"}:
     {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now})};
   const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
-  // Bugün yapılacaklar kuralları (#72): Genel bakışta vade ve giderler salt okunur okunur; nakit tahmini için geçmiş vade
-  // kadar geriden ayrıca okunur. Okunamayan kaynağın maddesi gösterilmez.
+  // Bugün yapılacaklar kuralları (#72) ve Panel kurulumu (#73): Genel bakışta vade ve giderler salt okunur okunur; nakit
+  // tahmini için geçmiş vade kadar geriden ayrıca okunur. Okunamayan kaynak null'dur: kuralı gösterilmez, kurulum adımı "Okunamadı".
   const rulesNeeded=signedIn&&!demo&&page==="ozet";
-  const [ruleInputs,setRuleInputs]=useState<{terms:PayoutTerm[];expenses:BusinessExpense[]}|null>(null);
+  const [ruleInputs,setRuleInputs]=useState<{terms:PayoutTerm[]|null;expenses:BusinessExpense[]|null}|null>(null);
   useEffect(()=>{
     if(!rulesNeeded)return;
     let live=true;
-    Promise.all([client.payoutTerms(),client.expenses()]).then(([t,e])=>{
-      if(live&&t.ok&&Array.isArray(t.body.terms)&&e.ok&&Array.isArray(e.body.expenses))setRuleInputs({terms:t.body.terms,expenses:e.body.expenses});
-    }).catch(()=>{});
+    Promise.all([
+      client.payoutTerms().then(r=>r.ok&&Array.isArray(r.body.terms)?r.body.terms:null,()=>null),
+      client.expenses().then(r=>r.ok&&Array.isArray(r.body.expenses)?r.body.expenses:null,()=>null),
+    ]).then(([terms,expenses])=>{if(live)setRuleInputs({terms,expenses});});
     return()=>{live=false;};
   },[rulesNeeded,client]);
-  const cashHistory=useHistory(client,rulesNeeded&&ruleInputs?cashLookback(ruleInputs.terms,now):null,stocked,direct);
+  const terms=ruleInputs?.terms??null,expenses=ruleInputs?.expenses??null;
+  const cashHistory=useHistory(client,rulesNeeded&&terms?cashLookback(terms,now):null,stocked,direct);
   const rules=rulesNeeded?todoRules({
-    cash:ruleInputs&&cashHistory.status==="ready"?cashForecast({rows:cashHistory.report.rows,terms:ruleInputs.terms,expenses:ruleInputs.expenses,
+    cash:terms&&expenses&&cashHistory.status==="ready"?cashForecast({rows:cashHistory.report.rows,terms,expenses,
       stores:stocked.map(c=>({channel:c.channel,account:c.label})),currency:code,now}):null,
     coverage:coverage.status==="ready"?coverage.coverage:null,
     returns:coverageHistory.status==="ready"?returnAnalysis(coverageHistory.report.rows,presetPeriods("last-30",now).a,code):null,
   }):undefined;
+  const setup=rulesNeeded&&ruleInputs&&finance.status!=="loading"?setupChecklist({stores:connected,
+    missing:finance.status==="ready"?finance.summary.missing:null,terms,expenses,cards:direct.products,month:istanbulDate(now).slice(0,7)}):null;
+  function openSetup(id:SetupStepId){
+    if(id==="store")navGo("kanallar");
+    else if(id==="cost"||id==="shipping"||id==="commission")openCockpit({kind:"lines",focus:id==="cost"?"missing-cost":id==="shipping"?"missing-shipping":"missing-commission"});
+    else if(id==="terms"){setReportTarget(null);go("yonetim","nakit");}
+    else if(id==="expenses"){setReportTarget(null);go("yonetim","isletme");}
+    else openCoverage();
+  }
   // Stok yeterliliği süzgeci kokpitten taşınır (Sipariş ver, Atıl); her açılış bileşeni yeniden kurar.
   const [coverageOpen,setCoverageOpen]=useState<{filter:CoverageFilter;nonce:number}>({filter:"all",nonce:0});
   function openCoverage(filter:CoverageFilter="all"){
@@ -273,7 +285,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}
       cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
-        period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}>
+        period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}
+      setup={rulesNeeded?<SetupCard checklist={setup} onOpen={openSetup}/>:undefined}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}

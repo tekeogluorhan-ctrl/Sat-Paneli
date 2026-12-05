@@ -670,3 +670,42 @@ export function todoRules({cash, coverage, returns}: {cash: CashForecast | null;
     out.push({kind: "idle", count: coverage.counts.idle, amount: Number(coverage.idle.amount), missingCost: coverage.idle.missingCost});
   return out.slice(0, todoLimit);
 }
+
+// ── Panel kurulumu (#73) ───────────────────────────────────────────────────────────────────────────────────────
+
+export const setupStepIds = ["store", "cost", "shipping", "commission", "terms", "expenses", "supply"] as const;
+export type SetupStepId = typeof setupStepIds[number];
+/** `done` tamam; `missing` `count` eksik; `waiting` mağaza bekleniyor; `unknown` kaynak okunamadı. Yalnız tamam ve eksik yüzdeye katılır. */
+export type SetupStep = {id: SetupStepId; state: "done" | "missing" | "waiting" | "unknown"; count: number};
+export type SetupChecklist = {steps: SetupStep[]; done: number; counted: number; percent: number | null; complete: boolean};
+/**
+ * Panel kurulumu adımları: mağaza; seçili dönemin satış satırlarında eksik alış maliyeti, kargo ve komisyon (kokpit özeti);
+ * vadesi girilmemiş bağlı mağaza; bu ayın gerçek veya planlı gideri; stoklu fiziki kartlarda tedarik fiyatı ve süresi.
+ * Mağaza yoksa diğer adımlar bekler. Okunamayan kaynak (null) `unknown` olur. Yüzde aşağı yuvarlanır (eksik varken %100 olmaz).
+ */
+export function setupChecklist({stores, missing, terms, expenses, cards, month}: {
+  stores: {channel: Channel; label: string}[];
+  missing: {cost: number; shipping: number; commission: number} | null;
+  terms: Pick<PayoutTerm, "channel" | "account">[] | null;
+  expenses: BusinessExpense[] | null;
+  cards: {quantity: number; replacementCost?: number | null; leadDays?: number | null}[];
+  /** Türkiye saatine göre bu ay (YYYY-MM). */
+  month: string;
+}): SetupChecklist {
+  const step = (id: SetupStepId, count: number | null): SetupStep =>
+    count === null ? {id, state: "unknown", count: 0} : {id, state: count > 0 ? "missing" : "done", count};
+  const steps: SetupStep[] = !stores.length
+    ? setupStepIds.map(id => id === "store" ? {id, state: "missing", count: 1} : {id, state: "waiting", count: 0})
+    : [
+      step("store", 0),
+      step("cost", missing && missing.cost),
+      step("shipping", missing && missing.shipping),
+      step("commission", missing && missing.commission),
+      step("terms", terms && stores.filter(s => !terms.some(t => t.channel === s.channel && t.account === s.label)).length),
+      step("expenses", expenses && (monthExpenses(expenses, month).length ? 0 : 1)),
+      step("supply", cards.filter(c => c.quantity > 0 && (c.replacementCost == null || c.leadDays == null)).length),
+    ];
+  const done = steps.filter(s => s.state === "done").length;
+  const counted = done + steps.filter(s => s.state === "missing").length;
+  return {steps, done, counted, percent: counted ? Math.floor(100 * done / counted) : null, complete: done === steps.length};
+}
