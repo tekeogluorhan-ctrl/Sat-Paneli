@@ -632,7 +632,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: `0013_lead_time` (yeni sütun).
 - Dikkat / açık kalan: #78 (#70), #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0013 yayından önce uygulanmalı.
 
-## 2026-12-05 · #72 Bugün yapılacaklar kuralları · PR #? · Yazan: Claude
+## 2026-12-05 · #72 Bugün yapılacaklar kuralları · PR #80 · Yazan: Claude
 - Ne değişti:
   - `todoRules`, `todoLimit`, `TodoRule` (`lib/commerce/insights.ts`): nakit eksiye düşüyor, sipariş verilecek ürün, yüksek iadeli ürün, atıl stok; öncelik sırasıyla en çok üç madde.
   - Kokpit kural maddeleri (`RuleItem`, `app/cockpit.tsx`) ve hedefleri: Nakit, İadeler (Yüksek iade), Stok yeterliliği (Sipariş ver / Atıl). Genel bakış vade, gider ve nakit geçmişini salt okunur okur (`app/dashboard.tsx`).
