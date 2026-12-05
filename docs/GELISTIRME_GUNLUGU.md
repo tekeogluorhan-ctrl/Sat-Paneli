@@ -535,3 +535,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok yeterliliği ve atıl stok (#53)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #60 (#52) üzerine kuruludur; önce #60 birleştirilmeli. Gerçek veride hız, geçmiş biriktikçe 30 güne ulaşır.
+
+## 2026-12-05 · #54 İşletme giderleri ve reklam · PR #? · Yazan: Claude
+- Ne değişti:
+  - `business_expenses` tablosu (`drizzle/0009_business_expenses.sql`), `lib/commerce/expenses.ts` (kategoriler), `lib/commerce/expense-store.ts` ve `app/api/expenses/route.ts` (revizyonlu ekleme/düzenleme/silme, kullanıcı sınırı, mağaza denetimi).
+  - `businessMonth` (`lib/commerce/insights.ts`): ürün kârı − giderler = işletme net kârı, kategori dökümü, mağaza ve SKU bazında ACoS ve reklam sonrası kâr.
+  - Yönetim Raporu → İşletme görünümü (`app/management/business.tsx`); statik demoda bu ay ve geçen ay örnek giderler.
+  - Testler: `tests/insights.test.ts` 3 yeni test (₺12.000 − ₺4.000 − ₺1.500 − ₺500 = ₺6.000; ACoS %5,00; USD ayrı; aynı SKU'nun iki kanalına ayrı reklam; kârı hesaplanamayan ay; komut doğrulaması), `tests/panel-api.mjs` gider bloğu (401/403/400/409/404/422, yeniden gönderim, kullanıcı sınırı), demo E2E İşletme akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "İşletme giderleri ve işletme net kârı (#54)".
+- Şema: `0009_business_expenses` (yeni tablo).
+- Dikkat / açık kalan: #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0009 yayından önce uygulanmalı.
