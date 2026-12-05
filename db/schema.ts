@@ -152,3 +152,32 @@ export const stockSyncStores = sqliteTable("stock_sync_stores", {
   retryAt:integer("retry_at").notNull(),
   batch:text("batch",{mode:"json"}).$type<StockBatch>(),
 }, t=>[primaryKey({columns:[t.owner,t.channel,t.account]})]);
+
+/**
+ * Kalıcı sipariş geçmişi (#52). Her başarılı bağlantı/yenilemede son aktarımdaki paketler yazılır; yeni aktarım aynı
+ * paketin önceki kaydının yerine geçer. `payload` hesap alanı (account) olmadan aktarımdaki `Order` JSON'udur.
+ */
+export const orderHistory = sqliteTable("order_history", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  orderId:text("order_id").notNull(),
+  currency:text("currency").notNull(),
+  at:integer("ordered_at").notNull(),
+  status:text("status").notNull(),
+  payload:text("payload").notNull(),
+  seenAt:integer("seen_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.channel,t.account,t.orderId]}),
+  index("order_history_period").on(t.owner,t.at),
+]);
+
+/** Geçmişin kapsadığı aktarım pencereleri (#52): her başarılı aktarım bir satır; boşluklar ve başlangıç bunlardan hesaplanır. */
+export const orderHistoryWindows = sqliteTable("order_history_windows", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  syncedAt:integer("synced_at").notNull(),
+  from:integer("window_start").notNull(),
+  partial:integer("partial",{mode:"boolean"}).notNull(),
+}, t=>[primaryKey({columns:[t.owner,t.channel,t.account,t.syncedAt]})]);
