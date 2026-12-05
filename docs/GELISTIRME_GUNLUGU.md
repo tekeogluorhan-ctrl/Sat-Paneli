@@ -526,7 +526,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: `0008_order_history` (yeni tablolar).
 - Dikkat / açık kalan: Geçmiş bu sürümden sonraki yenilemelerle dolar; mağaza en az 14 günde bir yenilenmezse boşluk kalır (ekranda gösterilir). Canlı D1'de migration 0008 yayından önce uygulanmalı.
 
-## 2026-12-05 · #53 Stok yeterliliği ve atıl stok · PR #? · Yazan: Claude
+## 2026-12-05 · #53 Stok yeterliliği ve atıl stok · PR #61 · Yazan: Claude
 - Ne değişti:
   - `stockCoverage` (`lib/commerce/insights.ts`): son 30 günde (geçmiş daha kısaysa mevcut gün, en az 7) bütün kanalların net satış hızı, kaç gün yeteceği, durum ve atıl stok sermayesi; ürün kodu olmayan satırlar ayrıca sayılır.
   - Ürünler ve stok → Stok yeterliliği bölümü (`app/stock-coverage.tsx`), Genel Bakış kokpitinde "Tükenmek üzere" sayısı ve geçiş.
