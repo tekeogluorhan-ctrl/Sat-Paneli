@@ -902,7 +902,7 @@ async function run(label, options) {
   const netNow = async () => lira(await text(business.locator("tr.insight-total td")));
   const firstRows = await businessRows(), net0 = await netNow();
   const productProfit = lira(firstRows.find(r => r.startsWith("Komisyon sonrası ürün kârı")));
-  const businessRatio = ratio(firstRows.find(r => r.startsWith("Komisyon sonrası ürün kârı")));
+  const businessRatio = ratio(await text(business.locator("tbody tr").filter({hasText: "Komisyon sonrası ürün kârı"}).locator("small")));
   const businessBadge = squash(await text(business.locator(".completeness")));
   log(!!businessRatio && businessBadge === badgeFor("Kâr verisi", ...businessRatio), tag + "İşletme: veri tamlığı rozeti " + businessBadge);
   log(firstRows.some(r => /^Kira−₺4\.000,00/.test(r)) && firstRows.some(r => /^Reklam−₺2\.100,00/.test(r)) && firstRows.some(r => /^Yazılım−₺350,00/.test(r))
