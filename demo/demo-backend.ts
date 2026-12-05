@@ -114,9 +114,11 @@ export function demoSeed(start: number) {
       historyEntries.push({channel, account: demoAccounts[channel], currency: "TRY", source: "Örnek kayıt", revision: seedId(5000 + history.length),
         kind: "freight", key: id, effective: 0, amount: channel === "trendyol" ? 4500 : 4900});
     }
+  }
+  // Haftalık aktarımlar üç örnek mağazada da yapılmış sayılır; Shopify'ın geçmiş penceresinde (USD) örnek satış yoktur.
+  for (const channel of ["trendyol", "hepsiburada", "shopify"] as const)
     for (let d = 133; d >= 7; d -= 7) windows.push({channel, account: demoAccounts[channel], syncedAt: today - d * day + 20 * 3600000,
       from: today - (d + 13) * day, partial: false});
-  }
   for (const st of stores) windows.push({channel: st.channel, account: st.label, syncedAt: st.syncedAt, from: today - 13 * day, partial: false});
 
   const physical: Physical[] = Object.entries(examplePhysicalSpec).map(([sku, spec], i) => ({id: seedId(200 + i), sku, name: item(sku).name,

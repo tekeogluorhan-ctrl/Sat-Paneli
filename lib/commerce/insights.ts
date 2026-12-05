@@ -151,3 +151,78 @@ export function comparePeriods(rows: SalesLineRow[], a: Period, b: Period, curre
     stores, products,
   };
 }
+
+// ── Stok yeterliliği ve atıl stok (#53) ────────────────────────────────────────────────────────────────────────
+
+export const coverageStates = {out: "Tükendi", critical: "Kritik", low: "Az", idle: "Atıl", ok: "Yeterli", unknown: "Veri yetersiz"} as const;
+export type CoverageState = keyof typeof coverageStates;
+const stateOrder: CoverageState[] = ["out", "critical", "low", "idle", "ok", "unknown"];
+/** Satış hızının hesaplanabilmesi için gereken en az gözlem günü. */
+export const minCoverageDays = 7;
+export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null};
+export type CoverageItem = CoverageCard & {
+  /** Penceredeki net satış adedi (iade düşülmüş, bütün kanallar); net adedi bilinmeyen satırlar `unknown`. */
+  units: number; unknown: number;
+  /** Günlük ortalama satış; pencere yetersizse null. */
+  daily: number | null;
+  /** Mevcut adedin yeteceği gün (aşağı yuvarlanmaz; ekranda tam güne indirilir). Satış yoksa null. */
+  remaining: number | null;
+  state: CoverageState;
+  /** Atıl stokta bağlı sermaye (kuruş, KDV hariç TRY); maliyet yoksa null. */
+  idleValue: bigint | null;
+};
+export type StockCoverage = {
+  /** Gözlem penceresi [start, end) ve gün sayısı; mağaza geçmişi kısa ise başlangıç geçmişin başladığı gündür. */
+  start: number; end: number; days: number;
+  /** Pencerede kapsanmayan mağaza-gün var (yenileme boşluğu). */
+  gaps: boolean;
+  items: CoverageItem[];
+  counts: Record<CoverageState, number>;
+  idle: {amount: bigint; missingCost: number};
+  /** Pencerede ürün kodu olmayan (hiçbir fiziki karta bağlanamayan) satış satırı sayısı. */
+  unmatched: number;
+};
+/**
+ * Fiziki kartların son `days` gündeki satış hızına göre stok yeterliliği. Satış adedi Satış Satırları'ndan (bekleyen ve
+ * iptal hariç, net adet) SKU ile bütün kanallardan toplanır. Pencere, bütün bağlı mağazaların geçmişinin başladığı güne
+ * kırpılır; böylece bir mağazanın bilinmeyen günleri hızı düşük göstermez. Pencere 7 günden kısaysa durum "Veri yetersiz".
+ */
+export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
+  rows: SalesLineRow[]; cards: CoverageCard[]; stores: {channel: Channel; label: string}[]; windows: CoverageWindow[]; now: number; days?: number;
+}): StockCoverage {
+  const end = startOfDay(now) + day;
+  let start = end - days * day;
+  for (const store of stores) {
+    const own = windows.filter(w => w.channel === store.channel && w.account === store.label);
+    const first = own.length ? startOfDay(Math.min(...own.map(w => w.from))) : end;
+    start = Math.max(start, first);
+  }
+  const span = Math.max(0, Math.round((end - start) / day));
+  const gaps = span > 0 && periodCoverage({start, end}, stores, windows, now).missingDays > 0;
+  const sold = new Map<string, {units: number; unknown: number}>();
+  let unmatched = 0;
+  for (const r of focusSalesLines(rows, "coverage")) {
+    if (r.shipment.at < start || r.shipment.at >= end) continue;
+    // Ürün kodu olmayan satır hiçbir fiziki karta bağlanamaz; sessizce düşmez, ekranda ayrıca sayılır.
+    if (!r.line.sku) { unmatched++; continue; }
+    const s = sold.get(r.line.sku) ?? {units: 0, unknown: 0};
+    if (r.units === null) s.unknown++; else s.units += r.units;
+    sold.set(r.line.sku, s);
+  }
+  const counts = Object.fromEntries(stateOrder.map(s => [s, 0])) as Record<CoverageState, number>;
+  const idle = {amount: BigInt(0), missingCost: 0};
+  const items = cards.map((card): CoverageItem => {
+    const s = sold.get(card.sku) ?? {units: 0, unknown: 0};
+    const enough = span >= minCoverageDays;
+    const daily = enough ? s.units / span : null;
+    const remaining = daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
+    const state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown ? "unknown" : "idle")
+      : remaining! <= 7 ? "critical" : remaining! <= 14 ? "low" : "ok";
+    const idleValue = state === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
+    if (state === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
+    counts[state]++;
+    return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, idleValue};
+  }).sort((x, y) => stateOrder.indexOf(x.state) - stateOrder.indexOf(y.state) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
+    || x.name.localeCompare(y.name, "tr"));
+  return {start, end, days: span, gaps, items, counts, idle, unmatched};
+}

@@ -30,6 +30,9 @@
 .insight-table .loss {color:#b42318}
 .insight-table .positive {color:#127a43}
 .insight-table tr[data-flag="true"] th {color:#b42318}
+.insight-chip {min-height:32px;padding:5px 10px;font-size:.8rem}
+.insight-chip[aria-pressed="true"] {background:var(--lav);color:var(--purple);border-color:var(--purple)}
+.insight-chip b {margin-left:4px}
 .insight-badge {display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:.72rem;font-weight:650;background:var(--lav);color:var(--purple);white-space:nowrap}
 .insight-badge[data-tone="warn"] {background:#fdecea;color:#b42318}
 .insight-badge[data-tone="ok"] {background:#e7f6ec;color:#127a43}
