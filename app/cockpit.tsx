@@ -4,13 +4,13 @@
 // satır kümesi, dönem ve para birimi. Sipariş ve stok sayıları kendi kapsamlarından gelir. Veri okunamadığında
 // finansal alan arızayı gösterir ve tutar üretmez. Her sayı `onOpen` ile ilgili filtreli listeyi açar.
 import type { ReactNode } from "react";
-import { CircleAlert, ClipboardCheck, GitCompareArrows, PackageOpen, ReceiptText, TrendingDown, Truck, Package, Wallet, ChevronRight } from "lucide-react";
+import { CircleAlert, ClipboardCheck, Gauge, GitCompareArrows, PackageOpen, ReceiptText, TrendingDown, Truck, Package, Wallet, ChevronRight } from "lucide-react";
 import { countText } from "@/lib/commerce/model";
 import { money, signClass } from "@/lib/commerce/profit";
 import { expenseNames, type CockpitSummary, type ExpenseKind, type SalesLineFocus } from "@/lib/commerce/sales-lines";
 
 export type CockpitFinance = {status: "loading"} | {status: "error"; message: string} | {status: "ready"; summary: CockpitSummary};
-export type CockpitTarget = {kind: "orders"} | {kind: "stock"} | {kind: "lines"; focus: SalesLineFocus};
+export type CockpitTarget = {kind: "orders"} | {kind: "stock"} | {kind: "coverage"} | {kind: "lines"; focus: SalesLineFocus};
 
 const expenseIcons: Record<ExpenseKind, typeof Package> = {cost: Package, shipping: Truck, commission: ReceiptText};
 const expenseFocus: Record<ExpenseKind, SalesLineFocus> = {cost: "missing-cost", shipping: "missing-shipping", commission: "missing-commission"};
@@ -33,8 +33,10 @@ function Problem({finance, onRetry}: {finance: CockpitFinance; onRetry?: () => v
   return null;
 }
 
-export function Cockpit({finance, onRetry, currency, period, openOrders, stockDiff, onOpen, demo = false}: {
+export function Cockpit({finance, onRetry, currency, period, openOrders, stockDiff, lowStock, onOpen, demo = false}: {
   finance: CockpitFinance; onRetry?: () => void; currency: string; period: string; openOrders: number; stockDiff: number;
+  /** Stok yeterliliği (#53): Tükendi + Kritik fiziki ürün sayısı; null okunuyor, undefined gösterilmez. */
+  lowStock?: number | null;
   onOpen: (target: CockpitTarget) => void; demo?: boolean;
 }) {
   const s = finance.status === "ready" ? finance.summary : null;
@@ -59,6 +61,8 @@ export function Cockpit({finance, onRetry, currency, period, openOrders, stockDi
       <ul className="cockpit-list">
         <Item icon={PackageOpen} label="Hazırlanacak sipariş" note="Yeni ve hazırlanan · tekil sipariş" value={countText(openOrders)} onClick={() => onOpen({kind: "orders"})}/>
         <Item icon={GitCompareArrows} label="Stok farkı" note="Fark görülen ürün kodu" value={countText(stockDiff)} onClick={() => onOpen({kind: "stock"})}/>
+        {lowStock !== undefined && <Item icon={Gauge} label="Tükenmek üzere" note="Tükendi veya 7 gün içinde bitecek fiziki ürün" value={lowStock === null ? "…" : countText(lowStock)}
+          onClick={() => onOpen({kind: "coverage"})}/>}
         {s ? <Item icon={TrendingDown} label="Zarar eden satış satırı" onClick={lines("loss")} value={countText(s.loss.rows)}
           note={<>{s.loss.rows ? money(s.loss.amount, currency) : "Zarar eden satır yok"}{s.loss.estimated ? <> · <span className="sales-line-badge">{countText(s.loss.estimated)} tahmini</span></> : null}</>}/>
           : <li><Problem finance={finance}/></li>}
