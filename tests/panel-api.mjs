@@ -533,6 +533,44 @@ try {
   assert.equal((await historyRows(detailUser,"4201")).length,2,"diğer mağazanın geçmişi kalır");
   assert.equal(await historyWindows(detailUser),3);
 
+  // #54: işletme giderleri. Revizyonlu ekleme/düzenleme/silme; başka kullanıcının kaydı görünmez ve değiştirilemez;
+  // reklam yalnız bağlı mağazaya bağlanır; köken, biçim ve doğrulama denetimi.
+  const expenses=(user,payload,requestOrigin=origin)=>api(user,payload,requestOrigin,"expenses");
+  const rentId=crypto.randomUUID(), adId=crypto.randomUUID();
+  const rent={month:"2026-11",category:"rent",channel:null,account:null,sku:null,currency:"TRY",amount:400000,note:"Depo"};
+  assert.equal((await expenses(null)).status,401);
+  assert.deepEqual((await expenses(detailUser)).result,{expenses:[]});
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent},"https://evil.example")).status,403);
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:{...rent,month:"2026-13"}})).status,400);
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:{...rent,channel:"trendyol",account:"4201"}})).status,400,"kira mağazaya bağlanmaz");
+  const createdRent=await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent});
+  assert.equal(createdRent.status,200,JSON.stringify(createdRent.result));
+  const savedRent=createdRent.result.expenses.find(e=>e.id===rentId);
+  assert.deepEqual({...savedRent,revision:undefined,id:undefined},{...rent,revision:undefined,id:undefined});
+  assert.equal(savedRent.owner,undefined,"yanıt sahip alanını taşımaz");
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent})).status,200,"aynı formun yeniden gönderimi");
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:{...rent,amount:1}})).status,409,"aynı kimlikle farklı yeni kayıt");
+  const adEntry={month:"2026-11",category:"ads",channel:"trendyol",account:"4201",sku:"EV-207",currency:"TRY",amount:150000,note:""};
+  assert.equal((await expenses(detailUser,{action:"save",id:adId,revision:null,entry:{...adEntry,account:"4202"}})).status,422,"bağlantısı kaldırılan mağaza");
+  assert.equal((await expenses(detailUser,{action:"save",id:adId,revision:null,entry:adEntry})).status,200);
+  // Başka kullanıcı: liste boş, düzenleme ve silme 404, sahibin kaydı değişmez.
+  assert.deepEqual((await expenses("beta")).result,{expenses:[]});
+  assert.equal((await expenses("beta",{action:"save",id:rentId,revision:savedRent.revision,entry:{...rent,amount:1}})).status,404);
+  assert.equal((await expenses("beta",{action:"remove",id:rentId,revision:savedRent.revision})).status,404);
+  assert.equal((await expenses("beta",{action:"save",id:rentId,revision:null,entry:rent})).status,200,"aynı kimlik başka kullanıcıda ayrı kayıttır");
+  assert.equal((await expenses(detailUser)).result.expenses.find(e=>e.id===rentId).amount,400000);
+  const editedRent=await expenses(detailUser,{action:"save",id:rentId,revision:savedRent.revision,entry:{...rent,amount:450000}});
+  assert.equal(editedRent.status,200);
+  assert.equal(editedRent.result.expenses.find(e=>e.id===rentId).amount,450000);
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:savedRent.revision,entry:{...rent,amount:1}})).status,409,"eski revizyonla düzenleme");
+  assert.equal((await expenses(detailUser,{action:"remove",id:rentId,revision:savedRent.revision})).status,409,"eski revizyonla silme");
+  const freshRent=editedRent.result.expenses.find(e=>e.id===rentId).revision;
+  const removedRent=await expenses(detailUser,{action:"remove",id:rentId,revision:freshRent});
+  assert.equal(removedRent.status,200);
+  assert.deepEqual(removedRent.result.expenses.map(e=>e.id),[adId]);
+  assert.equal((await expenses(detailUser,{action:"remove",id:rentId,revision:freshRent})).status,404);
+  assert.equal((await expenses("beta")).result.expenses.length,1,"sahibin silmesi başka kullanıcının kaydına dokunmaz");
+
   const mcp=async (method,params,headers={})=>{
     const res=await mf.dispatchFetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json",...headers},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
@@ -592,7 +630,7 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for order history, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  console.log("PASS Worker and D1 checks for order history, business expenses, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
   await mf.dispose();
 }

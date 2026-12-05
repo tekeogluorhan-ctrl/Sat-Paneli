@@ -1,6 +1,7 @@
 // Karar analizleri. Bütün hesaplar Satış Satırları (#44) satırlarından yapılır; yeni para veya kâr kuralı eklenmez.
 // Tutarlar siparişin para biriminde, KDV hariç, kuruş ölçeğinde tam sayıdır. Para birimleri birleştirilmez; bilinmeyen
 // tutar sıfır sayılmaz, kapsam (bilinen satır sayısı) ayrıca verilir.
+import { expenseCategoryIds, type BusinessExpense, type ExpenseCategory } from "./expenses";
 import { dateFloor, istanbulDate } from "./management";
 import { day, startOfDay, storeKey, type Channel, type SalesChannel } from "./model";
 import { focusSalesLines, salesLineTotals, uniqueOrders, type SalesLineRow } from "./sales-lines";
@@ -225,4 +226,82 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
   }).sort((x, y) => stateOrder.indexOf(x.state) - stateOrder.indexOf(y.state) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
     || x.name.localeCompare(y.name, "tr"));
   return {start, end, days: span, gaps, items, counts, idle, unmatched};
+}
+
+// ── İşletme net kârı ve reklam (#54) ───────────────────────────────────────────────────────────────────────────
+
+/** `YYYY-MM` ayının Türkiye saatiyle [start, end) aralığı. */
+export function monthPeriod(month: string): Period {
+  const first = month + "-01";
+  return {start: dateFloor(first), end: dateFloor(addMonths(first, 1))};
+}
+export const monthOf = (now: number) => istanbulDate(now).slice(0, 7);
+export const shiftMonth = (month: string, months: number) => addMonths(month + "-01", months).slice(0, 7);
+
+export type AdTarget = {
+  key: string; channel: Channel; account: string; sku: string | null; name: string | null;
+  /** Bu hedefe yazılan reklam gideri. */
+  ads: number;
+  /** Hedefin (mağaza veya mağazadaki SKU) aydaki net satışı ve kârı; kâr yalnız hesaplanabilen satırlardan. */
+  sales: Amount; profit: Amount; lines: number;
+  /** Reklam ÷ net satış × 100 (ACoS); net satış yoksa yok. */
+  acos: number | null;
+  /** Kâr − reklam; hedefte kârı hesaplanabilen satır yoksa yok. */
+  afterAds: number | null;
+};
+export type BusinessMonth = {
+  month: string; currency: string; period: Period;
+  /** Komisyon sonrası ürün kârı ve satış toplamları (Satış Satırları kuralları). */
+  summary: PeriodSummary;
+  categories: {category: ExpenseCategory; amount: number; count: number}[];
+  ads: number; other: number; expenses: number;
+  /** Ürün kârı − işletme giderleri. Satırlar var ama hiçbirinin kârı hesaplanamıyorsa yok (tahmin üretilmez). */
+  net: number | null;
+  /** Reklam: mağazaya bağlı (SKU'suz), SKU'ya bağlı ve mağazaya bağlanmamış (genel) toplam. */
+  stores: AdTarget[]; skus: AdTarget[]; general: number;
+  /** Toplam reklam ÷ ayın net satışı × 100. */
+  acos: number | null;
+};
+
+/** Seçili ay ve para biriminde işletme net kârı, kategori dökümü ve reklam/satış oranları. Para birimleri birleştirilmez. */
+export function businessMonth({rows, expenses, month, currency}: {
+  rows: SalesLineRow[]; expenses: BusinessExpense[]; month: string; currency: string;
+}): BusinessMonth {
+  const period = monthPeriod(month);
+  const summary = periodSummary(rows, period, currency);
+  const own = expenses.filter(e => e.month === month && e.currency === currency);
+  const categories = expenseCategoryIds.map(category => {
+    const items = own.filter(e => e.category === category);
+    return {category, amount: items.reduce((n, e) => n + e.amount, 0), count: items.length};
+  }).filter(c => c.count > 0);
+  const total = own.reduce((n, e) => n + e.amount, 0), ads = own.filter(e => e.category === "ads").reduce((n, e) => n + e.amount, 0);
+  const scoped = focusSalesLines(rows.filter(r => r.shipment.currency === currency && r.shipment.at >= period.start && r.shipment.at < period.end), "coverage");
+  const targets = new Map<string, AdTarget>();
+  let general = 0;
+  for (const e of own) {
+    if (e.category !== "ads") continue;
+    if (!e.channel || !e.account) { general += e.amount; continue; }
+    const key = JSON.stringify([e.channel, e.account, e.sku]);
+    const target = targets.get(key) ?? (() => {
+      const lines = scoped.filter(r => r.shipment.channel === e.channel && r.shipment.account === e.account && (e.sku === null || r.line.sku === e.sku));
+      const t = salesLineTotals(lines);
+      const created: AdTarget = {key, channel: e.channel, account: e.account, sku: e.sku, name: lines.find(r => r.line.name)?.line.name ?? null,
+        ads: 0, sales: t.sales, profit: t.profit, lines: t.count, acos: null, afterAds: null};
+      targets.set(key, created);
+      return created;
+    })();
+    target.ads += e.amount;
+  }
+  for (const t of targets.values()) {
+    t.acos = t.sales.known && t.sales.amount > 0 ? 100 * t.ads / t.sales.amount : null;
+    t.afterAds = t.profit.known ? t.profit.amount - t.ads : null;
+  }
+  const order = (x: AdTarget, y: AdTarget) => y.ads - x.ads || x.key.localeCompare(y.key);
+  const all = [...targets.values()];
+  return {
+    month, currency, period, summary, categories, ads, other: total - ads, expenses: total,
+    net: summary.lines > 0 && !summary.profit.known ? null : summary.profit.amount - total,
+    stores: all.filter(t => t.sku === null).sort(order), skus: all.filter(t => t.sku !== null).sort(order), general,
+    acos: summary.sales.known && summary.sales.amount > 0 ? 100 * ads / summary.sales.amount : null,
+  };
 }

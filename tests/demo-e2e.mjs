@@ -454,8 +454,8 @@ async function run(label, options) {
   await h1("piyasa").waitFor();
   await open("yonetim");
   const hkViews = page.getByRole("group", {name: "Yönetim raporu görünümü"});
-  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Hakediş"]),
-    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Hakediş");
+  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "İşletme", "Hakediş"]),
+    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, İşletme, Hakediş");
   const beforeHakedis = requests.length;
   await hkViews.getByRole("button", {name: "Hakediş"}).click();
   await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
@@ -615,6 +615,55 @@ async function run(label, options) {
   const periodRequests = requests.slice(beforePeriods).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(periodRequests.length === 0, tag + "Dönemler akışında veri isteği yok " + JSON.stringify(periodRequests.slice(0, 3)));
   log(errors.length === 0, tag + "Dönemler sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // İşletme (#54): bellekteki örnek giderler; ekleme, düzenleme ve silme net kârı değiştirir; reklam/satış oranı; USD ayrı; önceki ay.
+  const beforeBusiness = requests.length;
+  await hkViews.getByRole("button", {name: "İşletme"}).click();
+  const business = page.locator("section[aria-labelledby='isletme-ozet']");
+  await business.locator("tr.insight-total").waitFor();
+  const lira = (t) => { const m = (t ?? "").match(/(−?)₺([\d.]+),(\d\d)/); return m ? (m[1] ? -1 : 1) * (Number(m[2].replace(/\./g, "")) * 100 + Number(m[3])) : NaN; };
+  const businessRows = async () => (await business.locator("tbody tr").allTextContents()).map(squash);
+  const netNow = async () => lira(await text(business.locator("tr.insight-total td")));
+  const firstRows = await businessRows(), net0 = await netNow();
+  const productProfit = lira(firstRows.find(r => r.startsWith("Komisyon sonrası ürün kârı")));
+  log(firstRows.some(r => /^Kira−₺4\.000,00/.test(r)) && firstRows.some(r => /^Reklam−₺2\.100,00/.test(r)) && firstRows.some(r => /^Yazılım−₺350,00/.test(r))
+    && net0 === productProfit - 695000, tag + "İşletme: işletme net kârı = ürün kârı − ₺6.950,00 bu ay giderleri " + JSON.stringify([productProfit, net0]));
+  const adRows = page.locator("section[aria-labelledby='isletme-reklam'] tbody tr");
+  const tyAd = (await adRows.filter({hasText: "Trendyol"}).first().locator("td").allTextContents()).map(squash);
+  const acos = Number((tyAd[2].match(/%([\d,]+)/)?.[1] ?? "").replace(",", "."));
+  log(tyAd[0] === "₺1.500,00" && Math.abs(acos - 100 * 150000 / lira(tyAd[1])) < 0.01 && await adRows.filter({hasText: "EV-405"}).count() === 1,
+    tag + "İşletme: Trendyol reklamı ACoS = reklam ÷ net satış " + JSON.stringify(tyAd.slice(0, 3)) + ", SKU'ya bağlı Hepsiburada reklamı ayrı satırda");
+  const expenseDialog = page.getByRole("dialog");
+  await page.getByRole("button", {name: "Gider ekle"}).click();
+  await expenseDialog.getByLabel("Kategori").selectOption("staff");
+  await expenseDialog.getByLabel("KDV hariç tutar").fill("2.500,00");
+  await expenseDialog.getByLabel("Not").fill("Yarı zamanlı");
+  await expenseDialog.getByRole("button", {name: "Kaydet"}).click();
+  await expenseDialog.waitFor({state: "detached"});
+  log(await netNow() === net0 - 250000 && (await businessRows()).some(r => /^Personel−₺2\.500,00/.test(r)), tag + "İşletme: ₺2.500,00 personel gideri eklendi, net kâr ₺2.500,00 azaldı");
+  await page.getByRole("button", {name: /^Düzenle: Personel/}).click();
+  await expenseDialog.getByLabel("KDV hariç tutar").fill("3000");
+  await expenseDialog.getByRole("button", {name: "Kaydet"}).click();
+  await expenseDialog.waitFor({state: "detached"});
+  log(await netNow() === net0 - 300000, tag + "İşletme: gider ₺3.000,00 olarak düzenlendi");
+  await page.getByRole("button", {name: /^Sil: Personel/}).click();
+  await page.waitForFunction(() => !/Personel/.test(document.querySelector("section[aria-labelledby='isletme-ozet']")?.textContent ?? ""));
+  log(await netNow() === net0, tag + "İşletme: gider silindi, net kâr eski değerinde");
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
+  await business.getByText(/· USD$/).waitFor();
+  log(/\$20,00/.test(await text("section[aria-labelledby='isletme-reklam']")) && !(await businessRows()).some(r => /Kira/.test(r)),
+    tag + "İşletme: USD görünümünde yalnız USD reklamı; TRY giderleri girmez");
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("TRY");
+  const thisMonth = await text(business.locator("h3"));
+  await page.getByRole("button", {name: "Önceki ay"}).click();
+  await page.waitForFunction((prior) => { const h = document.querySelector("section[aria-labelledby='isletme-ozet'] h3"); return !!h && h.textContent !== prior; }, thisMonth);
+  await business.locator("tr.insight-total").waitFor();
+  log((await businessRows()).some(r => /^Muhasebe−₺750,00/.test(r)) && Number.isFinite(await netNow()), tag + "İşletme: önceki ay " + await text(business.locator("h3")));
+  log(await overflow() <= 0, tag + "İşletme yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-isletme.png"), fullPage: true});
+  const businessRequests = requests.slice(beforeBusiness).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(businessRequests.length === 0, tag + "İşletme akışında veri isteği yok " + JSON.stringify(businessRequests.slice(0, 3)));
+  log(errors.length === 0, tag + "İşletme sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
