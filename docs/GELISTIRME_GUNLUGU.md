@@ -546,7 +546,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: `0009_business_expenses` (yeni tablo).
 - Dikkat / açık kalan: #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0009 yayından önce uygulanmalı.
 
-## 2026-12-05 · #55 Kanal karşılaştırması · PR #? · Yazan: Claude
+## 2026-12-05 · #55 Kanal karşılaştırması · PR #63 · Yazan: Claude
 - Ne değişti:
   - `channelComparison` ve `returnStats` (`lib/commerce/insights.ts`): ürün bazında mağaza net adet, satış, kâr, birim net kâr, marj, iade oranı, hız; en yüksek birim kâr işareti yalnız karşılaştırılabilir durumda.
   - Yönetim Raporu → Kanallar görünümü (`app/management/channels.tsx`).
