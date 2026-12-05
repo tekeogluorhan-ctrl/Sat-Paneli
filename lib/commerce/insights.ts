@@ -709,3 +709,11 @@ export function setupChecklist({stores, missing, terms, expenses, cards, month}:
   const counted = done + steps.filter(s => s.state === "missing").length;
   return {steps, done, counted, percent: counted ? Math.floor(100 * done / counted) : null, complete: done === steps.length};
 }
+
+// ── Veri tamlığı (#74) ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** Tutarı bilinen satır payı, aşağı yuvarlanmış yüzde (%99,6 → %99; %100 yalnız eksik yokken). Satır yoksa null. */
+export function completeness(known: number, total: number): {percent: number; missing: number} | null {
+  if (total <= 0) return null;
+  return {percent: Math.floor(100 * known / total), missing: total - known};
+}

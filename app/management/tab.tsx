@@ -220,7 +220,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     window.addEventListener("hashchange",read);window.addEventListener("popstate",read);
     return()=>{window.removeEventListener("hashchange",read);window.removeEventListener("popstate",read);};
   },[now]);
-  function pickView(next:ManagementView){
+  // Veri tamlığı rozetinden "Tamamla" (#74): Satış satırları görünümün dönemi ve para birimiyle, eksik gider süzgeciyle açılır.
+  const [linesTarget,setLinesTarget]=useState<ManagementTarget|null>(null);
+  function openLines(initial:SalesLinesInitial){setLinesTarget(t=>({...initial,nonce:(t?.nonce??0)+1}));pickView("satirlar",true);}
+  /** `keep`: rozetten açılan Satış satırları süzgecini korur; menüden seçim süzgeci bırakır. */
+  function pickView(next:ManagementView,keep=false){
+    if(!keep)setLinesTarget(null);
     setView(next);
     // Tarayıcı geçmişine kayıt eklenir; geri/ileri `popstate` ve `hashchange` ile aynı görünümü açar.
     const hash=viewHash(next)+scopeQuery(scope);
@@ -374,12 +379,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
   if(view==="donemler")return <div className="view-stack management-view">
     {tabs}
-    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
   </div>;
   // Kanallar (#55): ürün bazında mağaza karşılaştırması; geçmişin salt okunur okuması.
   if(view==="kanallar")return <div className="view-stack management-view">
     {tabs}
-    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
   </div>;
   // İadeler (#57): ürün ve mağaza bazında iade dökümü; geçmişin salt okunur okuması.
   if(view==="iadeler")return <div className="view-stack management-view">
@@ -389,12 +394,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
   if(view==="isletme")return <div className="view-stack management-view">
     {tabs}
-    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
   </div>;
   // Nakit (#58): geçmişin salt okunur okuması ve giderler; yalnız mağaza ödeme vadesi yazar.
   if(view==="nakit")return <div className="view-stack management-view">
     {tabs}
-    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
   </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}
@@ -409,8 +414,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     return <div className="view-stack management-view">
       {tabs}
       {changed&&<p className="notice success" role="status">{changed}</p>}
-      <SalesLines key={target?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
-        initial={target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
+      <SalesLines key={(linesTarget??target)?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
+        initial={linesTarget??target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
       {opened&&<OrderDetail o={opened} remote={!demo} close={()=>setOpened(null)}
         parts={parts.map(o=>({order:o,profit:orderMoney?.profits[orderProfitKey(o)],charges:orderMoney?.charges[orderProfitKey(o)]}))}/>}
       {!blocked&&dialogs}

@@ -8,6 +8,7 @@ import { coverageStates, reorderSafetyDays, type CoverageItem, type CoverageStat
 import { minorText } from "@/lib/commerce/inventory";
 import { countText, dateTime, day } from "@/lib/commerce/model";
 import { money } from "@/lib/commerce/profit";
+import { HowCalculated } from "./management/insight-ui";
 
 export type CoverageSource = {status: "loading"} | {status: "error"; message: string} | {status: "unavailable"; message: string} |
   {status: "ready"; coverage: StockCoverage};
@@ -69,9 +70,9 @@ export default function StockCoverageSection({source, filter: initial = "all", o
           <td data-label="Bağlı sermaye">{i.state !== "idle" ? "—" : i.idleValue === null ? "Maliyet girilmedi" : minorText(i.idleValue)}
             {i.state === "idle" && i.unitCost !== null && <small>{countText(i.quantity)} × {money(i.unitCost, "TRY")}</small>}</td>
         </tr>)}</tbody></table></div> : <p className="insight-muted">{c.items.length ? "Bu durumda ürün yok." : "Fiziki envanterde ürün yok."}</p>}
-      <p className="insight-hint">Kritik: 7 gün veya daha az, Az: 14 gün veya daha az. Atıl: pencerede hiç satılmayan stok; bağlı sermaye adet × birim alış maliyetidir (KDV hariç).
+      <HowCalculated><p className="insight-hint">Kritik: 7 gün veya daha az, Az: 14 gün veya daha az. Atıl: pencerede hiç satılmayan stok; bağlı sermaye adet × birim alış maliyetidir (KDV hariç).
         Sipariş önerisi = ⌈günlük satış × (tedarik süresi + {reorderSafetyDays} gün güvenlik payı)⌉ − stok; en geç sipariş günü bugün + kalan gün − tedarik süresi
-        (kalan gün tedarik süresinden azsa Hemen). Tutar tedarik fiyatıyla, yoksa birim alış maliyetiyle.</p>
+        (kalan gün tedarik süresinden azsa Hemen). Tutar tedarik fiyatıyla, yoksa birim alış maliyetiyle.</p></HowCalculated>
     </>}
     {editing && onLead && <LeadDialog item={editing} onClose={() => setEditing(null)} save={async days => { await onLead(editing.id, days); setEditing(null); }}/>}
   </section>;

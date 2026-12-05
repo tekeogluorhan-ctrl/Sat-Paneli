@@ -8,6 +8,7 @@ import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
 import { presetPatch, returnKindFromHash, scopePeriod, singlePreset, type ReportScope } from "./views";
+import { HowCalculated } from "./insight-ui";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { periodCoverage, returnAnalysis, type PartialAmount, type ReturnFigures  } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
@@ -112,10 +113,10 @@ export default function Returns({connections, direct, now, demo, scope, onScope}
               {s.high && <span className="insight-badge" data-tone="warn">Yüksek iade</span>}</th>{cells(s)}</tr>)}</tbody>
         </table></div> : <p className="insight-muted">{kind === "high" ? "Bu dönemde yüksek iadeli ürün yok." : kind === "returned" ? "Bu dönemde iade yok." : "Bu dönemde satış yok."}</p>}
         {skus.length > shown && <button type="button" className="btn subtle" onClick={() => setShown(n => n + pageSize)}>Daha fazla göster ({countText(skus.length - shown)})</button>}
-        <p className="insight-hint">Bekleyen ve iptal edilen paketler hariçtir. İade adedi, tam iade paketinde sipariş edilen adedin tamamı, diğer
+        <HowCalculated><p className="insight-hint">Bekleyen ve iptal edilen paketler hariçtir. İade adedi, tam iade paketinde sipariş edilen adedin tamamı, diğer
           satırlarda sipariş edilen adetten iade veya iptalle düşen adettir. Net adedi bilinmeyen satır iade sayılmaz, “Sonuç bekliyor”da kalır.
           İade edilen satış sevk değeri − net satıştır; iade kargo zararı yalnız tam iade paketlerinin doğrulanmış satıcı kargosudur.
-          “Yüksek iade”: en az 2 iade, oran ≥ %10 ve aynı mağazanın ortalamasının en az 1,5 katı. İade nedeni kanallardan ortak modelde gelmez.</p>
+          “Yüksek iade”: en az 2 iade, oran ≥ %10 ve aynı mağazanın ortalamasının en az 1,5 katı. İade nedeni kanallardan ortak modelde gelmez.</p></HowCalculated>
       </section>
     </>}
   </div>;

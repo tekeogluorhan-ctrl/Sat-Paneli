@@ -7,6 +7,8 @@ import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
 import { customPeriod, presetPatch, type ReportScope } from "./views";
+import { Completeness, HowCalculated } from "./insight-ui";
+import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import {
   comparePeriods, periodCoverage, periodPresets, periodText, presetPeriods,
@@ -20,10 +22,12 @@ const range = (p: Period) => dateTime(p.start, {day: "numeric", month: "short", 
 const coverageText = (c: PeriodCoverage) => c.status === "full" ? "Tam geçmiş" : c.status === "none" ? "Geçmiş yok" :
   "Kısmi geçmiş · " + countText(c.missingDays) + " mağaza-gün eksik";
 
-export default function Periods({connections, direct, now, demo, scope, onScope}: {
+export default function Periods({connections, direct, now, demo, scope, onScope, onLines}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
+  /** Veri tamlığı rozetinden Satış satırları (#74). */
+  onLines?: (initial: SalesLinesInitial) => void;
 }) {
   const client = usePanelClient();
   // A dönemi ortak seçimdir (#69); özel tarihte B varsayılan olarak A'dan hemen önceki eş uzunlukta dönemdir ve burada değiştirilebilir.
@@ -113,6 +117,9 @@ export default function Periods({connections, direct, now, demo, scope, onScope}
       <section className="panel insight-table-panel" aria-labelledby="donemler-ozet">
         <h3 id="donemler-ozet">Dönem özeti · {currency}</h3>
         <p className="insight-coverage"><span><b>Dönem A:</b> {coverageText(coverage.a)}</span><span><b>Dönem B:</b> {coverageText(coverage.b)}</span></p>
+        {periods && <div className="completeness-row">{(["a", "b"] as const).map(k => <Completeness key={k} label={"Dönem " + k.toUpperCase() + " kâr verisi"}
+          known={comparison[k].profit.known} total={comparison[k].lines}
+          onComplete={onLines ? () => onLines({...periodText(periods[k]), currency, focus: "missing"}) : undefined}/>)}</div>}
         <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Ölçü</th><th scope="col">Dönem A</th><th scope="col">Dönem B</th>
             <th scope="col">Değişim</th><th scope="col">%</th></tr></thead>
@@ -122,7 +129,7 @@ export default function Periods({connections, direct, now, demo, scope, onScope}
             <td data-label="Değişim" className={!noneA && !noneB && r.change.delta !== null && r.change.delta < 0 ? "loss" : undefined}>{noneA || noneB ? "—" : r.delta}</td>
             <td data-label="%">{noneA || noneB ? "—" : pct(r.change)}</td></tr>)}</tbody>
         </table></div>
-        <p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Kâr yalnız maliyeti, kargosu ve komisyonu bilinen satırlardan hesaplanır; bilinmeyen tutar sıfır sayılmaz.</p>
+        <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Kâr yalnız maliyeti, kargosu ve komisyonu bilinen satırlardan hesaplanır; bilinmeyen tutar sıfır sayılmaz.</p></HowCalculated>
       </section>
       {(noneA || noneB) ? <p className="notice info"><Info size={17} aria-hidden="true"/>Kanal ve ürün karşılaştırması için iki dönemde de sipariş geçmişi gerekir.</p> : <>
       <section className="panel insight-table-panel" aria-labelledby="donemler-magaza">
@@ -145,7 +152,7 @@ export default function Periods({connections, direct, now, demo, scope, onScope}
             <td data-label="Kâr A">{value(p.profit.a)}</td><td data-label="Kâr B">{value(p.profit.b)}</td>
             <td data-label="Değişim" className={p.profit.delta! < 0 ? "loss" : "positive"}>{signedValue(p.profit.delta)}</td></tr>)}</tbody>
         </table></div> : <p className="insight-muted">Kârı iki dönemde de hesaplanabilen ve değişen ürün yok.</p>}
-        <p className="insight-hint">Ürün kârı, dönemdeki bütün satırlarının kârı hesaplanabiliyorsa gösterilir; satışı olmayan dönem ₺0 sayılır.</p>
+        <HowCalculated><p className="insight-hint">Ürün kârı, dönemdeki bütün satırlarının kârı hesaplanabiliyorsa gösterilir; satışı olmayan dönem ₺0 sayılır.</p></HowCalculated>
       </section></>}
     </>}
   </div>;

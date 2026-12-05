@@ -72,3 +72,15 @@
 /* Sipariş önerisi (#71) */
 .coverage-lead {display:inline-flex;align-items:center;gap:4px;margin-top:4px;padding:0;font-size:.78rem}
 .insight-table td .insight-badge {margin-left:6px}
+/* Katlanır hesap açıklaması ve veri tamlığı rozeti (#74). */
+.insight-how {font-size:.8rem;color:var(--muted)}
+.insight-how summary {display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:var(--purple);font-weight:650;border-radius:6px}
+.insight-how summary:focus-visible {outline:2px solid var(--purple);outline-offset:2px}
+.insight-how-body {display:grid;gap:6px;margin-top:6px}
+.insight-how-body .insight-hint {margin:0}
+.completeness {display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;justify-self:start;width:fit-content;max-width:100%;padding:4px 10px;border-radius:999px;
+  background:#fcf1da;color:#79551e;font-size:.8rem;font-weight:600}
+.completeness[data-complete] {background:#e8f3eb;color:#357047}
+.completeness svg {flex:none}
+.completeness-action {padding:0;font-size:inherit;font-weight:700;color:inherit;text-decoration:underline}
+.completeness-row {display:flex;flex-wrap:wrap;gap:6px}

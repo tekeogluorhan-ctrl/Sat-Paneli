@@ -647,3 +647,14 @@ test("#73 panel kurulumu: yedi adım, yüzde tamamlanan / hesaplanabilen, bekley
   assert.deepEqual(unknown.steps.map(s => s.state), ["done", "unknown", "unknown", "unknown", "unknown", "unknown", "done"]);
   assert.deepEqual([unknown.done, unknown.counted, unknown.percent, unknown.complete], [2, 2, 100, false]);
 });
+
+import { completeness } from "../lib/commerce/insights";
+
+test("#74 veri tamlığı: aşağı yuvarlama, %100 yalnız eksik yokken, satır yoksa rozet yok", () => {
+  assert.deepEqual(completeness(999, 1000), {percent: 99, missing: 1});
+  assert.deepEqual(completeness(996, 1000), {percent: 99, missing: 4}, "%99,6 → %99");
+  assert.deepEqual(completeness(1000, 1000), {percent: 100, missing: 0});
+  assert.deepEqual(completeness(0, 5), {percent: 0, missing: 5});
+  assert.deepEqual(completeness(14, 15), {percent: 93, missing: 1});
+  assert.equal(completeness(0, 0), null);
+});

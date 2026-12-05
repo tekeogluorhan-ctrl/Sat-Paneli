@@ -8,9 +8,11 @@ import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
 import { monthScope, scopeMonth, type ReportScope } from "./views";
+import { Completeness, HowCalculated } from "./insight-ui";
+import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryIds, expenseCategoryNames, monthPattern, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "@/lib/commerce/expenses";
-import { businessMonth, monthExpenses, monthOf, monthPeriod, shiftMonth, type AdTarget, type PlannedExpense } from "@/lib/commerce/insights";
+import { businessMonth, monthExpenses, monthOf, monthPeriod, periodText, shiftMonth, type AdTarget, type PlannedExpense } from "@/lib/commerce/insights";
 import { countText, dateTime, names, storeKey, type Channel, type Connected } from "@/lib/commerce/model";
 import { inputMinor, money, parseMinor, percent } from "@/lib/commerce/profit";
 
@@ -18,10 +20,12 @@ type Expenses = {status: "loading"} | {status: "error"; message: string} | {stat
 type Editing = {expense: BusinessExpense | null};
 const monthName = (month: string) => dateTime(monthPeriod(month).start + 12 * 3_600_000, {month: "long", year: "numeric"});
 
-export default function Business({connections, direct, now, demo, scope, onScope}: {
+export default function Business({connections, direct, now, demo, scope, onScope, onLines}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
+  /** Veri tamlığı rozetinden Satış satırları (#74). */
+  onLines?: (initial: SalesLinesInitial) => void;
 }) {
   const client = usePanelClient();
   // Ay ortak dönemin bitiş ayıdır (#69); ay değişince ortak dönem o ay olur.
@@ -117,9 +121,10 @@ export default function Business({connections, direct, now, demo, scope, onScope
                 {result.planned > 0 && <small>{money(result.planned, currency)} planlı gider dahil</small>}</td></tr>
           </tbody>
         </table></div>
-        {result.summary.lines > result.summary.profit.known && <p className="notice warning">{countText(result.summary.lines - result.summary.profit.known)} satış satırının maliyeti, kargosu veya komisyonu eksik; bu satırların kârı hesaba girmedi. Satış satırlarından tamamlayın.</p>}
+        <Completeness known={result.summary.profit.known} total={result.summary.lines}
+          onComplete={onLines ? () => onLines({...periodText(monthPeriod(month)), currency, focus: "missing"}) : undefined}/>
         {month === monthOf(now) && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Ay sürüyor: satışlar bugüne kadardır, aylık giderler ayın tamamı içindir.</p>}
-        <p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Ürün kârı yalnız hesaplanabilen satırlardan; bilinmeyen tutar sıfır sayılmaz. Başka para birimindeki giderler bu sonuca girmez.</p>
+        <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Ürün kârı yalnız hesaplanabilen satırlardan; bilinmeyen tutar sıfır sayılmaz. Başka para birimindeki giderler bu sonuca girmez.</p></HowCalculated>
       </section>
       <section className="panel insight-table-panel" aria-labelledby="isletme-reklam">
         <h3 id="isletme-reklam"><Megaphone size={17} aria-hidden="true"/> Reklam ve satış</h3>
@@ -134,7 +139,7 @@ export default function Business({connections, direct, now, demo, scope, onScope
             <td data-label="Reklam sonrası kâr" className={t.afterAds !== null && t.afterAds < 0 ? "loss" : undefined}>{value(t.afterAds)}
               {t.profit.known < t.lines && <small>{countText(t.profit.known)} / {countText(t.lines)} satır</small>}</td></tr>)}</tbody>
         </table></div> : <p className="insight-muted">Bu ay mağazaya bağlı reklam gideri yok.</p>}
-        <p className="insight-hint">ACoS = reklam ÷ hedefin net satışı. Ürün koduna bağlı reklam yalnız o mağazadaki ürün satırlarıyla oranlanır; mağazaya bağlanmamış reklam yalnız toplam orana girer.</p>
+        <HowCalculated><p className="insight-hint">ACoS = reklam ÷ hedefin net satışı. Ürün koduna bağlı reklam yalnız o mağazadaki ürün satırlarıyla oranlanır; mağazaya bağlanmamış reklam yalnız toplam orana girer.</p></HowCalculated>
       </section>
     </>}
     {expenses.status === "ready" && valid && <section className="panel insight-table-panel" aria-labelledby="isletme-giderler">

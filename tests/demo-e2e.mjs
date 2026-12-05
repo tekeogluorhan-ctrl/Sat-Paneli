@@ -756,6 +756,14 @@ async function run(label, options) {
   log(summaryRows.length === 8 && /^Net satış₺/.test(squash(summaryRows[2])) && /Komisyon sonrası kâr₺[\d.,]+\d+ \/ \d+ satır/.test(squash(summaryRows[6])),
     tag + "Dönemler: Son 30 gün özeti, net satış ve kâr kapsamı " + squash(summaryRows[2]).slice(0, 60));
   log(/Geçmiş başlangıcı:/.test(await text(".insight-controls")), tag + "Dönemler: geçmiş başlangıcı ve 14 gün notu");
+  // Veri tamlığı rozeti (#74): biçim her görünümde aynı; sayı tablonun "x / y satır" notuyla aynı, yüzde aşağı yuvarlanır.
+  const badgeFor = (label, known, total) => known === total ? label + " tam" : label + " %" + Math.floor(100 * known / total) + " tam · " + (total - known) + " satır eksik · Tamamla";
+  const ratio = (t) => { const m = (t ?? "").match(/(\d+) \/ (\d+) satır/); return m ? [Number(m[1]), Number(m[2])] : null; };
+  const profitRow = periodSummary.locator("tbody tr").filter({hasText: "Komisyon sonrası kâr"});
+  const ratioA = ratio(await text(profitRow.locator("td[data-label='Dönem A'] small"))), ratioB = ratio(await text(profitRow.locator("td[data-label='Dönem B'] small")));
+  const periodBadges = (await periodSummary.locator(".completeness").allTextContents()).map(squash);
+  log(!!ratioA && !!ratioB && JSON.stringify(periodBadges) === JSON.stringify([badgeFor("Dönem A kâr verisi", ...ratioA), badgeFor("Dönem B kâr verisi", ...ratioB)]),
+    tag + "Dönemler: veri tamlığı rozetleri " + JSON.stringify(periodBadges));
   log(await page.locator("section[aria-labelledby='donemler-magaza'] tbody tr").count() >= 2, tag + "Dönemler: kanal ve mağaza kırılımı");
   await page.getByRole("combobox", {name: "Dönem seçimi"}).selectOption("last-month");
   await periodSummary.locator(".insight-coverage").getByText(/Tam geçmiş|Kısmi geçmiş/).first().waitFor();
@@ -811,6 +819,27 @@ async function run(label, options) {
   await page.screenshot({path: path.join(shotDir, label + "-kanallar.png"), fullPage: true});
   const channelRequests = requests.slice(beforeChannels).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(channelRequests.length === 0 && errors.length === 0, tag + "Kanallar akışında veri isteği ve hata yok " + JSON.stringify([channelRequests.slice(0, 3), errors.slice(0, 3)]));
+  // Katlanır açıklama (#74): varsayılan kapalı; tıklama ve klavyeyle açılıp kapanır, metin aynen görünür.
+  const how = page.locator("section[aria-labelledby='kanallar-urun'] details.insight-how");
+  const howText = how.locator(".insight-hint");
+  const startsClosed = !(await howText.isVisible()) && !(await how.evaluate(d => d.open));
+  await how.getByText("Nasıl hesaplanır?").click();
+  const opened = await howText.isVisible() && /^Bekleyen ve iptal kalemler hariçtir\. Birim net kâr, kârı ve net adedi bilinen satırlardan hesaplanır/.test(squash(await text(howText)));
+  await how.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  log(startsClosed && opened && !(await how.evaluate(d => d.open)), tag + "Kanallar: Nasıl hesaplanır? kapalı başlar, tıklamayla açılır, klavyeyle kapanır");
+  // Rozet kanal toplamlarının kâr satırlarından; Tamamla Satış satırlarını Kanallar'ın dönemi (Son 30 gün) ve eksik gider süzgeciyle açar.
+  const channelBadge = squash(await text(channelTotals.locator(".completeness")));
+  const istanbulDay = (offset) => new Date(Date.now() + 3 * 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10);
+  log(/^Kâr verisi %\d+ tam · \d+ satır eksik · Tamamla$/.test(channelBadge), tag + "Kanallar: veri tamlığı rozeti " + channelBadge);
+  await channelTotals.getByRole("button", {name: "Tamamla"}).click();
+  const linesScope = page.getByRole("combobox", {name: "Satır kapsamı"});
+  await linesScope.waitFor();
+  log(await page.evaluate(() => location.hash) === "#yonetim/satirlar" && await linesScope.inputValue() === "missing"
+    && await page.getByLabel("Başlangıç", {exact: true}).inputValue() === istanbulDay(-29) && await page.getByLabel("Bitiş", {exact: true}).inputValue() === istanbulDay(0),
+    tag + "Kanallar → Tamamla: Satış satırları · Eksik gideri olanlar · " + istanbulDay(-29) + " – " + istanbulDay(0));
+  await pickView("Kanallar");
+  await channelTotals.locator("tbody tr").first().waitFor();
 
   // İadeler (#57): mağaza ortalamaları, ürün × mağaza iadeleri; Yüksek iade işareti kurala uygun, toplamlar tutarlı, USD ayrı.
   const beforeReturns = requests.length;
@@ -873,6 +902,9 @@ async function run(label, options) {
   const netNow = async () => lira(await text(business.locator("tr.insight-total td")));
   const firstRows = await businessRows(), net0 = await netNow();
   const productProfit = lira(firstRows.find(r => r.startsWith("Komisyon sonrası ürün kârı")));
+  const businessRatio = ratio(firstRows.find(r => r.startsWith("Komisyon sonrası ürün kârı")));
+  const businessBadge = squash(await text(business.locator(".completeness")));
+  log(!!businessRatio && businessBadge === badgeFor("Kâr verisi", ...businessRatio), tag + "İşletme: veri tamlığı rozeti " + businessBadge);
   log(firstRows.some(r => /^Kira−₺4\.000,00/.test(r)) && firstRows.some(r => /^Reklam−₺2\.100,00/.test(r)) && firstRows.some(r => /^Yazılım−₺350,00/.test(r))
     && net0 === productProfit - 695000, tag + "İşletme: işletme net kârı = ürün kârı − ₺6.950,00 bu ay giderleri " + JSON.stringify([productProfit, net0]));
   const adRows = page.locator("section[aria-labelledby='isletme-reklam'] tbody tr");
@@ -971,6 +1003,11 @@ async function run(label, options) {
   log(/Vade girilmedi: Hepsiburada · Örnek HB mağazası/.test(await text(cashTerms)) && /28 gün/.test(await text(termRow("Trendyol")))
     && /Vade girilmedi/.test(await text(termRow("Hepsiburada"))), tag + "Nakit: Trendyol 28 gün; vadesiz Hepsiburada uyarısı ve tahmine girmez");
   log(/Kira: ₺4\.000,00 · planlı/.test(await text(cashWeeks)), tag + "Nakit: gelecek ayın kirası ayın ilk haftasında, tekrar eden giderden planlı (#70)");
+  const unknownLines = (await cashTerms.locator("td[data-label='Hesaplanamayan']").allTextContents()).reduce((n, t) => n + Number(squash(t).match(/^(\d+) satır/)?.[1] ?? 0), 0);
+  const cashBadge = squash(await text(cashWeeks.locator(".completeness")));
+  const cashBadgeMatch = cashBadge.match(/^Tahsilat verisi %(\d+) tam · (\d+) satır eksik · Tamamla$/);
+  log(unknownLines === 0 ? cashBadge === "Tahsilat verisi tam" : !!cashBadgeMatch && Number(cashBadgeMatch[2]) === unknownLines,
+    tag + "Nakit: veri tamlığı rozeti mağaza tablosundaki hesaplanamayan satırlarla aynı (" + unknownLines + ") " + cashBadge);
   await page.getByRole("button", {name: "Hepsiburada · Örnek HB mağazası ödeme vadesini gir"}).click();
   const termDialog = page.getByRole("dialog", {name: "Ödeme vadesi"});
   await termDialog.getByLabel("Ödeme vadesi (gün)").fill("121");
