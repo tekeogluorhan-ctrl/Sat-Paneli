@@ -603,7 +603,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #67 ve öncesi (#60–#66) üzerine kuruludur; sırayla birleştirilmeli.
 
-## 2026-12-05 · #69 Ortak dönem ve para birimi · PR #? · Yazan: Claude
+## 2026-12-05 · #69 Ortak dönem ve para birimi · PR #77 · Yazan: Claude
 - Ne değişti:
   - `ReportScope`, `scopeFromHash`, `scopeQuery`, `scopePeriod`, `scopeMonth`, `monthScope`, `presetPatch` (`app/management/views.ts`); `ManagementTab` ortak seçimi tutar ve adrese yazar.
   - Dönemler, Kanallar, İadeler, İşletme ve Nakit yerel dönem/para birimi durumu yerine ortak seçimi kullanır; İşletme ayı ↔ ortak dönem eşlemesi.
