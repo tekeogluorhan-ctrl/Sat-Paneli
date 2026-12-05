@@ -31,16 +31,19 @@ export type SettlementKind = keyof typeof settlementKinds;
 const kindAliases: Record<string, SettlementKind> = {
   "satış": "sale", "iade": "return", "komisyon": "commission", "kargo": "shipping", "diğer kesinti": "other", "diğer": "other", "ödeme": "payment",
 };
-/** Satış ve iade tutarının komisyon esası. Boş: brüt (komisyon ayrı satırda). */
+/**
+ * Satış ve iade tutarının komisyon esası. Yalnızca açık değer kabul edilir: Brüt (komisyon ayrı satırda) veya Komisyon
+ * düşülmüş. Boş hücre veya dosyada olmayan sütun belirsizdir (PR #51 4808122899): ödeme emri kesin net ve Mutabık üretmez.
+ */
 export type SettlementBasis = "gross" | "net";
-const basisAliases: Record<string, SettlementBasis> = {"": "gross", "brüt": "gross", "komisyon düşülmüş": "net"};
+const basisAliases: Record<string, SettlementBasis> = {"brüt": "gross", "komisyon düşülmüş": "net"};
 export type PaymentStatus = "paid" | "waiting";
 const statusAliases: Record<string, PaymentStatus | null> = {"": null, "ödendi": "paid", "bekliyor": "waiting"};
 export const paymentStatusNames: Record<PaymentStatus, string> = {paid: "Ödendi", waiting: "Bekliyor"};
 
 export type SettlementRow = {
   line: number; seller: string; id: string; at: number; kind: SettlementKind; currency: string; amount: number;
-  basis: SettlementBasis | null; order: string; package: string; paymentOrder: string; paymentStatus: PaymentStatus | null; relatedAt: number | null;
+  basis: SettlementBasis | null; basisText: string; order: string; package: string; paymentOrder: string; paymentStatus: PaymentStatus | null; relatedAt: number | null;
 };
 export type RowProblem = {line: number; id: string; paymentOrder: string; reason: string};
 export type ParsedSettlement =
@@ -49,26 +52,38 @@ export type ParsedSettlement =
 
 const norm = (s: string) => s.normalize("NFC").trim().toLocaleLowerCase("tr").replace(/\s+/g, " ");
 
-/** Tek bir CSV satırı listesi (tırnak, kaçış ve satır sonu içeren hücre desteği). */
-export function csvRows(text: string, delimiter: string): string[][] {
+/**
+ * CSV satırları (tırnak, `""` kaçışı ve satır sonu içeren hücre desteği). Bozuk tırnak yapısı (kapanmayan tırnak veya
+ * kapanış tırnağından sonra ayırıcı/satır sonu dışında karakter) dosya hatasıdır; sonraki satırlar sessizce bir hücreye
+ * yutulmaz (PR #51 4808122917). Hata satırı, dosyadaki fiziksel satır numarasıdır.
+ */
+export function csvRows(text: string, delimiter: string): {ok: true; rows: string[][]} | {ok: false; line: number; error: string} {
   const rows: string[][] = [];
-  let row: string[] = [], cell = "", quoted = false, i = 0;
+  let row: string[] = [], cell = "", quoted = false, i = 0, line = 1, openedAt = 0;
   while (i < text.length) {
     const ch = text[i];
     if (quoted) {
-      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i += 2; continue; } quoted = false; i++; continue; }
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i += 2; continue; }
+        const next = text[i + 1];
+        if (next !== undefined && next !== delimiter && next !== "\r" && next !== "\n")
+          return {ok: false, line, error: `Satır ${line}: kapanış tırnağından sonra beklenmeyen karakter. Tırnak içindeki tırnak "" olarak yazılmalı.`};
+        quoted = false; i++; continue;
+      }
+      if (ch === "\n") line++;
       cell += ch; i++; continue;
     }
-    if (ch === '"' && cell === "") { quoted = true; i++; continue; }
+    if (ch === '"' && cell === "") { quoted = true; openedAt = line; i++; continue; }
     if (ch === delimiter) { row.push(cell); cell = ""; i++; continue; }
     if (ch === "\r" || ch === "\n") {
       row.push(cell); rows.push(row); row = []; cell = "";
-      i += ch === "\r" && text[i + 1] === "\n" ? 2 : 1; continue;
+      i += ch === "\r" && text[i + 1] === "\n" ? 2 : 1; line++; continue;
     }
     cell += ch; i++;
   }
+  if (quoted) return {ok: false, line: openedAt, error: `Satır ${openedAt}: kapanmayan tırnak. Sonraki satırlar okunamadığı için dosya karşılaştırılmadı.`};
   if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
-  return rows.filter(r => r.some(c => c.trim() !== ""));
+  return {ok: true, rows: rows.filter(r => r.some(c => c.trim() !== ""))};
 }
 
 /** Excel'in formül korumasıyla eklenen baştaki kesme işareti (`'`) metinden çıkarılır. */
@@ -143,7 +158,9 @@ export function parseSettlement(text: string): ParsedSettlement {
   const body = text.replace(/^﻿/, "");
   const first = body.split(/\r?\n/, 1)[0] ?? "";
   const delimiter = (first.match(/;/g)?.length ?? 0) >= (first.match(/,/g)?.length ?? 0) ? ";" : ",";
-  const all = csvRows(body, delimiter);
+  const read = csvRows(body, delimiter);
+  if (!read.ok) return {ok: false, error: `Bozuk CSV: ${read.error}`};
+  const all = read.rows;
   if (!all.length) return {ok: false, error: "Dosya boş."};
   const header = all[0].map(c => norm(cellText(c)));
   const index = new Map<ColumnKey, number>();
@@ -183,7 +200,7 @@ export function parseSettlement(text: string): ParsedSettlement {
     const related = get(r, "relatedDate");
     const relatedAt = related ? parseDate(related) : null;
     if (related && relatedAt === null) return fail("İlgili tarih geçersiz.");
-    rows.push({line, seller, id, at, kind, currency, amount, basis: kind === "sale" || kind === "return" ? basis : null,
+    rows.push({line, seller, id, at, kind, currency, amount, basis: kind === "sale" || kind === "return" ? basis : null, basisText: get(r, "basis"),
       order: get(r, "order"), package: get(r, "package"), paymentOrder, paymentStatus: statusAliases[statusText], relatedAt});
   });
   return {ok: true, rows, invalid, total: all.length - 1, columns: [...index.keys()]};
@@ -224,6 +241,12 @@ export type SettlementView = {
 };
 export type BankEntry = {amount: string; date: string};
 
+/** Komisyon ve satış satırı aynı kimlik alanında eşleşiyor mu? Paket varsa paket; yoksa sipariş no (ikisinde de dolu olan alan). */
+const linked = (c: SettlementRow, s: SettlementRow) => c.package && s.package
+  ? c.package === s.package && (!c.order || !s.order || c.order === s.order)
+  : !!c.order && !!s.order && c.order === s.order;
+/** Kesin olarak farklı satış mı? Aynı alanda dolu ve farklı kimlik. */
+const distinct = (c: SettlementRow, s: SettlementRow) => !!c.package && !!s.package && c.package !== s.package || !!c.order && !!s.order && c.order !== s.order;
 const sameRow = (a: SettlementRow, b: SettlementRow) => a.seller === b.seller && a.at === b.at && a.kind === b.kind && a.currency === b.currency &&
   a.amount === b.amount && a.basis === b.basis && a.order === b.order && a.package === b.package && a.paymentOrder === b.paymentOrder &&
   a.paymentStatus === b.paymentStatus && a.relatedAt === b.relatedAt;
@@ -300,13 +323,16 @@ export function reconcile(parsed: Extract<ParsedSettlement, {ok: true}>, store: 
     let counted: number | null = r.amount, note = u.duplicates ? `${u.duplicates} birebir tekrar bir kez sayıldı.` : "";
     if (r.kind === "payment") { counted = null; note = [note, "Ödeme bildirimi; hareket netine eklenmez."].filter(Boolean).join(" "); }
     else if ((r.kind === "sale" || r.kind === "return") && r.basis === null) {
-      reasons.push(`İşlem ${r.id}: tutar esası belirsiz (Brüt veya Komisyon düşülmüş); kesin net üretilmedi.`);
+      reasons.push(`İşlem ${r.id}: tutar esası belirsiz (${!parsed.columns.includes("basis") ? "Tutar esası sütunu dosyada yok" : r.basisText ? `“${r.basisText}” tanınmıyor` : "hücre boş"}); Brüt veya Komisyon düşülmüş yazılmalı. Kesin net üretilmedi.`);
     } else if (r.kind === "commission") {
-      const key = (x: SettlementRow) => x.package || x.order;
-      const sales = siblings.filter(x => (x.kind === "sale" || x.kind === "return"));
-      const related = key(r) ? sales.filter(x => key(x) === key(r)) : sales;
+      // Paket kimliği ve sipariş no ayrı kimlik alanlarıdır (PR #51 4808122907): yalnız aynı alan karşılaştırılır.
+      const sales = siblings.filter(x => x.kind === "sale" || x.kind === "return");
+      const related = sales.filter(x => linked(r, x)), unknown = sales.filter(x => !linked(r, x) && !distinct(r, x));
       const netted = related.filter(x => x.basis === "net"), gross = related.filter(x => x.basis === "gross");
-      if (netted.length && (gross.length || !key(r))) reasons.push(`İşlem ${r.id}: komisyonun daha önce netleştirilip netleştirilmediği belirsiz; kesin net üretilmedi.`);
+      const packages = new Set(netted.map(x => x.package).filter(Boolean));
+      if (unknown.some(x => x.basis === "net")) reasons.push(`İşlem ${r.id}: komisyonun bağlı olduğu satış belirlenemiyor ve ödeme emrinde komisyonu düşülmüş satış var; kesin net üretilmedi.`);
+      else if (netted.length && gross.length) reasons.push(`İşlem ${r.id}: aynı siparişte Brüt ve Komisyon düşülmüş satış birlikte; komisyonun netleştirilip netleştirilmediği belirsiz, kesin net üretilmedi.`);
+      else if (netted.length && !r.package && packages.size > 1) reasons.push(`İşlem ${r.id}: komisyon sipariş düzeyinde, siparişte birden çok paket var; kesin net üretilmedi.`);
       else if (netted.length) { counted = null; note = [note, "Komisyon satış satırında zaten düşülmüş; ikinci kez düşülmedi."].filter(Boolean).join(" "); }
     }
     return {...r, counted, duplicates: u.duplicates, note, match};
@@ -328,6 +354,8 @@ export function reconcile(parsed: Extract<ParsedSettlement, {ok: true}>, store: 
     if (statuses.size > 1) reasons.push("Ödeme durumu satırlar arasında çelişiyor.");
     const paymentStatus: PaymentStatus | null = statuses.has("waiting") ? "waiting" : statuses.has("paid") ? "paid" : null;
     if (notice === null && paymentStatus !== "waiting") reasons.push("Trendyol ödeme bildirimi (Ödeme satırı) yok.");
+    // Yalnız ödeme bildirimi olan grup: hareketler doğrulanmış sıfır sayılmaz (PR #51 4808122913). Açık ₺0,00 hareket sayılır.
+    if (!lines.some(l => l.kind !== "payment")) reasons.push("Ödeme emrinde geçerli ekstre hareketi yok; ekstre neti hesaplanmadı (eksik kapsam).");
     const complete = reasons.length === 0;
     const net = complete ? known : null;
     const entry = bank[id], bankAmount = entry && entry.amount.trim() ? parseAmount(entry.amount) : null;

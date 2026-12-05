@@ -165,3 +165,102 @@ test("CSV sözleşmesi: başlık, tarih, tutar, para birimi, kimlik, UTF-8 ve ş
   assert.equal(by("HK-1002").status, "waiting");
   assert.deepEqual([by("HK-1003").net, by("HK-1003").notice, by("HK-1003").status, v.counts.duplicates], [83500, 83500, "confirm", 1]);
 });
+
+// ── PR #51 inceleme regresyonları ───────────────────────────────────────────────────────────────────────────────
+test("4808122899: boş tutar esası hücresi ve dosyada olmayan esas sütunu belirsizdir; kesin net ve Mutabık yok", () => {
+  const rows: R[] = [
+    {id: "S1", type: "Satış", amount: "1.080,00", basis: "", order: "100", pkg: "P1"},
+    {id: "C1", type: "Komisyon", amount: "-120,00", order: "100", pkg: "P1"},
+    {id: "PAY", type: "Ödeme", amount: "960,00"},
+  ];
+  const empty = po(view(rows, {"PO-1": {amount: "960", date: ""}}));
+  assert.deepEqual([empty.net, empty.status], [null, "review"]);
+  assert.match(empty.reasons.join(" "), /S1: tutar esası belirsiz \(hücre boş\)/);
+  // Başlıkta Tutar esası sütunu hiç yok.
+  const cols = settlementColumns.filter(c => c.key !== "basis").map(c => c.title).join(";");
+  const text = [cols, `1;${seller};S1;01.12.2026;Satış;TRY;1.080,00;100;P1;PO-1;Ödendi;`, `1;${seller};C1;01.12.2026;Komisyon;TRY;-120,00;100;P1;PO-1;Ödendi;`,
+    `1;${seller};PAY;01.12.2026;Ödeme;TRY;960,00;;;PO-1;Ödendi;`].join("\r\n");
+  const parsed = parseSettlement(text);
+  assert.equal(parsed.ok, true);
+  const absent = po(reconcile(parsed as Extract<typeof parsed, {ok: true}>, store([order("P1", "100")]), {"PO-1": {amount: "960", date: ""}}));
+  assert.deepEqual([absent.net, absent.status], [null, "review"]);
+  assert.match(absent.reasons.join(" "), /Tutar esası sütunu dosyada yok/);
+  // Açık esasla aynı dosya kesin sonuç verir.
+  const explicit = po(view(rows.map(r => r.id === "S1" ? {...r, basis: "Brüt"} : r), {"PO-1": {amount: "960", date: ""}}));
+  assert.deepEqual([explicit.net, explicit.status], [96000, "reconciled"]);
+});
+
+test("4808122907: paket ve sipariş no ayrı alanlar; sipariş düzeyindeki komisyon tek paketli net satışta ikinci kez düşülmez, çok paket/karışık esasta net yok", () => {
+  const rows: R[] = [
+    {id: "S1", type: "Satış", amount: "1.080,00", basis: "Komisyon düşülmüş", order: "100", pkg: "P1"},
+    {id: "C1", type: "Komisyon", amount: "-120,00", order: "100"},
+    {id: "PAY", type: "Ödeme", amount: "1.080,00"},
+  ];
+  const single = po(view(rows, {"PO-1": {amount: "1080", date: ""}}));
+  assert.deepEqual([single.net, single.statementDiff, single.status], [108000, 0, "reconciled"]);
+  assert.equal(single.lines.find(l => l.id === "C1")!.counted, null);
+  // Aynı sipariş, iki paket: komisyon hangi pakete ait belli değil.
+  const multi = po(view([...rows, {id: "S2", type: "Satış", amount: "500,00", basis: "Komisyon düşülmüş", order: "100", pkg: "P2"}],
+    {"PO-1": {amount: "1080", date: ""}}, [order("P1", "100"), order("P2", "100")]));
+  assert.deepEqual([multi.net, multi.status], [null, "review"]);
+  assert.match(multi.reasons.join(" "), /birden çok paket/);
+  // Aynı siparişte karışık esas.
+  const mixed = po(view([...rows, {id: "S3", type: "Satış", amount: "500,00", basis: "Brüt", order: "100", pkg: "P1"}], {"PO-1": {amount: "1080", date: ""}}));
+  assert.deepEqual([mixed.net, mixed.status], [null, "review"]);
+  // Paket kimliği olan komisyon başka paketin net satışını etkilemez; brüt satışın komisyonu sayılır.
+  const other = po(view([
+    {id: "S1", type: "Satış", amount: "1.200,00", basis: "Brüt", order: "100", pkg: "P1"},
+    {id: "C1", type: "Komisyon", amount: "-120,00", order: "100", pkg: "P1"},
+    {id: "S2", type: "Satış", amount: "450,00", basis: "Komisyon düşülmüş", order: "200", pkg: "P9"},
+    {id: "PAY", type: "Ödeme", amount: "1.530,00"},
+  ], {"PO-1": {amount: "1530", date: ""}}));
+  assert.deepEqual([other.net, other.status], [153000, "reconciled"]);
+});
+
+test("4808122913: yalnız ödeme bildirimi olan grupta ekstre neti ve farkı —; açık ₺0,00 hareket doğrulanmış sıfırdır", () => {
+  const only = po(view([{id: "PAY", type: "Ödeme", amount: "800,00"}], {"PO-1": {amount: "800", date: ""}}));
+  assert.deepEqual([only.net, only.statementDiff, only.status], [null, null, "review"]);
+  assert.match(only.reasons.join(" "), /geçerli ekstre hareketi yok/);
+  const zero = po(view([{id: "PAY", type: "Ödeme", amount: "0"}], {"PO-1": {amount: "0", date: ""}}));
+  assert.deepEqual([zero.net, zero.status], [null, "review"], "sıfır bildirim ve sıfır banka hareketsiz Mutabık olmaz");
+  const explicit = po(view([{id: "K0", type: "Kargo", amount: "0,00"}, {id: "PAY", type: "Ödeme", amount: "0"}], {"PO-1": {amount: "0", date: ""}}));
+  assert.deepEqual([explicit.net, explicit.statementDiff, explicit.status], [0, 0, "reconciled"]);
+});
+
+test("4808122917: kapanmayan veya bozuk tırnak dosya hatasıdır; geçerli çok satırlı ve çift tırnaklı hücre korunur", () => {
+  const lines = csv(base).split("\r\n");
+  // Ödeme satırının ek sütununda açık tırnak; sonraki kargo satırı yutulmamalı.
+  const broken = [lines[0], lines[1], lines[6] + ';"not', `1;${seller};K9;01.12.2026;Kargo;TRY;-50,00;;;;PO-1;Ödendi;`].join("\r\n");
+  const r = parseSettlement(broken);
+  assert.equal(r.ok, false);
+  assert.match((r as {error: string}).error, /Satır 3: kapanmayan tırnak/);
+  const junk = parseSettlement([lines[0], `1;${seller};"T1"x;01.12.2026;Ödeme;TRY;1;;;;PO-1;Ödendi;`].join("\r\n"));
+  assert.equal(junk.ok, false);
+  assert.match((junk as {error: string}).error, /Satır 2: kapanış tırnağından sonra/);
+  const valid = parseSettlement([head + ";Açıklama", `1;${seller};T1;01.12.2026;Ödeme;TRY;"1.000,00";;;;PO-1;Ödendi;;"çok\r\nsatırlı ""not"""`,
+    `1;${seller};K1;01.12.2026;Kargo;TRY;-50,00;;;;PO-1;Ödendi;;`].join("\r\n"));
+  assert.equal(valid.ok, true);
+  assert.deepEqual((valid as Extract<typeof valid, {ok: true}>).rows.map(x => [x.id, x.amount]), [["T1", 100000], ["K1", -5000]]);
+});
+
+test("4808122929: Hakediş açıkken mağaza aktarımı yenilense de rapor (pin) yüklemesi yok; Kârlılık/Satış satırları ve kokpit girişi korunur", async () => {
+  const {reportLoadDue} = await import("../app/management/report-data");
+  const a = [{}], b = [{}];
+  // Menüden açılış: Kârlılık ilk yüklemede pin.
+  assert.equal(reportLoadDue("karlilik", null, {attempt: 0, connections: a, mode: "pin"}), true);
+  const loaded = {attempt: 0, connections: a, mode: "pin" as const};
+  // Aynı girdilerle Hakediş'e geçiş ve geri dönüş yeniden yüklemez.
+  assert.equal(reportLoadDue("hakedis", loaded, loaded), false);
+  assert.equal(reportLoadDue("karlilik", loaded, {...loaded}), false);
+  // Hakediş açıkken bağlantılar yenilendi (yeni dizi): yükleme yok.
+  assert.equal(reportLoadDue("hakedis", loaded, {attempt: 0, connections: b, mode: "pin"}), false);
+  // Kârlılık veya Satış satırlarına dönülünce bir kez yüklenir (mevcut davranış).
+  assert.equal(reportLoadDue("karlilik", loaded, {attempt: 0, connections: b, mode: "pin"}), true);
+  assert.equal(reportLoadDue("satirlar", loaded, {attempt: 0, connections: b, mode: "pin"}), true);
+  // Kârlılık'ta bağlantı yenilemesi ve "Yenile" (attempt) yine yükler.
+  assert.equal(reportLoadDue("karlilik", loaded, {attempt: 1, connections: a, mode: "pin"}), true);
+  // Kokpitten açılış: Satış satırları salt okunur yol; mod değişimi yükler.
+  assert.equal(reportLoadDue("satirlar", null, {attempt: 0, connections: a, mode: "read"}), true);
+  assert.equal(reportLoadDue("satirlar", loaded, {attempt: 0, connections: a, mode: "read"}), true);
+  assert.equal(reportLoadDue("hakedis", {attempt: 0, connections: a, mode: "read"}, {attempt: 0, connections: b, mode: "read"}), false);
+});
