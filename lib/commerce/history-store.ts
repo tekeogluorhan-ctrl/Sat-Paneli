@@ -26,23 +26,21 @@ export function archiveOrders(db: Db, owner: string, channel: Channel, account: 
   snapshot: {orders: Order[]; partial: boolean}, syncedAt: number) {
   const orders = snapshot.orders.map(({account: _, ...order}) => order);
   const statements = [];
+  // `db.insert(...).select(sql)` D1 batch'ine eklenebilir (ham `db.run` eklenemez). Sütun sırası tablo tanımıyla aynıdır.
   for (let i = 0; i < orders.length; i += archiveChunk) {
-    statements.push(db.run(sql`
-      INSERT INTO order_history (owner,channel,account,order_id,currency,ordered_at,status,payload,seen_at)
+    statements.push(db.insert(orderHistory).select(sql`
       SELECT ${owner},${channel},${account},json_extract(value,'$.id'),json_extract(value,'$.currency'),
              json_extract(value,'$.at'),json_extract(value,'$.status'),value,${syncedAt}
       FROM json_each(${JSON.stringify(orders.slice(i, i + archiveChunk))})
-      WHERE ${current(owner, channel, account, revision)}
-      ON CONFLICT(owner,channel,account,order_id) DO UPDATE SET currency=excluded.currency,
-        ordered_at=excluded.ordered_at,status=excluded.status,payload=excluded.payload,seen_at=excluded.seen_at
-    `));
+      WHERE ${current(owner, channel, account, revision)}`).onConflictDoUpdate({
+      target: [orderHistory.owner, orderHistory.channel, orderHistory.account, orderHistory.orderId],
+      set: {currency: sql`excluded.currency`, at: sql`excluded.ordered_at`, status: sql`excluded.status`,
+        payload: sql`excluded.payload`, seenAt: sql`excluded.seen_at`},
+    }));
   }
-  statements.push(db.run(sql`
-    INSERT INTO order_history_windows (owner,channel,account,synced_at,window_start,partial)
+  statements.push(db.insert(orderHistoryWindows).select(sql`
     SELECT ${owner},${channel},${account},${syncedAt},${since(syncedAt, 14)},${snapshot.partial ? 1 : 0}
-    WHERE ${current(owner, channel, account, revision)}
-    ON CONFLICT DO NOTHING
-  `));
+    WHERE ${current(owner, channel, account, revision)}`).onConflictDoNothing());
   return statements;
 }
 

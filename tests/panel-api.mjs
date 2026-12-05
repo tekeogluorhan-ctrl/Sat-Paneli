@@ -491,6 +491,48 @@ try {
   assert.equal((await orderDetail(stockUser,{channel:"trendyol",account:"4201",id:"pkg-a"})).status,404);
   assert.equal(orderDetailRequests.length,requests,"yetkisiz istek kanala gitmez");
 
+  // #52: kalıcı sipariş geçmişi. Bağlantı ve yenileme aynı batch'te arşivler, yeniden yenileme çoğaltmaz, aktarımdan düşen
+  // paket son bilinen hâliyle kalır, kaldırma geçmişi siler; okuma salt okunur ve oturum sahibine sınırlıdır.
+  const historyRows=async (owner,account)=>(await db.prepare("SELECT order_id,status,payload FROM order_history WHERE owner=? AND account=? ORDER BY order_id")
+    .bind(owner,account).all()).results;
+  const historyWindows=async owner=>(await db.prepare("SELECT count(*) AS count FROM order_history_windows WHERE owner=?").bind(owner).first()).count;
+  assert.deepEqual((await historyRows(detailUser,"4201")).map(r=>[r.order_id,r.status]),[["pkg-a","delivered"],["pkg-b","shipped"]]);
+  assert.deepEqual((await historyRows(detailUser,"4202")).map(r=>r.order_id),["pkg-c"]);
+  assert.equal(JSON.parse((await historyRows(detailUser,"4201"))[0].payload).account,undefined,"geçmiş kaydı hesap alanını taşımaz");
+  assert.equal(await historyWindows(detailUser),2);
+  const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
+  const history=(user,start=today,end=today)=>api(user,undefined,origin,"management?"+new URLSearchParams({view:"history",start,end}));
+  assert.equal((await history(null)).status,401);
+  assert.equal((await history(detailUser,"2025-01-01",today)).status,400,"400 günden uzun aralık");
+  assert.equal((await history(detailUser,today,"2026-01-01")).status,400,"bitiş başlangıçtan önce");
+  assert.equal((await history(detailUser,"2026-13-01",today)).status,400);
+  const factsBefore=await facts(detailUser);
+  const read=await history(detailUser);
+  assert.equal(read.status,200,JSON.stringify(read.result));
+  assert.deepEqual(read.result.orders.map(o=>[o.account,o.id]).sort(),[["4201","pkg-a"],["4201","pkg-b"],["4202","pkg-c"]]);
+  assert.equal(read.result.windows.length,2);
+  assert.equal(read.result.partial,false);
+  assert.equal(Object.keys(read.result.revisions).length,2);
+  assert.equal(await facts(detailUser),factsBefore,"geçmiş okuması komisyon kuralını sabitlemez");
+  assert.deepEqual((await history("beta")).result.orders,[],"başka kullanıcının geçmişi okunamaz");
+  const storeOf=async account=>(await links(detailUser)).result.channels.find(c=>c.label===account);
+  shopFixtures.get("4201").orders=[tracked("4201","pkg-a","Delivered"),tracked("4201","pkg-b","Delivered")];
+  assert.equal((await links(detailUser,{action:"sync",channel:"trendyol",account:"4201",revision:(await storeOf("4201")).revision})).status,200);
+  assert.deepEqual((await historyRows(detailUser,"4201")).map(r=>[r.order_id,r.status]),[["pkg-a","delivered"],["pkg-b","delivered"]],"yenileme çoğaltmaz, durumu günceller");
+  shopFixtures.get("4201").orders=[tracked("4201","pkg-a","Delivered")];
+  assert.equal((await links(detailUser,{action:"sync",channel:"trendyol",account:"4201",revision:(await storeOf("4201")).revision})).status,200);
+  assert.deepEqual((await historyRows(detailUser,"4201")).map(r=>r.order_id),["pkg-a","pkg-b"],"aktarımdan düşen paket geçmişte kalır");
+  assert.equal(await historyWindows(detailUser),4);
+  assert.ok((await history(detailUser)).result.orders.some(o=>o.id==="pkg-b"&&o.status==="delivered"));
+  // Eşzamanlı değişiklik: eski revizyonla yenileme 409, geçmiş yazılmaz.
+  const staleSync=await links(detailUser,{action:"sync",channel:"trendyol",account:"4201",revision:crypto.randomUUID()});
+  assert.equal(staleSync.status,409);
+  assert.equal(await historyWindows(detailUser),4);
+  assert.equal((await links(detailUser,{action:"disconnect",channel:"trendyol",account:"4202",revision:(await storeOf("4202")).revision})).status,200);
+  assert.deepEqual(await historyRows(detailUser,"4202"),[],"bağlantı kaldırılınca geçmiş silinir");
+  assert.equal((await historyRows(detailUser,"4201")).length,2,"diğer mağazanın geçmişi kalır");
+  assert.equal(await historyWindows(detailUser),3);
+
   const mcp=async (method,params,headers={})=>{
     const res=await mf.dispatchFetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json",...headers},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
@@ -550,7 +592,7 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  console.log("PASS Worker and D1 checks for order history, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
   await mf.dispose();
 }

@@ -513,3 +513,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" güncellendi (açık esas zorunluluğu, kimlik alanlarıyla komisyon bağı, bozuk tırnak, rapor yüklemesi erteleme).
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Trendyol ekstresiyle şablon eşlemesi denenmedi.
+
+## 2026-12-05 · #52 Kalıcı sipariş geçmişi ve Dönemler · PR #60 · Yazan: Claude
+- Not: ChatGPT'nin limiti dolu olduğu için Orhan'ın onayıyla mimari ve issue'lar (#52–#59) Claude tarafından yazıldı; ChatGPT'ye yalnız birleştirme ve yayın kalıyor.
+- Ne değişti:
+  - `order_history` ve `order_history_windows` tabloları (`drizzle/0008_order_history.sql`). Bağlantı/yenileme batch'inde arşivleme (revizyon denetimli), kaldırmada silme (`lib/commerce/history-store.ts`).
+  - `GET /api/management?view=history` salt okunur geçmiş okuması (400 gün, 5.000 paket, `pin:false` komisyon).
+  - `lib/commerce/insights.ts`: dönem hesabı (`periodSummary`, `comparePeriods`), hazır dönemler, geçmiş kapsamı (`periodCoverage`).
+  - Yönetim Raporu → Dönemler (`app/management/periods.tsx`, `history-data.ts`, `insights.css`); statik demoda 120 günlük örnek geçmiş.
+  - Testler: `tests/insights.test.ts` (5), `tests/panel-api.mjs` geçmiş bloğu (arşiv, çoğaltmama, düşen paket, eski revizyon, kaldırma, kullanıcı sınırı, pin yok), demo E2E Dönemler (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kalıcı sipariş geçmişi ve Dönemler (#52)". Karar analizleri `lib/commerce/insights.ts` içinde, Satış Satırları satırlarından.
+- Şema: `0008_order_history` (yeni tablolar).
+- Dikkat / açık kalan: Geçmiş bu sürümden sonraki yenilemelerle dolar; mağaza en az 14 günde bir yenilenmezse boşluk kalır (ekranda gösterilir). Canlı D1'de migration 0008 yayından önce uygulanmalı.

@@ -101,39 +101,38 @@ export default function Periods({connections, direct, now, demo}: {
       {(coverage.a.limited || coverage.b.limited) && <p className="notice warning">Bu dönemlerde aktarım sınırına ulaşan yenileme var; bazı siparişler geçmişte olmayabilir.</p>}
       <section className="panel insight-table-panel" aria-labelledby="donemler-ozet">
         <h3 id="donemler-ozet">Dönem özeti · {currency}</h3>
-        <div className="table-wrap"><table className="insight-table">
-          <thead><tr><th scope="col">Ölçü</th>
-            <th scope="col">Dönem A<small>{coverageText(coverage.a)}</small></th>
-            <th scope="col">Dönem B<small>{coverageText(coverage.b)}</small></th>
+        <p className="insight-coverage"><span><b>Dönem A:</b> {coverageText(coverage.a)}</span><span><b>Dönem B:</b> {coverageText(coverage.b)}</span></p>
+        <div className="insight-scroll"><table className="insight-table">
+          <thead><tr><th scope="col">Ölçü</th><th scope="col">Dönem A</th><th scope="col">Dönem B</th>
             <th scope="col">Değişim</th><th scope="col">%</th></tr></thead>
           <tbody>{rows.map(r => <tr key={r.label}><th scope="row">{r.label}</th>
-            <td>{cell(noneA, r.a(comparison.a))}{!noneA && r.note && <small>{r.note(comparison.a)}</small>}</td>
-            <td>{cell(noneB, r.a(comparison.b))}{!noneB && r.note && <small>{r.note(comparison.b)}</small>}</td>
-            <td className={!noneA && !noneB && r.change.delta !== null && r.change.delta < 0 ? "loss" : undefined}>{noneA || noneB ? "—" : r.delta}</td>
-            <td>{noneA || noneB ? "—" : pct(r.change)}</td></tr>)}</tbody>
+            <td data-label="Dönem A">{cell(noneA, r.a(comparison.a))}{!noneA && r.note && <small>{r.note(comparison.a)}</small>}</td>
+            <td data-label="Dönem B">{cell(noneB, r.a(comparison.b))}{!noneB && r.note && <small>{r.note(comparison.b)}</small>}</td>
+            <td data-label="Değişim" className={!noneA && !noneB && r.change.delta !== null && r.change.delta < 0 ? "loss" : undefined}>{noneA || noneB ? "—" : r.delta}</td>
+            <td data-label="%">{noneA || noneB ? "—" : pct(r.change)}</td></tr>)}</tbody>
         </table></div>
         <p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Kâr yalnız maliyeti, kargosu ve komisyonu bilinen satırlardan hesaplanır; bilinmeyen tutar sıfır sayılmaz.</p>
       </section>
       {(noneA || noneB) ? <p className="notice info"><Info size={17} aria-hidden="true"/>Kanal ve ürün karşılaştırması için iki dönemde de sipariş geçmişi gerekir.</p> : <>
       <section className="panel insight-table-panel" aria-labelledby="donemler-magaza">
         <h3 id="donemler-magaza">Kanal ve mağaza</h3>
-        {comparison.stores.length ? <div className="table-wrap"><table className="insight-table">
+        {comparison.stores.length ? <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Mağaza</th><th scope="col">Net satış A</th><th scope="col">Net satış B</th><th scope="col">Kâr A</th><th scope="col">Kâr B</th></tr></thead>
           <tbody>{comparison.stores.map(s => {
             const lacks = (c: PeriodCoverage) => c.stores.find(x => x.key === s.key)?.missingDays;
             return <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>
-              <td>{value(s.a.sales.known ? s.a.sales.amount : null)}{!!lacks(coverage.a) && <small>{countText(lacks(coverage.a)!)} gün eksik</small>}</td>
-              <td>{value(s.b.sales.known ? s.b.sales.amount : null)}{!!lacks(coverage.b) && <small>{countText(lacks(coverage.b)!)} gün eksik</small>}</td>
-              <td>{value(s.a.profit.known ? s.a.profit.amount : null)}</td><td>{value(s.b.profit.known ? s.b.profit.amount : null)}</td></tr>;
+              <td data-label="Net satış A">{value(s.a.sales.known ? s.a.sales.amount : null)}{!!lacks(coverage.a) && <small>{countText(lacks(coverage.a)!)} gün eksik</small>}</td>
+              <td data-label="Net satış B">{value(s.b.sales.known ? s.b.sales.amount : null)}{!!lacks(coverage.b) && <small>{countText(lacks(coverage.b)!)} gün eksik</small>}</td>
+              <td data-label="Kâr A">{value(s.a.profit.known ? s.a.profit.amount : null)}</td><td data-label="Kâr B">{value(s.b.profit.known ? s.b.profit.amount : null)}</td></tr>;
           })}</tbody></table></div> : <p className="insight-muted">Bu dönemlerde satış yok.</p>}
       </section>
       <section className="panel insight-table-panel" aria-labelledby="donemler-urun">
         <h3 id="donemler-urun">Kârı en çok değişen ürünler</h3>
-        {comparison.products.length ? <div className="table-wrap"><table className="insight-table">
+        {comparison.products.length ? <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Ürün</th><th scope="col">Kâr A</th><th scope="col">Kâr B</th><th scope="col">Değişim</th></tr></thead>
           <tbody>{comparison.products.map(p => <tr key={p.key}><th scope="row">{p.name}<small className="mono">{p.sku || "SKU yok"}</small></th>
-            <td>{value(p.profit.a)}</td><td>{value(p.profit.b)}</td>
-            <td className={p.profit.delta! < 0 ? "loss" : "positive"}>{signedValue(p.profit.delta)}</td></tr>)}</tbody>
+            <td data-label="Kâr A">{value(p.profit.a)}</td><td data-label="Kâr B">{value(p.profit.b)}</td>
+            <td data-label="Değişim" className={p.profit.delta! < 0 ? "loss" : "positive"}>{signedValue(p.profit.delta)}</td></tr>)}</tbody>
         </table></div> : <p className="insight-muted">Kârı iki dönemde de hesaplanabilen ve değişen ürün yok.</p>}
         <p className="insight-hint">Ürün kârı, dönemdeki bütün satırlarının kârı hesaplanabiliyorsa gösterilir; satışı olmayan dönem ₺0 sayılır.</p>
       </section></>}
