@@ -53,7 +53,10 @@ export function Dialog({title,onClose,children,freeze=false,className="",channel
     {children}</dialog>;
 }
 export function saveCsv(name:string, rows:(string|number|null)[][]) {
-  const content=csvText(rows);
+  saveCsvText(name,csvText(rows));
+}
+/** Hazır CSV metnini (BOM dahil) tarayıcıda dosya olarak indirir; ağ isteği yoktur. */
+export function saveCsvText(name:string, content:string) {
   const url=URL.createObjectURL(new Blob([content],{type:"text/csv;charset=utf-8"}));
   const a=document.createElement("a");a.href=url;a.download=name+".csv";document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);

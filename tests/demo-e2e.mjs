@@ -424,6 +424,143 @@ async function run(label, options) {
   await page.screenshot({path: path.join(shotDir, label + "-piyasa-fiziki.png"), fullPage: true});
   log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // Hakediş mutabakatı (#50): örnek dosya, ödeme emri özeti, banka teyidi, açılır detay, hata dosyası ve yenilemede temizlenme.
+  await page.reload();
+  await h1("piyasa").waitFor();
+  await open("yonetim");
+  const hkViews = page.getByRole("group", {name: "Yönetim raporu görünümü"});
+  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Hakediş"]),
+    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Hakediş");
+  const beforeHakedis = requests.length;
+  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
+  const hkTemplate = page.waitForEvent("download");
+  await page.getByRole("button", {name: "Şablon"}).click();
+  const templateFile = await hkTemplate;
+  const templateText = readFileSync(await templateFile.path(), "utf8");
+  log(templateFile.suggestedFilename() === "hakedis-sablonu.csv" && /^\uFEFF"Şablon sürümü";"Satıcı kimliği";"İşlem kimliği"/.test(templateText),
+    tag + "Hakediş şablonu yerelde indirilir (UTF-8 BOM, ; ayırıcı)");
+  await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
+  const hkOrder = (id) => page.locator(".settlement-order").filter({has: page.locator("h3", {hasText: id})});
+  const hkField = async (id, name) => squash(await hkOrder(id).locator(".settlement-money > div").filter({has: page.locator("dt", {hasText: name})}).locator("dd").first().textContent());
+  const hkStatus = async (id) => squash(await hkOrder(id).locator(".settlement-status").textContent());
+  const hkBank = (id) => hkOrder(id).getByRole("textbox", {name: "Bankaya geçen tutar"});
+  await hkOrder("HK-1001").waitFor();
+  const summaryText = squash(await page.locator(".settlement-summary").textContent());
+  log(/Satır15/.test(summaryText) && /Birebir tekrar1/.test(summaryText) && /Ödeme emri3/.test(summaryText) && /Geçersiz0/.test(summaryText),
+    tag + "Hakediş örnek dosya özeti: 15 satır, 3 ödeme emri, 1 birebir tekrar " + summaryText.slice(0, 160));
+  log(await hkField("HK-1001", "Ekstre neti") === "₺800,00" && await hkField("HK-1001", "Trendyol ödeme bildirimi") === "₺800,00"
+    && await hkStatus("HK-1001") === "Tahsilat teyidi bekliyor" && (await hkField("HK-1001", "Ödeme farkı")).startsWith("—"),
+    tag + "HK-1001: ekstre neti ₺800,00, Trendyol ₺800,00, banka boş → Tahsilat teyidi bekliyor");
+  await hkBank("HK-1001").fill("790,00");
+  log((await hkField("HK-1001", "Ödeme farkı")).startsWith("−₺10,00") && await hkStatus("HK-1001") === "Tutar farklı" && (await hkField("HK-1001", "Ekstre farkı")).startsWith("₺0,00"),
+    tag + "banka ₺790,00 → ödeme farkı −₺10,00, Tutar farklı; ekstre farkı ₺0,00");
+  await hkBank("HK-1001").fill("800,00");
+  log((await hkField("HK-1001", "Ödeme farkı")).startsWith("₺0,00") && await hkStatus("HK-1001") === "Mutabık", tag + "banka ₺800,00 → Mutabık");
+  await hkBank("HK-1001").fill("0");
+  log((await hkField("HK-1001", "Ödeme farkı")).startsWith("−₺800,00") && await hkStatus("HK-1001") === "Tutar farklı", tag + "banka 0 boş sayılmaz → −₺800,00, Tutar farklı");
+  await hkBank("HK-1001").fill("");
+  log(await hkStatus("HK-1001") === "Tahsilat teyidi bekliyor", tag + "banka temizlenince Tahsilat teyidi bekliyor");
+  log(await hkStatus("HK-1002") === "Ödeme bekliyor" && await hkField("HK-1002", "Trendyol ödeme bildirimi") === "—", tag + "HK-1002: Ödeme bekliyor, bildirim —");
+  log(await hkField("HK-1003", "Ekstre neti") === "₺835,00" && await hkStatus("HK-1003") === "Tahsilat teyidi bekliyor",
+    tag + "HK-1003: komisyonu düşülmüş satış ve tekrar bir kez → ekstre neti ₺835,00");
+  // Açılır detay: hareket dökümü, eşleşen sipariş, panelde bulunmayan eski sipariş, sipariş ayrıntısı.
+  await hkOrder("HK-1003").locator("summary").click();
+  const detail3 = squash(await hkOrder("HK-1003").locator(".settlement-details").textContent());
+  log(/Panelde bulunamadı · son 14 gün dışında/.test(detail3) && /1 birebir tekrar bir kez sayıldı/.test(detail3) && /ikinci kez düşülmedi/.test(detail3),
+    tag + "HK-1003 detayı: eski sipariş panelde yok, tekrar ve netleştirilmiş komisyon açıklaması");
+  await hkOrder("HK-1001").locator("summary").click();
+  const detail1 = squash(await hkOrder("HK-1001").locator(".settlement-details").textContent());
+  log(/Satış₺1\.200,00/.test(detail1) && /İade−₺200,00/.test(detail1) && /Komisyon−₺120,00/.test(detail1) && /Kargo−₺50,00/.test(detail1) && /Diğer kesinti−₺30,00/.test(detail1)
+    && /Panelde eşleşti/.test(detail1) && /Sipariş durumu/.test(detail1) && /Ödeme durumuÖdendi/.test(detail1),
+    tag + "HK-1001 detayı: ₺1.200 − ₺200 − ₺120 − ₺50 − ₺30; sipariş ve ödeme durumu ayrı");
+  const clippedSettlement = await page.locator(".settlement dd, .settlement dt, .settlement-line, .settlement-reasons li").evaluateAll(els =>
+    els.filter(e => e.getBoundingClientRect().right > window.innerWidth + 1).map(e => e.textContent));
+  log(clippedSettlement.length === 0 && await overflow() <= 0, tag + "Hakediş özet ve detay taşmadan okunur, yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-hakedis.png"), fullPage: true});
+  await hkOrder("HK-1001").getByRole("button", {name: /^Sipariş ayrıntısı/}).first().click();
+  const settlementDialog = page.getByRole("dialog");
+  await settlementDialog.waitFor();
+  log(/ÖRN-|Sipariş/.test(await text(settlementDialog)), tag + "Hakediş: eşleşen kayıt sipariş ayrıntısını açar");
+  await settlementDialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+  // Görünüm değişiminde oturum içi girdi korunur; mevcut rapor görünümleri çalışır.
+  await hkBank("HK-1001").fill("790,00");
+  await hkViews.getByRole("button", {name: "Kârlılık"}).click();
+  log(await page.locator("[aria-label='Kârlılık özeti']").count() === 1, tag + "Hakediş'ten sonra Kârlılık görünümü açılır");
+  await hkViews.getByRole("button", {name: "Satış satırları"}).click();
+  await page.locator(mobile ? ".sales-line-cards > li" : "tr.sales-line-row").first().waitFor();
+  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  log(await hkBank("HK-1001").inputValue() === "790,00" && await hkStatus("HK-1001") === "Tutar farklı", tag + "görünüm değişiminde dosya ve banka girdisi korunur");
+  // Hata dosyası: çelişen tekrar, bilinmeyen tür, USD ve başka mağaza; kesin mutabakat yok.
+  const hkHead = "Şablon sürümü;Satıcı kimliği;İşlem kimliği;İşlem tarihi;İşlem türü;Para birimi;Tutar;Tutar esası;Sipariş no;Paket kimliği;Ödeme emri kimliği;Ödeme durumu;İlgili tarih";
+  const hkBad = [hkHead,
+    "1;Örnek mağaza;E1;01.12.2026;Satış;TRY;1.000,00;Brüt;;;HK-9;Ödendi;",
+    "1;Örnek mağaza;E2;01.12.2026;Kargo;TRY;-50,00;;;;HK-9;Ödendi;",
+    "1;Örnek mağaza;E2;01.12.2026;Kargo;TRY;-55,00;;;;HK-9;Ödendi;",
+    "1;Örnek mağaza;E3;01.12.2026;Reklam;TRY;-10,00;;;;HK-9;Ödendi;",
+    "1;Örnek mağaza;E4;01.12.2026;Satış;USD;10,00;Brüt;;;HK-9;Ödendi;",
+    "1;999999;E5;01.12.2026;Satış;TRY;10,00;Brüt;;;HK-9;Ödendi;",
+    "1;Örnek mağaza;E6;02.12.2026;Ödeme;TRY;950,00;;;;HK-9;Ödendi;02.12.2026"].join("\r\n");
+  await page.locator(".settlement-file input[type=file]").setInputFiles({name: "hatali.csv", mimeType: "text/csv", buffer: Buffer.from(hkBad, "utf8")});
+  await hkOrder("HK-9").waitFor();
+  const badSummary = squash(await page.locator(".settlement-summary").textContent());
+  await page.locator(".settlement-summary summary").click();
+  const badReasons = squash(await page.locator(".settlement-summary .settlement-reasons").textContent());
+  log(/Geçersiz1/.test(badSummary) && /Çelişen kimlik1/.test(badSummary) && /Kapsam dışı2/.test(badSummary)
+    && /Bilinmeyen işlem türü/.test(badReasons) && /USD/.test(badReasons) && /Başka mağaza/.test(badReasons) && /farklı içerikle tekrar/.test(badReasons),
+    tag + "hata dosyası: geçersiz tür, çelişen tekrar, USD ve başka mağaza gerekçeleriyle ayrılır");
+  const hkNine = squash(await hkOrder("HK-9").textContent());
+  log(await hkStatus("HK-9") !== "Mutabık" && (await hkField("HK-9", "Ekstre neti")).startsWith("—") && /kısmi/.test(hkNine) && /Kesin|çelişen|geçersiz/i.test(hkNine),
+    tag + "hata dosyası: ekstre neti — (kısmi), durum " + await hkStatus("HK-9"));
+  log(await hkBank("HK-1001").count() === 0, tag + "yeni dosya önceki banka girdisini taşımaz");
+  await page.locator(".settlement-file input[type=file]").setInputFiles({name: "ansi.csv", mimeType: "text/csv", buffer: Buffer.from([0x49, 0xfe, 0x6c, 0x65, 0x6d])});
+  log(/UTF-8 değil/.test(await text(page.locator(".settlement-source [role=alert]"))), tag + "UTF-8 olmayan dosya açıklamayla reddedilir");
+  // Geciken dosya okuması (PR #51 4808122923): kaldırma, örnek dosya ve görünüm kapanışından sonra eski okuma uygulanmaz.
+  await page.evaluate(() => {
+    const original = File.prototype.arrayBuffer;
+    window.__hkGate = [];
+    File.prototype.arrayBuffer = function () {
+      if (!this.name.startsWith("geciken")) return original.call(this);
+      return new Promise(done => window.__hkGate.push(() => done(original.call(this))));
+    };
+  });
+  const hkLate = Buffer.from([hkHead, "1;Örnek mağaza;L1;01.12.2026;Kargo;TRY;-5,00;;;;HK-LATE;Ödendi;", "1;Örnek mağaza;L2;02.12.2026;Ödeme;TRY;0;;;;HK-LATE;Ödendi;"].join("\r\n"), "utf8");
+  const hkChooseLate = async (name) => {
+    await page.locator(".settlement-file input[type=file]").setInputFiles({name, mimeType: "text/csv", buffer: hkLate});
+    await page.waitForFunction(() => window.__hkGate.length === 1);
+  };
+  const hkRelease = async () => { await page.evaluate(() => window.__hkGate.splice(0).forEach(f => f())); await page.waitForTimeout(300); };
+  const hkFileName = async () => await page.locator(".settlement-summary h3").count() ? squash(await page.locator(".settlement-summary h3").textContent()) : "";
+  await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
+  await hkChooseLate("geciken-1.csv");
+  await page.getByRole("button", {name: "Dosyayı kaldır"}).click();
+  await hkRelease();
+  log(await page.locator(".settlement-summary").count() === 0 && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: Dosyayı kaldır sonrası eski dosya geri gelmez");
+  await hkChooseLate("geciken-2.csv");
+  await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
+  await hkRelease();
+  log((await hkFileName()).startsWith("ornek-hakedis.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: örnek dosya seçimi sonrası eski okuma uygulanmaz");
+  await hkChooseLate("geciken-3.csv");
+  await page.locator(".settlement-file input[type=file]").setInputFiles({name: "yeni.csv", mimeType: "text/csv", buffer: Buffer.from(hkBad, "utf8")});
+  await hkOrder("HK-9").waitFor();
+  await hkRelease();
+  log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: yeni dosya seçimi sonrası eski okuma uygulanmaz");
+  await hkChooseLate("geciken-4.csv");
+  await hkViews.getByRole("button", {name: "Kârlılık"}).click();
+  await hkRelease();
+  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: görünüm kapandıktan sonra eski okuma uygulanmaz");
+  // Yenileme: dosya ve banka girdisi silinir.
+  await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
+  await hkBank("HK-1001").fill("790,00");
+  await page.reload();
+  await h1("yonetim").waitFor();
+  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  log(await page.locator(".settlement-order").count() === 0 && await page.locator(".settlement-empty").count() === 1, tag + "yenileme: hakediş dosyası ve banka girdisi temizlenir");
+  const hakedisRequests = requests.slice(beforeHakedis).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:"));
+  log(hakedisRequests.length === 0, tag + "Hakediş akışında veri isteği yok " + JSON.stringify(hakedisRequests.slice(0, 3)));
+  log(errors.length === 0, tag + "Hakediş sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });

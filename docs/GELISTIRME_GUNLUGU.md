@@ -490,3 +490,26 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Statik demo (#35, #48)" güncellendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Demo Sites yayını ve canlı doğrulama ChatGPT'nin yayınında.
+
+## 2026-12-04 · #50 Trendyol Hakediş Mutabakatı · PR #51 · Yazan: Claude
+- Ne değişti:
+  - Yönetim Raporu'na üçüncü görünüm "Hakediş" eklendi (`app/management/settlement.tsx`); saf hesap `lib/commerce/settlement.ts`. Sürümlü UTF-8 CSV şablonu ve sentetik örnek dosya, ödeme emri bazında ekstre neti, Trendyol ödeme bildirimi, elle banka tutarı/tarihi, Ödeme farkı ve Ekstre farkı; durumlar Ödeme bekliyor, Tahsilat teyidi bekliyor, Tutar farklı, Mutabık (kısmi veri: İnceleme gerekli).
+  - Örnek: ₺800 / ₺800 / ₺790 → −₺10,00 Tutar farklı; 800 → Mutabık.
+  - Üretim ve statik demo aynı bileşen ve hesabı kullanır; demo `settlementSample` ile örnek siparişlere eşleşen dosya üretir.
+  - Testler: `tests/settlement.test.ts` (7 test), demo E2E 1280 ve 360 px Hakediş akışı. Yerel üretim tarayıcı denetimi (Miniflare Worker + D1, iki Trendyol mağazası 4101/4102, 1280 ve 360 px): Hakediş açılışı, dosya seçimi, karşılaştırma, banka girişi ve mağaza değişiminde `/api` isteği yok; `commission_facts` ve mağaza revizyonları değişmedi; satıcı kimliği 4101 dosyası "Bu mağaza" sayıldı (`Connected.label` = satıcı kimliği); ₺790 → −₺10,00 Tutar farklı; mağaza değişimi dosya ve banka girdisini sildi. Menüden Yönetim Raporu açılışındaki `POST /api/commissions` (sabitleme) mevcut davranıştır, Hakediş'ten gelmez.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" (CSV sözleşmesi, durum önceliği, eşleşme kuralları). Yeni uç nokta yok; dosya ve banka girişleri yalnızca bellekte.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Trendyol satıcı paneli ekstresinin gerçek sütunlarıyla şablon eşlemesi gerçek dosyayla denenmedi. Bu oturumda GitHub entegrasyonu PR açamadı ve #50 etiketini değiştiremedi (403); PR'ı ve `inceleme-bekliyor` geçişini ChatGPT/Orhan yapacak. Başlıktaki "PR #?" PR açılınca düzeltilmeli.
+
+## 2026-12-05 · #50 PR #51 inceleme düzeltmeleri: Hakediş belirsiz esas, komisyon bağı, hareketsiz ödeme emri, bozuk tırnak, geciken okuma ve rapor yüklemesi · PR #51 · Yazan: Claude
+- Ne değişti:
+  - 4808122899: Satış/iade için boş Tutar esası hücresi veya dosyada olmayan sütun belirsiz; ödeme emri İnceleme gerekli, kesin net ve Mutabık yok (₺1.080 / −₺120 / ₺960 / ₺960 örneği).
+  - 4808122907: Komisyon ile satış Paket kimliği ve Sipariş no ayrı alanlar olarak bağlanıyor. P1/100 net ₺1.080 satış ve yalnız 100 sipariş no'lu −₺120 komisyon → net ₺1.080, ekstre farkı ₺0,00. Çok paket veya karışık esas → net yok.
+  - 4808122913: Yalnız ödeme bildirimi olan ödeme emrinde ekstre neti ve farkı `—`, eksik kapsam gerekçesi; açık ₺0,00 hareket doğrulanmış sıfır.
+  - 4808122917: `csvRows` kapanmayan tırnak ve kapanış tırnağından sonraki karakteri satır numarasıyla dosya hatası yapıyor; çok satırlı ve `""` kaçışlı hücreler korunuyor.
+  - 4808122923: `Settlement` okuma sırası; kaldırma, örnek/yeni dosya, mağaza değişimi ve görünüm kapanışından sonra geç biten okuma uygulanmıyor.
+  - 4808122929: `reportLoadDue` ile Hakediş açıkken bağlantı yenilemesi rapor/pin yüklemesi başlatmıyor; Kârlılık/Satış satırlarına dönüşte bir kez yükleniyor.
+  - Testler: `tests/settlement.test.ts` 5 yeni test; demo E2E geciken okuma (1280 ve 360 px); yeni `tests/panel-e2e.mjs` (`npm run test:panel-e2e`) yerel üretim tarayıcı denetimi. 4808122929 senaryosu önceki head a632f2c derlemesinde başarısız, yeni derlemede başarılı. HK-1001 ₺800 / ₺800 / ₺790 → −₺10,00 akışı demo ve yerel üretimde korunuyor.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" güncellendi (açık esas zorunluluğu, kimlik alanlarıyla komisyon bağı, bozuk tırnak, rapor yüklemesi erteleme).
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Gerçek Trendyol ekstresiyle şablon eşlemesi denenmedi.
