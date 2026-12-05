@@ -7,7 +7,9 @@ import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
 import Settlement, { emptySettlement, type SettlementState } from "./settlement";
-import { reportLoadDue, type ReportLoadKey, type ReportStore } from "./report-data";
+import { reportLoadDue, type ManagementView, type ReportLoadKey, type ReportStore } from "./report-data";
+import Periods from "./periods";
+import Business from "./business";
 import { commissionRequest, usePanelClient, type ManagementReply, type PanelClient } from "../panel-client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
@@ -198,7 +200,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const [detail,setDetail]=useState<ReportRow|null>(null),[editor,setEditor]=useState<Draft|null>(null);
   const [changed,setChanged]=useState("");
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
-  const [view,setView]=useState<"karlilik"|"satirlar"|"hakedis">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
+  const [view,setView]=useState<ManagementView>(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
   // Hakediş (#50): dosya ve banka girdisi yalnızca bu sekmenin belleğinde; görünüm değişiminde korunur, yenilemede silinir.
   const [settlement,setSettlement]=useState<SettlementState>(emptySettlement);
   const {load}=report,client=usePanelClient();
@@ -325,7 +327,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     if(row){setChanged("");setDetail(row);}
   };
   const tabs=<div className="management-segment management-views" role="group" aria-label="Yönetim raporu görünümü">
-    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"],["hakedis","Hakediş"]] as const).map(([id,label])=><button type="button" key={id}
+    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"],["donemler","Dönemler"],["isletme","İşletme"],["hakedis","Hakediş"]] as const).map(([id,label])=><button type="button" key={id}
       aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
   </div>;
   // Satış satırlarında (kokpitten açılış dahil) rapor verisi yüklenirken, okunamadığında veya farklı aktarıma aitken
@@ -336,6 +338,16 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     :<p className="notice warning" role="alert">{readiness.message} Finansal tutarlar gösterilmiyor. <button type="button" className="text-btn" onClick={retry}>Yeniden dene</button></p>;
   // Hakediş açılışı, dosya seçimi ve karşılaştırma rapor yüklemesi, mağaza sorgusu veya komisyon sabitlemesi başlatmaz:
   // yükleme etkisi Hakediş açıkken rapor isteği başlatmaz (`reportLoadDue`); bileşen yalnızca panelde zaten olan mağaza siparişlerini okur.
+  // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
+  if(view==="donemler")return <div className="view-stack management-view">
+    {tabs}
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
+  // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
+  if(view==="isletme")return <div className="view-stack management-view">
+    {tabs}
+    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}
     <Settlement connections={connections} state={settlement} setState={setSettlement}/>
