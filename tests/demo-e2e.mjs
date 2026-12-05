@@ -372,6 +372,13 @@ async function run(label, options) {
     tag + "Panel kurulumu: " + await text(setup.locator("h2")) + " " + JSON.stringify(setupStatus));
   log(await overflow() <= 0, tag + "Panel kurulumu yatay taşma " + await overflow());
   await setup.screenshot({path: path.join(shotDir, label + "-kurulum.png")});
+  await setup.getByRole("button", {name: /^Alış maliyetleri tam/}).click();
+  await h1("yonetim").waitFor();
+  const lineScope = page.getByRole("combobox", {name: "Satır kapsamı"});
+  await lineScope.waitFor();
+  log(await page.evaluate(() => location.hash) === "#yonetim/satirlar" && await lineScope.inputValue() === "missing-cost",
+    tag + "Alış maliyetleri → Satış satırları · Eksik alış maliyeti");
+  await open("ozet");
   await setup.getByRole("button", {name: /^Ödeme vadeleri/}).click();
   await h1("yonetim").waitFor();
   await page.locator("#nakit-vadeler").waitFor();
