@@ -642,7 +642,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #79 (#71), #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Örnek veride nakit tahmini eksiye düşmediği için nakit maddesi yalnız birim testinde doğrulandı.
 
-## 2026-12-05 · #73 Panel kurulumu kontrol listesi · PR #? · Yazan: Claude
+## 2026-12-05 · #73 Panel kurulumu kontrol listesi · PR #81 · Yazan: Claude
 - Ne değişti:
   - `setupChecklist`, `SetupStep`, `SetupChecklist` (`lib/commerce/insights.ts`): yedi adım, durum (tamam / eksik / bekliyor / okunamadı) ve yüzde.
   - `SetupCard` (`app/setup.tsx`, `app/cockpit.css`): Genel bakışta kokpitin altında; her adımdan ilgili yere bağlantı; %100'de "Kurulum tamam". Vade ve gider okuması hata durumunu da taşır (`app/dashboard.tsx`).
