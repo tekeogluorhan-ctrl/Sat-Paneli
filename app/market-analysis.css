@@ -89,3 +89,5 @@
 /* Örnek teklifler ve kartları (#33) */
 .market-sample-tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--lav);color:var(--purple);font-size:.72rem;font-weight:650;vertical-align:middle}
 .market-sample{overflow-wrap:anywhere}
+.market-rebuy-save{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.market-rebuy-save p{flex-basis:100%;margin:0;font-size:13px}

@@ -534,3 +534,134 @@ export function storeScenarioSummaries({cards, stores, catalog, physical, record
   }
   return out;
 }
+
+// ── Yerine koyma maliyeti (#56) ─────────────────────────────────────────────────────────────────────────────────
+// Fiziki kartın güncel tedarik fiyatı (KDV hariç, TRY) ile kayıtlı birim alış maliyeti karşılaştırılır. Satış fiyatı
+// mağazanın mevcut fiyatıdır; satıcı kargosu, diğer gider ve komisyon aynı mağaza/para birimi/SKU kârlılık kaydından
+// (`measure`) gelir — yeniden alım senaryosuyla (#27) aynı kural. Eksik kayıtla kâr hesaplanmaz, gerekçe yazılır.
+// Hiçbir kayıt yazılmaz; kur dönüşümü yapılmaz.
+export type ReplacementCard = {id: string; sku: string; name: string; quantity: number; price: number | null; unitCost: number | null; replacementCost?: number | null};
+export type ReplacementListing = {
+  key: string; channel: SalesChannel; account?: string; currency: string; name: string;
+  /** Mağazanın mevcut satış fiyatı (kuruş). */
+  price: number | null;
+  /** Birim kâr: kayıtlı alış maliyetiyle ve yerine koyma maliyetiyle. */
+  recorded: number | null; replacement: number | null;
+  /** Yerine koyma maliyetiyle zarar ediyor. */
+  loss: boolean;
+  reasons: string[];
+};
+export type ReplacementResult = {
+  card: ReplacementCard;
+  /** Tedarik fiyatı − kayıtlı maliyet ve kayıtlı maliyete göre yüzde. */
+  diff: number | null; percent: number | null;
+  /** Stok değeri iki esasla (adet × birim) ve farkı; kuruş, BigInt. */
+  value: {recorded: bigint | null; replacement: bigint | null; diff: bigint | null};
+  listings: ReplacementListing[];
+};
+/**
+ * Fiziki kart için yerine koyma kârı. `catalog`: mağaza ilanları (aynı SKU'lu ve fiziki karta bağlı olanlar kullanılır);
+ * kartın kendisi doğrudan satış ilanı olarak eklenir (fiyatı kartın KDV hariç fiyatı).
+ */
+export function replacementProfit({card, catalog, records}: {card: ReplacementCard; catalog: Product[]; records: ProfitInputs[]}): ReplacementResult {
+  const replacement = card.replacementCost ?? null, unitCost = card.unitCost;
+  const diff = replacement !== null && unitCost !== null ? replacement - unitCost : null;
+  const units = BigInt(Math.max(0, card.quantity));
+  const recordedValue = unitCost === null ? null : units * BigInt(unitCost), replacementValue = replacement === null ? null : units * BigInt(replacement);
+  const listingOf = (p: Pick<Product, "id" | "sku" | "name" | "channel" | "account" | "currency" | "price">): PriceListing =>
+    ({id: recordKey(p), sku: p.sku, name: p.name, channel: p.channel, account: p.channel === "manual" ? undefined : p.account, currency: p.currency, price: priceMinor(p.price)});
+  const linked = catalog.filter(p => p.channel !== "manual" && p.physicalLinked === true && p.sku === card.sku);
+  const own = {id: card.id, sku: card.sku, name: card.name, channel: "manual" as const, account: undefined, currency: "TRY", price: card.price};
+  const listings = [...linked, own].map((p): ReplacementListing => {
+    const listing = listingOf(p), reasons: string[] = [];
+    const shared = p.channel !== "manual" && sharedSku(catalog.filter(x => x.channel === p.channel && x.account === p.account).map(listingOf), listing);
+    const record = shared ? null : findRecord(records, listing);
+    if (listing.currency !== "TRY") reasons.push(`Ürün ${listing.currency}; tedarik fiyatı TRY. Para birimleri karıştırılmaz.`);
+    if (listing.price === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
+    if (shared) reasons.push("Bu mağazada aynı SKU'yu taşıyan başka bir ürün var; giderlerin hangi varyanta ait olduğu bilinemiyor.");
+    else if (!record) reasons.push("Satış gideri kaydı yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için satıcı kargosu, diğer gider ve komisyonu kaydedin.");
+    const usable = record && listing.currency === "TRY" && listing.price !== null;
+    if (usable && unitCost === null) reasons.push("Kayıtlı birim alış maliyeti girilmedi.");
+    const profit = (purchase: number | null) => usable && purchase !== null ? measure({...record!, purchase, sale: listing.price!}).profit : null;
+    const result = {recorded: profit(unitCost), replacement: profit(replacement)};
+    return {key: listing.id!, channel: p.channel, account: listing.account, currency: listing.currency, name: p.name, price: listing.price,
+      ...result, loss: result.replacement !== null && result.replacement < 0, reasons};
+  });
+  return {card, diff, percent: diff !== null && unitCost ? 100 * diff / unitCost : null,
+    value: {recorded: recordedValue, replacement: replacementValue, diff: recordedValue !== null && replacementValue !== null ? replacementValue - recordedValue : null}, listings};
+}
+/** Tedarik fiyatı girilmiş kartların stok değeri iki esasla; kayıtlı maliyeti olmayan kart toplama girmez, sayılır. */
+export function replacementTotals(results: ReplacementResult[]) {
+  const priced = results.filter(r => r.value.recorded !== null && r.value.replacement !== null);
+  const sum = (pick: (r: ReplacementResult) => bigint) => priced.reduce((n, r) => n + pick(r), BigInt(0));
+  return {cards: priced.length, missingCost: results.filter(r => r.card.replacementCost != null && r.card.unitCost === null).length,
+    recorded: sum(r => r.value.recorded!), replacement: sum(r => r.value.replacement!), diff: sum(r => r.value.diff!),
+    losses: results.flatMap(r => r.listings.filter(l => l.loss).map(l => ({card: r.card, listing: l})))};
+}
+
+// ── Fiyat simülasyonu (#59) ─────────────────────────────────────────────────────────────────────────────────────
+// Bir SKU'nun bütün kanal/mağaza kayıtlarına aynı değişiklik uygulanır; girdi kaydedilmez, kayıt ve mağaza fiyatı
+// değişmez. Tutarlar kaydın para biriminde kuruştur; yüzde ve komisyon puanı on binde birdir (500 = %5, 100 = 1 puan).
+export type SimulationShift = {kind: "percent" | "amount"; value: number};
+export type SimulationChange = {price: SimulationShift; purchase: SimulationShift; shipping: number; commissionPoints: number};
+export const noSimulationChange: SimulationChange = {price: {kind: "percent", value: 0}, purchase: {kind: "percent", value: 0}, shipping: 0, commissionPoints: 0};
+type Unit = ReturnType<typeof measure>;
+export type SimulationResult = {
+  record: ProfitRecord;
+  before: Unit & {sale: number; total: number};
+  /** Yeni değerler; değişiklik geçersiz bir tutar üretiyorsa (ör. eksi fiyat) null. */
+  after: (Unit & {sale: number; purchase: number; shipping: number; commissionBp: number; total: number}) | null;
+  /** Yeni giderlerle başabaş satış fiyatı (`requiredSale`, hedef 0). */
+  breakEven: number | null;
+  /** Kayıttaki toplam kârı yeni birim kârla korumak için gereken adet (yukarı yuvarlanır). */
+  units: number | null;
+  note: string | null;
+};
+
+/** "−5", "+2,5", "10" → işaretli yüzde/tutar (yüzlerde bir); boş girdi değişiklik yok (0); geçersiz girdi null. */
+export function parseSigned(input: string): number | null {
+  const value = input.trim().replace(/^[−–]/, "-");
+  if (!value) return 0;
+  const sign = value.startsWith("-") ? -1 : 1, body = value.replace(/^[+-]\s*/, "");
+  if (!body) return null;
+  const n = parseMinor(body);
+  return n === null ? null : sign * n;
+}
+const shifted = (base: number, s: SimulationShift) => s.kind === "percent" ? Math.round(base * (10_000 + s.value) / 10_000) : base + s.value;
+
+export function simulate(record: ProfitRecord, change: SimulationChange): SimulationResult {
+  const unit = measure(record);
+  const before = {...unit, sale: record.sale, total: unit.profit * record.units};
+  const sale = shifted(record.sale, change.price), purchase = shifted(record.purchase, change.purchase);
+  const shipping = record.shipping + change.shipping, commissionBp = record.commissionBp + change.commissionPoints;
+  const invalid = sale <= 0 ? "Yeni satış fiyatı sıfır veya altında" : purchase < 0 ? "Yeni alış fiyatı sıfırın altında"
+    : shipping < 0 ? "Yeni kargo sıfırın altında" : commissionBp < 0 || commissionBp > 10_000 ? "Yeni komisyon oranı %0–%100 dışında"
+    : [sale, purchase, shipping].some(n => n > maxMoney) ? "Tutar sınırı aşıldı" : null;
+  if (invalid) return {record, before, after: null, breakEven: null, units: null, note: invalid};
+  const costs = {purchase, shipping, extra: record.extra, commissionBp};
+  const next = measure({...costs, sale});
+  const after = {...next, sale, purchase, shipping, commissionBp, total: next.profit * record.units};
+  const units = next.profit > 0 && before.total > 0 ? Math.floor((before.total + next.profit - 1) / next.profit) : null;
+  return {record, before, after, breakEven: requiredSale(costs, 0), units,
+    note: next.profit <= 0 ? "Kârla korunamaz" : before.total <= 0 ? "Kayıtta toplam kâr yok" : null};
+}
+
+/** Simülasyona seçilebilecek SKU'lar: para birimi + SKU (para birimleri ayrı seçenektir). */
+export function simulationSkus(records: ProfitRecord[]) {
+  const groups = new Map<string, {key: string; sku: string; name: string; currency: string; count: number}>();
+  for (const r of records) {
+    const key = JSON.stringify([r.currency, r.sku]), g = groups.get(key);
+    if (g) g.count++; else groups.set(key, {key, sku: r.sku, name: r.name, currency: r.currency, count: 1});
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count || a.sku.localeCompare(b.sku, "tr") || a.currency.localeCompare(b.currency));
+}
+
+/** Seçili SKU'nun (aynı para birimi) her kanal/mağaza kaydı ayrı satır; toplamlar yalnız bütün satırlar geçerliyse. */
+export function simulateSku(records: ProfitRecord[], key: string, change: SimulationChange) {
+  const rows = records.filter(r => JSON.stringify([r.currency, r.sku]) === key)
+    .sort((a, b) => a.channel.localeCompare(b.channel) || (a.account ?? "").localeCompare(b.account ?? "", "tr") || a.id.localeCompare(b.id))
+    .map(r => simulate(r, change));
+  const before = rows.reduce((n, r) => n + r.before.total, 0);
+  const after = rows.every(r => r.after) ? rows.reduce((n, r) => n + r.after!.total, 0) : null;
+  return {rows, before, after};
+}
