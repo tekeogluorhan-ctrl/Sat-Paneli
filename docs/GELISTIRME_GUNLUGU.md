@@ -651,7 +651,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #80 (#72), #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
 
-## 2026-12-05 · #74 Katlanır açıklamalar ve veri tamlığı rozeti · PR #? · Yazan: Claude
+## 2026-12-05 · #74 Katlanır açıklamalar ve veri tamlığı rozeti · PR #82 · Yazan: Claude
 - Ne değişti:
   - `HowCalculated` ve `Completeness` (`app/management/insight-ui.tsx`, `insights.css`); `completeness` (`lib/commerce/insights.ts`).
   - Hesap açıklamaları yedi yerde "Nasıl hesaplanır?" arkasında; Kanallar, Dönemler, İşletme ve Nakit'te tek tip rozet. İşletme'deki eksik satır uyarısı ve Nakit'teki hesaplanamayan satır notu rozete dönüştü.
