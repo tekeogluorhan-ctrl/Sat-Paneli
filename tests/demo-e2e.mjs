@@ -829,7 +829,8 @@ async function run(label, options) {
   await page.screenshot({path: path.join(shotDir, label + "-nakit.png"), fullPage: true});
   await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
   await cashWeeks.getByText(/· USD/).first().waitFor();
-  log(/Shopify · Örnek Shopify|Shopify/.test(await text(cashWeeks)) && !/Trendyol ·/.test(await text(cashWeeks)) && await cumulativeOk(), tag + "Nakit: USD takviminde yalnız Shopify tahsilatı");
+  // Tutar okuyucu (lira) yalnız ₺ biçimini okur; USD'de satır dökümü denetlenir.
+  log(/Shopify · Örnek Shopify: \$[\d.,]+/.test(await text(cashWeeks)) && !/Trendyol ·|₺/.test(await text(cashWeeks)), tag + "Nakit: USD takviminde yalnız Shopify tahsilatı, TRY tutarı yok");
   await page.getByRole("combobox", {name: "Para birimi"}).selectOption("TRY");
   const cashRequests = requests.slice(beforeCash).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(cashRequests.length === 0 && errors.length === 0, tag + "Nakit akışında veri isteği ve hata yok " + JSON.stringify([cashRequests.slice(0, 3), errors.slice(0, 3)]));
