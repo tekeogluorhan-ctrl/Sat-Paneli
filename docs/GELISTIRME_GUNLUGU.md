@@ -631,3 +631,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Sipariş önerisi (#71)".
 - Şema: `0013_lead_time` (yeni sütun).
 - Dikkat / açık kalan: #78 (#70), #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0013 yayından önce uygulanmalı.
+
+## 2026-12-05 · #72 Bugün yapılacaklar kuralları · PR #? · Yazan: Claude
+- Ne değişti:
+  - `todoRules`, `todoLimit`, `TodoRule` (`lib/commerce/insights.ts`): nakit eksiye düşüyor, sipariş verilecek ürün, yüksek iadeli ürün, atıl stok; öncelik sırasıyla en çok üç madde.
+  - Kokpit kural maddeleri (`RuleItem`, `app/cockpit.tsx`) ve hedefleri: Nakit, İadeler (Yüksek iade), Stok yeterliliği (Sipariş ver / Atıl). Genel bakış vade, gider ve nakit geçmişini salt okunur okur (`app/dashboard.tsx`).
+  - `returnKindFromHash` (`app/management/views.ts`): İadeler kapsamı adresten; prototip özelliği (`toString`) kapsam sayılmaz.
+  - Testler: `tests/insights.test.ts` 1 yeni test (öncelik sırası, üç madde sınırı, kümülatif 0 ve −1 kuruş, sıfır sayılar, okunamayan kaynak, USD), `tests/views.test.ts` 1 yeni test (kapsam adresi), demo E2E kural maddeleri ve geçişleri (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Bugün yapılacaklar kuralları (#72)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #79 (#71), #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Örnek veride nakit tahmini eksiye düşmediği için nakit maddesi yalnız birim testinde doğrulandı.
