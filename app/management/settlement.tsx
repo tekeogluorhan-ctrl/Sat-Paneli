@@ -2,7 +2,7 @@
 // Yönetim Raporu → Hakediş (#50). Trendyol ekstre CSV'sini seçili mağazanın mevcut sipariş aktarımıyla salt okunur
 // karşılaştırır. Dosya, önizleme ve banka girdisi yalnızca bu sekmenin belleğindedir: mağaza sorgusu, komisyon
 // sabitlemesi, yazma isteği veya tarayıcı deposu yoktur. Üretim ve statik demo aynı bileşeni ve hesabı kullanır.
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { CircleAlert, Download, FileSpreadsheet, Info, Landmark, Trash2, Upload } from "lucide-react";
 import { ChannelName, Select, saveCsvText } from "../panel-ui";
 import { OrderDetail } from "../records";
@@ -84,15 +84,23 @@ export default function Settlement({connections, state, setState}: {connections:
   const [opened, setOpened] = useState<Order | null>(null);
   const parsed = state.file ? parseSettlement(state.file.text) : null;
   const view = parsed?.ok && store ? reconcile(parsed, {seller: store.label, orders: store.orders, syncedAt: store.syncedAt}, state.bank) : null;
-  const reset = (next: Partial<SettlementState>) => setState({...emptySettlement, store: key, ...next});
+  // Dosya okuması eşzamansızdır (PR #51 4808122923). Her yeni okuma, kaldırma, örnek dosya, mağaza değişimi ve görünümün
+  // kapanması sırayı ilerletir; geç biten eski okuma oturum durumuna uygulanmaz.
+  const reading = useRef(0);
+  useEffect(() => () => { reading.current++; }, []);
+  const reset = (next: Partial<SettlementState>) => { reading.current++; setState({...emptySettlement, store: key, ...next}); };
   async function choose(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
     if (file.size > 5_000_000) { reset({error: "Dosya 5 MB'tan büyük. Tek ödeme dönemini içeren bir ekstre yükleyin."}); return; }
-    const decoded = decodeSettlement(await file.arrayBuffer());
-    if (!decoded.ok) { reset({error: decoded.error}); return; }
-    reset({file: {name: file.name, text: decoded.text, sample: false}});
+    const ticket = ++reading.current, storeAtStart = key;
+    const bytes = await file.arrayBuffer().catch(() => null);
+    if (ticket !== reading.current) return;
+    if (!bytes) { reset({error: "Dosya okunamadı."}); return; }
+    const decoded = decodeSettlement(bytes);
+    reading.current++;
+    setState({...emptySettlement, store: storeAtStart, ...(decoded.ok ? {file: {name: file.name, text: decoded.text, sample: false}} : {error: decoded.error})});
   }
   const sample = () => store ? settlementSample(store.label, client.settlementSample?.(store) ?? []) : "";
   if (!stores.length) return <section className="panel settlement" aria-labelledby="hakedis-title">
@@ -107,7 +115,7 @@ export default function Settlement({connections, state, setState}: {connections:
       <div className="settlement-source-head">
         <div><h2 id="hakedis-title"><FileSpreadsheet size={18} aria-hidden="true"/> Hakediş mutabakatı</h2>
           <p>Trendyol ekstresinin neti, Trendyol’un bildirdiği ödeme ve bankaya geçen tutar ödeme emri bazında karşılaştırılır. {settlementCurrency}, KDV dahil ekstre tutarları.</p></div>
-        {stores.length > 1 && <Select label="Hakediş mağazası" value={key} channel="trendyol" onChange={v => setState({...emptySettlement, store: v})}>
+        {stores.length > 1 && <Select label="Hakediş mağazası" value={key} channel="trendyol" onChange={v => { reading.current++; setState({...emptySettlement, store: v}); }}>
           <option value="" disabled>Mağaza seçin</option>
           {stores.map(c => <option key={c.label} value={storeKey(c.channel, c.label)}>{salesNames[c.channel]} · {c.label}</option>)}
         </Select>}

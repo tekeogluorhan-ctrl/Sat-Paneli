@@ -515,6 +515,41 @@ async function run(label, options) {
   log(await hkBank("HK-1001").count() === 0, tag + "yeni dosya önceki banka girdisini taşımaz");
   await page.locator(".settlement-file input[type=file]").setInputFiles({name: "ansi.csv", mimeType: "text/csv", buffer: Buffer.from([0x49, 0xfe, 0x6c, 0x65, 0x6d])});
   log(/UTF-8 değil/.test(await text(page.locator(".settlement-source [role=alert]"))), tag + "UTF-8 olmayan dosya açıklamayla reddedilir");
+  // Geciken dosya okuması (PR #51 4808122923): kaldırma, örnek dosya ve görünüm kapanışından sonra eski okuma uygulanmaz.
+  await page.evaluate(() => {
+    const original = File.prototype.arrayBuffer;
+    window.__hkGate = [];
+    File.prototype.arrayBuffer = function () {
+      if (!this.name.startsWith("geciken")) return original.call(this);
+      return new Promise(done => window.__hkGate.push(() => done(original.call(this))));
+    };
+  });
+  const hkLate = Buffer.from([hkHead, "1;Örnek mağaza;L1;01.12.2026;Kargo;TRY;-5,00;;;;HK-LATE;Ödendi;", "1;Örnek mağaza;L2;02.12.2026;Ödeme;TRY;0;;;;HK-LATE;Ödendi;"].join("\r\n"), "utf8");
+  const hkChooseLate = async (name) => {
+    await page.locator(".settlement-file input[type=file]").setInputFiles({name, mimeType: "text/csv", buffer: hkLate});
+    await page.waitForFunction(() => window.__hkGate.length === 1);
+  };
+  const hkRelease = async () => { await page.evaluate(() => window.__hkGate.splice(0).forEach(f => f())); await page.waitForTimeout(300); };
+  const hkFileName = async () => await page.locator(".settlement-summary h3").count() ? squash(await page.locator(".settlement-summary h3").textContent()) : "";
+  await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
+  await hkChooseLate("geciken-1.csv");
+  await page.getByRole("button", {name: "Dosyayı kaldır"}).click();
+  await hkRelease();
+  log(await page.locator(".settlement-summary").count() === 0 && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: Dosyayı kaldır sonrası eski dosya geri gelmez");
+  await hkChooseLate("geciken-2.csv");
+  await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
+  await hkRelease();
+  log((await hkFileName()).startsWith("ornek-hakedis.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: örnek dosya seçimi sonrası eski okuma uygulanmaz");
+  await hkChooseLate("geciken-3.csv");
+  await page.locator(".settlement-file input[type=file]").setInputFiles({name: "yeni.csv", mimeType: "text/csv", buffer: Buffer.from(hkBad, "utf8")});
+  await hkOrder("HK-9").waitFor();
+  await hkRelease();
+  log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: yeni dosya seçimi sonrası eski okuma uygulanmaz");
+  await hkChooseLate("geciken-4.csv");
+  await hkViews.getByRole("button", {name: "Kârlılık"}).click();
+  await hkRelease();
+  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: görünüm kapandıktan sonra eski okuma uygulanmaz");
   // Yenileme: dosya ve banka girdisi silinir.
   await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
   await hkBank("HK-1001").fill("790,00");

@@ -7,7 +7,7 @@ import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
 import Settlement, { emptySettlement, type SettlementState } from "./settlement";
-import type { ReportStore } from "./report-data";
+import { reportLoadDue, type ReportLoadKey, type ReportStore } from "./report-data";
 import { commissionRequest, usePanelClient, type ManagementReply, type PanelClient } from "../panel-client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
@@ -206,10 +206,16 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Kokpit kartından açılış (#46, PR #47 4801604141): ilk yükleme, yeniden deneme ve mağaza yenilemesi sonrası okuma
   // kokpitle aynı salt okunur yoldan (`GET /api/management?view=cockpit`) yapılır; komisyon kuralı sabitlenmez.
   const mode=target?"read":"pin";
+  // Hakediş (#50, PR #51 4808122929) açıkken mağaza aktarımı yenilense de rapor yüklemesi başlatılmaz; Kârlılık veya
+  // Satış satırlarına dönülünce aynı yol (menüden pin, kokpitten read) bir kez çalışır.
+  const lastLoad=useRef<ReportLoadKey|null>(null);
   useEffect(()=>{
     if(!signedIn||demo||!connections.length)return;
+    const next:ReportLoadKey={attempt,connections,mode};
+    if(!reportLoadDue(view,lastLoad.current,next))return;
+    lastLoad.current=next;
     load(mode);
-  },[signedIn,demo,attempt,connections,load,mode]);
+  },[signedIn,demo,attempt,connections,load,mode,view]);
   // Kokpit ile aynı rapor girdisi ve komisyon sonuçları (lib/commerce/sales-lines.ts → panelReportInput).
   const salesInput=useMemo(()=>panelReportInput({demo,now,connections,direct,entries,commissions:report.commissions}),
     [demo,now,connections,direct,entries,report.commissions]);
@@ -329,7 +335,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     ?<p className="notice" role="status">Maliyet, kargo ve komisyon kayıtları yükleniyor… Tutarlar güncel veri gelince gösterilir.</p>
     :<p className="notice warning" role="alert">{readiness.message} Finansal tutarlar gösterilmiyor. <button type="button" className="text-btn" onClick={retry}>Yeniden dene</button></p>;
   // Hakediş açılışı, dosya seçimi ve karşılaştırma rapor yüklemesi, mağaza sorgusu veya komisyon sabitlemesi başlatmaz:
-  // yukarıdaki yükleme etkisi `view`a bağlı değildir; bileşen yalnızca panelde zaten olan mağaza siparişlerini okur.
+  // yükleme etkisi Hakediş açıkken rapor isteği başlatmaz (`reportLoadDue`); bileşen yalnızca panelde zaten olan mağaza siparişlerini okur.
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}
     <Settlement connections={connections} state={settlement} setState={setSettlement}/>
