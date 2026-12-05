@@ -39,7 +39,9 @@ export default function Periods({connections, direct, now, demo}: {
   const ready = history.status === "ready" ? history : null;
   const codes = ready ? [...new Set(ready.report.rows.map(r => r.shipment.currency))].sort() : [];
   const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
-  const comparison = useMemo(() => ready && periods ? comparePeriods(ready.report.rows, periods.a, periods.b, currency) : null, [ready, periods, currency]);
+  const rows = ready?.report.rows ?? null;
+  // React Compiler bileşeni kendisi önbelleğe alır; elle useMemo kullanılmaz.
+  const comparison = rows && periods ? comparePeriods(rows, periods.a, periods.b, currency) : null;
   const coverage = ready && periods ? {a: periodCoverage(periods.a, connections, ready.windows, now), b: periodCoverage(periods.b, connections, ready.windows, now)} : null;
   const first = ready && ready.windows.length ? Math.min(...ready.windows.map(w => w.from)) : null;
   const value = (n: number | null) => n === null ? "—" : (n < 0 ? "−" : "") + money(Math.abs(n), currency);
@@ -52,8 +54,8 @@ export default function Periods({connections, direct, now, demo}: {
     <p className="notice info"><Info size={17} aria-hidden="true"/>Dönem karşılaştırması mağaza bağlandıktan sonra kalıcı sipariş geçmişiyle çalışır.</p>
   </section>;
 
-  type Row = {label: string; a: (s: PeriodSummary) => string; change: Change; delta: string; note?: (s: PeriodSummary) => string};
-  const rows: Row[] = comparison ? [
+  type MetricRow = {label: string; a: (s: PeriodSummary) => string; change: Change; delta: string; note?: (s: PeriodSummary) => string};
+  const metrics: MetricRow[] = comparison ? [
     {label: "Sipariş", a: s => countText(s.orders), change: comparison.changes.orders, delta: signedCount(comparison.changes.orders.delta)},
     {label: "Net adet", a: s => s.units.known ? countText(s.units.amount) : "—", change: comparison.changes.units, delta: signedCount(comparison.changes.units.delta)},
     {label: "Net satış", a: s => value(s.sales.known ? s.sales.amount : null), change: comparison.changes.sales, delta: signedValue(comparison.changes.sales.delta)},
@@ -73,7 +75,7 @@ export default function Periods({connections, direct, now, demo}: {
     <section className="panel insight-controls" aria-labelledby="donemler-title">
       <div className="insight-head">
         <h2 id="donemler-title"><CalendarRange size={19} aria-hidden="true"/> Dönem karşılaştırması</h2>
-        <p>Dönem A seçtiğiniz ana dönem, Dönem B karşılaştırma dönemidir. Değişim A − B'dir. Tutarlar KDV hariç, seçili para birimindedir.</p>
+        <p>Dönem A seçtiğiniz ana dönem, Dönem B karşılaştırma dönemidir. Değişim = A − B. Tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       <div className="insight-filters">
         <Select value={preset} label="Dönem seçimi" onChange={v => setPreset(v as PeriodPreset | "custom")}>
@@ -105,7 +107,7 @@ export default function Periods({connections, direct, now, demo}: {
         <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Ölçü</th><th scope="col">Dönem A</th><th scope="col">Dönem B</th>
             <th scope="col">Değişim</th><th scope="col">%</th></tr></thead>
-          <tbody>{rows.map(r => <tr key={r.label}><th scope="row">{r.label}</th>
+          <tbody>{metrics.map(r => <tr key={r.label}><th scope="row">{r.label}</th>
             <td data-label="Dönem A">{cell(noneA, r.a(comparison.a))}{!noneA && r.note && <small>{r.note(comparison.a)}</small>}</td>
             <td data-label="Dönem B">{cell(noneB, r.a(comparison.b))}{!noneB && r.note && <small>{r.note(comparison.b)}</small>}</td>
             <td data-label="Değişim" className={!noneA && !noneB && r.change.delta !== null && r.change.delta < 0 ? "loss" : undefined}>{noneA || noneB ? "—" : r.delta}</td>

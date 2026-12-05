@@ -24,7 +24,7 @@ const current = (owner: string, channel: Channel, account: string, revision: str
  */
 export function archiveOrders(db: Db, owner: string, channel: Channel, account: string, revision: string,
   snapshot: {orders: Order[]; partial: boolean}, syncedAt: number) {
-  const orders = snapshot.orders.map(({account: _, ...order}) => order);
+  const orders = snapshot.orders.map(order => { const copy = {...order}; delete copy.account; return copy; });
   const statements = [];
   // `db.insert(...).select(sql)` D1 batch'ine eklenebilir (ham `db.run` eklenemez). Sütun sırası tablo tanımıyla aynıdır.
   for (let i = 0; i < orders.length; i += archiveChunk) {
