@@ -573,3 +573,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "İade analizi (#57)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. İade nedeni kapsam dışı.
+
+## 2026-12-05 · #58 Nakit akışı takvimi · PR #? · Yazan: Claude
+- Ne değişti:
+  - `payout_terms` tablosu (`drizzle/0011_payout_terms.sql`), `lib/commerce/payout.ts`, `lib/commerce/payout-store.ts` ve `app/api/payout-terms/route.ts` (revizyonlu kaydet/kaldır, kullanıcı sınırı, bağlı mağaza denetimi).
+  - `cashWindow`, `cashLookback` ve `cashForecast` (`lib/commerce/insights.ts`): 8 haftalık tahmini tahsilat, işletme gideri, net ve kümülatif nakit; vadesiz mağaza ve hesaplanamayan satırlar ayrı.
+  - Yönetim Raporu → Nakit görünümü (`app/management/cash.tsx`); statik demoda Trendyol 28 gün, Shopify 7 gün vade, Hepsiburada vadesiz ve gelecek ayın planlanan giderleri.
+  - Testler: `tests/insights.test.ts` 2 yeni test (hafta sınırları; Trendyol 28 gün 1 Kasım ₺1.000 − ₺150 − ₺45 → 29 Kasım haftasında ₺805; Aralık kirası 1 Aralık haftasında; aynı SKU'nun 1 ve 3 adetlik satışı; vadesiz Hepsiburada, eksik komisyon, iade, bekleyen, geçmiş ödeme, doğrudan satış, USD; komut sınırları), `tests/panel-api.mjs` vade bloğu (401/403/400/422/409/404, yeniden gönderim, kullanıcı sınırı), demo E2E Nakit akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit akışı takvimi (#58)".
+- Şema: `0011_payout_terms` (yeni tablo).
+- Dikkat / açık kalan: #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0011 yayından önce uygulanmalı.

@@ -79,7 +79,7 @@ export default function Cash({connections, direct, now, demo}: {
   const termOf = (s: Shop) => termList.find(t => t.channel === s.channel && t.account === s.account) ?? null;
   const storeCells = (s: CashStore) => <>
     <td data-label="Ödeme vadesi">{s.days === null ? <span className="insight-badge" data-tone="warn">Vade girilmedi</span> : countText(s.days) + " gün"}</td>
-    <td data-label="8 haftalık tahsilat">{s.days === null ? "—" : money(s.amount, currency)}{s.lines > 0 && <small>{countText(s.lines)} satır</small>}</td>
+    <td data-label="8 haftalık tahsilat">{s.days === null || !s.lines ? "—" : money(s.amount, currency)}{s.lines > 0 && <small>{countText(s.lines)} satır</small>}</td>
     <td data-label="Hesaplanamayan">{s.unknown.lines ? <>{countText(s.unknown.lines)} satır<small>bilinen net satış {money(s.unknown.sales, currency)}</small></> : "—"}</td>
   </>;
 
@@ -122,7 +122,7 @@ export default function Cash({connections, direct, now, demo}: {
           <span><b>Tahmini tahsilat:</b> {money(result.collections, currency)}</span>
           <span><b>İşletme gideri:</b> {minus(result.expenses)}</span>
           <span><b>8 hafta sonunda:</b> <span className={result.net < 0 ? "loss" : undefined}>{signed(result.net)}</span></span>
-          <span><b>En düşük kümülatif:</b> <span className={low.cumulative < 0 ? "loss" : undefined}>{signed(low.cumulative)}</span> ({short(low.start)} haftası)</span></p>
+          <span><b>En düşük kümülatif:</b> <span className={low.cumulative < 0 ? "loss" : undefined}>{signed(low.cumulative)}</span> ({low.start === result.start ? "bu hafta" : short(low.start) + " haftası"})</span></p>
         <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Hafta</th><th scope="col">Tahmini tahsilat</th><th scope="col">İşletme gideri</th><th scope="col">Net</th><th scope="col">Kümülatif</th></tr></thead>
           <tbody>{result.weeks.map((w, i) => <tr key={w.start}>
