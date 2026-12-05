@@ -13,7 +13,9 @@ import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { importTrendFreight, PanelError } from "@/lib/commerce/providers";
 import { unseal } from "@/lib/commerce/vault";
 import { type Snapshot, startOfDay } from "@/lib/commerce/model";
-import { lineKey, minor } from "@/lib/commerce/management";
+import { dateFloor, lineKey, minor } from "@/lib/commerce/management";
+import { historyMaxDays, readHistory } from "@/lib/commerce/history-store";
+import { day } from "@/lib/commerce/model";
 
 export const dynamic="force-dynamic";
 const respond=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
@@ -31,8 +33,27 @@ export async function GET(request:Request){
       const [saved,commissions]=await Promise.all([entries(),readCommissionReport(owner,stores,{pin:false})]);
       return respond({entries:saved,commissions,revisions:storeRevisions(stores)});
     }
+    // Dönemler (#52): kalıcı geçmiş + son aktarım, salt okunur. Komisyon kuralı sabitlenmez, mağazaya istek gitmez.
+    const params=new URL(request.url).searchParams;
+    if(params.get("view")==="history"){
+      const range=historyRange(params.get("start"),params.get("end"));
+      if(!range)return respond({error:"Tarih aralığı geçersiz (en çok "+historyMaxDays+" gün)."},400);
+      const db=getDb(),stores=await listChannels(owner);
+      const history=await readHistory(db,owner,stores,range.start,range.end);
+      const scoped=stores.map(store=>({...store,orders:history.orders.filter(o=>o.channel===store.channel&&o.account===store.label)}));
+      const [saved,commissions]=await Promise.all([entries(),readCommissionReport(owner,scoped,{pin:false})]);
+      return respond({orders:history.orders,windows:history.windows,partial:history.partial,entries:saved,commissions,revisions:storeRevisions(stores)});
+    }
     return respond({entries:await entries()});
   }catch{return respond({error:"Rapor kayıtları yüklenemedi."},503);}
+}
+/** `YYYY-MM-DD` başlangıç ve bitiş (dahil) → Türkiye saatiyle [start, end) aralığı; en çok `historyMaxDays` gün. */
+function historyRange(start:string|null,end:string|null){
+  const valid=(v:string|null):v is string=>!!v&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(dateFloor(v));
+  if(!valid(start)||!valid(end))return null;
+  const from=dateFloor(start),until=dateFloor(end)+day;
+  if(until<=from||until-from>historyMaxDays*day)return null;
+  return {start:from,end:until};
 }
 export async function POST(request:Request){
   const user=await getChatGPTUser();

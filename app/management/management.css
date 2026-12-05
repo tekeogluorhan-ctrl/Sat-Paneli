@@ -222,6 +222,21 @@
   background:#f4f1f9;
 }
 
+/* Yönetim raporu gezinmesi (#68): üç başlıkta düğme grupları; 640 px altında gruplu tek açılır liste. */
+.management-nav {display:flex;min-width:0;max-width:100%}
+.management-views {display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 14px;max-width:100%}
+.management-view-group {display:grid;gap:4px;min-width:0}
+.management-view-label {padding-left:4px;color:#7a7088;font-size:.72rem;font-weight:750;letter-spacing:.04em;text-transform:uppercase}
+.management-view-group .management-segment {flex-wrap:wrap;max-width:100%}
+.management-view-group .management-segment button {min-width:96px}
+.management-view-select {display:none}
+@media(max-width:640px) {
+  .management-nav {width:100%}
+  .management-views {display:none}
+  .management-view-select {display:block;width:100%}
+  .management-view-select .select,.management-view-select select {width:100%}
+}
+
 .management-segment button {
   min-height:40px;
   border:1px solid transparent;
