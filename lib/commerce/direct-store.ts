@@ -18,7 +18,8 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       SELECT (
         SELECT json_group_array(json_object(
           'id',id,'sku',sku,'name',name,'barcode',barcode,'revision',revision,'countedAt',counted_at,
-          'quantity',MAX(0,balance),'shortage',MAX(0,-balance),'price',sale_minor/100.0,'unitCost',cost_minor
+          'quantity',MAX(0,balance),'shortage',MAX(0,-balance),'price',sale_minor/100.0,'unitCost',cost_minor,
+          'replacementCost',replacement_cost_minor,'replacementAt',replacement_at,'leadDays',lead_days
         )) FROM (SELECT * FROM physical_stock ORDER BY name)
       ) AS products, (
         SELECT json_group_array(json_object(
@@ -82,6 +83,23 @@ export async function setDirectProductCost(owner:string,id:string,revision:strin
     .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
     .returning({id:directProducts.id}).get();
   if(!changed)throw new PanelError("Ürün kaydı değişti veya bulunamadı. Güncel maliyeti kontrol edip yeniden kaydedin.",409);
+}
+
+/** Tedarik süresi (#71): revizyonlu; adet, maliyet ve satışlar değişmez, stok senkronu tetiklenmez. */
+export async function setLeadTime(owner:string,id:string,revision:string,leadDays:number|null) {
+  const changed=await getDb().update(directProducts).set({leadDays,revision:crypto.randomUUID()})
+    .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
+    .returning({id:directProducts.id}).get();
+  if(!changed)throw new PanelError("Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin.",409);
+}
+
+/** Güncel tedarik fiyatı (#56): revizyonlu; adet, kayıtlı maliyet ve satışlar değişmez. */
+export async function setReplacementCost(owner:string,id:string,revision:string,replacementCost:number|null) {
+  const changed=await getDb().update(directProducts)
+    .set({replacementCost,replacementAt:replacementCost===null?null:Date.now(),revision:crypto.randomUUID()})
+    .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
+    .returning({id:directProducts.id}).get();
+  if(!changed)throw new PanelError("Ürün kaydı değişti veya bulunamadı. Güncel tedarik fiyatını kontrol edip yeniden kaydedin.",409);
 }
 
 export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {

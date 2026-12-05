@@ -22,6 +22,13 @@ import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
+import { useHistory } from "./management/history-data";
+import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
+import ReplacementSection from "./replacement";
+import { cashForecast, cashLookback, presetPeriods, returnAnalysis, setupChecklist, stockCoverage, todoRules, type SetupStepId } from "@/lib/commerce/insights";
+import { SetupCard } from "./setup";
+import type { BusinessExpense } from "@/lib/commerce/expenses";
+import type { PayoutTerm } from "@/lib/commerce/payout";
 
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
@@ -67,12 +74,14 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[sandbox]);
-  function go(v:View) {
-    if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==v)window.location.hash=v;window.scrollTo({top:0});}
+  /** `sub`: bölümün alt yolu (ör. Yönetim raporu görünümü `satirlar` → `#yonetim/satirlar`, #68). */
+  function go(v:View,sub?:string) {
+    const hash=sub?v+"/"+sub:v;
+    if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==hash)window.location.hash=hash;window.scrollTo({top:0});}
     setPage(v);setDetail(null);
   }
   function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
-  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler")setStockFilter("all");go(v);}}
+  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setCoverageOpen({filter:"all",nonce:0});}go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
@@ -122,13 +131,62 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const finance:CockpitFinance=reportState.state==="error"?{status:"error",message:reportState.message}:
     reportState.state!=="ready"?{status:"loading"}:
     {status:"ready",summary:cockpitSummary(linesReport,{...salesLineRange(cockpitRange.start,cockpitRange.end),currency:code})};
+  // Stok yeterliliği (#53): son 30 günün salt okunur sipariş geçmişi; Genel Bakış ve Ürünler ve stok açıkken okunur.
+  const coverageNeeded=signedIn&&!demo&&(page==="ozet"||page==="urunler");
+  const coverageRange=coverageNeeded?{start:since(now,30),end:since(now,1)+86_400_000}:null;
+  const coverageHistory=useHistory(client,coverageRange,stocked,direct);
+  const coverage:CoverageSource=demo?{status:"unavailable",message:"Stok yeterliliği mağaza veya fiziki ürün kaydı eklendikten sonra satış geçmişiyle hesaplanır."}:
+    !signedIn?{status:"unavailable",message:"Stok yeterliliği için oturum açın."}:
+    coverageHistory.status==="error"?{status:"error",message:coverageHistory.message}:
+    coverageHistory.status!=="ready"?{status:"loading"}:
+    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now})};
+  const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
+  // Bugün yapılacaklar kuralları (#72) ve Panel kurulumu (#73): Genel bakışta vade ve giderler salt okunur okunur; nakit
+  // tahmini için geçmiş vade kadar geriden ayrıca okunur. Okunamayan kaynak null'dur: kuralı gösterilmez, kurulum adımı "Okunamadı".
+  const rulesNeeded=signedIn&&!demo&&page==="ozet";
+  const [ruleInputs,setRuleInputs]=useState<{terms:PayoutTerm[]|null;expenses:BusinessExpense[]|null}|null>(null);
+  useEffect(()=>{
+    if(!rulesNeeded)return;
+    let live=true;
+    Promise.all([
+      client.payoutTerms().then(r=>r.ok&&Array.isArray(r.body.terms)?r.body.terms:null,()=>null),
+      client.expenses().then(r=>r.ok&&Array.isArray(r.body.expenses)?r.body.expenses:null,()=>null),
+    ]).then(([terms,expenses])=>{if(live)setRuleInputs({terms,expenses});});
+    return()=>{live=false;};
+  },[rulesNeeded,client]);
+  const terms=ruleInputs?.terms??null,expenses=ruleInputs?.expenses??null;
+  const cashHistory=useHistory(client,rulesNeeded&&terms?cashLookback(terms,now):null,stocked,direct);
+  const rules=rulesNeeded?todoRules({
+    cash:terms&&expenses&&cashHistory.status==="ready"?cashForecast({rows:cashHistory.report.rows,terms,expenses,
+      stores:stocked.map(c=>({channel:c.channel,account:c.label})),currency:code,now}):null,
+    coverage:coverage.status==="ready"?coverage.coverage:null,
+    returns:coverageHistory.status==="ready"?returnAnalysis(coverageHistory.report.rows,presetPeriods("last-30",now).a,code):null,
+  }):undefined;
+  const setup=rulesNeeded&&ruleInputs&&coverage.status!=="loading"?setupChecklist({stores:connected,terms,expenses,
+    cards:coverage.status==="ready"?coverage.coverage.items:null,month:istanbulDate(now).slice(0,7)}):null;
+  function openSetup(id:SetupStepId){
+    if(id==="store")navGo("kanallar");
+    else if(id==="terms"){setReportTarget(null);go("yonetim","nakit");}
+    else if(id==="expenses"){setReportTarget(null);go("yonetim","isletme");}
+    else openCoverage();
+  }
+  // Stok yeterliliği süzgeci kokpitten taşınır (Sipariş ver, Atıl); her açılış bileşeni yeniden kurar.
+  const [coverageOpen,setCoverageOpen]=useState<{filter:CoverageFilter;nonce:number}>({filter:"all",nonce:0});
+  function openCoverage(filter:CoverageFilter="all"){
+    setCoverageOpen({filter,nonce:Date.now()});go("urunler");
+    window.setTimeout(()=>document.getElementById("stok-yeterliligi")?.scrollIntoView({block:"start"}),50);
+  }
   // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
   const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
   const openRows=rows.filter(o=>["new","preparing"].includes(o.status));
   function openCockpit(target:CockpitTarget){
     if(target.kind==="orders")goOrders("open");
     else if(target.kind==="stock"){setStockFilter("diff");go("urunler");}
-    else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim");}
+    else if(target.kind==="coverage")openCoverage(target.filter);
+    // Kural maddeleri (#72): Nakit ve İadeler (Yüksek iade) ortak seçimin varsayılan dönemiyle, kokpitin para birimiyle açılır.
+    else if(target.kind==="cash"){setReportTarget(null);go("yonetim","nakit"+(target.currency!=="TRY"?"?para="+target.currency:""));}
+    else if(target.kind==="returns"){setReportTarget(null);go("yonetim","iadeler?kapsam=yuksek"+(target.currency!=="TRY"?"&para="+target.currency:""));}
+    else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim","satirlar");}
   }
   const activeIds=[...new Set(demo?data.orders.map(o=>o.channel):[...connected.map(r=>r.channel),...direct.orders.map(o=>o.channel)])];
   async function change(change:ConnectionAction) {
@@ -224,14 +282,22 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
-    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}
-      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} onOpen={openCockpit}
-        period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}>
+    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={goOrders} onCurrency={currencies.length>1?setCode:undefined}
+      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
+        period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}
+      setup={rulesNeeded?<SetupCard checklist={setup} onOpen={openSetup}/>:undefined}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onLead={async(id,leadDays)=>{
+      // Tedarik süresi (#71): kartın güncel revizyonuyla; çakışmada (409) kayıtlar yenilenir ve hata pencerede gösterilir.
+      const card=direct.products.find(p=>p.id===id);
+      if(!card)throw new Error("Ürün kaydı bulunamadı. Sayfayı yenileyin.");
+      await saveDirect({action:"set-lead-time",id,revision:card.revision,leadDays});
+    }}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
@@ -240,7 +306,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
     {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl} client={client.market}
       catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
-      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
+      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}
+      saveReplacement={signedIn&&!demo?async(card,cost)=>{await saveDirect({action:"set-replacement",id:card.id,revision:card.revision,replacementCost:cost});}:undefined}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} signInUrl={profitSignInUrl} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab key={reportTarget?"kokpit-"+reportTarget.nonce:"menu"} connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
       readiness={reportState} refresh={refreshReport}/>}

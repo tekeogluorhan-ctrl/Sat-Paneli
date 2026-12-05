@@ -294,3 +294,23 @@ test("4800547935: failed store refresh shows the error with a retry option and n
   assert.equal((html.match(/>Yeniden dene</g) ?? []).length, 1);
   assert.doesNotMatch(html, /₺|data-cockpit/);
 });
+
+test("#85 Bugün yapılacaklar: sayısı 0 olan madde gizli, okunuyor gösterilir; gösterilecek madde yoksa boş durum", async () => {
+  const {createElement} = await import("react");
+  const {renderToStaticMarkup} = await import("react-dom/server");
+  const {Cockpit} = await import("../app/cockpit");
+  const todo = (props: Partial<Parameters<typeof Cockpit>[0]>) => {
+    const html = renderToStaticMarkup(createElement(Cockpit, {finance: {status: "ready", summary: cockpitSummary(salesLineReport({...base(), shipments: []}), scope)},
+      currency: "TRY", period: "28 Kas – 4 Ara", openOrders: 0, stockDiff: 0, onOpen: () => {}, ...props}));
+    return html.slice(html.indexOf("cockpit-todo-title"), html.indexOf("cockpit-missing-title"));
+  };
+  const empty = todo({lowStock: 0, rules: []});
+  assert.match(empty, /data-cockpit="todo-empty"[^]*Bugün acil iş yok/);
+  assert.doesNotMatch(empty, /Hazırlanacak sipariş|Stok farkı|Tükenmek üzere|Zarar eden/);
+  const some = todo({openOrders: 2, lowStock: null});
+  assert.match(some, /Hazırlanacak sipariş[^]*>2</);
+  assert.match(some, /Tükenmek üzere[^]*>…</, "okunuyor gizlenmez");
+  assert.doesNotMatch(some, /Stok farkı|Zarar eden|Bugün acil iş yok/);
+  const loading = todo({finance: {status: "loading"}});
+  assert.doesNotMatch(loading, /Bugün acil iş yok/, "okunamayan finans maddesi gizlenmez");
+});

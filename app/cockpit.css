@@ -15,6 +15,7 @@
 .cockpit-profit-card progress {width:100%;height:6px;accent-color:var(--purple)}
 .cockpit-link {display:inline-flex;align-items:center;gap:2px;color:var(--purple);font-size:.82rem;font-weight:650}
 .cockpit-list {display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.cockpit-empty {display:flex;align-items:center;gap:8px;margin:0;padding:12px;border-radius:10px;background:#f1f8f3;color:#24613a;font-weight:600;font-size:.9rem}
 .cockpit-item {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;width:100%;min-height:52px;
   padding:8px 10px;border:1px solid var(--line);border-radius:11px;text-align:left;background:var(--surface)}
 .cockpit-item:hover:not(:disabled) {border-color:#beb0e9;background:#faf9fc}
@@ -37,3 +38,37 @@
   .cockpit-area {padding:13px}
 }
 .cockpit-retry {padding:0;font-size:inherit;font-weight:650}
+/* Panel kurulumu (#73): kokpitin altında; %100 olunca tek satır. */
+.setup {display:grid;gap:10px;padding:16px;min-width:0}
+/* #85: tek satır — başlık, sıradaki adım, adımları aç/kapa. */
+.setup-line {display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-width:0}
+.setup-line h2 {font-size:1rem;margin:0;white-space:nowrap}
+.setup-next {display:flex;align-items:center;gap:6px;flex:1 1 220px;min-width:0;padding:7px 10px;border:1px solid #e6e2f2;border-radius:10px;
+  background:#faf9fc;color:inherit;font-size:.86rem;text-align:left;cursor:pointer}
+.setup-next:hover {border-color:#beb0e9}
+.setup-next span {flex:1;min-width:0;overflow-wrap:anywhere}
+.setup-next small {color:#79551e;font-size:.78rem}
+.setup-next-none {flex:1;color:var(--muted);font-size:.82rem}
+.setup-toggle {display:inline-flex;align-items:center;gap:3px;font-size:.82rem;margin-left:auto}
+.setup[data-open] .setup-toggle svg {transform:rotate(180deg)}
+.setup-summary {margin:0;color:var(--muted);font-size:.82rem}
+.setup-state {display:flex;align-items:center;gap:7px;color:var(--muted);font-size:.86rem;font-weight:600}
+.setup-complete {padding:11px 16px}
+.setup-complete .setup-state {color:#357047}
+.setup-progress {width:100%;height:6px;accent-color:var(--purple)}
+.setup-list {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:6px;margin:0;padding:0;list-style:none}
+.setup-item {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;width:100%;min-height:50px;
+  padding:8px 10px;border:1px solid var(--line);border-radius:11px;text-align:left;background:var(--surface)}
+.setup-item:hover:not(:disabled) {border-color:#beb0e9;background:#faf9fc}
+.setup-item:disabled {opacity:.7;cursor:default}
+.setup-item-icon {color:#9a98ad}
+[data-state="done"] .setup-item-icon {color:#357047}
+[data-state="missing"] .setup-item-icon {color:#79551e}
+.setup-item-text {display:grid;gap:1px;min-width:0}
+.setup-item-text b {font-size:.86rem;font-weight:650}
+.setup-item-text small {color:var(--muted);font-size:.74rem;overflow-wrap:anywhere}
+.setup-item-status {font-size:.8rem;font-weight:650;text-align:right}
+[data-state="done"] .setup-item-status {color:#357047}
+[data-state="missing"] .setup-item-status {color:#79551e}
+[data-state="waiting"] .setup-item-status, [data-state="unknown"] .setup-item-status {color:var(--muted);font-weight:600}
+@media(max-width:640px) {.setup {padding:13px}}
