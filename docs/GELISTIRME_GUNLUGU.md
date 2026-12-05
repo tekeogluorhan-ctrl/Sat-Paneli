@@ -677,3 +677,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kâr ve stok tutarlılığı (#84)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #83 (#75), #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #85 Genel bakış sadeleştirme · PR #91 · Yazan: Claude
+- Ne değişti:
+  - Panel kurulumu dört kalıcı adım (Mağaza, Ödeme vadeleri, İşletme giderleri, Tedarik bilgileri); varsayılan tek satır "Kurulum %N · Sıradaki: …", adımlar "Adımları göster" ile açılır. Alış/kargo/komisyon eksikleri yalnız "Eksik giderler" kartında.
+  - Bugün yapılacaklar'da sayısı 0 olan madde gizli (demoda "Tükenmek üzere 0" artık yok); okunuyor/okunamayan madde görünür; hiç madde yoksa "Bugün acil iş yok".
+  - Genel bakış metrikleri yalnız Sipariş tutarı ve Sipariş sayısı.
+  - Testler: `tests/insights.test.ts` kurulum testi dört adıma ve `next`'e göre yeniden yazıldı; `tests/cockpit.test.ts` 1 yeni render testi; demo E2E kapalı satır, Sıradaki → Nakit, adımların açılması, metrikler, 0 madde yok (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel bakış sadeleştirme (#85)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #90 (#84), #83, #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
