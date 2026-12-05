@@ -202,6 +202,25 @@ export function salesLineTotals(rows: SalesLineRow[]): SalesLineTotals {
   return t;
 }
 
+/**
+ * Kârlılık özeti (#84): kokpitle aynı kâr kapsamındaki satırlardan (`focusSalesLines(…, "coverage")`) tek "Net kâr".
+ * Döküm yalnız kârı hesaplanan satırları toplar, böylece Net satış − ürün maliyeti − satıcı kargosu − komisyon = Net kâr
+ * tam tutar. Tam iadede komisyon kâra girmez (satır kuralı), dökümde de düşülmez. Tek para birimindeki satırlar verilmelidir.
+ */
+export function profitSummary(rows: SalesLineRow[]) {
+  const scoped = focusSalesLines(rows, "coverage"), totals = salesLineTotals(scoped);
+  const breakdown = {sales: 0, cost: 0, shipping: 0, commission: 0, profit: 0};
+  for (const r of scoped) {
+    if (r.profit === null) continue;
+    const returned = r.state === "returned";
+    breakdown.sales += r.sales ?? 0; breakdown.cost += r.cost ?? 0; breakdown.shipping += r.shipping ?? 0;
+    breakdown.commission += returned ? 0 : r.commission ?? 0; breakdown.profit += r.profit;
+  }
+  const computed = totals.profit.known;
+  return {totals, computed, total: totals.count, estimated: totals.estimated, net: computed ? breakdown.profit : null,
+    margin: computed && breakdown.sales > 0 ? 100 * breakdown.profit / breakdown.sales : null, breakdown};
+}
+
 // ── Genel Bakış kokpiti (#46) ──────────────────────────────────────────────────────────────────────────────────
 // Kokpit kartları ve kartın açtığı Satış Satırları listesi aynı satır kümesinden hesaplanır: `salesLineReport` (kargo
 // payı filtreden önce) → `filterSalesLines` (dönem, para birimi, mağaza) → `focusSalesLines` (kapsam) → `salesLineTotals`.

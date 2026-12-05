@@ -156,9 +156,10 @@ export function comparePeriods(rows: SalesLineRow[], a: Period, b: Period, curre
 
 // ── Stok yeterliliği ve atıl stok (#53) ────────────────────────────────────────────────────────────────────────
 
-export const coverageStates = {out: "Tükendi", critical: "Kritik", low: "Az", idle: "Atıl", ok: "Yeterli", unknown: "Veri yetersiz"} as const;
+/** "Sipariş zamanı" (#84): stoku 14 günden fazla yetse de tedarik süresine göre sipariş önerisi olan ürün; "Yeterli" denmez. */
+export const coverageStates = {out: "Tükendi", critical: "Kritik", low: "Az", order: "Sipariş zamanı", idle: "Atıl", ok: "Yeterli", unknown: "Veri yetersiz"} as const;
 export type CoverageState = keyof typeof coverageStates;
-const stateOrder: CoverageState[] = ["out", "critical", "low", "idle", "ok", "unknown"];
+const stateOrder: CoverageState[] = ["out", "critical", "low", "order", "idle", "ok", "unknown"];
 /** Satış hızının hesaplanabilmesi için gereken en az gözlem günü. */
 export const minCoverageDays = 7;
 export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null;
@@ -232,11 +233,10 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     const enough = span >= minCoverageDays;
     const daily = enough ? s.units / span : null;
     const remaining = daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
-    const state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown ? "unknown" : "idle")
+    let state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown ? "unknown" : "idle")
       : remaining! <= 7 ? "critical" : remaining! <= 14 ? "low" : "ok";
     const idleValue = state === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
     if (state === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
-    counts[state]++;
     // Sipariş önerisi (#71): hedef = ⌈satış × (tedarik + güvenlik) ÷ gün⌉ tam sayı aritmetiğiyle; öneri = hedef − stok.
     let reorder: Reorder | null = null;
     const lead = card.leadDays ?? null, stock = Math.max(0, card.quantity);
@@ -253,6 +253,8 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
         if (reorder.cost === null) reorderSummary.missingCost++; else reorderSummary.cost += reorder.cost;
       }
     }
+    if (state === "ok" && reorder) state = "order";
+    counts[state]++;
     return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, idleValue, reorder};
   }).sort((x, y) => stateOrder.indexOf(x.state) - stateOrder.indexOf(y.state) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
     || x.name.localeCompare(y.name, "tr"));
@@ -680,7 +682,8 @@ export type SetupStep = {id: SetupStepId; state: "done" | "missing" | "waiting" 
 export type SetupChecklist = {steps: SetupStep[]; done: number; counted: number; percent: number | null; complete: boolean};
 /**
  * Panel kurulumu adımları: mağaza; seçili dönemin satış satırlarında eksik alış maliyeti, kargo ve komisyon (kokpit özeti);
- * vadesi girilmemiş bağlı mağaza; bu ayın gerçek veya planlı gideri; stoklu fiziki kartlarda tedarik fiyatı ve süresi.
+ * vadesi girilmemiş bağlı mağaza; bu ayın gerçek veya planlı gideri; son 30 günde satışı olan stoklu fiziki üründe tedarik
+ * fiyatı ve süresi (#84: atıl ürün sayılmaz; stok yeterliliği okunamadıysa `cards` null ve adım "unknown").
  * Mağaza yoksa diğer adımlar bekler. Okunamayan kaynak (null) `unknown` olur. Yüzde aşağı yuvarlanır (eksik varken %100 olmaz).
  */
 export function setupChecklist({stores, missing, terms, expenses, cards, month}: {
@@ -688,7 +691,8 @@ export function setupChecklist({stores, missing, terms, expenses, cards, month}:
   missing: {cost: number; shipping: number; commission: number} | null;
   terms: Pick<PayoutTerm, "channel" | "account">[] | null;
   expenses: BusinessExpense[] | null;
-  cards: {quantity: number; replacementCost?: number | null; leadDays?: number | null}[];
+  /** Stok yeterliliği kalemleri (`units` penceredeki net satış); okunamadıysa null. */
+  cards: {quantity: number; units: number; replacementCost?: number | null; leadDays?: number | null}[] | null;
   /** Türkiye saatine göre bu ay (YYYY-MM). */
   month: string;
 }): SetupChecklist {
@@ -703,7 +707,7 @@ export function setupChecklist({stores, missing, terms, expenses, cards, month}:
       step("commission", missing && missing.commission),
       step("terms", terms && stores.filter(s => !terms.some(t => t.channel === s.channel && t.account === s.label)).length),
       step("expenses", expenses && (monthExpenses(expenses, month).length ? 0 : 1)),
-      step("supply", cards.filter(c => c.quantity > 0 && (c.replacementCost == null || c.leadDays == null)).length),
+      step("supply", cards && cards.filter(c => c.quantity > 0 && c.units > 0 && (c.replacementCost == null || c.leadDays == null)).length),
     ];
   const done = steps.filter(s => s.state === "done").length;
   const counted = done + steps.filter(s => s.state === "missing").length;

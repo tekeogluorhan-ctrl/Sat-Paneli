@@ -518,7 +518,7 @@ test("#70 işletme ayı ve nakit: planlı gider net kâra ve ayın ilk haftasın
 function istanbulMonth(time: number) { return new Date(time + 3 * 3_600_000).toISOString().slice(0, 7); }
 
 // ── #71 sipariş önerisi ──
-import { reorderSafetyDays } from "../lib/commerce/insights";
+import { coverageStates, reorderSafetyDays } from "../lib/commerce/insights";
 
 test("#71 sipariş önerisi: hedef, öneri, Hemen ve en geç tarih; tedarik fiyatı / alış maliyeti / maliyet yok", () => {
   assert.equal(reorderSafetyDays, 7);
@@ -567,6 +567,21 @@ test("#71 sipariş önerisi: hedef, öneri, Hemen ve en geç tarih; tedarik fiya
   assert.equal(short.items[0].reorder, null, "pencere 7 günden kısa: hız bilinmiyor");
 });
 
+test("#84 Sipariş zamanı: 14 günden fazla yeten ama önerisi olan ürün 'Yeterli' değildir; Az/Kritik ve önerisiz ürün değişmez", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}];
+  const windows: CoverageWindow[] = [{channel: "trendyol", account: accounts.trendyol, syncedAt: now - 3_600_000, from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false}];
+  // 30 günde 60 adet → 2/gün; tedarik 10 gün → hedef 34.
+  const rows = salesLineReport({shipments: [pkg("trendyol", "2026-11-20", line("EV-207", 60, 1))], products: [], entries: [], commission: () => undefined}).rows;
+  const run = (quantity: number, leadDays: number | null = 10) =>
+    stockCoverage({rows, cards: [{id: "1", sku: "EV-207", name: "Kupa", quantity, unitCost: 100, leadDays}], stores, windows, now});
+  const order = run(33); // 16,5 gün yeter ama hedef 34 → 1 adet öneri
+  assert.deepEqual([order.items[0].state, order.counts.order, order.counts.ok, order.reorder.count], ["order", 1, 0, 1]);
+  assert.equal(coverageStates.order, "Sipariş zamanı");
+  assert.equal(run(40).items[0].state, "ok", "önerisi olmayan ürün Yeterli");
+  assert.equal(run(33, null).items[0].state, "ok", "tedarik süresi yoksa öneri yok, durum Yeterli");
+  assert.equal(run(20).items[0].state, "low", "10 gün yeten ürün Az kalır (önerisi olsa da)");
+});
+
 test("#71 tedarik süresi komutu: 1–180 gün tam sayı veya temizleme", () => {
   const base = {action: "set-lead-time", id: crypto.randomUUID(), revision: crypto.randomUUID()};
   for (const leadDays of [1, 180, null]) assert.equal(directCommand.safeParse({...base, leadDays}).success, true, String(leadDays));
@@ -612,7 +627,7 @@ test("#73 panel kurulumu: yedi adım, yüzde tamamlanan / hesaplanabilen, bekley
     channel: null, account: null, sku: null, currency: "TRY", amount: 4_000_00, note: "Kira", recurring});
   const full = {stores, missing: {cost: 0, shipping: 0, commission: 0},
     terms: stores.map(s => ({channel: s.channel, account: s.label})), expenses: [expense("2026-12", false)],
-    cards: [{quantity: 5, replacementCost: 32_000, leadDays: 14}], month: "2026-12"};
+    cards: [{quantity: 5, units: 4, replacementCost: 32_000, leadDays: 14}], month: "2026-12"};
   const ok = setupChecklist(full);
   assert.deepEqual(ok.steps.map(s => s.id), ["store", "cost", "shipping", "commission", "terms", "expenses", "supply"]);
   assert.deepEqual([ok.done, ok.counted, ok.percent, ok.complete], [7, 7, 100, true]);
@@ -636,11 +651,14 @@ test("#73 panel kurulumu: yedi adım, yüzde tamamlanan / hesaplanabilen, bekley
   assert.deepEqual(setupChecklist({...full, expenses: [expense("2026-11", false)]}).steps[5], {id: "expenses", state: "missing", count: 1});
   assert.equal(setupChecklist({...full, month: "2027-01", expenses: [expense("2026-12", true)]}).steps[5].state, "done", "yıl sınırı");
 
-  // Stoksuz kart tedarik adımına sayılmaz; stoklu kartta fiyat veya süre eksikse sayılır.
-  const supply = setupChecklist({...full, cards: [{quantity: 0, replacementCost: null, leadDays: null}, {quantity: 2, replacementCost: 100, leadDays: null},
-    {quantity: 1, leadDays: 7}, {quantity: 4, replacementCost: 100, leadDays: 7}]});
+  // Stoksuz kart tedarik adımına sayılmaz; stoklu kartta fiyat veya süre eksikse sayılır. #84: satışı olmayan (atıl) kart
+  // sayılmaz; stok yeterliliği okunamadıysa adım "unknown".
+  const supply = setupChecklist({...full, cards: [{quantity: 0, units: 3, replacementCost: null, leadDays: null}, {quantity: 2, units: 1, replacementCost: 100, leadDays: null},
+    {quantity: 1, units: 5, leadDays: 7}, {quantity: 4, units: 2, replacementCost: 100, leadDays: 7}, {quantity: 9, units: 0, replacementCost: null, leadDays: null}]});
   assert.deepEqual(supply.steps[6], {id: "supply", state: "missing", count: 2});
-  assert.equal(setupChecklist({...full, cards: [{quantity: 0, replacementCost: null, leadDays: null}]}).steps[6].state, "done");
+  assert.equal(setupChecklist({...full, cards: [{quantity: 0, units: 0, replacementCost: null, leadDays: null}]}).steps[6].state, "done");
+  assert.equal(setupChecklist({...full, cards: [{quantity: 6, units: 0, replacementCost: null, leadDays: null}]}).steps[6].state, "done", "atıl ürün sayılmaz");
+  assert.equal(setupChecklist({...full, cards: null}).steps[6].state, "unknown");
 
   // Okunamayan kaynak: adım "unknown", yüzdeye katılmaz; kalanlar tamamsa %100 olur ama kurulum tamam sayılmaz.
   const unknown = setupChecklist({...full, missing: null, terms: null, expenses: null});

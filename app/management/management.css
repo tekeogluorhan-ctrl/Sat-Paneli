@@ -114,6 +114,16 @@
 }
 
 .management-coverage b {color:#fff}
+/* Kârlılık özeti (#84): tek Net kâr, tamlık rozeti ve açılır hesap dökümü. */
+.management-coverage {grid-template-columns:minmax(0,auto) auto}
+.management-coverage p {margin:0}
+.management-breakdown {border-top:1px solid #e5d9fc41;padding-top:12px;color:#e2d9f3;font-size:.875rem}
+.management-breakdown summary {cursor:pointer;font-weight:650;color:#fff;width:fit-content}
+.management-breakdown p {margin:8px 0 6px}
+.management-breakdown dl {display:grid;gap:4px;margin:0;max-width:420px}
+.management-breakdown dl div {display:flex;justify-content:space-between;gap:12px}
+.management-breakdown dd {margin:0;font-variant-numeric:tabular-nums;color:#fff}
+.management-breakdown-total {border-top:1px solid #e5d9fc41;padding-top:4px;font-weight:700}
 .management-coverage progress {
   width:100%;
   height:6px;

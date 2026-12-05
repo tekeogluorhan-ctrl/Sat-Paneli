@@ -12,8 +12,8 @@ import { HowCalculated } from "./management/insight-ui";
 
 export type CoverageSource = {status: "loading"} | {status: "error"; message: string} | {status: "unavailable"; message: string} |
   {status: "ready"; coverage: StockCoverage};
-const tone: Record<CoverageState, "warn" | "ok" | undefined> = {out: "warn", critical: "warn", low: "warn", idle: undefined, ok: "ok", unknown: undefined};
-// "Sipariş ver" (#71) durum değil, önerisi olan ürünlerin süzgecidir.
+const tone: Record<CoverageState, "warn" | "ok" | undefined> = {out: "warn", critical: "warn", low: "warn", order: "warn", idle: undefined, ok: "ok", unknown: undefined};
+// "Sipariş ver" (#71) durum değil, önerisi olan ürünlerin süzgecidir; "Sipariş zamanı" durumu (#84) bu süzgecin içindedir.
 const filters = ["all", "reorder", "out", "critical", "low", "idle", "ok", "unknown"] as const;
 export type CoverageFilter = (typeof filters)[number];
 
