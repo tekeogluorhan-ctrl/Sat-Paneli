@@ -4,7 +4,7 @@
 // satır kümesi, dönem ve para birimi. Sipariş ve stok sayıları kendi kapsamlarından gelir. Veri okunamadığında
 // finansal alan arızayı gösterir ve tutar üretmez. Her sayı `onOpen` ile ilgili filtreli listeyi açar.
 import type { ReactNode } from "react";
-import { Archive, Banknote, CircleAlert, ClipboardCheck, Gauge, GitCompareArrows, PackageOpen, ReceiptText, ShoppingCart, TrendingDown, Truck, Package, Undo2, Wallet, ChevronRight } from "lucide-react";
+import { Archive, Banknote, CircleAlert, CircleCheck, ClipboardCheck, Gauge, GitCompareArrows, PackageOpen, ReceiptText, ShoppingCart, TrendingDown, Truck, Package, Undo2, Wallet, ChevronRight } from "lucide-react";
 import type { TodoRule } from "@/lib/commerce/insights";
 import { countText, dateTime } from "@/lib/commerce/model";
 import { money, signClass } from "@/lib/commerce/profit";
@@ -63,6 +63,16 @@ export function Cockpit({finance, onRetry, currency, period, openOrders, stockDi
   const s = finance.status === "ready" ? finance.summary : null;
   const lines = (focus: SalesLineFocus) => () => onOpen({kind: "lines", focus});
   const profit = s?.profit;
+  const todo = [
+    openOrders > 0 && <Item key="orders" icon={PackageOpen} label="Hazırlanacak sipariş" note="Yeni ve hazırlanan · tekil sipariş" value={countText(openOrders)} onClick={() => onOpen({kind: "orders"})}/>,
+    stockDiff > 0 && <Item key="stock" icon={GitCompareArrows} label="Stok farkı" note="Fark görülen ürün kodu" value={countText(stockDiff)} onClick={() => onOpen({kind: "stock"})}/>,
+    lowStock !== undefined && lowStock !== 0 && <Item key="low" icon={Gauge} label="Tükenmek üzere" note="Tükendi veya 7 gün içinde bitecek fiziki ürün" value={lowStock === null ? "…" : countText(lowStock)}
+      onClick={() => onOpen({kind: "coverage"})}/>,
+    s ? s.loss.rows > 0 && <Item key="loss" icon={TrendingDown} label="Zarar eden satış satırı" onClick={lines("loss")} value={countText(s.loss.rows)}
+      note={<>{money(s.loss.amount, currency)}{s.loss.estimated ? <> · <span className="sales-line-badge">{countText(s.loss.estimated)} tahmini</span></> : null}</>}/>
+      : <li key="loss"><Problem finance={finance}/></li>,
+    ...(rules ?? []).map(r => <RuleItem key={r.kind} rule={r} onOpen={onOpen}/>),
+  ].filter(Boolean);
   return <section className="cockpit" aria-label="Genel bakış kokpiti">
     <article className="panel cockpit-area cockpit-profit" aria-labelledby="cockpit-profit-title">
       <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><Wallet size={18}/></span>
@@ -79,16 +89,9 @@ export function Cockpit({finance, onRetry, currency, period, openOrders, stockDi
     <article className="panel cockpit-area cockpit-todo" aria-labelledby="cockpit-todo-title">
       <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><ClipboardCheck size={18}/></span>
         <div><h2 id="cockpit-todo-title">Bugün yapılacaklar</h2><p>Bekleyen işler ve dikkat isteyen kayıtlar</p></div></div>
-      <ul className="cockpit-list">
-        <Item icon={PackageOpen} label="Hazırlanacak sipariş" note="Yeni ve hazırlanan · tekil sipariş" value={countText(openOrders)} onClick={() => onOpen({kind: "orders"})}/>
-        <Item icon={GitCompareArrows} label="Stok farkı" note="Fark görülen ürün kodu" value={countText(stockDiff)} onClick={() => onOpen({kind: "stock"})}/>
-        {lowStock !== undefined && <Item icon={Gauge} label="Tükenmek üzere" note="Tükendi veya 7 gün içinde bitecek fiziki ürün" value={lowStock === null ? "…" : countText(lowStock)}
-          onClick={() => onOpen({kind: "coverage"})}/>}
-        {s ? <Item icon={TrendingDown} label="Zarar eden satış satırı" onClick={lines("loss")} value={countText(s.loss.rows)}
-          note={<>{s.loss.rows ? money(s.loss.amount, currency) : "Zarar eden satır yok"}{s.loss.estimated ? <> · <span className="sales-line-badge">{countText(s.loss.estimated)} tahmini</span></> : null}</>}/>
-          : <li><Problem finance={finance}/></li>}
-        {rules?.map(r => <RuleItem key={r.kind} rule={r} onOpen={onOpen}/>)}
-      </ul>
+      {/* #85: sayısı 0 olan madde gizli; okunuyor ("…") ve okunamayan madde gizlenmez. Hepsi 0 ise boş durum. */}
+      {todo.length ? <ul className="cockpit-list">{todo}</ul>
+        : <p className="cockpit-empty" data-cockpit="todo-empty"><CircleCheck size={17} aria-hidden="true"/>Bugün acil iş yok</p>}
     </article>
     <article className="panel cockpit-area cockpit-missing" aria-labelledby="cockpit-missing-title">
       <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><CircleAlert size={18}/></span>

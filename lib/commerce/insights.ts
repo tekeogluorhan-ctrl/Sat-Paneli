@@ -675,20 +675,20 @@ export function todoRules({cash, coverage, returns}: {cash: CashForecast | null;
 
 // ── Panel kurulumu (#73) ───────────────────────────────────────────────────────────────────────────────────────
 
-export const setupStepIds = ["store", "cost", "shipping", "commission", "terms", "expenses", "supply"] as const;
+/** #85: yalnız bir kez yapılan adımlar; satır bazlı gider eksikleri kokpitin "Eksik giderler" kartında kalır. */
+export const setupStepIds = ["store", "terms", "expenses", "supply"] as const;
 export type SetupStepId = typeof setupStepIds[number];
 /** `done` tamam; `missing` `count` eksik; `waiting` mağaza bekleniyor; `unknown` kaynak okunamadı. Yalnız tamam ve eksik yüzdeye katılır. */
 export type SetupStep = {id: SetupStepId; state: "done" | "missing" | "waiting" | "unknown"; count: number};
-export type SetupChecklist = {steps: SetupStep[]; done: number; counted: number; percent: number | null; complete: boolean};
+export type SetupChecklist = {steps: SetupStep[]; done: number; counted: number; percent: number | null; complete: boolean; next: SetupStep | null};
 /**
- * Panel kurulumu adımları: mağaza; seçili dönemin satış satırlarında eksik alış maliyeti, kargo ve komisyon (kokpit özeti);
- * vadesi girilmemiş bağlı mağaza; bu ayın gerçek veya planlı gideri; son 30 günde satışı olan stoklu fiziki üründe tedarik
- * fiyatı ve süresi (#84: atıl ürün sayılmaz; stok yeterliliği okunamadıysa `cards` null ve adım "unknown").
- * Mağaza yoksa diğer adımlar bekler. Okunamayan kaynak (null) `unknown` olur. Yüzde aşağı yuvarlanır (eksik varken %100 olmaz).
+ * Panel kurulumu adımları (#73, #85): mağaza; vadesi girilmemiş bağlı mağaza; bu ayın gerçek veya planlı gideri; son 30 günde
+ * satışı olan stoklu fiziki üründe tedarik fiyatı ve süresi (#84: atıl ürün sayılmaz; stok yeterliliği okunamadıysa `cards`
+ * null ve adım "unknown"). Mağaza yoksa diğer adımlar bekler. Okunamayan kaynak (null) `unknown` olur. Yüzde aşağı yuvarlanır
+ * (eksik varken %100 olmaz). `next` sıradaki eksik adımdır; yoksa null.
  */
-export function setupChecklist({stores, missing, terms, expenses, cards, month}: {
+export function setupChecklist({stores, terms, expenses, cards, month}: {
   stores: {channel: Channel; label: string}[];
-  missing: {cost: number; shipping: number; commission: number} | null;
   terms: Pick<PayoutTerm, "channel" | "account">[] | null;
   expenses: BusinessExpense[] | null;
   /** Stok yeterliliği kalemleri (`units` penceredeki net satış); okunamadıysa null. */
@@ -702,16 +702,14 @@ export function setupChecklist({stores, missing, terms, expenses, cards, month}:
     ? setupStepIds.map(id => id === "store" ? {id, state: "missing", count: 1} : {id, state: "waiting", count: 0})
     : [
       step("store", 0),
-      step("cost", missing && missing.cost),
-      step("shipping", missing && missing.shipping),
-      step("commission", missing && missing.commission),
       step("terms", terms && stores.filter(s => !terms.some(t => t.channel === s.channel && t.account === s.label)).length),
       step("expenses", expenses && (monthExpenses(expenses, month).length ? 0 : 1)),
       step("supply", cards && cards.filter(c => c.quantity > 0 && c.units > 0 && (c.replacementCost == null || c.leadDays == null)).length),
     ];
   const done = steps.filter(s => s.state === "done").length;
   const counted = done + steps.filter(s => s.state === "missing").length;
-  return {steps, done, counted, percent: counted ? Math.floor(100 * done / counted) : null, complete: done === steps.length};
+  return {steps, done, counted, percent: counted ? Math.floor(100 * done / counted) : null, complete: done === steps.length,
+    next: steps.find(s => s.state === "missing") ?? null};
 }
 
 // ── Veri tamlığı (#74) ─────────────────────────────────────────────────────────────────────────────────────────

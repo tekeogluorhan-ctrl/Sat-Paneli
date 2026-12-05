@@ -322,7 +322,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 
 ## Panel kurulumu (#73)
 
-- **Hesap:** `setupChecklist` (`lib/commerce/insights.ts`): yedi adım — mağaza bağlandı; kokpit özetinin (`cockpitSummary.missing`, seçili dönem ve para birimi) eksik alış maliyeti, kargo ve komisyon satırları; vadesi girilmemiş bağlı mağaza (kanal + hesap); bu ayın gerçek veya planlı (#70) gideri; stoklu (adet > 0) fiziki kartta tedarik fiyatı (#56) veya tedarik süresi (#71) eksikliği. Mağaza yoksa diğer adımlar `waiting`; okunamayan kaynak `unknown`. Yüzde = tamam ÷ (tamam + eksik), aşağı yuvarlanır; yedi adım tamamsa `complete`.
+- **Hesap:** `setupChecklist` (`lib/commerce/insights.ts`): yedi adım (#85 ile dört adıma indi, aşağıya bakın) — mağaza bağlandı; kokpit özetinin (`cockpitSummary.missing`, seçili dönem ve para birimi) eksik alış maliyeti, kargo ve komisyon satırları; vadesi girilmemiş bağlı mağaza (kanal + hesap); bu ayın gerçek veya planlı (#70) gideri; stoklu (adet > 0) fiziki kartta tedarik fiyatı (#56) veya tedarik süresi (#71) eksikliği. Mağaza yoksa diğer adımlar `waiting`; okunamayan kaynak `unknown`. Yüzde = tamam ÷ (tamam + eksik), aşağı yuvarlanır; yedi adım tamamsa `complete`.
 - **Veri:** Kural maddeleriyle (#72) aynı salt okunur vade ve gider okuması; ek istek yoktur. Örnek veride (`demoMode`) kart gösterilmez.
 - **Ekran:** `app/setup.tsx` `SetupCard`, Genel bakışta kokpitin altında. Bağlantılar: Kanal ayarları; Satış satırları (Eksik alış maliyeti / satıcı kargosu / komisyon, kokpit dönemi); Nakit (Mağaza ödeme vadeleri); İşletme; Ürünler ve stok · Stok yeterliliği. Tamamlanınca tek satır "Kurulum tamam".
 - Dikkat / açık kalan: #80 (#72) ve öncesi (#76–#79, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
@@ -349,3 +349,11 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Kurulum tedarik adımı:** `setupChecklist` `cards` olarak stok yeterliliği kalemlerini alır; yalnız penceresinde satışı olan (`units > 0`) stoklu ürün sayılır. Stok yeterliliği okunamadıysa adım "Okunamadı".
 - **Kanal dağılımı:** Genel bakış satış dağılımında seçili para biriminde satışı olmayan kanal satırı gösterilmez; kanalın dönemde başka para biriminde satışı varsa "Shopify satışları USD para biriminde · USD tutarlarını göster" notu panelin para birimini değiştirir. Para birimleri birleştirilmez.
 - Dikkat / açık kalan: #83 (#75) ve öncesi (#76–#82, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## Genel bakış sadeleştirme (#85)
+
+- **Kurulum dört adım:** `setupStepIds` = mağaza, ödeme vadeleri, bu ayın gideri, tedarik bilgisi — yalnız bir kez yapılan kullanıcı girdileri. Alış maliyeti, kargo ve komisyon satır eksikleri kurulumda değil, kokpitin "Eksik giderler" kartındadır; `setupChecklist` artık kokpit özetini almaz. `SetupChecklist.next` listedeki ilk eksik adımdır (bekleyen ve okunamayan adım sıradaki olmaz).
+- **Kurulum kartı:** Eksik varken tek satır: "Kurulum %N · Sıradaki: <eylem> (durum) →" ve "Adımları göster". Satır sıradaki adımın yerini açar; adım listesi istenince açılır. Açık/kapalı yalnız bileşen durumudur, kaydedilmez. Tamamsa "Kurulum tamam".
+- **Bugün yapılacaklar:** Sayısı 0 olan madde (hazırlanacak sipariş, stok farkı, tükenmek üzere, zarar eden satır) gösterilmez; okunuyor ("…") ve okunamayan madde gösterilir. Gösterilecek madde yoksa "Bugün acil iş yok".
+- **Metrik kartları:** Genel bakışta yalnız Sipariş tutarı ve Sipariş sayısı; Hazırlanacak sipariş ve Stok farkı yalnız Bugün yapılacaklar'dadır.
+- Dikkat / açık kalan: #90 (#84) ve öncesi (#76–#83, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
