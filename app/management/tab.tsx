@@ -150,9 +150,8 @@ function ReportSummary({summary,currency,period,demo,onComplete}:{
         <strong data-loss={summary.net!==null&&summary.net<0} data-summary="net">{value(summary.net,currency)}</strong>
         <small><b>{percent(summary.margin)} marj</b>{summary.estimated?countText(summary.estimated)+" satırda komisyon orandan hesaplandı":"Komisyon ve satıcı kargosu sonrası"}</small>
       </div>
-      <div className="management-coverage" data-summary="coverage">
+      <div className="management-coverage" data-summary="coverage" data-lines={summary.computed+"/"+summary.total}>
         <Completeness known={summary.computed} total={summary.total} onComplete={onComplete}/>
-        <p>{countText(summary.computed)} / {countText(summary.total)} satır hesaplandı</p>
       </div>
       {summary.computed>0&&<details className="management-breakdown">
         <summary>Hesap dökümü</summary>

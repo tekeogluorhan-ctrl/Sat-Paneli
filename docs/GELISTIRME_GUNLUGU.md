@@ -668,3 +668,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Görünümler arası tutarlılık (#75)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #82 (#74), #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #84 Kâr ve stok tutarlılığı · PR #90 · Yazan: Claude
+- Ne değişti:
+  - Kârlılık (özet, sıralama, sipariş listesi, ayrıntı) kârı satış satırı kuralından alır; aynı dönemde Genel bakış ve Kârlılık aynı Net kârı gösterir (demo: ₺652,40, önceden Kârlılık ₺707,40). Özette tek Net kâr, tamlık rozeti ve hesap dökümü; "Bilinen" etiketleri kalktı.
+  - Stok yeterliliğinde "Sipariş zamanı" durumu; Birleşik envanter "İlan stoğu düşük / İlanı tükenen"; kurulumun tedarik adımı yalnız satan ürünleri sayar (demo: 10 → 3); kanal dağılımında ₺0 kanal yerine para birimi notu.
+  - Testler: `tests/consistency.test.ts` 1 yeni test (Kârlılık = kokpit = Dönemler, TRY ve USD, tam iade kargo zararı, döküm), `tests/insights.test.ts` 1 yeni test ve kurulum testi güncellendi; demo E2E Kârlılık = kokpit, rozet, döküm, Sipariş zamanı, ilan süzgeçleri, kanal dağılımı para birimi (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kâr ve stok tutarlılığı (#84)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #83 (#75), #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.

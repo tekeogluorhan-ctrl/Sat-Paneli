@@ -117,6 +117,8 @@
 /* Kârlılık özeti (#84): tek Net kâr, tamlık rozeti ve açılır hesap dökümü. */
 .management-coverage {grid-template-columns:minmax(0,auto) auto}
 .management-coverage p {margin:0}
+.management-coverage .completeness {color:#79551e}
+.management-coverage .completeness[data-complete] {color:#357047}
 .management-breakdown {border-top:1px solid #e5d9fc41;padding-top:12px;color:#e2d9f3;font-size:.875rem}
 .management-breakdown summary {cursor:pointer;font-weight:650;color:#fff;width:fit-content}
 .management-breakdown p {margin:8px 0 6px}
