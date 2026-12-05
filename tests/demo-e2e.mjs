@@ -693,6 +693,8 @@ async function run(label, options) {
   await returnStores.locator("tbody tr").first().waitFor();
   const pct = (t) => { const m = (t ?? "").match(/%(\d+)(?:,(\d+))?/); return m ? Number(m[1] + "." + (m[2] ?? "0")) : NaN; };
   const storeRows = returnStores.locator("tbody tr:not(.insight-total)");
+  // Hücrenin ilk metin düğümü iade adedidir; altındaki "N tam · M kısmi" ayrı satırdır.
+  const firstCount = async (row) => Number(await row.locator("td[data-label='İade adedi']").evaluate(td => td.childNodes[0]?.textContent ?? "0"));
   const storeRates = {};
   let storeShipping = 0, storeReturned = 0;
   for (let i = 0; i < await storeRows.count(); i++) {
@@ -700,7 +702,7 @@ async function run(label, options) {
     storeRates[/Trendyol/.test(name) ? "Trendyol" : /Hepsiburada/.test(name) ? "Hepsiburada" : name] = pct(await text(row.locator("td[data-label='İade oranı']")));
     const ship = lira(squash(await row.locator("td[data-label='İade kargo zararı']").textContent()));
     if (Number.isFinite(ship)) storeShipping += ship;
-    storeReturned += Number((await text(row.locator("td[data-label='İade adedi']"))).match(/^\d+/)?.[0] ?? 0);
+    storeReturned += await firstCount(row);
   }
   const returnLine = squash(await returnStores.locator(".insight-coverage").textContent());
   const totalShipping = lira(returnLine.match(/İade kargo zararı:\s*(−?₺[\d.,]+)/)?.[1]);
@@ -714,7 +716,7 @@ async function run(label, options) {
   let ruleOk = await returnRows.count() === Math.min(returnedCount, 20) && highCount >= 1, badges = 0, rowsReturned = 0;
   for (let i = 0; i < await returnRows.count(); i++) {
     const row = returnRows.nth(i), head = squash(await row.locator("th").textContent());
-    const returned = Number((await text(row.locator("td[data-label='İade adedi']"))).match(/^\d+/)?.[0]), rate = pct(await text(row.locator("td[data-label='İade oranı']")));
+    const returned = await firstCount(row), rate = pct(await text(row.locator("td[data-label='İade oranı']")));
     const avg = storeRates[/Trendyol/.test(head) ? "Trendyol" : "Hepsiburada"], high = await row.locator(".insight-badge[data-tone='warn']").count() === 1;
     const expected = returned >= 2 && rate >= 10 && rate >= 1.5 * avg - 0.01;
     if (high !== expected || returned < 1) ruleOk = false;
