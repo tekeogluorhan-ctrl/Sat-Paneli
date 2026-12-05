@@ -6,6 +6,7 @@ import { type Channel, type Connected, type Snapshot } from "./model";
 import { loadChannel, PanelError, validateCredentials } from "./providers";
 import { bookShopSales } from "./physical-stock";
 import { seal, unseal } from "./vault";
+import { archiveOrders, forgetOrders } from "./history-store";
 
 const owned = (owner: string, channel: Channel, label?: string) =>
   and(eq(channels.owner,owner),eq(channels.channel,channel),label===undefined?undefined:eq(channels.label,label));
@@ -49,19 +50,23 @@ export async function connect(owner: string, channel: Channel, values: unknown) 
   if (exists) throw new PanelError("Bu mağaza zaten bağlı. Güncel kayıtları almak için verileri yenileyin.",409);
   const secret = await seal(c,env.CHANNEL_VAULT_KEY,owner,channel);
   const snapshot = await loadChannel(channel,c);
-  const revision = crypto.randomUUID();
+  const revision = crypto.randomUUID(), syncedAt = Date.now();
   const [saved] = await db.batch([
     db.insert(channels).values({owner,channel,label:c.account,secret,snapshot:JSON.stringify(snapshot),
-      revision,syncedAt:Date.now()}).onConflictDoNothing().returning({revision:channels.revision}),
+      revision,syncedAt}).onConflictDoNothing().returning({revision:channels.revision}),
     bookShopSales(db,owner,channel,c.account,revision,snapshot),
+    ...archiveOrders(db,owner,channel,c.account,revision,snapshot,syncedAt),
   ]);
   if (!saved.length) throw changed();
 }
 export async function updateChannel(owner: string, channel: Channel, revision: string, remove: boolean, account?: string) {
   const db=getDb(), condition=and(owned(owner,channel,account),eq(channels.revision,revision));
   if (remove) {
-    const result = await db.delete(channels).where(condition).returning({id:channels.revision}).get();
-    if (!result) throw changed();
+    const [result] = await db.batch([
+      db.delete(channels).where(condition).returning({id:channels.revision}),
+      ...forgetOrders(db,owner,channel),
+    ]);
+    if (!result.length) throw changed();
     return;
   }
   const row = await db.select({secret:channels.secret,label:channels.label}).from(channels).where(condition).get();
@@ -76,11 +81,12 @@ export async function updateChannel(owner: string, channel: Channel, revision: s
     await db.update(channels).set({error:message}).where(condition);
     throw err;
   }
-  const nextRevision=crypto.randomUUID();
+  const nextRevision=crypto.randomUUID(), syncedAt=Date.now();
   const [saved] = await db.batch([
-    db.update(channels).set({snapshot:JSON.stringify(snapshot),revision:nextRevision,error:null,syncedAt:Date.now()})
+    db.update(channels).set({snapshot:JSON.stringify(snapshot),revision:nextRevision,error:null,syncedAt})
       .where(condition).returning({id:channels.revision}),
     bookShopSales(db,owner,channel,row.label,nextRevision,snapshot),
+    ...archiveOrders(db,owner,channel,row.label,nextRevision,snapshot,syncedAt),
   ]);
   if (!saved.length) throw changed();
   return nextRevision;

@@ -1,0 +1,63 @@
+/* Karar görünümleri (#52 ve sonrası): Dönemler ve diğer analiz panelleri. Üretim ve statik demo aynı stilleri kullanır. */
+.insight {display:grid;gap:14px;min-width:0}
+.insight h2,.insight h3 {margin:0;color:var(--ink)}
+.insight-controls,.insight-table-panel {padding:16px 18px;display:grid;gap:12px;min-width:0}
+.insight-head h2 {display:flex;align-items:center;gap:8px;font-size:1.12rem}
+.insight-head h2 svg {color:var(--purple)}
+.insight-head p {margin:4px 0 0;color:var(--muted);font-size:.88rem;max-width:72ch;line-height:1.45}
+.insight-filters {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.insight-dates {display:flex;flex-wrap:wrap;gap:12px}
+.insight-dates fieldset {border:1px solid var(--line);border-radius:12px;padding:8px 12px 10px;display:flex;flex-wrap:wrap;gap:10px;margin:0}
+.insight-dates legend {font-size:.8rem;font-weight:650;color:var(--muted);padding:0 4px}
+.insight-dates label {display:grid;gap:4px;font-size:.8rem;color:var(--muted)}
+.insight-dates input {font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:6px 8px;min-height:36px}
+.insight-periods {margin:0;font-size:.9rem;color:var(--ink)}
+.insight-hint {margin:0;font-size:.8rem;color:var(--muted);line-height:1.45}
+.insight-hint svg {vertical-align:-2px}
+.insight-coverage {margin:0;display:flex;flex-wrap:wrap;gap:4px 16px;font-size:.82rem;color:var(--muted)}
+.insight-coverage b {color:var(--ink);font-weight:650}
+.insight-muted {color:var(--muted);font-size:.88rem}
+.insight-scroll {width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.insight-table {width:100%;border-collapse:collapse;font-size:.88rem;min-width:520px}
+.insight-table th,.insight-table td {text-align:right;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;font-variant-numeric:tabular-nums}
+.insight-table th:first-child {text-align:left}
+.insight-table thead th {font-size:.78rem;color:var(--muted);font-weight:650;white-space:nowrap;background:#f8f8fb;border-block:1px solid #ededf3}
+.insight-table tbody th {background:var(--surface);border-block:0;border-bottom:1px solid var(--line);white-space:normal;font-size:.86rem}
+.insight-table thead th small,.insight-table th small,.insight-table td small {display:block;font-size:.74rem;font-weight:500;color:var(--muted);margin-top:3px;white-space:normal}
+.insight-table tbody th {font-weight:600;color:var(--ink)}
+/* Dar ekranda tablo kendi kabında yatay kayar; ilk sütun (ölçü veya ürün) görünür kalır. */
+.insight-table th:first-child {position:sticky;left:0;z-index:1}
+.insight-table .loss {color:#b42318}
+.insight-table .positive {color:#127a43}
+.insight-table tr[data-flag="true"] th {color:#b42318}
+.insight-chip {min-height:32px;padding:5px 10px;font-size:.8rem}
+.insight-chip[aria-pressed="true"] {background:var(--lav);color:var(--purple);border-color:var(--purple)}
+.insight-chip b {margin-left:4px}
+.insight-badge {display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:.72rem;font-weight:650;background:var(--lav);color:var(--purple);white-space:nowrap}
+.insight-badge[data-tone="warn"] {background:#fdecea;color:#b42318}
+.insight-badge[data-tone="ok"] {background:#e7f6ec;color:#127a43}
+@media (max-width:760px){
+  .insight-controls,.insight-table-panel {padding:14px}
+  .insight-dates fieldset {width:100%}
+  /* Dar ekranda her satır etiketli bir kart olur: başlık tam genişlikte, değerler iki sütunda `data-label` ile. */
+  .insight-table {min-width:0;font-size:.84rem}
+  .insight-table thead {display:none}
+  .insight-table,.insight-table tbody {display:block}
+  .insight-table tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .insight-table tbody th,.insight-table td {padding:0;border:0;text-align:left;position:static}
+  .insight-table tbody th {grid-column:1/-1}
+  .insight-table td[data-label]::before {content:attr(data-label);display:block;font-size:.72rem;font-weight:600;color:var(--muted);margin-bottom:2px}
+}
+
+/* İşletme (#54) */
+.insight-month input {min-height:38px;border:1px solid var(--line, #d9dde3);border-radius:8px;padding:0 10px;font:inherit;background:var(--surface, #fff)}
+.insight-table tr.insight-total th, .insight-table tr.insight-total td {border-top:2px solid var(--line, #d9dde3)}
+.insight-actions {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.insight-actions .btn {min-height:32px;padding:0 10px}
+
+/* Kanallar (#55) */
+.insight-sku {border-top:1px solid var(--line, #d9dde3);padding-top:12px;margin-top:12px}
+.insight-sku h4 {margin:0 0 8px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+.insight-sku h4 small {color:var(--muted, #667085);font-weight:500}
+.insight-table tr[data-best] th, .insight-table tr[data-best] td {background:color-mix(in srgb, #1f9d6b 7%, transparent)}
+.insight-table th .insight-badge {margin-left:6px}
