@@ -64,8 +64,3 @@
   .settlement-line-facts {grid-template-columns:minmax(0,1fr)}
   .settlement-actions .btn {flex:1 1 auto}
 }
-/* Üç görünüm (Kârlılık, Satış satırları, Hakediş) dar ekranda taşmadan eşit paylaşır. */
-@media(max-width:520px) {
-  .management-views {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
-  .management-views button {min-width:0;padding:4px 6px;white-space:normal;line-height:1.2}
-}

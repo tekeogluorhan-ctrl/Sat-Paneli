@@ -21,15 +21,17 @@ export type ReportStore = ReportData & {
   /** Başarılı kayıt yanıtını yerel kayıtlara işler (aynı anahtar ve tarih yerine geçer). */
   saved: (entry: ReportEntry) => void;
 };
+/** Yönetim Raporu görünümleri. Rapor verisini (kural sabitleme dahil) yalnız Kârlılık ve Satış satırları yükler. */
+export type ManagementView = "karlilik" | "satirlar" | "hakedis" | "donemler" | "kanallar" | "iadeler" | "isletme" | "nakit";
 /** Yönetim Raporu'nun son başlattığı yüklemenin girdileri. */
 export type ReportLoadKey = {attempt: number; connections: unknown; mode: ReportMode};
 /**
- * Yönetim Raporu yüklemesi şimdi başlatılmalı mı? Hakediş görünümü rapor verisi kullanmaz ve açıkken yükleme (özellikle
+ * Yönetim Raporu yüklemesi şimdi başlatılmalı mı? Hakediş ve Dönemler (#52) rapor verisi kullanmaz ve açıkken yükleme (özellikle
  * komisyon sabitleyen "pin" yolu) başlatmaz; bu sırada mağaza aktarımı veya deneme değişirse yükleme, Kârlılık ya da
  * Satış satırlarına dönülünce bir kez yapılır (PR #51 4808122929). Aynı girdilerle görünüm değişimi yeniden yüklemez.
  */
-export function reportLoadDue(view: "karlilik" | "satirlar" | "hakedis", last: ReportLoadKey | null, next: ReportLoadKey): boolean {
-  if (view === "hakedis") return false;
+export function reportLoadDue(view: ManagementView, last: ReportLoadKey | null, next: ReportLoadKey): boolean {
+  if (view !== "karlilik" && view !== "satirlar") return false;
   return !last || last.attempt !== next.attempt || last.connections !== next.connections || last.mode !== next.mode;
 }
 async function read(client: PanelClient, view?: "cockpit"): Promise<ManagementReply> {

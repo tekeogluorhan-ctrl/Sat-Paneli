@@ -117,10 +117,13 @@ export function MarketStatsPanel({stats, sample = false}: {stats: MarketStats; s
  * Yeniden alım senaryosu (#27): 1 satış birimi için geçici alış maliyetiyle mevcut satış fiyatındaki birim kâr ve başabaş.
  * Salt okunur ve geçici: girdi kaydedilmez; kayıtlı alış maliyeti, kârlılık kaydı ve mağaza fiyatı değişmez.
  */
-export function RebuyCard({product, physical, catalog, records, result, stats, sample = false}: {
+export function RebuyCard({product, physical, catalog, records, result, stats, sample = false, saveReplacement}: {
   product: Product; physical: Product[]; catalog: Product[]; records: ProfitRecord[] | null; result: MarketResult; stats: MarketStats; sample?: boolean;
+  /** #56: senaryo tutarını kesin bağlı fiziki kartın güncel tedarik fiyatı olarak kaydeder (kullanıcı onayıyla). */
+  saveReplacement?: (card: {id: string; revision: string}, cost: number) => Promise<void>;
 }) {
   const [costText, setCostText] = useState("");
+  const [saving, setSaving] = useState<{step: "idle" | "confirm" | "busy" | "done"; message?: string}>({step: "idle"});
   const listing = listingOf(product);
   const parsed = costText.trim() ? parseMinor(costText) : null;
   const cost = costText.trim() && parsed === null ? "invalid" as const : parsed;
@@ -132,6 +135,14 @@ export function RebuyCard({product, physical, catalog, records, result, stats, s
   const c = listing.currency, ref = link ? null : stats.reference;
   const value = (n: number | null, code = c) => n === null ? "—" : money(n, code);
   const diff = (n: number | null) => n === null ? "—" : (n > 0 ? "+" : n < 0 ? "−" : "") + money(Math.abs(n), c);
+  const card = own && typeof (own as {revision?: unknown}).revision === "string" ? own as Product & {revision: string} : null;
+  const canSave = !!saveReplacement && !!card && typeof cost === "number" && c === physicalCurrency;
+  async function storeReplacement() {
+    if (!saveReplacement || !card || typeof cost !== "number") return;
+    setSaving({step: "busy"});
+    try { await saveReplacement({id: card.id, revision: card.revision}, cost); setSaving({step: "done", message: money(cost, physicalCurrency) + " güncel tedarik fiyatı olarak kaydedildi."}); }
+    catch (e) { setSaving({step: "idle", message: e instanceof Error ? e.message : "Tedarik fiyatı kaydedilemedi."}); }
+  }
   return <section className="panel market-advice market-rebuy" aria-labelledby="market-rebuy-title">
     <div className="market-advice-head">
       <div><h3 id="market-rebuy-title">Yeniden alım senaryosu <SampleTag sample={sample}/></h3>
@@ -152,6 +163,13 @@ export function RebuyCard({product, physical, catalog, records, result, stats, s
       <div><dt>Kayıtlı maliyete göre fark</dt><dd>{diff(s.physicalDiff)}</dd></div>
     </dl>
     {s.reasons.length > 0 && <ul className="market-advice-reasons">{s.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
+    {canSave && saving.step !== "confirm" && saving.step !== "busy" && <div className="market-rebuy-save">
+      <button type="button" className="btn subtle" onClick={() => setSaving({step: "confirm"})}>Tedarik fiyatı olarak kaydet</button></div>}
+    {canSave && (saving.step === "confirm" || saving.step === "busy") && <div className="market-rebuy-save" role="group" aria-label="Tedarik fiyatı onayı">
+      <p>{money(cost as number, physicalCurrency)}, {card!.name} fiziki kartına güncel tedarik fiyatı (KDV hariç, {physicalCurrency}) olarak kaydedilsin mi? Kayıtlı alış maliyeti ve stok adedi değişmez.</p>
+      <button type="button" className="btn primary" disabled={saving.step === "busy"} onClick={() => void storeReplacement()}>{saving.step === "busy" ? "Kaydediliyor…" : "Evet, kaydet"}</button>
+      <button type="button" className="btn subtle" disabled={saving.step === "busy"} onClick={() => setSaving({step: "idle"})}>Vazgeç</button></div>}
+    {saving.message && <p className={saving.step === "done" ? "notice" : "notice warning"} role={saving.step === "done" ? "status" : "alert"}>{saving.message}</p>}
     <p className="market-hint" id="market-rebuy-basis"><Info size={13} aria-hidden="true"/> Senaryo maliyetini {c} olarak, 1 satış biriminin (paketli üründe aynı paketin 1 paketi) tedarik kargosu dahil, Ürün kârlılığı kaydıyla aynı vergi esasında girin. Piyasa referansı ve fiziki alış maliyeti yalnızca karşılaştırma içindir; otomatik KDV veya kur dönüşümü yapılmaz. Satıcı satış kargosu, diğer gider ve komisyon aynı mağaza, para birimi ve SKU kaydından gelir. Hesap geçicidir; kayıtlı maliyet, stok değeri ve mağaza fiyatı değişmez.</p>
   </section>;
 }

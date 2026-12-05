@@ -368,6 +368,38 @@ try {
   assert.equal((await fizProduct()).unitCost,null);
   assert.equal((await direct(costUser,{action:"set-cost",id:fiz.id,revision:(await fizProduct()).revision,unitCost:0})).status,200);
   assert.equal((await fizProduct()).unitCost,0,"açıkça kaydedilen 0,00 TL");
+  // #56: güncel tedarik fiyatı (yerine koyma maliyeti) revizyonlu; kayıtlı maliyet, adet ve satışlar değişmez.
+  const plain=await fizProduct();
+  assert.deepEqual([plain.replacementCost,plain.replacementAt],[null,null]);
+  const setReplacement={action:"set-replacement",id:fiz.id,revision:plain.revision,replacementCost:70000};
+  assert.equal((await direct(null,setReplacement)).status,401);
+  assert.equal((await direct(costUser,setReplacement,"http://wrong.example")).status,403);
+  assert.equal((await direct("beta",setReplacement)).status,409,"başka kullanıcının kaydı");
+  assert.equal((await direct(costUser,{...setReplacement,replacementCost:700.5})).status,400);
+  assert.equal((await fizProduct()).replacementCost,null,"reddedilen istekler değer yazmaz");
+  const replaced=await direct(costUser,setReplacement);
+  assert.equal(replaced.status,200,JSON.stringify(replaced.result));
+  const withReplacement=await fizProduct();
+  assert.deepEqual([withReplacement.replacementCost,withReplacement.unitCost,withReplacement.quantity],[70000,0,9]);
+  assert.ok(Math.abs(withReplacement.replacementAt-Date.now())<60_000,"giriş zamanı kaydedilir");
+  assert.equal((await direct(costUser,setReplacement)).status,409,"eski revizyon");
+  assert.equal((await direct(costUser,{...setReplacement,revision:withReplacement.revision,replacementCost:null})).status,200);
+  assert.deepEqual([(await fizProduct()).replacementCost,(await fizProduct()).replacementAt],[null,null],"temizleme");
+  // #71: tedarik süresi revizyonlu (1–180 gün); adet, maliyet ve tedarik fiyatı değişmez; başka kullanıcı yazamaz.
+  const beforeLead=await fizProduct();
+  assert.equal(beforeLead.leadDays,null);
+  const setLead={action:"set-lead-time",id:fiz.id,revision:beforeLead.revision,leadDays:10};
+  assert.equal((await direct(null,setLead)).status,401);
+  assert.equal((await direct(costUser,setLead,"http://wrong.example")).status,403);
+  assert.equal((await direct("beta",setLead)).status,409,"başka kullanıcının kaydı");
+  for(const leadDays of [0,181,2.5])assert.equal((await direct(costUser,{...setLead,leadDays})).status,400,"tedarik süresi "+leadDays);
+  assert.equal((await fizProduct()).leadDays,null,"reddedilen istekler değer yazmaz");
+  assert.equal((await direct(costUser,setLead)).status,200);
+  const withLead=await fizProduct();
+  assert.deepEqual([withLead.leadDays,withLead.unitCost,withLead.quantity,withLead.replacementCost],[10,0,9,null]);
+  assert.equal((await direct(costUser,setLead)).status,409,"eski revizyon");
+  assert.equal((await direct(costUser,{...setLead,revision:withLead.revision,leadDays:null})).status,200);
+  assert.equal((await fizProduct()).leadDays,null,"temizleme");
 
   const stockUser="inventory-qa";
   async function connectShop(account){
@@ -491,6 +523,137 @@ try {
   assert.equal((await orderDetail(stockUser,{channel:"trendyol",account:"4201",id:"pkg-a"})).status,404);
   assert.equal(orderDetailRequests.length,requests,"yetkisiz istek kanala gitmez");
 
+  // #52: kalıcı sipariş geçmişi. Bağlantı ve yenileme aynı batch'te arşivler, yeniden yenileme çoğaltmaz, aktarımdan düşen
+  // paket son bilinen hâliyle kalır, kaldırma geçmişi siler; okuma salt okunur ve oturum sahibine sınırlıdır.
+  const historyRows=async (owner,account)=>(await db.prepare("SELECT order_id,status,payload FROM order_history WHERE owner=? AND account=? ORDER BY order_id")
+    .bind(owner,account).all()).results;
+  const historyWindows=async owner=>(await db.prepare("SELECT count(*) AS count FROM order_history_windows WHERE owner=?").bind(owner).first()).count;
+  assert.deepEqual((await historyRows(detailUser,"4201")).map(r=>[r.order_id,r.status]),[["pkg-a","delivered"],["pkg-b","shipped"]]);
+  assert.deepEqual((await historyRows(detailUser,"4202")).map(r=>r.order_id),["pkg-c"]);
+  assert.equal(JSON.parse((await historyRows(detailUser,"4201"))[0].payload).account,undefined,"geçmiş kaydı hesap alanını taşımaz");
+  assert.equal(await historyWindows(detailUser),2);
+  const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
+  const history=(user,start=today,end=today)=>api(user,undefined,origin,"management?"+new URLSearchParams({view:"history",start,end}));
+  assert.equal((await history(null)).status,401);
+  assert.equal((await history(detailUser,"2025-01-01",today)).status,400,"400 günden uzun aralık");
+  assert.equal((await history(detailUser,today,"2026-01-01")).status,400,"bitiş başlangıçtan önce");
+  assert.equal((await history(detailUser,"2026-13-01",today)).status,400);
+  const factsBefore=await facts(detailUser);
+  const read=await history(detailUser);
+  assert.equal(read.status,200,JSON.stringify(read.result));
+  assert.deepEqual(read.result.orders.map(o=>[o.account,o.id]).sort(),[["4201","pkg-a"],["4201","pkg-b"],["4202","pkg-c"]]);
+  assert.equal(read.result.windows.length,2);
+  assert.equal(read.result.partial,false);
+  assert.equal(Object.keys(read.result.revisions).length,2);
+  assert.equal(await facts(detailUser),factsBefore,"geçmiş okuması komisyon kuralını sabitlemez");
+  assert.deepEqual((await history("beta")).result.orders,[],"başka kullanıcının geçmişi okunamaz");
+  const storeOf=async account=>(await links(detailUser)).result.channels.find(c=>c.label===account);
+  shopFixtures.get("4201").orders=[tracked("4201","pkg-a","Delivered"),tracked("4201","pkg-b","Delivered")];
+  assert.equal((await links(detailUser,{action:"sync",channel:"trendyol",account:"4201",revision:(await storeOf("4201")).revision})).status,200);
+  assert.deepEqual((await historyRows(detailUser,"4201")).map(r=>[r.order_id,r.status]),[["pkg-a","delivered"],["pkg-b","delivered"]],"yenileme çoğaltmaz, durumu günceller");
+  shopFixtures.get("4201").orders=[tracked("4201","pkg-a","Delivered")];
+  assert.equal((await links(detailUser,{action:"sync",channel:"trendyol",account:"4201",revision:(await storeOf("4201")).revision})).status,200);
+  assert.deepEqual((await historyRows(detailUser,"4201")).map(r=>r.order_id),["pkg-a","pkg-b"],"aktarımdan düşen paket geçmişte kalır");
+  assert.equal(await historyWindows(detailUser),4);
+  assert.ok((await history(detailUser)).result.orders.some(o=>o.id==="pkg-b"&&o.status==="delivered"));
+  // Eşzamanlı değişiklik: eski revizyonla yenileme 409, geçmiş yazılmaz.
+  const staleSync=await links(detailUser,{action:"sync",channel:"trendyol",account:"4201",revision:crypto.randomUUID()});
+  assert.equal(staleSync.status,409);
+  assert.equal(await historyWindows(detailUser),4);
+  assert.equal((await links(detailUser,{action:"disconnect",channel:"trendyol",account:"4202",revision:(await storeOf("4202")).revision})).status,200);
+  assert.deepEqual(await historyRows(detailUser,"4202"),[],"bağlantı kaldırılınca geçmiş silinir");
+  assert.equal((await historyRows(detailUser,"4201")).length,2,"diğer mağazanın geçmişi kalır");
+  assert.equal(await historyWindows(detailUser),3);
+
+  // #54: işletme giderleri. Revizyonlu ekleme/düzenleme/silme; başka kullanıcının kaydı görünmez ve değiştirilemez;
+  // reklam yalnız bağlı mağazaya bağlanır; köken, biçim ve doğrulama denetimi.
+  const expenses=(user,payload,requestOrigin=origin)=>api(user,payload,requestOrigin,"expenses");
+  const rentId=crypto.randomUUID(), adId=crypto.randomUUID();
+  const rent={month:"2026-11",category:"rent",channel:null,account:null,sku:null,currency:"TRY",amount:400000,note:"Depo"};
+  assert.equal((await expenses(null)).status,401);
+  assert.deepEqual((await expenses(detailUser)).result,{expenses:[]});
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent},"https://evil.example")).status,403);
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:{...rent,month:"2026-13"}})).status,400);
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:{...rent,channel:"trendyol",account:"4201"}})).status,400,"kira mağazaya bağlanmaz");
+  const createdRent=await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent});
+  assert.equal(createdRent.status,200,JSON.stringify(createdRent.result));
+  const savedRent=createdRent.result.expenses.find(e=>e.id===rentId);
+  assert.deepEqual({...savedRent,revision:undefined,id:undefined},{...rent,recurring:false,revision:undefined,id:undefined},"alan gönderilmeyince recurring false (#70)");
+  assert.equal(savedRent.owner,undefined,"yanıt sahip alanını taşımaz");
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent})).status,200,"aynı formun yeniden gönderimi");
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:{...rent,amount:1}})).status,409,"aynı kimlikle farklı yeni kayıt");
+  const adEntry={month:"2026-11",category:"ads",channel:"trendyol",account:"4201",sku:"EV-207",currency:"TRY",amount:150000,note:""};
+  assert.equal((await expenses(detailUser,{action:"save",id:adId,revision:null,entry:{...adEntry,account:"4202"}})).status,422,"bağlantısı kaldırılan mağaza");
+  assert.equal((await expenses(detailUser,{action:"save",id:adId,revision:null,entry:adEntry})).status,200);
+  // Başka kullanıcı: liste boş, düzenleme ve silme 404, sahibin kaydı değişmez.
+  assert.deepEqual((await expenses("beta")).result,{expenses:[]});
+  assert.equal((await expenses("beta",{action:"save",id:rentId,revision:savedRent.revision,entry:{...rent,amount:1}})).status,404);
+  assert.equal((await expenses("beta",{action:"remove",id:rentId,revision:savedRent.revision})).status,404);
+  assert.equal((await expenses("beta",{action:"save",id:rentId,revision:null,entry:rent})).status,200,"aynı kimlik başka kullanıcıda ayrı kayıttır");
+  assert.equal((await expenses(detailUser)).result.expenses.find(e=>e.id===rentId).amount,400000);
+  const editedRent=await expenses(detailUser,{action:"save",id:rentId,revision:savedRent.revision,entry:{...rent,amount:450000}});
+  assert.equal(editedRent.status,200);
+  assert.equal(editedRent.result.expenses.find(e=>e.id===rentId).amount,450000);
+  assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:savedRent.revision,entry:{...rent,amount:1}})).status,409,"eski revizyonla düzenleme");
+  assert.equal((await expenses(detailUser,{action:"remove",id:rentId,revision:savedRent.revision})).status,409,"eski revizyonla silme");
+  const freshRent=editedRent.result.expenses.find(e=>e.id===rentId).revision;
+  const removedRent=await expenses(detailUser,{action:"remove",id:rentId,revision:freshRent});
+  assert.equal(removedRent.status,200);
+  assert.deepEqual(removedRent.result.expenses.map(e=>e.id),[adId]);
+  assert.equal((await expenses(detailUser,{action:"remove",id:rentId,revision:freshRent})).status,404);
+  assert.equal((await expenses("beta")).result.expenses.length,1,"sahibin silmesi başka kullanıcının kaydına dokunmaz");
+
+  // #70: tekrar eden gider. Alan kaydedilir ve okunur; gönderilmeyince false; yalnız boolean; yeniden gönderim ve durdurma; kullanıcıya sınırlı.
+  const repeatId=crypto.randomUUID();
+  assert.equal((await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:"evet"}})).status,400,"recurring yalnız boolean");
+  const repeated=await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:true}});
+  assert.equal(repeated.status,200);
+  const savedRepeat=repeated.result.expenses.find(e=>e.id===repeatId);
+  assert.equal(savedRepeat.recurring,true);
+  assert.equal(repeated.result.expenses.find(e=>e.id===adId).recurring,false,"alan gönderilmeyen kayıt false");
+  assert.equal((await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:true}})).status,200,"aynı formun yeniden gönderimi");
+  assert.equal((await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:false}})).status,409,"tekrar işareti farklı yeni kayıt");
+  assert.equal((await expenses("beta")).result.expenses.some(e=>e.id===repeatId),false,"başka kullanıcı göremez");
+  assert.equal((await expenses("beta",{action:"save",id:repeatId,revision:savedRepeat.revision,entry:{...rent,recurring:false}})).status,404,"başka kullanıcı durduramaz");
+  const stopped=await expenses(detailUser,{action:"save",id:repeatId,revision:savedRepeat.revision,entry:{...rent,recurring:false}});
+  const stoppedRepeat=stopped.result.expenses.find(e=>e.id===repeatId);
+  assert.equal(stoppedRepeat.recurring,false,"tekrar durdurulur");
+  assert.equal((await expenses(detailUser,{action:"remove",id:repeatId,revision:stoppedRepeat.revision})).status,200);
+
+  // #58: mağaza ödeme vadesi. Revizyonlu kaydet/kaldır; yeni vade yalnız bağlı mağazaya; başka kullanıcı göremez ve değiştiremez.
+  const terms=(user,payload,requestOrigin=origin)=>api(user,payload,requestOrigin,"payout-terms");
+  const tyTerm={action:"save",channel:"trendyol",account:"4201",revision:null,days:28};
+  assert.equal((await terms(null)).status,401);
+  assert.deepEqual((await terms(detailUser)).result,{terms:[]});
+  assert.equal((await terms(detailUser,tyTerm,"https://evil.example")).status,403);
+  assert.equal((await terms(detailUser,{...tyTerm,days:121})).status,400);
+  assert.equal((await terms(detailUser,{...tyTerm,days:2.5})).status,400);
+  assert.equal((await terms(detailUser,{...tyTerm,channel:"manual"})).status,400,"doğrudan satışa vade girilmez");
+  assert.equal((await terms(detailUser,{...tyTerm,account:"4202"})).status,422,"bağlantısı kaldırılan mağaza");
+  const createdTerm=await terms(detailUser,tyTerm);
+  assert.equal(createdTerm.status,200,JSON.stringify(createdTerm.result));
+  const savedTerm=createdTerm.result.terms[0];
+  assert.deepEqual([createdTerm.result.terms.length,savedTerm.channel,savedTerm.account,savedTerm.days,savedTerm.owner],[1,"trendyol","4201",28,undefined]);
+  assert.ok(Number.isFinite(savedTerm.updatedAt));
+  assert.equal((await terms(detailUser,tyTerm)).status,200,"aynı formun yeniden gönderimi");
+  assert.equal((await terms(detailUser,{...tyTerm,days:14})).status,409,"revizyonsuz farklı vade");
+  // Başka kullanıcı: liste boş; aynı mağazaya vade giremez (bağlı değil); sahibin kaydını düzenleyemez ve silemez.
+  assert.deepEqual((await terms("beta")).result,{terms:[]});
+  assert.equal((await terms("beta",tyTerm)).status,422);
+  assert.equal((await terms("beta",{...tyTerm,revision:savedTerm.revision,days:1})).status,404);
+  assert.equal((await terms("beta",{action:"remove",channel:"trendyol",account:"4201",revision:savedTerm.revision})).status,404);
+  assert.equal((await terms(detailUser)).result.terms[0].days,28);
+  const editedTerm=await terms(detailUser,{...tyTerm,revision:savedTerm.revision,days:21});
+  assert.equal(editedTerm.status,200);
+  assert.equal(editedTerm.result.terms[0].days,21);
+  assert.equal((await terms(detailUser,{...tyTerm,revision:savedTerm.revision,days:7})).status,409,"eski revizyonla düzenleme");
+  assert.equal((await terms(detailUser,{action:"remove",channel:"trendyol",account:"4201",revision:savedTerm.revision})).status,409,"eski revizyonla kaldırma");
+  const freshTerm=editedTerm.result.terms[0].revision;
+  const removedTerm=await terms(detailUser,{action:"remove",channel:"trendyol",account:"4201",revision:freshTerm});
+  assert.deepEqual([removedTerm.status,removedTerm.result.terms],[200,[]]);
+  assert.equal((await terms(detailUser,{action:"remove",channel:"trendyol",account:"4201",revision:freshTerm})).status,404);
+  assert.equal((await terms(detailUser,{...tyTerm,revision:freshTerm})).status,404,"kaldırılmış vadeyi düzenleme");
+
   const mcp=async (method,params,headers={})=>{
     const res=await mf.dispatchFetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json",...headers},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
@@ -550,7 +713,7 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
   await mf.dispose();
 }
