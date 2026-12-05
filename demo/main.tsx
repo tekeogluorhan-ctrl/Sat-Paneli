@@ -11,6 +11,7 @@ import "../app/profit/profit.css";
 import "../app/management/management.css";
 import "../app/management/sales-lines.css";
 import "../app/management/settlement.css";
+import "../app/management/insights.css";
 import "../app/cockpit.css";
 import "../app/commissions/commissions.css";
 import "./demo.css";

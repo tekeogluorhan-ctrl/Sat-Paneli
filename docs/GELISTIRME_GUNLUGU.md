@@ -513,3 +513,25 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" güncellendi (açık esas zorunluluğu, kimlik alanlarıyla komisyon bağı, bozuk tırnak, rapor yüklemesi erteleme).
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Trendyol ekstresiyle şablon eşlemesi denenmedi.
+
+## 2026-12-05 · #52 Kalıcı sipariş geçmişi ve Dönemler · PR #60 · Yazan: Claude
+- Not: ChatGPT'nin limiti dolu olduğu için Orhan'ın onayıyla mimari ve issue'lar (#52–#59) Claude tarafından yazıldı; ChatGPT'ye yalnız birleştirme ve yayın kalıyor.
+- Ne değişti:
+  - `order_history` ve `order_history_windows` tabloları (`drizzle/0008_order_history.sql`). Bağlantı/yenileme batch'inde arşivleme (revizyon denetimli), kaldırmada silme (`lib/commerce/history-store.ts`).
+  - `GET /api/management?view=history` salt okunur geçmiş okuması (400 gün, 5.000 paket, `pin:false` komisyon).
+  - `lib/commerce/insights.ts`: dönem hesabı (`periodSummary`, `comparePeriods`), hazır dönemler, geçmiş kapsamı (`periodCoverage`).
+  - Yönetim Raporu → Dönemler (`app/management/periods.tsx`, `history-data.ts`, `insights.css`); statik demoda 120 günlük örnek geçmiş.
+  - Testler: `tests/insights.test.ts` (5), `tests/panel-api.mjs` geçmiş bloğu (arşiv, çoğaltmama, düşen paket, eski revizyon, kaldırma, kullanıcı sınırı, pin yok), demo E2E Dönemler (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kalıcı sipariş geçmişi ve Dönemler (#52)". Karar analizleri `lib/commerce/insights.ts` içinde, Satış Satırları satırlarından.
+- Şema: `0008_order_history` (yeni tablolar).
+- Dikkat / açık kalan: Geçmiş bu sürümden sonraki yenilemelerle dolar; mağaza en az 14 günde bir yenilenmezse boşluk kalır (ekranda gösterilir). Canlı D1'de migration 0008 yayından önce uygulanmalı.
+
+## 2026-12-05 · #53 Stok yeterliliği ve atıl stok · PR #61 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage` (`lib/commerce/insights.ts`): son 30 günde (geçmiş daha kısaysa mevcut gün, en az 7) bütün kanalların net satış hızı, kaç gün yeteceği, durum ve atıl stok sermayesi; ürün kodu olmayan satırlar ayrıca sayılır.
+  - Ürünler ve stok → Stok yeterliliği bölümü (`app/stock-coverage.tsx`), Genel Bakış kokpitinde "Tükenmek üzere" sayısı ve geçiş.
+  - Statik demoda Shopify için de haftalık aktarım pencereleri (geçmişte örnek satış yok), böylece demo 30 günlük pencereyi gösterir.
+  - Testler: `tests/insights.test.ts` 2 yeni test (EV-207 18 adet → 0,6/gün, 9 adet → 15 gün Yeterli, 4 adet → Kritik; MT-132 7 × ₺250 → ₺1.750 Atıl; 5 günlük geçmiş → Veri yetersiz; ürün kodu olmayan satır), demo E2E Stok yeterliliği ve kokpit geçişi (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok yeterliliği ve atıl stok (#53)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #60 (#52) üzerine kuruludur; önce #60 birleştirilmeli. Gerçek veride hız, geçmiş biriktikçe 30 güne ulaşır.
