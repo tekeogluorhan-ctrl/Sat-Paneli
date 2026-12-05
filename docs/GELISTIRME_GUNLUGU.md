@@ -536,7 +536,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #60 (#52) üzerine kuruludur; önce #60 birleştirilmeli. Gerçek veride hız, geçmiş biriktikçe 30 güne ulaşır.
 
-## 2026-12-05 · #54 İşletme giderleri ve reklam · PR #? · Yazan: Claude
+## 2026-12-05 · #54 İşletme giderleri ve reklam · PR #62 · Yazan: Claude
 - Ne değişti:
   - `business_expenses` tablosu (`drizzle/0009_business_expenses.sql`), `lib/commerce/expenses.ts` (kategoriler), `lib/commerce/expense-store.ts` ve `app/api/expenses/route.ts` (revizyonlu ekleme/düzenleme/silme, kullanıcı sınırı, mağaza denetimi).
   - `businessMonth` (`lib/commerce/insights.ts`): ürün kârı − giderler = işletme net kârı, kategori dökümü, mağaza ve SKU bazında ACoS ve reklam sonrası kâr.
