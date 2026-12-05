@@ -9,6 +9,7 @@ import "./profit/profit.css";
 import "./management/management.css";
 import "./management/sales-lines.css";
 import "./management/settlement.css";
+import "./management/insights.css";
 import "./cockpit.css";
 import "./commissions/commissions.css";
 export const metadata: Metadata = {

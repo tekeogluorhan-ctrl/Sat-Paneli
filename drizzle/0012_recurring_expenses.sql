@@ -1,0 +1,1 @@
+ALTER TABLE `business_expenses` ADD `recurring` integer DEFAULT false NOT NULL;

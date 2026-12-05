@@ -70,15 +70,18 @@ try {
     let api = [];
     page.on("request", r => { const u = new URL(r.url()); if (u.pathname.startsWith("/api/")) api.push(r.method() + " " + u.pathname + u.search); });
     const views = page.getByRole("group", {name: "Yönetim raporu görünümü"});
+    // Yönetim raporu görünümü (#68): masaüstünde düğme grupları, 640 px altında gruplu açılır liste.
+    const viewSelect = page.getByRole("combobox", {name: "Görünüm", exact: true});
+    const pickView = async (name) => (await viewSelect.isVisible()) ? viewSelect.selectOption({label: name}) : views.getByRole("button", {name, exact: true}).click();
 
     // 1. Hakediş yan etkisizliği, iki mağaza, satıcı kimliği ve ₺790 akışı.
     await page.goto(url.href + "#yonetim");
-    await views.getByRole("button", {name: "Hakediş"}).waitFor({timeout: 30_000});
+    await page.locator(".management-nav").waitFor({timeout: 30_000});
     await page.waitForLoadState("networkidle");
     const opening = [...api];
     const before = await dbState();
     api = [];
-    await views.getByRole("button", {name: "Hakediş"}).click();
+    await pickView("Hakediş");
     await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
     const select = page.getByLabel("Hakediş mağazası");
     log(await select.count() === 1, tag + "iki Trendyol mağazası → Hakediş mağazası seçimi");
@@ -96,10 +99,10 @@ try {
     log((await field("Ödeme farkı")).startsWith("−₺10,00") && await status() === "Tutar farklı", tag + "banka ₺790 → −₺10,00 Tutar farklı");
     await page.waitForTimeout(500);
     log(api.length === 0, tag + "Hakediş açılışı, dosya, karşılaştırma ve banka girdisi /api isteği yok " + JSON.stringify(api));
-    await views.getByRole("button", {name: "Kârlılık"}).click();
+    await pickView("Kârlılık");
     await page.waitForTimeout(500);
     log(api.length === 0, tag + "aynı aktarımla Kârlılık'a dönüş yeniden yüklemez " + JSON.stringify(api) + " (menü açılışı: " + JSON.stringify(opening) + ")");
-    await views.getByRole("button", {name: "Hakediş"}).click();
+    await pickView("Hakediş");
     log(await po.getByRole("textbox", {name: "Bankaya geçen tutar"}).inputValue() === "790,00", tag + "görünüm değişiminde dosya ve banka girdisi korunur");
     await select.selectOption({label: "Trendyol · 4102"});
     log(await po.count() === 0 && await page.locator(".settlement-summary").count() === 0, tag + "mağaza değişimi dosyayı ve banka girdisini taşımaz");
@@ -126,7 +129,7 @@ try {
     hold = false;
     api = [];
     await page.evaluate(() => { location.hash = "yonetim"; });
-    await views.getByRole("button", {name: "Hakediş"}).click();
+    await pickView("Hakediş");
     await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
     await page.waitForTimeout(1000);
     const menu = [...api];
@@ -137,14 +140,14 @@ try {
     const late = api.filter(r => r !== "GET /api/channels");
     log(late.length === 0, tag + "Hakediş açıkken dönen mağaza yenilemesi rapor/pin isteği başlatmaz " + JSON.stringify(late));
     api = [];
-    await views.getByRole("button", {name: "Kârlılık"}).click();
+    await pickView("Kârlılık");
     await page.waitForTimeout(1500);
     log(api.filter(r => r === "GET /api/management").length === 1 && api.filter(r => r === "POST /api/commissions").length === 1 && api.length === 2,
       tag + "Kârlılık'a dönüşte güncel aktarımla rapor bir kez yüklenir (mevcut davranış) " + JSON.stringify(api));
     api = [];
-    await views.getByRole("button", {name: "Satış satırları"}).click();
-    await views.getByRole("button", {name: "Hakediş"}).click();
-    await views.getByRole("button", {name: "Kârlılık"}).click();
+    await pickView("Satış satırları");
+    await pickView("Hakediş");
+    await pickView("Kârlılık");
     await page.waitForTimeout(800);
     log(api.length === 0, tag + "aynı aktarımla görünüm değişimleri yeniden yüklemez " + JSON.stringify(api));
     log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
