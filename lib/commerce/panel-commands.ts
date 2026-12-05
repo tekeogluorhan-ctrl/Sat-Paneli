@@ -2,6 +2,8 @@
 // demonun bellek içi çalışma alanı (`demo/demo-backend.ts`) aynı kuralları kullanır. Sunucu veya ağ kodu içermez.
 import { z } from "zod";
 import { maxDirectLines, maxDirectStock } from "./direct-sale";
+import { expenseCategoryIds, monthPattern } from "./expenses";
+import { maxPayoutDays } from "./payout";
 import { channelIds, salesChannelIds, startOfDay } from "./model";
 import { maxMoney, maxUnits } from "./profit";
 
@@ -19,6 +21,7 @@ export const directCommand=z.discriminatedUnion("action",[
     quantity:z.number().int().nonnegative().max(maxDirectStock),price:directAmount,unitCost:directAmount.nullable()}).strict(),
   z.object({action:z.literal("add-stock"),id:uuid,revision:uuid,units:directUnits}).strict(),
   z.object({action:z.literal("set-cost"),id:uuid,revision:uuid,unitCost:directAmount.nullable()}).strict(),
+  z.object({action:z.literal("set-replacement"),id:uuid,revision:uuid,replacementCost:directAmount.nullable()}).strict(),
   z.object({action:z.literal("count-stock"),id:uuid,revision:uuid,balance:z.number().int().safe(),
     quantity:z.number().int().nonnegative().max(maxDirectStock)}).strict(),
   z.object({action:z.literal("sell"),id:uuid,
@@ -72,4 +75,28 @@ const profitInputs=z.object({
 export const profitCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("save"),id:uuid,revision:uuid.nullable(),entry:profitInputs}).strict(),
   z.object({action:z.literal("remove"),id:uuid,revision:uuid}).strict(),
+]);
+
+// ── İşletme giderleri (`/api/expenses`, #54) ────────────────────────────────────────────────────────────────────
+const expenseEntry=z.object({
+  month:z.string().regex(monthPattern),category:z.enum(expenseCategoryIds),
+  channel:z.enum(channelIds).nullable(),account:z.string().min(1).max(255).nullable(),sku:z.string().trim().min(1).max(150).nullable(),
+  currency:z.string().regex(/^[A-Z]{3}$/),amount:z.number().int().min(1).max(maxMoney),note:z.string().trim().max(240),
+  // Her ay tekrarla (#70); eski istemci alanı göndermezse false.
+  recurring:z.boolean().default(false),
+}).strict()
+  // Kanal ve mağaza birlikte verilir; kanal, mağaza ve SKU yalnız reklamda; SKU'lu reklam bir mağazaya bağlıdır.
+  .refine(e=>(e.channel===null)===(e.account===null))
+  .refine(e=>e.category==="ads"||(e.channel===null&&e.sku===null))
+  .refine(e=>e.sku===null||e.channel!==null);
+export const expenseCommand=z.discriminatedUnion("action",[
+  z.object({action:z.literal("save"),id:uuid,revision:uuid.nullable(),entry:expenseEntry}).strict(),
+  z.object({action:z.literal("remove"),id:uuid,revision:uuid}).strict(),
+]);
+
+// ── Mağaza ödeme vadesi (`/api/payout-terms`, #58) ─────────────────────────────────────────────────────────────
+const payoutStore={channel:z.enum(channelIds),account:z.string().min(1).max(255)};
+export const payoutCommand=z.discriminatedUnion("action",[
+  z.object({action:z.literal("save"),...payoutStore,revision:uuid.nullable(),days:z.number().int().min(0).max(maxPayoutDays)}).strict(),
+  z.object({action:z.literal("remove"),...payoutStore,revision:uuid}).strict(),
 ]);
