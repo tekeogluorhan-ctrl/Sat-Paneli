@@ -584,7 +584,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: `0011_payout_terms` (yeni tablo).
 - Dikkat / açık kalan: #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0011 yayından önce uygulanmalı.
 
-## 2026-12-05 · #59 Fiyat simülasyonu · PR #? · Yazan: Claude
+## 2026-12-05 · #59 Fiyat simülasyonu · PR #67 · Yazan: Claude
 - Ne değişti:
   - `parseSigned`, `simulate`, `simulateSku` ve `simulationSkus` (`lib/commerce/profit.ts`): mevcut `measure` ve `requiredSale` ile yeni birim kâr, marj, başabaş, toplam kâr ve aynı toplam kâr için gereken adet; geçersiz sonuçta gerekçe.
   - Ürün kârlılığı → Simülasyon bölümü (`app/profit/simulation.tsx`, `app/profit/tab.tsx`, `app/profit/profit.css`).
