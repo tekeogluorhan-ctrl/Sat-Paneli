@@ -1,0 +1,153 @@
+// Karar analizleri. Bütün hesaplar Satış Satırları (#44) satırlarından yapılır; yeni para veya kâr kuralı eklenmez.
+// Tutarlar siparişin para biriminde, KDV hariç, kuruş ölçeğinde tam sayıdır. Para birimleri birleştirilmez; bilinmeyen
+// tutar sıfır sayılmaz, kapsam (bilinen satır sayısı) ayrıca verilir.
+import { dateFloor, istanbulDate } from "./management";
+import { day, startOfDay, storeKey, type Channel, type SalesChannel } from "./model";
+import { focusSalesLines, salesLineTotals, uniqueOrders, type SalesLineRow } from "./sales-lines";
+
+// ── Dönem karşılaştırması (#52) ────────────────────────────────────────────────────────────────────────────────
+
+/** Türkiye saatiyle [start, end) aralığı; `end` son günün ertesi gece yarısıdır. */
+export type Period = {start: number; end: number};
+export const periodOf = (start: string, end: string): Period => ({start: dateFloor(start), end: dateFloor(end) + day});
+export const periodDays = (p: Period) => Math.round((p.end - p.start) / day);
+export const periodText = (p: Period) => ({start: istanbulDate(p.start), end: istanbulDate(p.end - day)});
+
+/** `YYYY-MM-DD` tarihine ay ekler; gün ayın son gününe kırpılır (31 Mart − 1 ay = 28/29 Şubat). */
+export function addMonths(date: string, months: number) {
+  const [y, m, d] = date.split("-").map(Number);
+  const index = y * 12 + (m - 1) + months, year = Math.floor(index / 12), month = index % 12 + 1;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${year}-${String(month).padStart(2, "0")}-${String(Math.min(d, last)).padStart(2, "0")}`;
+}
+const monthStart = (date: string) => date.slice(0, 8) + "01";
+const shiftDays = (date: string, days: number) => istanbulDate(dateFloor(date) + days * day + 12 * 3_600_000);
+
+export const periodPresets = {
+  "month-to-date": "Bu ay / Geçen ayın aynı günleri",
+  "last-30": "Son 30 gün / Önceki 30 gün",
+  "last-month": "Geçen ay / Önceki ay",
+  "year-over-year": "Bu ay / Geçen yılın aynı günleri",
+} as const;
+export type PeriodPreset = keyof typeof periodPresets;
+/** Hazır seçimin ana (A) ve karşılaştırma (B) dönemleri; `now` Türkiye saatine göre bugündür. */
+export function presetPeriods(preset: PeriodPreset, now: number): {a: Period; b: Period} {
+  const today = istanbulDate(now);
+  switch (preset) {
+    case "last-30": {
+      const a = periodOf(shiftDays(today, -29), today);
+      return {a, b: {start: a.start - 30 * day, end: a.start}};
+    }
+    case "last-month": {
+      const start = addMonths(monthStart(today), -1), prior = addMonths(start, -1);
+      return {a: periodOf(start, shiftDays(monthStart(today), -1)), b: periodOf(prior, shiftDays(start, -1))};
+    }
+    case "year-over-year":
+      return {a: periodOf(monthStart(today), today), b: periodOf(addMonths(monthStart(today), -12), addMonths(today, -12))};
+    default:
+      return {a: periodOf(monthStart(today), today), b: periodOf(addMonths(monthStart(today), -1), addMonths(today, -1))};
+  }
+}
+
+/** Geçmişin kapsadığı bir aktarım penceresi: [from, syncedAt). */
+export type CoverageWindow = {channel: Channel; account: string; from: number; syncedAt: number; partial: boolean};
+export type PeriodCoverage = {
+  /** full: bütün mağazalar dönemin bütün günlerini kapsıyor; none: hiçbir mağaza hiçbir günü kapsamıyor. */
+  status: "full" | "partial" | "none";
+  /** Mağaza başına kapsanmayan gün sayılarının toplamı. */
+  missingDays: number;
+  /** Dönemde aktarım sınırına ulaşmış bir aktarım var. */
+  limited: boolean;
+  stores: {key: string; channel: Channel; account: string; missingDays: number}[];
+};
+/**
+ * Dönemin geçmiş kapsamı. Bir gün, mağazanın bir aktarım penceresinin içindeyse kapsanır; son aktarımdan sonraki günler
+ * kapsanmaz (o günlerin siparişleri henüz aktarılmadı). Doğrudan satış kalıcı kayıt olduğu için her zaman tamdır.
+ */
+export function periodCoverage(period: Period, stores: {channel: Channel; label: string}[], windows: CoverageWindow[], now: number): PeriodCoverage {
+  const last = Math.min(period.end, startOfDay(now) + day);
+  const days: number[] = [];
+  for (let d = period.start; d < last; d += day) days.push(d);
+  let limited = false;
+  const result = stores.map(store => {
+    const own = windows.filter(w => w.channel === store.channel && w.account === store.label);
+    let missing = 0;
+    for (const d of days) {
+      const hit = own.filter(w => d >= startOfDay(w.from) && d < w.syncedAt);
+      if (!hit.length) missing++;
+      else if (hit.every(w => w.partial)) limited = true;
+    }
+    return {key: storeKey(store.channel, store.label), channel: store.channel, account: store.label, missingDays: missing};
+  });
+  const missingDays = result.reduce((n, s) => n + s.missingDays, 0);
+  const none = stores.length > 0 && days.length > 0 && result.every(s => s.missingDays === days.length);
+  return {status: none ? "none" : missingDays ? "partial" : "full", missingDays, limited, stores: result};
+}
+
+export type Amount = {amount: number; known: number};
+export type PeriodSummary = {
+  orders: number; lines: number; units: Amount; sales: Amount; cost: Amount; shipping: Amount; commission: Amount;
+  /** Komisyon sonrası kâr; yalnız kârı hesaplanabilen satırlar. */
+  profit: Amount; estimated: number;
+  /** Kâr ÷ kârı hesaplanan satırların net satışı × 100. */
+  margin: number | null;
+};
+/** Seçili para biriminde dönemin kâr kapsamındaki (bekleyen ve iptal hariç) satır toplamları. */
+export function periodSummary(rows: SalesLineRow[], period: Period, currency: string): PeriodSummary {
+  const scoped = focusSalesLines(rows.filter(r => r.shipment.currency === currency && r.shipment.at >= period.start && r.shipment.at < period.end), "coverage");
+  const t = salesLineTotals(scoped);
+  const profitSales = scoped.reduce((n, r) => r.profit !== null && r.sales !== null ? n + r.sales : n, 0);
+  return {orders: uniqueOrders(scoped), lines: t.count, units: t.units, sales: t.sales, cost: t.cost, shipping: t.shipping,
+    commission: t.commission, profit: t.profit, estimated: t.estimated,
+    margin: t.profit.known && profitSales > 0 ? 100 * t.profit.amount / profitSales : null};
+}
+
+export type Change = {a: number | null; b: number | null; delta: number | null; percent: number | null};
+/** A − B ve B'ye göre yüzde değişim. Bir taraf bilinmiyorsa fark yok; B sıfırsa yüzde yok. */
+export function change(a: number | null, b: number | null): Change {
+  const delta = a === null || b === null ? null : a - b;
+  return {a, b, delta, percent: delta === null || b === null || b === 0 ? null : 100 * delta / Math.abs(b)};
+}
+const knownAmount = (v: Amount) => v.known ? v.amount : null;
+
+export type ProductChange = {key: string; sku: string; name: string; a: PeriodSummary; b: PeriodSummary; profit: Change};
+export type StoreChange = {key: string; channel: SalesChannel; account: string; a: PeriodSummary; b: PeriodSummary};
+export type PeriodComparison = {
+  a: PeriodSummary; b: PeriodSummary;
+  changes: Record<"orders" | "units" | "sales" | "cost" | "shipping" | "commission" | "profit", Change> & {margin: Change};
+  stores: StoreChange[];
+  /** Net kâr değişimi (mutlak) en büyük ürünler; iki dönemde de kârı hesaplanamayan ürün listeye girmez. */
+  products: ProductChange[];
+};
+const productKey = (r: SalesLineRow) => r.line.sku ? "sku:" + r.line.sku : "name:" + r.line.name;
+
+/** Dönem A (ana) ile Dönem B'yi aynı para biriminde karşılaştırır. Değişim A − B'dir. */
+export function comparePeriods(rows: SalesLineRow[], a: Period, b: Period, currency: string, limit = 10): PeriodComparison {
+  const sa = periodSummary(rows, a, currency), sb = periodSummary(rows, b, currency);
+  const pick = (k: "units" | "sales" | "cost" | "shipping" | "commission" | "profit") => change(knownAmount(sa[k]), knownAmount(sb[k]));
+  const inScope = rows.filter(r => r.shipment.currency === currency &&
+    ((r.shipment.at >= a.start && r.shipment.at < a.end) || (r.shipment.at >= b.start && r.shipment.at < b.end)));
+  const group = <K extends string>(of: (r: SalesLineRow) => K) => {
+    const map = new Map<K, SalesLineRow[]>();
+    for (const r of inScope) { const k = of(r); map.set(k, [...(map.get(k) ?? []), r]); }
+    return map;
+  };
+  const stores = [...group(r => storeKey(r.shipment.channel, r.shipment.account))].map(([key, list]) => ({
+    key, channel: list[0].shipment.channel, account: list[0].shipment.account,
+    a: periodSummary(list, a, currency), b: periodSummary(list, b, currency),
+  })).sort((x, y) => (knownAmount(y.a.sales) ?? 0) - (knownAmount(x.a.sales) ?? 0) || x.key.localeCompare(y.key, "tr"));
+  const products = [...group(productKey)].map(([key, list]) => {
+    const pa = periodSummary(list, a, currency), pb = periodSummary(list, b, currency);
+    // Ürün kârı yalnız dönemdeki bütün satırları hesaplanabiliyorsa bilinir; satırı olmayan dönem 0'dır.
+    const whole = (v: PeriodSummary) => !v.lines ? 0 : v.profit.known === v.lines ? v.profit.amount : null;
+    const profit = change(whole(pa), whole(pb));
+    return {key, sku: list[0].line.sku, name: list[0].line.name, a: pa, b: pb, profit};
+  }).filter(p => p.profit.delta !== null && p.profit.delta !== 0)
+    .sort((x, y) => Math.abs(y.profit.delta!) - Math.abs(x.profit.delta!) || x.key.localeCompare(y.key, "tr")).slice(0, limit);
+  return {
+    a: sa, b: sb,
+    changes: {orders: change(sa.orders, sb.orders), units: pick("units"), sales: pick("sales"), cost: pick("cost"),
+      shipping: pick("shipping"), commission: pick("commission"), profit: pick("profit"), margin: change(sa.margin, sb.margin)},
+    stores, products,
+  };
+}

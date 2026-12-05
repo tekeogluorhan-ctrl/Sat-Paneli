@@ -19,6 +19,7 @@ export const panelApi: PanelClient = {
   direct: {read: () => call("/api/direct-sales"), save: command => call("/api/direct-sales", {body: command})},
   stockSync: {read: signal => call("/api/stock-sync", {signal}), run: () => call("/api/stock-sync", {method: "POST"})},
   management: ({view, body, signal}) => call(view ? "/api/management?view=" + view : "/api/management", {body, signal}),
+  history: (range, signal) => call("/api/management?" + new URLSearchParams({view: "history", ...range}), {signal}),
   commissions: body => call("/api/commissions", {body}),
   profits: body => call("/api/profits", {body}),
   orderDetail: (order, signal) => call("/api/orders?" + new URLSearchParams({channel: order.channel, account: order.account ?? "", id: order.id}), {signal}),

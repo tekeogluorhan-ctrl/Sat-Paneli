@@ -19,6 +19,7 @@ import { channelCommand, commissionCommand, directCommand, managementCommand, pr
 import type { PriceBasis, ProfitCommissionBasis, ProfitRecord, ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
+import type { CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
 
 // ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
 /** Komut gövdesinden `action` alanını çıkarır (kayıt yalnızca veri alanlarını tutar). */
@@ -96,6 +97,28 @@ export function demoSeed(start: number) {
   const stores: Store[] = (["hepsiburada", "shopify", "trendyol"] as const).map((channel, i) => ({...structuredClone(snapshots[channel]),
     channel, label: demoAccounts[channel], syncedAt: start - (i + 1) * 900_000, revision: seedId(100 + i), error: null}));
 
+  // Kalıcı sipariş geçmişi (#52): son aktarım penceresinden (14 gün) önceki 120 güne deterministik örnek paketler ve
+  // haftalık aktarım pencereleri. Maliyetler mevcut örnek kayıtlardan (etkinlik 0), kargo yalnız geçmiş girdilerinde.
+  const historySkus = {trendyol: ["EV-207", "MT-132", "EV-405"], hepsiburada: ["EV-405", "EV-207"]} as const;
+  const history: Shipment[] = [], historyEntries: ReportEntry[] = [], windows: HistoryWindow[] = [];
+  for (const channel of ["trendyol", "hepsiburada"] as const) {
+    const prefix = channel === "trendyol" ? "v-" : "hb-", skus = historySkus[channel];
+    for (let d = 14; d < 134; d++) {
+      // Yakın dönem daha yoğun: son 45 günde her gün, öncesinde iki günde bir paket.
+      if (d > 45 && d % 2) continue;
+      const sku = skus[d % skus.length], base = item(sku), units = 1 + (d * 7 + (channel === "trendyol" ? 1 : 2)) % 3;
+      const price = Math.round((base.price ?? 0) * 100) * units, returned = d % 17 === 0;
+      const id = (channel === "trendyol" ? "h-ty-" : "h-hb-") + d, number = (channel === "trendyol" ? "GEÇ-" : "HBG-") + (5000 + d);
+      history.push(shipment(channel, id, number, today - d * day + (10 + d % 8) * 3600000, returned ? "returned" : "delivered",
+        [line("1", sku, base.name, returned ? 0 : units, returned ? 0 : price, {variant: prefix + sku, ordered: units, shippedValue: price})]));
+      historyEntries.push({channel, account: demoAccounts[channel], currency: "TRY", source: "Örnek kayıt", revision: seedId(5000 + history.length),
+        kind: "freight", key: id, effective: 0, amount: channel === "trendyol" ? 4500 : 4900});
+    }
+    for (let d = 133; d >= 7; d -= 7) windows.push({channel, account: demoAccounts[channel], syncedAt: today - d * day + 20 * 3600000,
+      from: today - (d + 13) * day, partial: false});
+  }
+  for (const st of stores) windows.push({channel: st.channel, account: st.label, syncedAt: st.syncedAt, from: today - 13 * day, partial: false});
+
   const physical: Physical[] = Object.entries(examplePhysicalSpec).map(([sku, spec], i) => ({id: seedId(200 + i), sku, name: item(sku).name,
     barcode: item(sku).barcode ?? "", price: Math.round((item(sku).price ?? 0) * 100), unitCost: spec.unitCost, received: spec.quantity,
     countedAt: start - 3600000, revision: seedId(300 + i), priceBasis: "net" as const}));
@@ -161,7 +184,7 @@ export function demoSeed(start: number) {
   // Örnek kayıtların giderleri ve oran matrahı KDV hariç doğrulanmıştır. Yalnızca değişmemiş örnek kayıt (aynı kimlik ve
   // revizyon) bu işareti taşır; kullanıcının eklediği veya düzenlediği kayıt üretimdeki gibi onay ya da KDV hariç giriş ister.
   const verified = new Map(profits.map(r => [r.id, r.revision]));
-  return {start, stores, samples, physical, sales, entries, rules, mappings: [] as CategoryMapping[], facts, profits, verified,
+  return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified,
     sync: {running: false, finishedAt: null, stores: []} as StockSyncStatus};
 }
 
@@ -286,13 +309,23 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             if (store(channel, account)) throw new DemoError(409, "Bu mağaza zaten bağlı. Güncel kayıtları almak için verileri yenileyin.");
             const sample = s.samples.find(x => x.channel === channel && x.account === account);
             if (!sample) throw new DemoError(422, credentialErrors[channel]);
-            s.stores.push({...sample.snapshot(), channel, label: account, syncedAt: clock(), revision: newId(), error: null});
+            const syncedAt = clock(), snapshot = sample.snapshot();
+            s.stores.push({...snapshot, channel, label: account, syncedAt, revision: newId(), error: null});
+            s.windows.push({channel, account, syncedAt, from: startOfDay(syncedAt) - 13 * day, partial: snapshot.partial});
           } else {
             const shop = input.data.revision ? s.stores.find(c => c.channel === channel && c.label === input.data.account && c.revision === input.data.revision) : undefined;
             if (!input.data.revision) return reply({error: "Paneli yenileyip tekrar deneyin."}, 409);
             if (!shop) throw changed();
-            if (action === "disconnect") s.stores.splice(s.stores.indexOf(shop), 1);
-            else Object.assign(shop, {revision: newId(), syncedAt: clock(), error: null});
+            if (action === "disconnect") {
+              // Bağlantı kaldırılınca mağazanın geçmişi de silinir (#52).
+              s.stores.splice(s.stores.indexOf(shop), 1);
+              s.history = s.history.filter(o => o.channel !== channel || o.account !== shop.label);
+              s.windows = s.windows.filter(w => w.channel !== channel || w.account !== shop.label);
+            } else {
+              const syncedAt = clock();
+              Object.assign(shop, {revision: newId(), syncedAt, error: null});
+              s.windows.push({channel, account: shop.label, syncedAt, from: startOfDay(syncedAt) - 13 * day, partial: shop.partial});
+            }
           }
           return reply({signedIn: true, channels: channels(), panel: panel()});
         } catch (e) { return failure(e, {status: 503, error: "Panel verilerine erişilemedi. Biraz sonra yeniden deneyin."}); }
@@ -352,6 +385,22 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         })};
         return reply(s.sync);
       },
+    },
+    async history(range) {
+      const start = /^\d{4}-\d{2}-\d{2}$/.test(range.start) ? dateFloor(range.start) : NaN;
+      const end = /^\d{4}-\d{2}-\d{2}$/.test(range.end) ? dateFloor(range.end) + day : NaN;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 400 * day)
+        return reply({error: "Tarih aralığı geçersiz (en çok 400 gün)."}, 400);
+      const stores = channels(), byKey = new Map<string, Shipment>();
+      const connected = new Set(stores.map(st => storeKey(st.channel, st.label)));
+      for (const o of s.history) if (o.at >= start && o.at < end && connected.has(storeKey(o.channel, o.account)))
+        byKey.set(recordKey(o), structuredClone(o));
+      for (const st of stores) for (const o of st.orders) if (o.at >= start && o.at < end) byKey.set(recordKey(o), {...o, account: st.label});
+      const orders = [...byKey.values()].sort((a, b) => b.at - a.at);
+      const scoped = stores.map(st => ({...st, orders: orders.filter(o => o.channel === st.channel && o.account === st.label)}));
+      const commissions = commissionOutcomes(commissionCandidates(commissionShipments(scoped), s.rules, s.mappings, s.facts), s.facts, s.rules, false);
+      return reply({orders, windows: s.windows.filter(w => connected.has(storeKey(w.channel, w.account))), partial: false,
+        entries: [...s.entries, ...s.historyEntries], commissions, revisions: storeRevisions(stores)});
     },
     async management({view, body}) {
       if (body === undefined) {
