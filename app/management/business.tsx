@@ -207,7 +207,7 @@ function ExpenseDialog({expense, month, connections, busy, problem, onClose, sav
     </>}
     <label className="field">Not<input maxLength={240} value={form.note} onChange={e => set({note: e.target.value})}/></label>
     <label className="field-check"><input type="checkbox" checked={form.recurring} onChange={e => set({recurring: e.target.checked})}/>
-      <span>Her ay tekrarla<small>Sonraki aylarda aynı kategori ve notla kayıt girilene kadar planlı gider olarak görünür.</small></span></label>
+      <span>Her ay tekrarla<small>Sonraki aylarda aynı gider yeniden girilene kadar planlı olarak görünür.</small></span></label>
     {(invalid || problem) && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>{invalid || problem}</p>}
     <div className="dialog-actions"><button className="btn subtle" type="button" disabled={busy} onClick={onClose}>Vazgeç</button>
       <button className="btn primary" type="submit" disabled={busy}>{busy ? "Kaydediliyor…" : "Kaydet"}</button></div>
