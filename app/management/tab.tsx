@@ -7,7 +7,13 @@ import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
 import Settlement, { emptySettlement, type SettlementState } from "./settlement";
-import { reportLoadDue, type ReportLoadKey, type ReportStore } from "./report-data";
+import { reportLoadDue, type ManagementView, type ReportLoadKey, type ReportStore } from "./report-data";
+import { defaultScope, scopeFromHash, scopeQuery, viewFromHash, viewGroups, viewHash, type ReportScope } from "./views";
+import Periods from "./periods";
+import Business from "./business";
+import Channels from "./channels";
+import Returns from "./returns";
+import Cash from "./cash";
 import { commissionRequest, usePanelClient, type ManagementReply, type PanelClient } from "../panel-client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
@@ -16,7 +22,8 @@ import { dateFloor, istanbulDate, lineKey, ranked, reportKey, reportRows, totals
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
-import { panelReportInput, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { panelReportInput, profitSummary, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { Completeness } from "./insight-ui";
 
 type Draft={row:ReportRow;kind:EntryKind};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
@@ -84,8 +91,6 @@ function EntryEditor({draft,entries,onClose,save}:{draft:Draft;entries:ReportEnt
 
 const commissionSource = (result:CommissionResult|undefined) => result?.source==="verified"?"Doğrulanmış kesinti":
   result?.source==="rule"?"Orandan hesaplandı":result?.source==="direct"?"Elden satış":"Komisyon eksik";
-const afterCommission=(row:ReportRow,result:CommissionResult|undefined)=>
-  row.profit===null||result?.amount==null?null:row.profit-result.amount;
 
 function VerifyCommission({result,onClose,onSaved}:{result:CommissionResult;onClose:()=>void;onSaved:()=>void}){
   const [problem,setProblem]=useState(""),[busy,setBusy]=useState(false);
@@ -122,26 +127,17 @@ function Catalog({products,updates}:{products:Product[];updates:Map<string,numbe
   </li>)}</ul>:<span className="muted">Katalogda eşleşme yok</span>;
 }
 
-function ProfitMetric({label,amount,margin,currency,note}:{
-  label:string; amount:number|null; margin:number|null; currency:string; note:string;
+/** Kârlılık özeti (#84): kokpitle aynı satır kuralından tek "Net kâr"; ara kademeler "Hesap dökümü" açılırında. */
+function ReportSummary({summary,currency,period,demo,onComplete}:{
+  summary:ReturnType<typeof profitSummary>; currency:string; period:string; demo:boolean; onComplete?:()=>void;
 }){
-  return <div className="management-profit-metric">
-    <span>{label}</span>
-    <strong data-loss={amount!==null&&amount<0}>{value(amount,currency)}</strong>
-    <small><b>{percent(margin)} marj</b>{note}</small>
-  </div>;
-}
-
-function ReportSummary({summary,commissionSummary,rows,currency,period,demo}:{
-  summary:ReturnType<typeof totals>; commissionSummary:ReturnType<typeof commissionTotals>;
-  rows:ReportRow[]; currency:string; period:string; demo:boolean;
-}){
-  const lineCount=rows.length;
+  const {totals:t,breakdown:b}=summary;
+  const missing=(k:{known:number})=>t.count-k.known;
   const tiles=[
-    {label:"Net ürün satışı",icon:ShoppingBag,amount:rows.some(r=>r.line.sales!==null)?summary.sales:null,caption:countText(summary.units)+" net adet"},
-    {label:"Bilinen ürün maliyeti",icon:Package,amount:rows.some(r=>r.cost!==null)?summary.cost:null},
-    {label:"Bilinen satıcı kargosu",icon:Truck,amount:rows.some(r=>r.shipping!==null)?summary.shipping:null},
-    {label:"Bilinen komisyon",icon:ReceiptText,amount:commissionSummary.known?commissionSummary.commission:null,caption:countText(commissionSummary.known)+" satır"},
+    {label:"Net ürün satışı",icon:ShoppingBag,k:t.sales,caption:countText(t.units.amount)+" net adet"},
+    {label:"Ürün maliyeti",icon:Package,k:t.cost},
+    {label:"Satıcı kargosu",icon:Truck,k:t.shipping},
+    {label:"Komisyon",icon:ReceiptText,k:t.commission},
   ];
   return <section className="management-summary" aria-label="Kârlılık özeti">
     <div className="management-hero">
@@ -149,33 +145,41 @@ function ReportSummary({summary,commissionSummary,rows,currency,period,demo}:{
         <h2>Kârlılık özeti</h2>
         <p>{period} · {currency} · KDV hariç{demo?" · Örnek veri":""}</p>
       </div>
-      <div className="management-profit-pair">
-        <ProfitMetric label="Komisyon sonrası kâr" amount={commissionSummary.complete?commissionSummary.profit:null}
-          margin={commissionSummary.margin} currency={currency} note={countText(commissionSummary.estimated)+" satır orandan hesaplandı"}/>
-        <ProfitMetric label="Kargo sonrası kâr" amount={summary.complete?summary.profit:null}
-          margin={summary.margin} currency={currency} note={countText(summary.complete)+" hesaplanan · "+countText(summary.missing)+" eksik satır"}/>
+      <div className="management-profit-metric management-net">
+        <span>Net kâr</span>
+        <strong data-loss={summary.net!==null&&summary.net<0} data-summary="net">{value(summary.net,currency)}</strong>
+        <small><b>{percent(summary.margin)} marj</b>{summary.estimated?countText(summary.estimated)+" satırda komisyon orandan hesaplandı":"Komisyon ve satıcı kargosu sonrası"}</small>
       </div>
-      <div className="management-coverage">
-        <p><b>{countText(commissionSummary.complete)} / {countText(lineCount)} satır</b> için komisyon sonrası kâr hesaplandı.</p>
-        <progress value={commissionSummary.complete} max={Math.max(lineCount,1)} aria-label="Komisyon sonrası kârı hesaplanan satırlar"/>
+      <div className="management-coverage" data-summary="coverage" data-lines={summary.computed+"/"+summary.total}>
+        <Completeness known={summary.computed} total={summary.total} onComplete={onComplete}/>
       </div>
+      {summary.computed>0&&<details className="management-breakdown">
+        <summary>Hesap dökümü</summary>
+        <p>Kârı hesaplanan {countText(summary.computed)} satır:</p>
+        <dl>
+          <div><dt>Net satış</dt><dd>{value(b.sales,currency)}</dd></div>
+          <div><dt>− Ürün maliyeti</dt><dd>{value(b.cost,currency)}</dd></div>
+          <div><dt>− Satıcı kargosu</dt><dd>{value(b.shipping,currency)}</dd></div>
+          <div><dt>= Kargo sonrası kâr</dt><dd>{value(b.sales-b.cost-b.shipping,currency)}</dd></div>
+          <div><dt>− Komisyon</dt><dd>{value(b.commission,currency)}</dd></div>
+          <div className="management-breakdown-total"><dt>= Net kâr</dt><dd>{value(b.profit,currency)}</dd></div>
+        </dl>
+      </details>}
     </div>
     <dl className="management-metrics">
-      {tiles.map(({label,icon:Icon,amount,caption})=><div className="management-metric" key={label}>
+      {tiles.map(({label,icon:Icon,k,caption})=><div className="management-metric" key={label}>
         <dt><span aria-hidden="true"><Icon size={17}/></span>{label}</dt>
-        <dd>{value(amount,currency)}{caption&&<small>{caption}</small>}</dd>
+        <dd>{value(k.known?k.amount:null,currency)}{missing(k)>0?<small>{countText(missing(k))} satır eksik</small>:caption&&<small>{caption}</small>}</dd>
       </div>)}
     </dl>
   </section>;
 }
 
-function OrderProfit({net,margin,kargo,kargoMargin,currency}:{
-  net:number|null; margin:number|null; kargo:number|null; kargoMargin:number|null; currency:string;
-}){
+function OrderProfit({net,margin,currency}:{net:number|null; margin:number|null; currency:string}){
   return <>
     <strong className={net===null?"":signClass(net)}>{value(net,currency)}</strong>
     {margin!==null&&<span className="management-margin">{percent(margin)}</span>}
-    <small>Kargo sonrası {value(kargo,currency)}{kargo===null?" · Eksik veri":kargoMargin!==null?" · "+percent(kargoMargin):""}</small>
+    {net===null&&<small>Eksik veri</small>}
   </>;
 }
 
@@ -198,7 +202,33 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const [detail,setDetail]=useState<ReportRow|null>(null),[editor,setEditor]=useState<Draft|null>(null);
   const [changed,setChanged]=useState("");
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
-  const [view,setView]=useState<"karlilik"|"satirlar"|"hakedis">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
+  // Görünüm adreste (#68): `#yonetim/<görünüm>`; geri/ileri ve bağlantı aynı görünümü açar. Kokpitten açılış Satış satırlarıdır.
+  const [view,setView]=useState<ManagementView>(()=>target?"satirlar":typeof window==="undefined"?"karlilik":viewFromHash(window.location.hash)??"karlilik");
+  const [opened,setOpened]=useState<Shipment|null>(null);
+  // Ortak dönem ve para birimi (#69): Dönemler, Kanallar, İadeler, İşletme ve Nakit aynı seçimi kullanır; adreste `?donem=…&para=…`.
+  const [scope,setScopeState]=useState<ReportScope>(()=>typeof window==="undefined"?defaultScope(now):scopeFromHash(window.location.hash,now));
+  function setScope(patch:Partial<ReportScope>){
+    const next={...scope,...patch};
+    setScopeState(next);
+    // Seçim değişikliği geçmişe kayıt eklemez; yalnız mevcut adres güncellenir.
+    window.history.replaceState(null,"","#"+viewHash(view)+scopeQuery(next));
+  }
+  useEffect(()=>{
+    const read=()=>{const next=viewFromHash(window.location.hash);if(next){setView(next);setScopeState(scopeFromHash(window.location.hash,now));}};
+    window.addEventListener("hashchange",read);window.addEventListener("popstate",read);
+    return()=>{window.removeEventListener("hashchange",read);window.removeEventListener("popstate",read);};
+  },[now]);
+  // Veri tamlığı rozetinden "Tamamla" (#74): Satış satırları görünümün dönemi ve para birimiyle, eksik gider süzgeciyle açılır.
+  const [linesTarget,setLinesTarget]=useState<ManagementTarget|null>(null);
+  function openLines(initial:SalesLinesInitial){setLinesTarget(t=>({...initial,nonce:(t?.nonce??0)+1}));pickView("satirlar",true);}
+  /** `keep`: rozetten açılan Satış satırları süzgecini korur; menüden seçim süzgeci bırakır. */
+  function pickView(next:ManagementView,keep=false){
+    if(!keep)setLinesTarget(null);
+    setView(next);
+    // Tarayıcı geçmişine kayıt eklenir; geri/ileri `popstate` ve `hashchange` ile aynı görünümü açar.
+    const hash=viewHash(next)+scopeQuery(scope);
+    if(window.location.hash.slice(1)!==hash)window.history.pushState(null,"","#"+hash);
+  }
   // Hakediş (#50): dosya ve banka girdisi yalnızca bu sekmenin belleğinde; görünüm değişiminde korunur, yenilemede silinir.
   const [settlement,setSettlement]=useState<SettlementState>(emptySettlement);
   const {load}=report,client=usePanelClient();
@@ -228,6 +258,10 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const codes=[...new Set(data.shipments.map(s=>s.currency))].sort();
   const currency=codes.includes(chosen)?chosen:codes[0]??"TRY";
   const allRows=useMemo(()=>reportRows(data.shipments,data.products,data.entries),[data]);
+  // Kâr tek kuraldan (#84): Satış satırları ve kokpitle aynı satır kârı (tam iadede satıcı kargo payı zarar).
+  const lineByKey=useMemo(()=>new Map(salesLineReport(data).rows.map(r=>[r.key,r])),[data]);
+  const lineOf=(r:ReportRow)=>lineByKey.get(commissionKey(r.shipment,r.line));
+  const net=(r:ReportRow)=>lineOf(r)?.profit??null;
   const orderMoney=useMemo(()=>{
     if(view!=="satirlar")return null;
     const results=[...commissionByLine.values()];
@@ -241,11 +275,10 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const filtered=allRows.filter(r=>validDates&&r.shipment.at>=startAt&&r.shipment.at<endAt&&
     (channel==="all"||r.shipment.channel===channel)&&(account==="all"||storeKey(r.shipment.channel,r.shipment.account)===account)&&r.shipment.currency===currency&&
     simplify(r.line.name+" "+r.line.sku).includes(simplify(term))&&simplify(r.shipment.number).includes(simplify(orderNo))&&
-    (status==="all"||(status==="missing"?r.profit===null:r.profit!==null&&(status==="loss"?r.profit<0:r.profit>=0))));
-  const chart=ranked(filtered,sort==="profit").filter(g=>g.total.units>0||sort==="profit").slice(0,10);
+    (status==="all"||(status==="missing"?net(r)===null:net(r)!==null&&(status==="loss"?net(r)!<0:net(r)!>=0))));
+  const chart=ranked(filtered.map(r=>({...r,profit:net(r)})),sort==="profit").filter(g=>g.total.units>0||sort==="profit").slice(0,10);
   const visible=selected?filtered.filter(r=>r.productKey===selected):filtered;
-  const summary=totals(visible);
-  const commissionSummary=commissionTotals(visible.map(r=>({profit:r.profit,sales:r.line.sales,commission:commission(r)})));
+  const summary=profitSummary(visible.flatMap(r=>lineOf(r)??[]));
   const ordered=new Map<string,ReportRow[]>();
   for(const r of [...visible].sort((a,b)=>b.shipment.at-a.shipment.at)){
     const key=reportKey(r.shipment),group=ordered.get(key)??[];group.push(r);ordered.set(key,group);
@@ -279,12 +312,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     {detail&&!editor&&!verifying&&(()=>{
       const row=allRows.find(r=>r.shipment.channel===detail.shipment.channel&&r.shipment.account===detail.shipment.account&&r.shipment.id===detail.shipment.id&&r.line.id===detail.line.id)??detail;
       const s=row.shipment,result=commission(row);
-      const profit=afterCommission(row,result);
+      const profit=net(row);
       return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)} className="management-detail">
         <p className="dialog-help">{s.number} · <ChannelName channel={s.channel}/> · {s.account} · {row.line.sku||"SKU eksik"}</p>
         <div className="management-detail-top">
           <div><Wallet size={17} aria-hidden="true"/><span>Net satış</span><strong>{value(row.line.sales,s.currency)}</strong></div>
-          <div><Coins size={17} aria-hidden="true"/><span>Komisyon sonrası kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
+          <div><Coins size={17} aria-hidden="true"/><span>Net kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
         </div>
         <section className="management-detail-catalog">
           <h3><Package size={16} aria-hidden="true"/> Son katalog kaydı</h3><Catalog products={matches(row)} updates={updates}/>
@@ -324,10 +357,18 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     const row=allRows.find(x=>x.shipment.channel===r.shipment.channel&&x.shipment.account===r.shipment.account&&x.shipment.id===r.shipment.id&&x.line.id===r.line.id);
     if(row){setChanged("");setDetail(row);}
   };
-  const tabs=<div className="management-segment management-views" role="group" aria-label="Yönetim raporu görünümü">
-    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"],["hakedis","Hakediş"]] as const).map(([id,label])=><button type="button" key={id}
-      aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
-  </div>;
+  // Üç başlık (#68): masaüstünde başlıklı düğme grupları, dar ekranda gruplu tek açılır liste.
+  const tabs=<nav className="management-nav" aria-label="Yönetim raporu gezinmesi">
+    <div className="management-views" role="group" aria-label="Yönetim raporu görünümü">
+      {viewGroups.map(g=><div key={g.id} className="management-view-group" role="group" aria-label={g.label}>
+        <span className="management-view-label" aria-hidden="true">{g.label}</span>
+        <div className="management-segment">{g.views.map(([id,label])=><button type="button" key={id} aria-pressed={view===id} onClick={()=>pickView(id)}>{label}</button>)}</div>
+      </div>)}
+    </div>
+    <div className="management-view-select"><Select value={view} label="Görünüm" onChange={v=>pickView(v as ManagementView)}>
+      {viewGroups.map(g=><optgroup key={g.id} label={g.label}>{g.views.map(([id,label])=><option key={id} value={id}>{label}</option>)}</optgroup>)}
+    </Select></div>
+  </nav>;
   // Satış satırlarında (kokpitten açılış dahil) rapor verisi yüklenirken, okunamadığında veya farklı aktarıma aitken
   // finansal tutarlar ve gider düzenleme gösterilmez; taşınan filtreler korunur, başarılı yeniden denemede aynı tutar gelir.
   const retry=()=>{if(refresh)refresh();else setAttempt(n=>n+1);};
@@ -336,6 +377,31 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     :<p className="notice warning" role="alert">{readiness.message} Finansal tutarlar gösterilmiyor. <button type="button" className="text-btn" onClick={retry}>Yeniden dene</button></p>;
   // Hakediş açılışı, dosya seçimi ve karşılaştırma rapor yüklemesi, mağaza sorgusu veya komisyon sabitlemesi başlatmaz:
   // yükleme etkisi Hakediş açıkken rapor isteği başlatmaz (`reportLoadDue`); bileşen yalnızca panelde zaten olan mağaza siparişlerini okur.
+  // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
+  if(view==="donemler")return <div className="view-stack management-view">
+    {tabs}
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+  </div>;
+  // Kanallar (#55): ürün bazında mağaza karşılaştırması; geçmişin salt okunur okuması.
+  if(view==="kanallar")return <div className="view-stack management-view">
+    {tabs}
+    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+  </div>;
+  // İadeler (#57): ürün ve mağaza bazında iade dökümü; geçmişin salt okunur okuması.
+  if(view==="iadeler")return <div className="view-stack management-view">
+    {tabs}
+    <Returns connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+  </div>;
+  // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
+  if(view==="isletme")return <div className="view-stack management-view">
+    {tabs}
+    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+  </div>;
+  // Nakit (#58): geçmişin salt okunur okuması ve giderler; yalnız mağaza ödeme vadesi yazar.
+  if(view==="nakit")return <div className="view-stack management-view">
+    {tabs}
+    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+  </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}
     <Settlement connections={connections} state={settlement} setState={setSettlement}/>
@@ -349,8 +415,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     return <div className="view-stack management-view">
       {tabs}
       {changed&&<p className="notice success" role="status">{changed}</p>}
-      <SalesLines key={target?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
-        initial={target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
+      <SalesLines key={(linesTarget??target)?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
+        initial={linesTarget??target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
       {opened&&<OrderDetail o={opened} remote={!demo} close={()=>setOpened(null)}
         parts={parts.map(o=>({order:o,profit:orderMoney?.profits[orderProfitKey(o)],charges:orderMoney?.charges[orderProfitKey(o)]}))}/>}
       {!blocked&&dialogs}
@@ -358,7 +424,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   }
   return <div className="view-stack management-view">
     {tabs}
-    <ReportSummary summary={summary} commissionSummary={commissionSummary} rows={visible} currency={currency} period={period} demo={demo}/>
+    <ReportSummary summary={summary} currency={currency} period={period} demo={demo}
+      onComplete={validDates?()=>openLines({start,end,currency,focus:"missing"}):undefined}/>
     <section className="panel management-filters" aria-label="Yönetim raporu filtreleri">
       <div className="management-filter-heading">
         <h2><SlidersHorizontal size={17} aria-hidden="true"/> Filtreler</h2>
@@ -413,7 +480,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
             <span className="rank-track" aria-hidden="true"><span style={{width:100*g.total.units/largestUnits+"%"}}/></span>
           </span>
           <span className="rank-sale"><small>Net satış</small>{g.records.some(r=>r.line.sales!==null)?moneyLabel(g.total.sales):"—"}</span>
-          <span className="rank-profit"><small>Kargo sonrası kâr</small><strong className={signClass(g.total.profit)}>{g.total.complete?moneyLabel(g.total.profit):"—"}</strong></span>
+          <span className="rank-profit"><small>Net kâr</small><strong className={signClass(g.total.profit)}>{g.total.complete?moneyLabel(g.total.profit):"—"}</strong></span>
         </button>
       </li>)}</ol>:<p className="management-caption">Bu filtrelerle listelenecek ürün bulunamadı.</p>}
     </section>
@@ -425,10 +492,11 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
         {selected&&<button type="button" className="btn subtle management-selection" onClick={()=>{setSelected("");setPage(1);}}>{selectedName||"Ürün filtresi"} · Temizle</button>}
       </div>
       {orders.length?<><div className="management-table-scroll"><table className="management-table" aria-label="Sipariş kârlılığı" role="table"><thead><tr>
-        {["Ürün","Net satış","Ürün maliyeti","Kargo ve komisyon","Komisyon sonrası kâr","Son stok / fiyat"].map(t=><th scope="col" key={t}>{t}</th>)}
+        {["Ürün","Net satış","Ürün maliyeti","Kargo ve komisyon","Net kâr","Son stok / fiyat"].map(t=><th scope="col" key={t}>{t}</th>)}
       </tr></thead>{orders.slice((current-1)*8,current*8).map(([key,rows])=>{
-        const s=rows[0].shipment,sub=totals(rows),complete=sub.missing===0;
+        const s=rows[0].shipment,sub=totals(rows);
         const subCommission=commissionTotals(rows.map(r=>({profit:r.profit,sales:r.line.sales,commission:commission(r)})));
+        const subNet=orderTotal(rows,net),subSales=orderTotal(rows,r=>r.line.sales);
         const label=rows.length<(s.lines?.length??0)||selected||term||status!=="all"?"Gösterilen satırların toplamı":"Sipariş toplamı";
         return <tbody className="management-order-group" key={key} role="rowgroup">
           <tr className="management-order" role="row"><th scope="rowgroup" colSpan={6}><div>
@@ -436,7 +504,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
             <time dateTime={new Date(s.at).toISOString()}>{dateTime(s.at,{day:"numeric",month:"short",year:"numeric"})}</time>
           </div></th></tr>
           {rows.map(r=>{
-            const result=commission(r),profit=afterCommission(r,result),sales=r.line.sales;
+            const result=commission(r),profit=net(r),sales=r.line.sales;
             const saleUnit=sales!==null&&r.line.units?sales/r.line.units:null;
             return <tr className="management-line" role="row" key={lineKey(r.shipment.id,r.line.id)}>
               <td className="management-identity" role="cell"><button type="button" className="text-btn management-product" onClick={()=>setDetail(r)}>{r.line.name||"Ürün adı eksik"}</button><small>{r.line.sku||"SKU eksik"}</small></td>
@@ -448,9 +516,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
                 <span><span>Komisyon</span> <b>{value(result?.amount??null,currency)}</b></span>
                 <small>{commissionSource(result)}</small>
               </td>
-              <td className="management-net-profit" data-label="Komisyon sonrası kâr" role="cell">
-                <OrderProfit net={profit} margin={profit!==null&&sales!==null&&sales>0?100*profit/sales:null}
-                  kargo={r.profit} kargoMargin={r.profit!==null&&sales!==null&&sales>0?100*r.profit/sales:null} currency={currency}/>
+              <td className="management-net-profit" data-label="Net kâr" role="cell">
+                <OrderProfit net={profit} margin={profit!==null&&sales!==null&&sales>0?100*profit/sales:null} currency={currency}/>
               </td>
               <td className="management-desktop-stock" role="cell"><Catalog products={matches(r)} updates={updates}/></td>
             </tr>;
@@ -464,10 +531,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
               <span><span>Kargo</span> <b>{value(orderTotal(rows,r=>r.shipping),currency)}</b></span>
               <span><span>Komisyon</span> <b>{value(subCommission.known===rows.length?subCommission.commission:null,currency)}</b></span>
             </td>
-            <td className="management-net-profit" data-label="Komisyon sonrası kâr" role="cell">
-              <OrderProfit net={subCommission.complete===rows.length?subCommission.profit:null}
-                margin={subCommission.complete===rows.length?subCommission.margin:null} kargo={complete?sub.profit:null}
-                kargoMargin={complete?sub.margin:null} currency={currency}/>
+            <td className="management-net-profit" data-label="Net kâr" role="cell">
+              <OrderProfit net={subNet} margin={subNet!==null&&subSales!==null&&subSales>0?100*subNet/subSales:null} currency={currency}/>
             </td>
             <td className="management-desktop-stock" role="cell"/>
           </tr>
