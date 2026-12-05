@@ -7,7 +7,13 @@ import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
 import Settlement, { emptySettlement, type SettlementState } from "./settlement";
-import { reportLoadDue, type ReportLoadKey, type ReportStore } from "./report-data";
+import { reportLoadDue, type ManagementView, type ReportLoadKey, type ReportStore } from "./report-data";
+import { viewFromHash, viewGroups, viewHash } from "./views";
+import Periods from "./periods";
+import Business from "./business";
+import Channels from "./channels";
+import Returns from "./returns";
+import Cash from "./cash";
 import { commissionRequest, usePanelClient, type ManagementReply, type PanelClient } from "../panel-client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
@@ -198,7 +204,19 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const [detail,setDetail]=useState<ReportRow|null>(null),[editor,setEditor]=useState<Draft|null>(null);
   const [changed,setChanged]=useState("");
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
-  const [view,setView]=useState<"karlilik"|"satirlar"|"hakedis">(target?"satirlar":"karlilik"),[opened,setOpened]=useState<Shipment|null>(null);
+  // Görünüm adreste (#68): `#yonetim/<görünüm>`; geri/ileri ve bağlantı aynı görünümü açar. Kokpitten açılış Satış satırlarıdır.
+  const [view,setView]=useState<ManagementView>(()=>target?"satirlar":typeof window==="undefined"?"karlilik":viewFromHash(window.location.hash)??"karlilik");
+  const [opened,setOpened]=useState<Shipment|null>(null);
+  useEffect(()=>{
+    const read=()=>{const next=viewFromHash(window.location.hash);if(next)setView(next);};
+    window.addEventListener("hashchange",read);window.addEventListener("popstate",read);
+    return()=>{window.removeEventListener("hashchange",read);window.removeEventListener("popstate",read);};
+  },[]);
+  function pickView(next:ManagementView){
+    setView(next);
+    // Tarayıcı geçmişine kayıt eklenir; geri/ileri `popstate` ve `hashchange` ile aynı görünümü açar.
+    if(window.location.hash.slice(1)!==viewHash(next))window.history.pushState(null,"","#"+viewHash(next));
+  }
   // Hakediş (#50): dosya ve banka girdisi yalnızca bu sekmenin belleğinde; görünüm değişiminde korunur, yenilemede silinir.
   const [settlement,setSettlement]=useState<SettlementState>(emptySettlement);
   const {load}=report,client=usePanelClient();
@@ -324,10 +342,18 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     const row=allRows.find(x=>x.shipment.channel===r.shipment.channel&&x.shipment.account===r.shipment.account&&x.shipment.id===r.shipment.id&&x.line.id===r.line.id);
     if(row){setChanged("");setDetail(row);}
   };
-  const tabs=<div className="management-segment management-views" role="group" aria-label="Yönetim raporu görünümü">
-    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"],["hakedis","Hakediş"]] as const).map(([id,label])=><button type="button" key={id}
-      aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
-  </div>;
+  // Üç başlık (#68): masaüstünde başlıklı düğme grupları, dar ekranda gruplu tek açılır liste.
+  const tabs=<nav className="management-nav" aria-label="Yönetim raporu gezinmesi">
+    <div className="management-views" role="group" aria-label="Yönetim raporu görünümü">
+      {viewGroups.map(g=><div key={g.id} className="management-view-group" role="group" aria-label={g.label}>
+        <span className="management-view-label" aria-hidden="true">{g.label}</span>
+        <div className="management-segment">{g.views.map(([id,label])=><button type="button" key={id} aria-pressed={view===id} onClick={()=>pickView(id)}>{label}</button>)}</div>
+      </div>)}
+    </div>
+    <div className="management-view-select"><Select value={view} label="Görünüm" onChange={v=>pickView(v as ManagementView)}>
+      {viewGroups.map(g=><optgroup key={g.id} label={g.label}>{g.views.map(([id,label])=><option key={id} value={id}>{label}</option>)}</optgroup>)}
+    </Select></div>
+  </nav>;
   // Satış satırlarında (kokpitten açılış dahil) rapor verisi yüklenirken, okunamadığında veya farklı aktarıma aitken
   // finansal tutarlar ve gider düzenleme gösterilmez; taşınan filtreler korunur, başarılı yeniden denemede aynı tutar gelir.
   const retry=()=>{if(refresh)refresh();else setAttempt(n=>n+1);};
@@ -336,6 +362,31 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     :<p className="notice warning" role="alert">{readiness.message} Finansal tutarlar gösterilmiyor. <button type="button" className="text-btn" onClick={retry}>Yeniden dene</button></p>;
   // Hakediş açılışı, dosya seçimi ve karşılaştırma rapor yüklemesi, mağaza sorgusu veya komisyon sabitlemesi başlatmaz:
   // yükleme etkisi Hakediş açıkken rapor isteği başlatmaz (`reportLoadDue`); bileşen yalnızca panelde zaten olan mağaza siparişlerini okur.
+  // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
+  if(view==="donemler")return <div className="view-stack management-view">
+    {tabs}
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
+  // Kanallar (#55): ürün bazında mağaza karşılaştırması; geçmişin salt okunur okuması.
+  if(view==="kanallar")return <div className="view-stack management-view">
+    {tabs}
+    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
+  // İadeler (#57): ürün ve mağaza bazında iade dökümü; geçmişin salt okunur okuması.
+  if(view==="iadeler")return <div className="view-stack management-view">
+    {tabs}
+    <Returns connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
+  // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
+  if(view==="isletme")return <div className="view-stack management-view">
+    {tabs}
+    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
+  // Nakit (#58): geçmişin salt okunur okuması ve giderler; yalnız mağaza ödeme vadesi yazar.
+  if(view==="nakit")return <div className="view-stack management-view">
+    {tabs}
+    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}
     <Settlement connections={connections} state={settlement} setState={setSettlement}/>
