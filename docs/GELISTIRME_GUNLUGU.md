@@ -660,3 +660,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Katlanır açıklamalar ve veri tamlığı rozeti (#74)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #81 (#73), #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Satış satırları son 14 günün aktarımını gösterdiği için rozetin daha eski eksik satırları orada görünmez.
+
+## 2026-12-05 · #75 Görünümler arası tutarlılık testi · PR #? · Yazan: Claude
+- Ne değişti:
+  - `tests/consistency.test.ts` (yeni, `npm test` içinde): 4 test — Kasım TRY senaryosu açık beklentilerle (net satış ₺4.520, kâr ₺1.755 / 6 satır, iade 2 / 12 adet, EV-207 kanal adetleri), dönem sınırı ve Aralık, USD ayrı, statik demo verisi (TRY ve USD × Son 30 gün, Bu ay, Geçen ay).
+  - Fark bulunmadı; uygulama kodu değişmedi. Test, Kanallar'dan kârı bilinmeyen satırları düşüren deneme değişikliğinde kırıldı (değişiklik geri alındı).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Görünümler arası tutarlılık (#75)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #82 (#74), #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.

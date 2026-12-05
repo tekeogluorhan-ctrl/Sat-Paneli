@@ -333,3 +333,9 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Rozet:** `Completeness` — "Kâr verisi %93 tam · 3 satır eksik · Tamamla", eksik yoksa "Kâr verisi tam", satır yoksa gösterilmez. Yüzde `completeness` (`lib/commerce/insights.ts`): bilinen ÷ toplam satır, aşağı yuvarlanır. Kanallar (kanal toplamları), Dönemler (A ve B ayrı), İşletme (ürün kârı; eski eksik satır uyarısının yerine) ve Nakit ("Tahsilat verisi": ödeme günü pencerede olan satırlardan tahsilatı hesaplanabilenler; eski hesaplanamayan satır notunun yerine).
 - **Tamamla:** `ManagementTab` içinde `openLines` Satış satırlarını görünümün dönemi, para birimi ve "Eksik gideri olanlar" süzgeciyle açar; menüden Satış satırları seçilince süzgeç bırakılır. Satış satırları mağaza aktarımının son 14 gününü kapsadığı için daha eski eksik satırlar orada görünmez.
 - Dikkat / açık kalan: #81 (#73) ve öncesi (#76–#80, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## Görünümler arası tutarlılık (#75)
+
+- `tests/consistency.test.ts` (`npm test` içinde): aynı satır kümesi, dönem ve para birimi için Dönemler (A özeti, `comparePeriods`), Kanallar (kanal toplamları, `channelComparison`), İşletme (`businessMonth` ürün satışı ve kârı, ay dönemi) ve İadeler (`returnAnalysis` genel toplamı) karşılaştırılır: net satış, net adet ve kâr tutarla birlikte bilinen satır sayısıyla; satır ve tahmini satır sayısı; iade adedi, iade oranı paydası ve sonucu bekleyen satır.
+- Senaryo: aynı SKU'nun iki kanal ve doğrudan satıştaki farklı adetleri, kısmi ve tam iade, komisyonu eksik satır (kâra 0 olarak girmez), USD (ayrı), bekleyen ve iptal satır, dönem sınırı (30 Kasım 23:59 Kasım'da, 1 Aralık 00:00 Aralık'ta). Ayrıca statik demo verisi TRY ve USD için Son 30 gün, Bu ay ve Geçen ay dönemlerinde.
+- Yeni bir görünüm aynı rakamı farklı satır kümesiyle hesaplarsa bu test kırılır; kural: görünümler `focusSalesLines(…, "coverage")` ile aynı dönem ve para birimi süzgecini kullanır.
