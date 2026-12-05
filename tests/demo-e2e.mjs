@@ -709,8 +709,8 @@ async function run(label, options) {
     && totalReturned === storeReturned && totalReturned > 0, tag + "İadeler: mağaza ortalamaları ve genel oran; kargo zararı ve iade adedi toplamları tutarlı " + JSON.stringify([storeRates, totalShipping, totalReturned]));
   const returnScope = page.getByRole("group", {name: "İade kapsamı"});
   const returnRows = page.locator("section[aria-labelledby='iadeler-urun'] tbody tr");
-  const chipCount = async (name) => Number((await text(returnScope.getByRole("button", {name: new RegExp("^" + name)}))).match(/(\d+)$/)?.[1]);
-  const highCount = await chipCount("Yüksek iade"), returnedCount = await chipCount("İade alanlar");
+  const returnChip = async (name) => Number((await text(returnScope.getByRole("button", {name: new RegExp("^" + name)}))).match(/(\d+)$/)?.[1]);
+  const highCount = await returnChip("Yüksek iade"), returnedCount = await returnChip("İade alanlar");
   let ruleOk = await returnRows.count() === Math.min(returnedCount, 20) && highCount >= 1, badges = 0, rowsReturned = 0;
   for (let i = 0; i < await returnRows.count(); i++) {
     const row = returnRows.nth(i), head = squash(await row.locator("th").textContent());
@@ -724,7 +724,7 @@ async function run(label, options) {
   await returnScope.getByRole("button", {name: /^Yüksek iade/}).click();
   log(await returnRows.count() === highCount && await page.locator("section[aria-labelledby='iadeler-urun'] tbody tr:not([data-high])").count() === 0, tag + "İadeler: Yüksek iade süzgeci");
   await returnScope.getByRole("button", {name: /^Tüm ürünler/}).click();
-  log(await returnRows.count() === Math.min(await chipCount("Tüm ürünler"), 20) && await chipCount("Tüm ürünler") > returnedCount, tag + "İadeler: Tüm ürünler " + await chipCount("Tüm ürünler"));
+  log(await returnRows.count() === Math.min(await returnChip("Tüm ürünler"), 20) && await returnChip("Tüm ürünler") > returnedCount, tag + "İadeler: Tüm ürünler " + await returnChip("Tüm ürünler"));
   log(await overflow() <= 0, tag + "İadeler yatay taşma " + await overflow());
   await page.screenshot({path: path.join(shotDir, label + "-iadeler.png"), fullPage: true});
   await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
