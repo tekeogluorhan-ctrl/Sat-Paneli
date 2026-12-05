@@ -63,3 +63,9 @@
 .insight-table th .insight-badge {margin-left:6px}
 .insight-link {margin:0;font-size:.85rem}
 .insight-link a {color:var(--report-accent);font-weight:650;text-decoration:underline;text-underline-offset:2px}
+/* Tekrar eden gider (#70) */
+.field-check {display:flex;gap:10px;align-items:flex-start;margin:4px 0 12px;font-weight:650;cursor:pointer}
+.field-check input {width:18px;height:18px;margin-top:2px;flex:none;accent-color:var(--report-accent)}
+.field-check small {display:block;margin-top:2px;color:var(--muted);font-weight:500;font-size:.8rem}
+.insight-table tr[data-planned] td,.insight-table tr[data-planned] th {background:#fbf8ff}
+.insight-table th .insight-badge {margin-left:6px}

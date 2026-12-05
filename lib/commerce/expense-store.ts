@@ -13,7 +13,7 @@ const missing = () => new PanelError("Gider bulunamadı.", 404);
 
 function publicExpense(row: typeof table.$inferSelect): BusinessExpense {
   return {id: row.id, revision: row.revision, month: row.month, category: row.category, channel: row.channel, account: row.account,
-    sku: row.sku, currency: row.currency, amount: row.amount, note: row.note};
+    sku: row.sku, currency: row.currency, amount: row.amount, note: row.note, recurring: row.recurring};
 }
 
 export async function listExpenses(owner: string) {

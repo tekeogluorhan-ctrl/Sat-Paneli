@@ -588,6 +588,23 @@ try {
   assert.equal((await expenses(detailUser,{action:"remove",id:rentId,revision:freshRent})).status,404);
   assert.equal((await expenses("beta")).result.expenses.length,1,"sahibin silmesi başka kullanıcının kaydına dokunmaz");
 
+  // #70: tekrar eden gider. Alan kaydedilir ve okunur; gönderilmeyince false; yalnız boolean; yeniden gönderim ve durdurma; kullanıcıya sınırlı.
+  const repeatId=crypto.randomUUID();
+  assert.equal((await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:"evet"}})).status,400,"recurring yalnız boolean");
+  const repeated=await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:true}});
+  assert.equal(repeated.status,200);
+  const savedRepeat=repeated.result.expenses.find(e=>e.id===repeatId);
+  assert.equal(savedRepeat.recurring,true);
+  assert.equal(repeated.result.expenses.find(e=>e.id===adId).recurring,false,"alan gönderilmeyen kayıt false");
+  assert.equal((await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:true}})).status,200,"aynı formun yeniden gönderimi");
+  assert.equal((await expenses(detailUser,{action:"save",id:repeatId,revision:null,entry:{...rent,recurring:false}})).status,409,"tekrar işareti farklı yeni kayıt");
+  assert.equal((await expenses("beta")).result.expenses.some(e=>e.id===repeatId),false,"başka kullanıcı göremez");
+  assert.equal((await expenses("beta",{action:"save",id:repeatId,revision:savedRepeat.revision,entry:{...rent,recurring:false}})).status,404,"başka kullanıcı durduramaz");
+  const stopped=await expenses(detailUser,{action:"save",id:repeatId,revision:savedRepeat.revision,entry:{...rent,recurring:false}});
+  const stoppedRepeat=stopped.result.expenses.find(e=>e.id===repeatId);
+  assert.equal(stoppedRepeat.recurring,false,"tekrar durdurulur");
+  assert.equal((await expenses(detailUser,{action:"remove",id:repeatId,revision:stoppedRepeat.revision})).status,200);
+
   // #58: mağaza ödeme vadesi. Revizyonlu kaydet/kaldır; yeni vade yalnız bağlı mağazaya; başka kullanıcı göremez ve değiştiremez.
   const terms=(user,payload,requestOrigin=origin)=>api(user,payload,requestOrigin,"payout-terms");
   const tyTerm={action:"save",channel:"trendyol",account:"4201",revision:null,days:28};
@@ -681,7 +698,7 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for order history, business expenses, payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  console.log("PASS Worker and D1 checks for order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
   await mf.dispose();
 }

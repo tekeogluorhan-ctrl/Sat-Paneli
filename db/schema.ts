@@ -202,6 +202,8 @@ export const businessExpenses = sqliteTable("business_expenses", {
   currency:text("currency").notNull(),
   amount:integer("amount_minor").notNull(),
   note:text("note").notNull().default(""),
+  /** Her ay tekrar eder (#70); plan kaydı yazılmaz, sonraki aylarda hesapla gösterilir. */
+  recurring:integer("recurring",{mode:"boolean"}).notNull().default(false),
 }, t=>[
   primaryKey({columns:[t.owner,t.id]}),
   index("business_expenses_month").on(t.owner,t.month),
