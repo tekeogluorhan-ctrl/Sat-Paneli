@@ -69,9 +69,11 @@ const recordsFailure = (e: unknown) => e instanceof Error ? e.message : "Kârlı
  * client: canlı arama ve kârlılık kaydı istemcisi (`app/market-client.ts`). Verilmezse (statik demo, #35) canlı arama
  * kapalıdır: bağımsız sorgu "Canlı arama bu demoda kapalı" uyarısı verir ve hiçbir istek gönderilmez.
  */
-export default function MarketAnalysis({example = false, signedIn, signInUrl = "", client, catalog, physical, request, clearRequest}: {
+export default function MarketAnalysis({example = false, signedIn, signInUrl = "", client, catalog, physical, request, clearRequest, saveReplacement}: {
   example?: boolean; signedIn: boolean; signInUrl?: string; client?: MarketClient; catalog: Product[]; physical: Product[];
   request: Product | null; clearRequest: () => void;
+  /** #56: yeniden alım senaryosu tutarını fiziki kartın güncel tedarik fiyatı olarak kaydeder. */
+  saveReplacement?: (card: {id: string; revision: string}, cost: number) => Promise<void>;
 }) {
   // Sekme her açılışta yeniden kurulur; gelen ürün ilk değerden okunur.
   const [incoming] = useState(() => request ? {product: catalog.find(p => recordKey(p) === recordKey(request)) ?? null, name: request.name} : null);
@@ -210,7 +212,7 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
       {result.offers.length > 0 && stats && <MarketStatsPanel stats={stats} sample={sample}/>}
       {sampleProduct && !sample && <p className="notice info" role="note"><Info size={17} aria-hidden="true"/><span>Bu arama seçili örnek ürünün kendi araması değil; örnek maliyet, fiyat önerisi ve yeniden alım kartları gösterilmez.</span></p>}
       {cardProduct && <PriceAdviceCard product={cardProduct} catalog={catalog} records={shownRecords} recordsError={shownError} result={result} sample={sample}/>}
-      {cardProduct && stats && <RebuyCard product={cardProduct} physical={physical} catalog={catalog} records={shownRecords} result={result} stats={stats} sample={sample}/>}
+      {cardProduct && stats && <RebuyCard product={cardProduct} physical={physical} catalog={catalog} records={shownRecords} result={result} stats={stats} sample={sample} saveReplacement={saveReplacement}/>}
       {result.offers.length > 0 && (result.modelCheck !== "verified" || result.alternatives.length > 0) && <div className="notice info market-models">
         <Info size={17} aria-hidden="true"/>
         <div>

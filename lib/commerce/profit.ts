@@ -534,3 +534,67 @@ export function storeScenarioSummaries({cards, stores, catalog, physical, record
   }
   return out;
 }
+
+// ── Yerine koyma maliyeti (#56) ─────────────────────────────────────────────────────────────────────────────────
+// Fiziki kartın güncel tedarik fiyatı (KDV hariç, TRY) ile kayıtlı birim alış maliyeti karşılaştırılır. Satış fiyatı
+// mağazanın mevcut fiyatıdır; satıcı kargosu, diğer gider ve komisyon aynı mağaza/para birimi/SKU kârlılık kaydından
+// (`measure`) gelir — yeniden alım senaryosuyla (#27) aynı kural. Eksik kayıtla kâr hesaplanmaz, gerekçe yazılır.
+// Hiçbir kayıt yazılmaz; kur dönüşümü yapılmaz.
+export type ReplacementCard = {id: string; sku: string; name: string; quantity: number; price: number | null; unitCost: number | null; replacementCost?: number | null};
+export type ReplacementListing = {
+  key: string; channel: SalesChannel; account?: string; currency: string; name: string;
+  /** Mağazanın mevcut satış fiyatı (kuruş). */
+  price: number | null;
+  /** Birim kâr: kayıtlı alış maliyetiyle ve yerine koyma maliyetiyle. */
+  recorded: number | null; replacement: number | null;
+  /** Yerine koyma maliyetiyle zarar ediyor. */
+  loss: boolean;
+  reasons: string[];
+};
+export type ReplacementResult = {
+  card: ReplacementCard;
+  /** Tedarik fiyatı − kayıtlı maliyet ve kayıtlı maliyete göre yüzde. */
+  diff: number | null; percent: number | null;
+  /** Stok değeri iki esasla (adet × birim) ve farkı; kuruş, BigInt. */
+  value: {recorded: bigint | null; replacement: bigint | null; diff: bigint | null};
+  listings: ReplacementListing[];
+};
+/**
+ * Fiziki kart için yerine koyma kârı. `catalog`: mağaza ilanları (aynı SKU'lu ve fiziki karta bağlı olanlar kullanılır);
+ * kartın kendisi doğrudan satış ilanı olarak eklenir (fiyatı kartın KDV hariç fiyatı).
+ */
+export function replacementProfit({card, catalog, records}: {card: ReplacementCard; catalog: Product[]; records: ProfitInputs[]}): ReplacementResult {
+  const replacement = card.replacementCost ?? null, unitCost = card.unitCost;
+  const diff = replacement !== null && unitCost !== null ? replacement - unitCost : null;
+  const units = BigInt(Math.max(0, card.quantity));
+  const recordedValue = unitCost === null ? null : units * BigInt(unitCost), replacementValue = replacement === null ? null : units * BigInt(replacement);
+  const listingOf = (p: Pick<Product, "id" | "sku" | "name" | "channel" | "account" | "currency" | "price">): PriceListing =>
+    ({id: recordKey(p), sku: p.sku, name: p.name, channel: p.channel, account: p.channel === "manual" ? undefined : p.account, currency: p.currency, price: priceMinor(p.price)});
+  const linked = catalog.filter(p => p.channel !== "manual" && p.physicalLinked === true && p.sku === card.sku);
+  const own = {id: card.id, sku: card.sku, name: card.name, channel: "manual" as const, account: undefined, currency: "TRY", price: card.price};
+  const listings = [...linked, own].map((p): ReplacementListing => {
+    const listing = listingOf(p), reasons: string[] = [];
+    const shared = p.channel !== "manual" && sharedSku(catalog.filter(x => x.channel === p.channel && x.account === p.account).map(listingOf), listing);
+    const record = shared ? null : findRecord(records, listing);
+    if (listing.currency !== "TRY") reasons.push(`Ürün ${listing.currency}; tedarik fiyatı TRY. Para birimleri karıştırılmaz.`);
+    if (listing.price === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
+    if (shared) reasons.push("Bu mağazada aynı SKU'yu taşıyan başka bir ürün var; giderlerin hangi varyanta ait olduğu bilinemiyor.");
+    else if (!record) reasons.push("Satış gideri kaydı yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için satıcı kargosu, diğer gider ve komisyonu kaydedin.");
+    const usable = record && listing.currency === "TRY" && listing.price !== null;
+    if (usable && unitCost === null) reasons.push("Kayıtlı birim alış maliyeti girilmedi.");
+    const profit = (purchase: number | null) => usable && purchase !== null ? measure({...record!, purchase, sale: listing.price!}).profit : null;
+    const result = {recorded: profit(unitCost), replacement: profit(replacement)};
+    return {key: listing.id!, channel: p.channel, account: listing.account, currency: listing.currency, name: p.name, price: listing.price,
+      ...result, loss: result.replacement !== null && result.replacement < 0, reasons};
+  });
+  return {card, diff, percent: diff !== null && unitCost ? 100 * diff / unitCost : null,
+    value: {recorded: recordedValue, replacement: replacementValue, diff: recordedValue !== null && replacementValue !== null ? replacementValue - recordedValue : null}, listings};
+}
+/** Tedarik fiyatı girilmiş kartların stok değeri iki esasla; kayıtlı maliyeti olmayan kart toplama girmez, sayılır. */
+export function replacementTotals(results: ReplacementResult[]) {
+  const priced = results.filter(r => r.value.recorded !== null && r.value.replacement !== null);
+  const sum = (pick: (r: ReplacementResult) => bigint) => priced.reduce((n, r) => n + pick(r), BigInt(0));
+  return {cards: priced.length, missingCost: results.filter(r => r.card.replacementCost != null && r.card.unitCost === null).length,
+    recorded: sum(r => r.value.recorded!), replacement: sum(r => r.value.replacement!), diff: sum(r => r.value.diff!),
+    losses: results.flatMap(r => r.listings.filter(l => l.loss).map(l => ({card: r.card, listing: l})))};
+}
