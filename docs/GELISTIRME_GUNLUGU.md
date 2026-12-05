@@ -621,3 +621,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Tekrar eden işletme giderleri (#70)".
 - Şema: `0012_recurring_expenses` (yeni sütun).
 - Dikkat / açık kalan: #77 (#69), #76 (#68) ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0012 yayından önce uygulanmalı.
+
+## 2026-12-05 · #71 Sipariş önerisi · PR #? · Yazan: Claude
+- Ne değişti:
+  - `direct_products.lead_days` (`drizzle/0013_lead_time.sql`), `set-lead-time` komutu ve `setLeadTime` (revizyonlu, kullanıcıya sınırlı).
+  - `stockCoverage` sipariş önerisi (`Reorder`, `reorderSafetyDays` = 7): önerilen adet, Hemen/en geç tarih, tedarik fiyatı veya alış maliyetiyle tutar; özet (`reorder`).
+  - Stok yeterliliği: "Sipariş önerisi" sütunu, "Sipariş ver" süzgeci, tedarik süresi penceresi; statik demoda EV-207 14 gün, MT-132 45 gün.
+  - Testler: `tests/insights.test.ts` 2 yeni test (2/gün × 17 gün = 34 → 14 adet Hemen ₺4.480; stok 40 ve 34'te öneri yok; 33'te 1 adet 6 gün; tükenmiş ürün; alış maliyeti; maliyet yok; kesirli hız; tedarik süresi eksik; atıl; kısa pencere; komut sınırları), `tests/panel-api.mjs` set-lead-time (401/403/409/400, eski revizyon, temizleme), demo E2E sipariş önerisi akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Sipariş önerisi (#71)".
+- Şema: `0013_lead_time` (yeni sütun).
+- Dikkat / açık kalan: #78 (#70), #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0013 yayından önce uygulanmalı.
