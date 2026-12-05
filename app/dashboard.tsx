@@ -22,6 +22,10 @@ import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
+import { useHistory } from "./management/history-data";
+import StockCoverageSection, { type CoverageSource } from "./stock-coverage";
+import ReplacementSection from "./replacement";
+import { stockCoverage } from "@/lib/commerce/insights";
 
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
@@ -122,12 +126,24 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const finance:CockpitFinance=reportState.state==="error"?{status:"error",message:reportState.message}:
     reportState.state!=="ready"?{status:"loading"}:
     {status:"ready",summary:cockpitSummary(linesReport,{...salesLineRange(cockpitRange.start,cockpitRange.end),currency:code})};
+  // Stok yeterliliği (#53): son 30 günün salt okunur sipariş geçmişi; Genel Bakış ve Ürünler ve stok açıkken okunur.
+  const coverageNeeded=signedIn&&!demo&&(page==="ozet"||page==="urunler");
+  const coverageRange=coverageNeeded?{start:since(now,30),end:since(now,1)+86_400_000}:null;
+  const coverageHistory=useHistory(client,coverageRange,stocked,direct);
+  const coverage:CoverageSource=demo?{status:"unavailable",message:"Stok yeterliliği mağaza veya fiziki ürün kaydı eklendikten sonra satış geçmişiyle hesaplanır."}:
+    !signedIn?{status:"unavailable",message:"Stok yeterliliği için oturum açın."}:
+    coverageHistory.status==="error"?{status:"error",message:coverageHistory.message}:
+    coverageHistory.status!=="ready"?{status:"loading"}:
+    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now})};
+  const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
+  function openCoverage(){go("urunler");window.setTimeout(()=>document.getElementById("stok-yeterliligi")?.scrollIntoView({block:"start"}),50);}
   // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
   const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
   const openRows=rows.filter(o=>["new","preparing"].includes(o.status));
   function openCockpit(target:CockpitTarget){
     if(target.kind==="orders")goOrders("open");
     else if(target.kind==="stock"){setStockFilter("diff");go("urunler");}
+    else if(target.kind==="coverage")openCoverage();
     else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim");}
   }
   const activeIds=[...new Set(demo?data.orders.map(o=>o.channel):[...connected.map(r=>r.channel),...direct.orders.map(o=>o.channel)])];
@@ -225,13 +241,15 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}
-      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} onOpen={openCockpit}
+      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} onOpen={openCockpit}
         period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection source={coverage}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
@@ -240,7 +258,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
     {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl} client={client.market}
       catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
-      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
+      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}
+      saveReplacement={signedIn&&!demo?async(card,cost)=>{await saveDirect({action:"set-replacement",id:card.id,revision:card.revision,replacementCost:cost});}:undefined}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} signInUrl={profitSignInUrl} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab key={reportTarget?"kokpit-"+reportTarget.nonce:"menu"} connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
       readiness={reportState} refresh={refreshReport}/>}

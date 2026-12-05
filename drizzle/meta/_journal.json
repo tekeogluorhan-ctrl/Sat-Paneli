@@ -57,6 +57,34 @@
       "when": 1796122342900,
       "tag": "0007_marketplace_stock_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796455003110,
+      "tag": "0008_order_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796456825961,
+      "tag": "0009_business_expenses",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796457729707,
+      "tag": "0010_replacement_cost",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796458983229,
+      "tag": "0011_payout_terms",
+      "breakpoints": true
     }
   ]
 }
