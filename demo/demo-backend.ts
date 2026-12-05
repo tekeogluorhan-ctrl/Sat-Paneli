@@ -15,12 +15,13 @@ import {
 import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, type Shipment } from "@/lib/commerce/management";
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
-import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, profitCommand } from "@/lib/commerce/panel-commands";
+import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, payoutCommand, profitCommand } from "@/lib/commerce/panel-commands";
 import type { PriceBasis, ProfitCommissionBasis, ProfitRecord, ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 import { monthOf, shiftMonth, type CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
+import type { PayoutTerm } from "@/lib/commerce/payout";
 
 // ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
 /** Komut gövdesinden `action` alanını çıkarır (kayıt yalnızca veri alanlarını tutar). */
@@ -191,7 +192,7 @@ export function demoSeed(start: number) {
   // revizyon) bu işareti taşır; kullanıcının eklediği veya düzenlediği kayıt üretimdeki gibi onay ya da KDV hariç giriş ister.
   const verified = new Map(profits.map(r => [r.id, r.revision]));
   // İşletme giderleri (#54): bu ay ve geçen ay örnek giderler; reklamın biri mağazaya, biri mağazadaki SKU'ya bağlı, biri USD.
-  const month = monthOf(start), prior = shiftMonth(month, -1);
+  const month = monthOf(start), prior = shiftMonth(month, -1), next = shiftMonth(month, 1);
   const expense = (n: number, month: string, category: BusinessExpense["category"], amount: number, extra: Partial<BusinessExpense> = {}): BusinessExpense =>
     ({id: seedId(6000 + n), revision: seedId(6100 + n), month, category, channel: null, account: null, sku: null, currency: "TRY", amount, note: "", ...extra});
   const expenses: BusinessExpense[] = [
@@ -201,8 +202,15 @@ export function demoSeed(start: number) {
     expense(5, month, "software", 35_000), expense(6, month, "ads", 2_000, {currency: "USD", channel: "shopify", account: demoAccounts.shopify}),
     expense(7, prior, "rent", 400_000, {note: "Depo kirası"}), expense(8, prior, "packaging", 45_000),
     expense(9, prior, "ads", 120_000, {channel: "trendyol", account: demoAccounts.trendyol}), expense(10, prior, "accounting", 75_000),
+    // Gelecek ayın planlanan giderleri (#58): nakit akışı takviminde ayın ilk haftasına düşer.
+    expense(11, next, "rent", 400_000, {note: "Depo kirası"}), expense(12, next, "packaging", 50_000), expense(13, next, "software", 35_000),
   ];
-  return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified, expenses,
+  // Ödeme vadeleri (#58): Trendyol 28 gün, Shopify 7 gün; Hepsiburada'da vade girilmemiş (tahmine girmez, uyarı).
+  const payoutTerms: PayoutTerm[] = [
+    {channel: "trendyol", account: demoAccounts.trendyol, days: 28, revision: seedId(6200), updatedAt: start - 5 * day},
+    {channel: "shopify", account: demoAccounts.shopify, days: 7, revision: seedId(6201), updatedAt: start - 5 * day},
+  ];
+  return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified, expenses, payoutTerms,
     sync: {running: false, finishedAt: null, stores: []} as StockSyncStatus};
 }
 
@@ -543,6 +551,27 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       if (e.channel && e.account && !(prior?.channel === e.channel && prior.account === e.account) && !store(e.channel, e.account))
         return reply({error: "Reklam için seçilen mağaza bulunamadı."}, 422);
       s.expenses = [...s.expenses.filter(x => x.id !== m.id), {...e, id: m.id, revision: newId()}];
+      return list();
+    },
+    async payoutTerms(body) {
+      const list = () => reply({terms: [...s.payoutTerms].sort((a, b) => a.channel.localeCompare(b.channel) || a.account.localeCompare(b.account))});
+      if (body === undefined) return list();
+      const input = payoutCommand.safeParse(json(body));
+      if (!input.success) return reply({error: "Mağaza veya vade geçersiz. Vade 0 ile 120 gün arasında tam sayı olmalı."}, 400);
+      const m = input.data, prior = s.payoutTerms.find(t => t.channel === m.channel && t.account === m.account);
+      const stale = () => reply({error: "Bu mağazanın vadesi başka bir oturumda değişti veya kaldırıldı. Listeyi yenileyip tekrar deneyin."}, 409);
+      const others = () => s.payoutTerms.filter(t => t !== prior);
+      if (m.action === "remove") {
+        if (!prior) return reply({error: "Mağaza vadesi bulunamadı."}, 404);
+        if (prior.revision !== m.revision) return stale();
+        s.payoutTerms = others();
+        return list();
+      }
+      if (m.revision && !prior) return reply({error: "Mağaza vadesi bulunamadı."}, 404);
+      if (!m.revision && prior) return prior.days === m.days ? list() : stale();
+      if (m.revision && prior!.revision !== m.revision) return stale();
+      if (!prior && !store(m.channel, m.account)) return reply({error: "Vade girilen mağaza bulunamadı."}, 422);
+      s.payoutTerms = [...others(), {channel: m.channel, account: m.account, days: m.days, revision: newId(), updatedAt: clock()}];
       return list();
     },
     market: {

@@ -588,6 +588,40 @@ try {
   assert.equal((await expenses(detailUser,{action:"remove",id:rentId,revision:freshRent})).status,404);
   assert.equal((await expenses("beta")).result.expenses.length,1,"sahibin silmesi başka kullanıcının kaydına dokunmaz");
 
+  // #58: mağaza ödeme vadesi. Revizyonlu kaydet/kaldır; yeni vade yalnız bağlı mağazaya; başka kullanıcı göremez ve değiştiremez.
+  const terms=(user,payload,requestOrigin=origin)=>api(user,payload,requestOrigin,"payout-terms");
+  const tyTerm={action:"save",channel:"trendyol",account:"4201",revision:null,days:28};
+  assert.equal((await terms(null)).status,401);
+  assert.deepEqual((await terms(detailUser)).result,{terms:[]});
+  assert.equal((await terms(detailUser,tyTerm,"https://evil.example")).status,403);
+  assert.equal((await terms(detailUser,{...tyTerm,days:121})).status,400);
+  assert.equal((await terms(detailUser,{...tyTerm,days:2.5})).status,400);
+  assert.equal((await terms(detailUser,{...tyTerm,channel:"manual"})).status,400,"doğrudan satışa vade girilmez");
+  assert.equal((await terms(detailUser,{...tyTerm,account:"4202"})).status,422,"bağlantısı kaldırılan mağaza");
+  const createdTerm=await terms(detailUser,tyTerm);
+  assert.equal(createdTerm.status,200,JSON.stringify(createdTerm.result));
+  const savedTerm=createdTerm.result.terms[0];
+  assert.deepEqual([createdTerm.result.terms.length,savedTerm.channel,savedTerm.account,savedTerm.days,savedTerm.owner],[1,"trendyol","4201",28,undefined]);
+  assert.ok(Number.isFinite(savedTerm.updatedAt));
+  assert.equal((await terms(detailUser,tyTerm)).status,200,"aynı formun yeniden gönderimi");
+  assert.equal((await terms(detailUser,{...tyTerm,days:14})).status,409,"revizyonsuz farklı vade");
+  // Başka kullanıcı: liste boş; aynı mağazaya vade giremez (bağlı değil); sahibin kaydını düzenleyemez ve silemez.
+  assert.deepEqual((await terms("beta")).result,{terms:[]});
+  assert.equal((await terms("beta",tyTerm)).status,422);
+  assert.equal((await terms("beta",{...tyTerm,revision:savedTerm.revision,days:1})).status,404);
+  assert.equal((await terms("beta",{action:"remove",channel:"trendyol",account:"4201",revision:savedTerm.revision})).status,404);
+  assert.equal((await terms(detailUser)).result.terms[0].days,28);
+  const editedTerm=await terms(detailUser,{...tyTerm,revision:savedTerm.revision,days:21});
+  assert.equal(editedTerm.status,200);
+  assert.equal(editedTerm.result.terms[0].days,21);
+  assert.equal((await terms(detailUser,{...tyTerm,revision:savedTerm.revision,days:7})).status,409,"eski revizyonla düzenleme");
+  assert.equal((await terms(detailUser,{action:"remove",channel:"trendyol",account:"4201",revision:savedTerm.revision})).status,409,"eski revizyonla kaldırma");
+  const freshTerm=editedTerm.result.terms[0].revision;
+  const removedTerm=await terms(detailUser,{action:"remove",channel:"trendyol",account:"4201",revision:freshTerm});
+  assert.deepEqual([removedTerm.status,removedTerm.result.terms],[200,[]]);
+  assert.equal((await terms(detailUser,{action:"remove",channel:"trendyol",account:"4201",revision:freshTerm})).status,404);
+  assert.equal((await terms(detailUser,{...tyTerm,revision:freshTerm})).status,404,"kaldırılmış vadeyi düzenleme");
+
   const mcp=async (method,params,headers={})=>{
     const res=await mf.dispatchFetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json",...headers},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
@@ -647,7 +681,7 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for order history, business expenses, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  console.log("PASS Worker and D1 checks for order history, business expenses, payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
   await mf.dispose();
 }

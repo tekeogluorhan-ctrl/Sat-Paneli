@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
-import { addMonths, businessMonth, change, channelComparison, comparePeriods, highReturn, lineReturn, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
+import { addMonths, businessMonth, cashForecast, cashLookback, cashWindow, change, channelComparison, comparePeriods, highReturn, lineReturn, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
   monthOf, monthPeriod, returnAnalysis, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
 import type { BusinessExpense } from "../lib/commerce/expenses";
-import { expenseCommand } from "../lib/commerce/panel-commands";
+import { expenseCommand, payoutCommand } from "../lib/commerce/panel-commands";
+import type { PayoutTerm } from "../lib/commerce/payout";
 import type { ReportEntry, SalesLine, Shipment } from "../lib/commerce/management";
 import { day, type Product, type SalesChannel } from "../lib/commerce/model";
 import { salesLineReport } from "../lib/commerce/sales-lines";
@@ -371,4 +372,75 @@ test("#57 tam iade paketinde kanal kalemi adet taşısa da sipariş edilen adedi
   assert.deepEqual(lineReturn(row), {ordered: 2, full: 2, partial: 0});
   const c = channelComparison([row], periodOf("2026-11-01", "2026-11-30"), "TRY", now);
   assert.deepEqual([c.totals[0].returns.returned, c.totals[0].returns.ordered], [2, 2]);
+});
+
+// ── #58 Nakit akışı takvimi ──
+test("#58 hafta sınırları: ilk hafta bugünden pazar sonuna, sonrakiler pazartesi–pazar; vade kadar geriden okunur", () => {
+  const at = (date: string) => Date.parse(date + "T00:00:00+03:00");
+  const wed = cashWindow(Date.parse("2026-11-25T15:00:00+03:00"));
+  assert.equal(wed.length, 8);
+  assert.deepEqual([wed[0].start, wed[0].end, wed[1].end, wed[7].end], [at("2026-11-25"), at("2026-11-30"), at("2026-12-07"), at("2027-01-18")]);
+  const mon = cashWindow(Date.parse("2026-11-30T09:00:00+03:00"));
+  assert.deepEqual([mon[0].start, mon[0].end], [at("2026-11-30"), at("2026-12-07")], "pazartesi tam hafta");
+  const sun = cashWindow(Date.parse("2026-11-29T23:30:00+03:00"));
+  assert.deepEqual([sun[0].start, sun[0].end], [at("2026-11-29"), at("2026-11-30")], "pazar tek gün");
+  assert.deepEqual(cashLookback([{days: 28}, {days: 7}], Date.parse("2026-11-25T15:00:00+03:00")), {start: at("2026-10-28"), end: at("2026-11-26")});
+  assert.deepEqual(cashLookback([], Date.parse("2026-11-25T15:00:00+03:00")), {start: at("2026-11-25"), end: at("2026-11-26")});
+});
+
+test("#58 nakit tahmini: Trendyol 28 gün vadeyle ₺805, Aralık kirası ilk haftada, kümülatif; vadesiz, eksik ve USD ayrı", () => {
+  const today = Date.parse("2026-11-25T15:00:00+03:00");
+  const sku = (units: number, sales: number) => line("NK-1", units, sales);
+  // Aynı SKU: Trendyol 1 adet (1 Kasım) ve 3 adet (10 Kasım); Hepsiburada 2 adet (vadesiz).
+  const ty1 = pkg("trendyol", "2026-11-01", sku(1, 100_000)), ty3 = pkg("trendyol", "2026-11-10", sku(3, 270_000));
+  const hb2 = pkg("hepsiburada", "2026-11-12", sku(2, 180_000));
+  // Komisyonu bilinmeyen satır, iade, bekleyen, ödeme günü geçmiş satır ve doğrudan satış tahsilata girmez.
+  const noFee = pkg("trendyol", "2026-11-15", sku(1, 90_000));
+  const returned = pkg("trendyol", "2026-11-05", {...sku(0, 0), ordered: 1}, {status: "returned"});
+  const waiting = pkg("trendyol", "2026-11-20", sku(1, 90_000), {status: "pending"});
+  const paid = pkg("trendyol", "2026-10-20", sku(1, 90_000));
+  const usd = pkg("shopify", "2026-11-24", sku(1, 5_000), {currency: "USD"});
+  const all = [ty1, ty3, hb2, noFee, returned, waiting, paid, usd];
+  const fees: Record<string, [number, number]> = {[ty1.id]: [4_500, 15_000], [ty3.id]: [4_500, 40_500], [hb2.id]: [4_900, 30_000], [noFee.id]: [4_500, -1],
+    [returned.id]: [4_500, 0], [waiting.id]: [4_500, 13_500], [paid.id]: [4_500, 13_500], [usd.id]: [0, 500]};
+  const rows = salesLineReport({shipments: all, products: [], entries: all.flatMap(s => [entry(s, "cost", s.sku, 20_000), entry(s, "freight", s.id, fees[s.id][0])]),
+    commission: (s, l) => fees[s.id][1] < 0 ? undefined : {key: commissionKey(s, l), amount: fees[s.id][1], source: "verified", snapshot: ""} as CommissionResult}).rows;
+  const manualRow = salesLineReport({shipments: [{...pkg("manual", "2026-11-24", sku(1, 50_000)), account: "Fiziki envanter"}], products: [], entries: [],
+    commission: () => undefined}).rows;
+  const terms: PayoutTerm[] = [{channel: "trendyol", account: accounts.trendyol, days: 28, revision: "r1", updatedAt: 0},
+    {channel: "shopify", account: accounts.shopify, days: 7, revision: "r2", updatedAt: 0}];
+  const exp = (id: string, month: string, amount: number, currency = "TRY"): BusinessExpense =>
+    ({id, revision: "r", month, category: "rent", channel: null, account: null, sku: null, currency, amount, note: ""});
+  const expenses = [exp("dec", "2026-12", 400_000), exp("nov", "2026-11", 400_000), exp("jan", "2027-01", 400_000), exp("oct", "2026-10", 400_000),
+    exp("mar", "2027-03", 400_000), exp("usd", "2026-12", 2_000, "USD")];
+  const stores = [{channel: "trendyol" as const, account: accounts.trendyol}, {channel: "hepsiburada" as const, account: accounts.hepsiburada},
+    {channel: "shopify" as const, account: accounts.shopify}];
+  const f = cashForecast({rows: [...rows, ...manualRow], terms, expenses, stores, currency: "TRY", now: today});
+  // 1 Kasım + 28 gün = 29 Kasım (ilk hafta): ₺1.000 − ₺150 − ₺45 = ₺805.
+  assert.equal(f.weeks[0].collections, 80_500);
+  assert.deepEqual(f.weeks[0].stores.map(s => [s.channel, s.amount]), [["trendyol", 80_500]]);
+  // Aralık kirası 1 Aralık haftasında (30 Kasım – 6 Aralık); kümülatif ₺805 − ₺4.000.
+  assert.deepEqual([f.weeks[1].expenses, f.weeks[1].net, f.weeks[1].cumulative], [400_000, -400_000, -319_500]);
+  // 10 Kasım + 28 = 8 Aralık: 3 adet ₺2.700 − ₺405 − ₺45 = ₺2.250.
+  assert.deepEqual([f.weeks[2].collections, f.weeks[2].cumulative], [225_000, -94_500]);
+  // Ocak kirası 1 Ocak haftasına (29 Aralık – 4 Ocak); Mart pencere dışı; Ekim yok sayılır; Kasım gerçekleşmiş sayılır.
+  assert.equal(f.weeks.findIndex(w => w.expenses > 0 && w.items.some(i => i.month === "2027-01")), 5);
+  assert.equal(f.pastExpenses, 400_000);
+  assert.deepEqual([f.collections, f.expenses, f.net], [305_500, 800_000, -494_500]);
+  assert.equal(f.weeks[7].cumulative, f.net);
+  // Vadesiz Hepsiburada tahmine girmez; komisyonu bilinmeyen satır sayı ve bilinen net satışla ayrı.
+  const hb = f.stores.find(s => s.channel === "hepsiburada")!, ty = f.stores.find(s => s.channel === "trendyol")!;
+  assert.deepEqual([hb.days, hb.amount, hb.lines], [null, 0, 0]);
+  assert.deepEqual([ty.days, ty.amount, ty.lines, ty.unknown], [28, 305_500, 2, {lines: 1, sales: 90_000}]);
+  assert.deepEqual(f.unknown, {lines: 1, sales: 90_000});
+  assert.equal(f.lookback, 28);
+  // USD ayrı: 24 Kasım + 7 = 1 Aralık haftası $50 − $5; Aralık USD gideri aynı haftada.
+  const u = cashForecast({rows, terms, expenses, stores, currency: "USD", now: today});
+  assert.deepEqual([u.weeks[1].collections, u.weeks[1].expenses, u.collections, u.pastExpenses], [4_500, 2_000, 4_500, 0]);
+  assert.ok(!u.weeks.some(w => w.stores.some(s => s.channel === "trendyol")));
+  // Vade komutu: 0–120 gün tam sayı, pazaryeri mağazası.
+  assert.equal(payoutCommand.safeParse({action: "save", channel: "trendyol", account: "TY", revision: null, days: 28}).success, true);
+  assert.equal(payoutCommand.safeParse({action: "save", channel: "trendyol", account: "TY", revision: null, days: 0}).success, true);
+  for (const bad of [121, -1, 1.5]) assert.equal(payoutCommand.safeParse({action: "save", channel: "trendyol", account: "TY", revision: null, days: bad}).success, false);
+  assert.equal(payoutCommand.safeParse({action: "save", channel: "manual", account: "TY", revision: null, days: 0}).success, false);
 });

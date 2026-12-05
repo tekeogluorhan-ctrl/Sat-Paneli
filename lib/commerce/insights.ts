@@ -2,6 +2,7 @@
 // Tutarlar siparişin para biriminde, KDV hariç, kuruş ölçeğinde tam sayıdır. Para birimleri birleştirilmez; bilinmeyen
 // tutar sıfır sayılmaz, kapsam (bilinen satır sayısı) ayrıca verilir.
 import { expenseCategoryIds, type BusinessExpense, type ExpenseCategory } from "./expenses";
+import type { PayoutTerm } from "./payout";
 import { dateFloor, istanbulDate } from "./management";
 import { day, startOfDay, storeKey, type Channel, type SalesChannel } from "./model";
 import { focusSalesLines, salesLineTotals, uniqueOrders, type SalesLineRow } from "./sales-lines";
@@ -474,4 +475,104 @@ export function returnAnalysis(rows: SalesLineRow[], period: Period, currency: s
   }).sort((a, b) => Number(b.high) - Number(a.high) || b.returned - a.returned || (b.rate ?? -1) - (a.rate ?? -1) || a.name.localeCompare(b.name, "tr")
     || a.key.localeCompare(b.key));
   return {period, currency, total: returnFigures(scoped), stores, skus};
+}
+
+// ── Nakit akışı takvimi (#58) ──────────────────────────────────────────────────────────────────────────────────
+
+export const cashWeeks = 8;
+export type CashStore = {
+  key: string; channel: Channel; account: string;
+  /** Mağazanın ödeme vadesi (gün); girilmemişse null ve mağaza tahmine girmez. */
+  days: number | null;
+  /** Pencereye düşen tahmini tahsilat ve satır sayısı. */
+  amount: number; lines: number;
+  /** Ödeme günü pencerede olduğu hâlde net satış, komisyon veya satıcı kargosu bilinmeyen satırlar. */
+  unknown: {lines: number; sales: number};
+};
+export type CashWeek = {
+  start: number; end: number;
+  collections: number; expenses: number; net: number; cumulative: number;
+  stores: {key: string; channel: Channel; account: string; amount: number}[];
+  items: {category: ExpenseCategory; month: string; amount: number}[];
+};
+export type CashForecast = {
+  currency: string; start: number; end: number;
+  /** Vadesi girilmiş en uzun süre: geçmiş bu kadar gün geriden okunmalıdır. */
+  lookback: number;
+  weeks: CashWeek[]; stores: CashStore[];
+  unknown: {lines: number; sales: number};
+  /** Başlangıcı bugünden önce olan bu ayın giderleri: gerçekleşmiş sayılır, tahmine girmez. */
+  pastExpenses: number;
+  collections: number; expenses: number; net: number;
+};
+
+/** Pencerenin hafta sınırları: ilk hafta bugünden pazar sonuna, sonrakiler pazartesi–pazar (Türkiye saati). */
+export function cashWindow(now: number, weeks = cashWeeks) {
+  const today = startOfDay(now);
+  const weekday = new Date(istanbulDate(now) + "T00:00:00Z").getUTCDay();
+  const monday = today + ((8 - weekday) % 7 || 7) * day;
+  const bounds = [today, ...Array.from({length: weeks}, (_, i) => monday + i * 7 * day)];
+  return bounds.slice(0, -1).map((start, i) => ({start, end: bounds[i + 1]}));
+}
+
+/** Vadeli mağazaların okunması gereken geçmiş aralığı: en uzun vade kadar geriden bugüne. */
+export function cashLookback(terms: Pick<PayoutTerm, "days">[], now: number): Period {
+  const longest = Math.max(0, ...terms.map(t => t.days));
+  return {start: startOfDay(now) - longest * day, end: startOfDay(now) + day};
+}
+
+/**
+ * Önümüzdeki 8 haftanın tahmini nakit akışı (seçili para birimi). Tahsilat = net satış − komisyon − satıcı kargosu,
+ * sipariş günü + mağaza vadesine; iptal, iade ve bekleyen satır ve doğrudan satış tahsilata girmez. İşletme giderleri
+ * ayın ilk gününün haftasına yazılır. Bugünden önceki ödeme ve gider günleri gerçekleşmiş sayılır. Para birimleri birleştirilmez.
+ */
+export function cashForecast({rows, terms, expenses, stores, currency, now}: {
+  rows: SalesLineRow[]; terms: PayoutTerm[]; expenses: BusinessExpense[]; stores: {channel: Channel; account: string}[]; currency: string; now: number;
+}): CashForecast {
+  const weeks: CashWeek[] = cashWindow(now).map(w => ({...w, collections: 0, expenses: 0, net: 0, cumulative: 0, stores: [], items: []}));
+  const start = weeks[0].start, end = weeks[weeks.length - 1].end;
+  const weekOf = (time: number) => weeks.find(w => time >= w.start && time < w.end);
+  const termOf = new Map(terms.map(t => [storeKey(t.channel, t.account), t.days]));
+  const cash: CashStore[] = stores.map(s => ({key: storeKey(s.channel, s.account), channel: s.channel, account: s.account,
+    days: termOf.get(storeKey(s.channel, s.account)) ?? null, amount: 0, lines: 0, unknown: {lines: 0, sales: 0}}))
+    .sort((a, b) => a.channel.localeCompare(b.channel) || a.account.localeCompare(b.account, "tr"));
+  const byKey = new Map(cash.map(s => [s.key, s]));
+  const unknown = {lines: 0, sales: 0};
+  for (const r of focusSalesLines(rows.filter(x => x.shipment.currency === currency), "coverage")) {
+    if (r.state === "returned" || r.shipment.channel === "manual") continue;
+    const store = byKey.get(storeKey(r.shipment.channel, r.shipment.account));
+    if (!store || store.days === null) continue;
+    const week = weekOf(startOfDay(r.shipment.at) + store.days * day);
+    if (!week) continue;
+    if (r.sales === null || r.commission === null || r.shipping === null) {
+      store.unknown.lines++; unknown.lines++;
+      if (r.sales !== null) { store.unknown.sales += r.sales; unknown.sales += r.sales; }
+      continue;
+    }
+    const amount = r.sales - r.commission - r.shipping;
+    store.amount += amount; store.lines++; week.collections += amount;
+    const part = week.stores.find(x => x.key === store.key);
+    if (part) part.amount += amount;
+    else week.stores.push({key: store.key, channel: store.channel, account: store.account, amount});
+  }
+  let pastExpenses = 0;
+  const current = monthOf(now);
+  for (const e of expenses) {
+    if (e.currency !== currency) continue;
+    const first = monthPeriod(e.month).start, week = first >= start ? weekOf(first) : undefined;
+    if (week) {
+      week.expenses += e.amount;
+      const item = week.items.find(x => x.category === e.category && x.month === e.month);
+      if (item) item.amount += e.amount; else week.items.push({category: e.category, month: e.month, amount: e.amount});
+    } else if (e.month === current && first < start) pastExpenses += e.amount;
+  }
+  let running = 0;
+  for (const w of weeks) {
+    w.net = w.collections - w.expenses; running += w.net; w.cumulative = running;
+    w.stores.sort((a, b) => b.amount - a.amount || a.key.localeCompare(b.key));
+    w.items.sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
+  }
+  const collections = weeks.reduce((n, w) => n + w.collections, 0), spent = weeks.reduce((n, w) => n + w.expenses, 0);
+  return {currency, start, end, lookback: Math.max(0, ...terms.map(t => t.days)), weeks, stores: cash, unknown, pastExpenses,
+    collections, expenses: spent, net: collections - spent};
 }

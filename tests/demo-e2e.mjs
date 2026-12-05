@@ -488,8 +488,8 @@ async function run(label, options) {
   await h1("piyasa").waitFor();
   await open("yonetim");
   const hkViews = page.getByRole("group", {name: "Yönetim raporu görünümü"});
-  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İadeler", "İşletme", "Hakediş"]),
-    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Kanallar, İadeler, İşletme, Hakediş");
+  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İadeler", "İşletme", "Nakit", "Hakediş"]),
+    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Kanallar, İadeler, İşletme, Nakit, Hakediş");
   const beforeHakedis = requests.length;
   await hkViews.getByRole("button", {name: "Hakediş"}).click();
   await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
@@ -783,6 +783,56 @@ async function run(label, options) {
   const businessRequests = requests.slice(beforeBusiness).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(businessRequests.length === 0, tag + "İşletme akışında veri isteği yok " + JSON.stringify(businessRequests.slice(0, 3)));
   log(errors.length === 0, tag + "İşletme sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // Nakit (#58): 8 haftalık tahmini tahsilat ve gider; kümülatif tutarlı; vadesiz Hepsiburada uyarısı; vade gir/kaldır; USD ayrı.
+  const beforeCash = requests.length;
+  await hkViews.getByRole("button", {name: "Nakit"}).click();
+  const cashWeeks = page.locator("section[aria-labelledby='nakit-haftalar']");
+  const cashTerms = page.locator("section[aria-labelledby='nakit-vadeler']");
+  await cashWeeks.locator("tr.insight-total").waitFor();
+  const cashTotal = async () => lira(squash(await cashWeeks.locator("tr.insight-total td[data-label='Tahmini tahsilat']").textContent()));
+  const weekRows = cashWeeks.locator("tbody tr:not(.insight-total)");
+  const cumulativeOk = async () => {
+    let running = 0, ok = await weekRows.count() === 8;
+    for (let i = 0; i < await weekRows.count(); i++) {
+      const cell = async (name) => { const v = lira(squash(await weekRows.nth(i).locator("td[data-label='" + name + "']").evaluate(td => td.childNodes[0]?.textContent ?? ""))); return Number.isFinite(v) ? v : 0; };
+      const net = await cell("Net"), collected = await cell("Tahmini tahsilat"), spent = await cell("İşletme gideri");
+      running += net;
+      if (net !== collected + spent || await cell("Kümülatif") !== running) ok = false;
+    }
+    return ok && lira(squash(await cashWeeks.locator("tr.insight-total td[data-label='Kümülatif']").textContent())) === running;
+  };
+  const termRow = (name) => cashTerms.locator("tbody tr").filter({hasText: name});
+  const total0 = await cashTotal();
+  log(await cumulativeOk() && total0 > 0 && /Bu hafta/.test(await text(weekRows.first())), tag + "Nakit: 8 hafta, net = tahsilat − gider, kümülatif tutarlı; tahmini tahsilat " + total0);
+  log(/Vade girilmedi: Hepsiburada · Örnek HB mağazası/.test(await text(cashTerms)) && /28 gün/.test(await text(termRow("Trendyol")))
+    && /Vade girilmedi/.test(await text(termRow("Hepsiburada"))), tag + "Nakit: Trendyol 28 gün; vadesiz Hepsiburada uyarısı ve tahmine girmez");
+  log(/Kira: ₺4\.000,00/.test(await text(cashWeeks)), tag + "Nakit: gelecek ayın kirası ayın ilk haftasında");
+  await page.getByRole("button", {name: "Hepsiburada · Örnek HB mağazası ödeme vadesini gir"}).click();
+  const termDialog = page.getByRole("dialog", {name: "Ödeme vadesi"});
+  await termDialog.getByLabel("Ödeme vadesi (gün)").fill("121");
+  await termDialog.getByRole("button", {name: "Kaydet"}).click();
+  log(/0 ile 120 gün/.test(await text(termDialog.getByRole("alert"))), tag + "Nakit: 121 gün reddedildi");
+  await termDialog.getByLabel("Ödeme vadesi (gün)").fill("14");
+  await termDialog.getByRole("button", {name: "Kaydet"}).click();
+  await termDialog.waitFor({state: "detached"});
+  await page.waitForFunction(() => !/Vade girilmedi:/.test(document.querySelector("section[aria-labelledby='nakit-vadeler']")?.textContent ?? ""));
+  const total1 = await cashTotal(), hbCash = lira(squash(await termRow("Hepsiburada").locator("td[data-label='8 haftalık tahsilat']").evaluate(td => td.childNodes[0]?.textContent ?? "")));
+  log(/14 gün/.test(await text(termRow("Hepsiburada"))) && hbCash > 0 && total1 === total0 + hbCash && await cumulativeOk(),
+    tag + "Nakit: Hepsiburada 14 gün; tahsilat " + hbCash + " eklendi, kümülatif tutarlı");
+  await page.getByRole("button", {name: "Hepsiburada · Örnek HB mağazası ödeme vadesini düzenle"}).click();
+  await termDialog.getByRole("button", {name: "Vadeyi kaldır"}).click();
+  await termDialog.waitFor({state: "detached"});
+  await cashTerms.getByText(/Vade girilmedi:/).waitFor();
+  log(await cashTotal() === total0, tag + "Nakit: vade kaldırıldı, tahmin eski değerinde");
+  log(await overflow() <= 0, tag + "Nakit yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-nakit.png"), fullPage: true});
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
+  await cashWeeks.getByText(/· USD/).first().waitFor();
+  log(/Shopify · Örnek Shopify|Shopify/.test(await text(cashWeeks)) && !/Trendyol ·/.test(await text(cashWeeks)) && await cumulativeOk(), tag + "Nakit: USD takviminde yalnız Shopify tahsilatı");
+  await page.getByRole("combobox", {name: "Para birimi"}).selectOption("TRY");
+  const cashRequests = requests.slice(beforeCash).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(cashRequests.length === 0 && errors.length === 0, tag + "Nakit akışında veri isteği ve hata yok " + JSON.stringify([cashRequests.slice(0, 3), errors.slice(0, 3)]));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];

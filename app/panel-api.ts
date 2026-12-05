@@ -23,6 +23,7 @@ export const panelApi: PanelClient = {
   commissions: body => call("/api/commissions", {body}),
   profits: body => call("/api/profits", {body}),
   expenses: body => call("/api/expenses", {body}),
+  payoutTerms: body => call("/api/payout-terms", {body}),
   orderDetail: (order, signal) => call("/api/orders?" + new URLSearchParams({channel: order.channel, account: order.account ?? "", id: order.id}), {signal}),
   market: marketClient,
   scenario: signal => loadScenarioData(signal),
