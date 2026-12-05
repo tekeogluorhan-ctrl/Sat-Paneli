@@ -1,6 +1,7 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { channelIds, salesChannelIds } from "../lib/commerce/model";
 import type { DirectSaleLine } from "../lib/commerce/direct-sale";
+import { expenseCategoryIds } from "../lib/commerce/expenses";
 import type { StockBatch, StockSyncState } from "../lib/commerce/stock-sync-model";
 
 export const channels = sqliteTable("channels", {
@@ -103,6 +104,9 @@ export const directProducts = sqliteTable("direct_products", {
   countedAt:integer("counted_at"),
   price:integer("sale_minor").notNull(),
   unitCost:integer("cost_minor"),
+  /** Güncel tedarik fiyatı (#56): yerine koyma maliyeti, KDV hariç TRY; girildiği an `replacement_at`. */
+  replacementCost:integer("replacement_cost_minor"),
+  replacementAt:integer("replacement_at"),
 }, t=>[
   primaryKey({columns:[t.owner,t.id]}),
   uniqueIndex("direct_products_sku").on(t.owner,t.sku),
@@ -152,3 +156,53 @@ export const stockSyncStores = sqliteTable("stock_sync_stores", {
   retryAt:integer("retry_at").notNull(),
   batch:text("batch",{mode:"json"}).$type<StockBatch>(),
 }, t=>[primaryKey({columns:[t.owner,t.channel,t.account]})]);
+
+/**
+ * Kalıcı sipariş geçmişi (#52). Her başarılı bağlantı/yenilemede son aktarımdaki paketler yazılır; yeni aktarım aynı
+ * paketin önceki kaydının yerine geçer. `payload` hesap alanı (account) olmadan aktarımdaki `Order` JSON'udur.
+ */
+export const orderHistory = sqliteTable("order_history", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  orderId:text("order_id").notNull(),
+  currency:text("currency").notNull(),
+  at:integer("ordered_at").notNull(),
+  status:text("status").notNull(),
+  payload:text("payload").notNull(),
+  seenAt:integer("seen_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.channel,t.account,t.orderId]}),
+  index("order_history_period").on(t.owner,t.at),
+]);
+
+/** Geçmişin kapsadığı aktarım pencereleri (#52): her başarılı aktarım bir satır; boşluklar ve başlangıç bunlardan hesaplanır. */
+export const orderHistoryWindows = sqliteTable("order_history_windows", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  syncedAt:integer("synced_at").notNull(),
+  from:integer("window_start").notNull(),
+  partial:integer("partial",{mode:"boolean"}).notNull(),
+}, t=>[primaryKey({columns:[t.owner,t.channel,t.account,t.syncedAt]})]);
+
+/**
+ * İşletme giderleri (#54): siparişe bağlı olmayan aylık giderler (kira, personel, reklam…). Tutar KDV hariç, kuruş.
+ * Reklamda isteğe bağlı kanal + mağaza ve SKU; diğer kategorilerde bu alanlar boştur.
+ */
+export const businessExpenses = sqliteTable("business_expenses", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  revision:text("revision").notNull(),
+  month:text("month").notNull(),
+  category:text("category",{enum:expenseCategoryIds}).notNull(),
+  channel:text("channel",{enum:channelIds}),
+  account:text("account"),
+  sku:text("sku"),
+  currency:text("currency").notNull(),
+  amount:integer("amount_minor").notNull(),
+  note:text("note").notNull().default(""),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  index("business_expenses_month").on(t.owner,t.month),
+]);
