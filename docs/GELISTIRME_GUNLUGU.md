@@ -574,7 +574,7 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. İade nedeni kapsam dışı.
 
-## 2026-12-05 · #58 Nakit akışı takvimi · PR #? · Yazan: Claude
+## 2026-12-05 · #58 Nakit akışı takvimi · PR #66 · Yazan: Claude
 - Ne değişti:
   - `payout_terms` tablosu (`drizzle/0011_payout_terms.sql`), `lib/commerce/payout.ts`, `lib/commerce/payout-store.ts` ve `app/api/payout-terms/route.ts` (revizyonlu kaydet/kaldır, kullanıcı sınırı, bağlı mağaza denetimi).
   - `cashWindow`, `cashLookback` ve `cashForecast` (`lib/commerce/insights.ts`): 8 haftalık tahmini tahsilat, işletme gideri, net ve kümülatif nakit; vadesiz mağaza ve hesaplanamayan satırlar ayrı.
