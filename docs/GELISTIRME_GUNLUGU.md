@@ -611,3 +611,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Ortak dönem ve para birimi (#69)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #76 (#68) ve öncesi (#60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #70 Tekrar eden giderler · PR #? · Yazan: Claude
+- Ne değişti:
+  - `business_expenses.recurring` (`drizzle/0012_recurring_expenses.sql`), komut alanı (`recurring`, varsayılan false) ve depo okuması.
+  - `expenseKey`, `plannedExpenses`, `monthExpenses` (`lib/commerce/insights.ts`); `businessMonth` ve `cashForecast` planlı giderleri katar.
+  - İşletme: "Her ay tekrarla", "Planlı" ve "Her ay" rozetleri, "Gerçekleşti olarak kaydet"; Nakit'te "planlı". Statik demoda kira ve yazılım tekrar eder (gelecek ayın elle girilmiş kira/yazılım örnekleri planla değişti; Nakit tutarları aynı).
+  - Testler: `tests/insights.test.ts` 3 yeni test (zincirleme yerine geçme, aynı ayda kayıt, durdurma, yıl sınırı, anahtarlar, aynı ayda birden çok kayıt, USD, işletme ayı ve nakit haftaları), `tests/panel-api.mjs` tekrar alanı (400, kayıt/okuma, varsayılan false, yeniden gönderim, 409, kullanıcı sınırı, durdurma), demo E2E planlı gider akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Tekrar eden işletme giderleri (#70)".
+- Şema: `0012_recurring_expenses` (yeni sütun).
+- Dikkat / açık kalan: #77 (#69), #76 (#68) ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0012 yayından önce uygulanmalı.

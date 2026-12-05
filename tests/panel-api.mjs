@@ -563,7 +563,7 @@ try {
   const createdRent=await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent});
   assert.equal(createdRent.status,200,JSON.stringify(createdRent.result));
   const savedRent=createdRent.result.expenses.find(e=>e.id===rentId);
-  assert.deepEqual({...savedRent,revision:undefined,id:undefined},{...rent,revision:undefined,id:undefined});
+  assert.deepEqual({...savedRent,revision:undefined,id:undefined},{...rent,recurring:false,revision:undefined,id:undefined},"alan gönderilmeyince recurring false (#70)");
   assert.equal(savedRent.owner,undefined,"yanıt sahip alanını taşımaz");
   assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:rent})).status,200,"aynı formun yeniden gönderimi");
   assert.equal((await expenses(detailUser,{action:"save",id:rentId,revision:null,entry:{...rent,amount:1}})).status,409,"aynı kimlikle farklı yeni kayıt");
