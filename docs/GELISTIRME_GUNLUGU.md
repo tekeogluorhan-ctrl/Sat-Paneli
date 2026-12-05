@@ -602,3 +602,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Yönetim raporu gezinmesi (#68)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #67 ve öncesi (#60–#66) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #69 Ortak dönem ve para birimi · PR #? · Yazan: Claude
+- Ne değişti:
+  - `ReportScope`, `scopeFromHash`, `scopeQuery`, `scopePeriod`, `scopeMonth`, `monthScope`, `presetPatch` (`app/management/views.ts`); `ManagementTab` ortak seçimi tutar ve adrese yazar.
+  - Dönemler, Kanallar, İadeler, İşletme ve Nakit yerel dönem/para birimi durumu yerine ortak seçimi kullanır; İşletme ayı ↔ ortak dönem eşlemesi.
+  - Testler: `tests/views.test.ts` 3 yeni test (adres ayrıştırma/yazma, geçersiz değerler, 400 gün sınırı, ay ↔ dönem ve yıl sınırı), demo E2E ortak seçim akışı (Kanallar USD → İadeler, İadeler Geçen ay → Kanallar/Dönemler/İşletme, İşletme Sonraki ay → Bu ay, iki ay önce → Özel tarih, yenileme, varsayılanda sorgusuz adres; 1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Ortak dönem ve para birimi (#69)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #76 (#68) ve öncesi (#60–#67) üzerine kuruludur; sırayla birleştirilmeli.
