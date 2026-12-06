@@ -697,3 +697,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok ve tedarik (#86)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #91 (#85), #90 (#84), #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Fiyat ve süre aynı anda değişince iki ayrı kayıt yapılır; ikincisi başarısızsa ilki kalır (pencere bunu yazar).
+
+## 2026-12-06 · #87 Dönemler, Kanallar, İadeler sadeleştirme · PR #93 · Yazan: Claude
+- Ne değişti:
+  - Dönemler "Bu dönem / Önceki dönem"; özet 4 ölçü (Net satış, Net kâr, Marj, Net adet), sipariş ve maliyet kalemleri "Maliyet dökümü" açılırında; iki rozet yerine tek rozet.
+  - Kanallar ve İadeler'de hücre altı kapsam notları kalktı; "Tam geçmiş" yalnız eksikse görünür. Telefonda Kanallar kanal kartı 5, ürün kartı 2, İadeler kartı 3 alan.
+  - Testler: demo E2E ölçü ve döküm, başlıklar, tek rozet, hücre notu yok, telefon/masaüstü görünen alanlar (1280 ve 360 px). Hesap kodu değişmediği için yeni birim testi yok.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Dönemler, Kanallar ve İadeler sadeleştirme (#87)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #92 (#86), #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.

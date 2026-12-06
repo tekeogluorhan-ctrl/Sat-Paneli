@@ -366,3 +366,11 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Tedarik bilgisi:** `app/supply-dialog.tsx` tek pencerede tedarik fiyatı ve tedarik süresi; boş alan kaydı siler. Doğrulama `supplyChange` yalnız değişen alanları döndürür. Kayıt mevcut `set-replacement` ve `set-lead-time` komutlarıyla sırayla yapılır; ikinci komut ilkinin döndürdüğü kartın güncel revizyonunu kullanır (`saveSupply`, `app/dashboard.tsx`). İkinci kayıt başarısızsa ilkinin kaydedildiği yazılır. Yeni uç veya şema yoktur. Fiziki kartta "Stok ekle" görünür; Sayım gir, Maliyeti düzenle ve Tedarik bilgisi "Diğer" menüsündedir.
 - **Doğrudan satış:** Yalnız satış formu; fiziki envanter Ürünler ve stok › Envanter'de yönetilir (bağlantı).
 - Dikkat / açık kalan: #91 (#85), #90 (#84) ve öncesi (#76–#83, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## Dönemler, Kanallar ve İadeler sadeleştirme (#87)
+
+- **Adlar:** Dönemler'de "Dönem A / Dönem B" yerine "Bu dönem / Önceki dönem" (tablo başlıkları, `data-label`, özel tarih alanları, açıklama). Hesap (`comparePeriods`) değişmedi; `a` bu dönem, `b` önceki dönemdir.
+- **Kapsam bir kez:** Her tabloda tek tamlık rozeti (`Completeness`). Dönemler'de iki dönemin satırları birlikte sayılır; Tamamla iki dönemi kapsayan aralıkla Satış satırlarını açar. "Tam geçmiş" yazılmaz; kapsam satırı yalnız geçmiş kısmi veya yoksa görünür (Dönemler, Kanallar, İadeler). Hücre altı kapsam notları ("x / y satır", "Tahmini N satır", "x / y adet", "N sipariş", "N gün eksik", "N paket") kalktı.
+- **Dönem özeti:** Varsayılan dört ölçü — Net satış, Net kâr, Marj, Net adet. Sipariş, Ürün maliyeti, Satıcı kargosu ve Komisyon "Maliyet dökümü" açılırında (`details.insight-breakdown`, varsayılan kapalı).
+- **Telefon kartları:** 760 px altında `.insight-table .desk-only` gizlenir; tablo yapısı ve başlıklar değişmez. Kanallar kanal kartı: Net adet, Net satış, Kâr, Marj, İade. Ürün bazında mağaza kartı: (Mağaza başlığı) Birim net kâr, Marj. İadeler kartı: İade adedi, İade oranı, İade kargo zararı. Geniş ekranda bütün sütunlar.
+- Dikkat / açık kalan: #92 (#86), #91 (#85), #90 (#84) ve öncesi (#76–#83, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
