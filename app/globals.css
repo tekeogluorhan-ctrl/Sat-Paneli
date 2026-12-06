@@ -353,7 +353,7 @@ td small{display:block;font-size:.77rem;color:var(--muted);margin-top:3px}
 /* Telefon alt menüsü (#89): 640 px altında yan menünün sekmeleri ve sayfa açıklaması gizlenir; sabit alt çubuk ve "Diğer" menüsü gelir. */
 .phone-nav{display:none}
 @media(max-width:640px){
-  .sidebar nav,.heading p{display:none}
+  .sidebar nav[aria-label="Ana menü"],.heading p{display:none!important}
   .sidebar{padding-bottom:8px}
   main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   .phone-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--rail);padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(20,16,40,.18)}

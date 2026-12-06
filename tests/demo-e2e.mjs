@@ -227,7 +227,7 @@ async function run(label, options) {
   log(JSON.stringify(labels) === JSON.stringify(tabs.map(([, name]) => name)), tag + "menü üretimdeki dokuz sekme ve sırayla aynı " + JSON.stringify(labels));
   // #89: telefonda alt çubuk aynı listeden; yan menü sekmeleri ve sayfa açıklaması gizli. Masaüstünde alt çubuk yok.
   if (mobile) {
-    const bar = squash(await phoneNav.locator(":scope > a, :scope > button").allTextContents().then(t => t.join("|")));
+    const bar = (await phoneNav.locator(":scope > a, :scope > button").allTextContents()).map(squash).join("|");
     const more = phoneNav.locator("#phone-more");
     log(bar === "Özet|Siparişler|Ürünler|Rapor|Diğer" && !(await nav.first().isVisible()) && !(await page.locator(".heading p").isVisible()) && !(await more.isVisible()),
       tag + "#89 alt çubuk Özet · Siparişler · Ürünler · Rapor · Diğer; yan menü ve açıklama gizli " + bar);
@@ -1335,7 +1335,7 @@ async function run(label, options) {
   await simulation.getByRole("button", {name: "Sıfırla"}).click();
   // #89: alanlarda örnek değer yok; hazır düğmeler alanı doldurur, birlikte basılınca etkiler birleşir.
   const presetGroup = simulation.getByRole("group", {name: "Hazır değişiklikler"});
-  log(await simulation.locator(".simulation-fields input[placeholder]").count() === 0 && squash((await presetGroup.getByRole("button").allTextContents()).join("|")) === "%5 indirim|Kargo +₺10,00|Komisyon +1 puan|Sıfırla",
+  log(await simulation.locator(".simulation-fields input[placeholder]").count() === 0 && (await presetGroup.getByRole("button").allTextContents()).map(squash).join("|") === "%5 indirim|Kargo +₺10,00|Komisyon +1 puan|Sıfırla",
     tag + "#89 simülasyon: yer tutucu yok; hazır düğmeler %5 indirim · Kargo +₺10,00 · Komisyon +1 puan · Sıfırla");
   await presetGroup.getByRole("button", {name: "%5 indirim"}).click();
   await simulation.getByText("önce ₺465,00").first().waitFor();
