@@ -551,8 +551,27 @@ async function run(label, options) {
   const sold = [await field(lineOf("Amber kokulu mum", saleNo), "Net adet"), await field(lineOf("Amber kokulu mum", saleNo), "Net satış tutarı"),
     await field(lineOf("Amber kokulu mum", saleNo), "Net kâr/zarar")];
   log(sold[0] === "2" && sold[1] === "₺775,00" && sold[2].startsWith("₺335,00"), tag + "Satış satırları: yeni satış 2 adet, net ₺775,00, kâr ₺335,00 " + JSON.stringify(sold));
+  // #88: kapsam uyarıları tek uyarı; teknik açıklama "Nasıl hesaplanır?" içinde; telefonda kapalı kartta eksik gider ve Tamamla.
+  const linesPanel = page.locator("section.sales-lines");
+  log(await linesPanel.locator(".sales-lines-coverage").count() <= 1 && await linesPanel.locator("details.insight-how .sales-lines-legend").count() === 1
+    && !(await linesPanel.locator(".sales-lines-legend").isVisible()), tag + "Satış satırları: en çok bir kapsam uyarısı, açıklama Nasıl hesaplanır? içinde");
   await page.screenshot({path: path.join(shotDir, label + "-satis-satirlari.png"), fullPage: true});
   log(await overflow() <= 0, tag + "Satış satırları yatay taşma " + await overflow());
+  if (mobile) {
+    await page.getByRole("combobox", {name: "Satır kapsamı"}).selectOption("missing");
+    const missingCard = page.locator(".sales-line-cards > li").filter({has: page.locator(".sales-line-card-missing")}).first();
+    await missingCard.waitFor();
+    const missingText = squash(await text(missingCard.locator(".sales-line-card-missing")));
+    const closed = !(await missingCard.locator("details").evaluate(d => d.open));
+    await missingCard.locator(".sales-line-card-missing").getByRole("button", {name: /gideri tamamla$/}).click();
+    const editDialog = page.getByRole("dialog");
+    await editDialog.waitFor();
+    log(closed && /^(Alış maliyeti|Satıcı kargosu|Komisyon)(, (Alış maliyeti|Satıcı kargosu|Komisyon))* eksik · Tamamla$/.test(missingText),
+      tag + "Satış satırları kartı kapalıyken: " + missingText + " → gider penceresi açılır");
+    await editDialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+    await editDialog.waitFor({state: "detached"});
+    await page.getByRole("combobox", {name: "Satır kapsamı"}).selectOption("all");
+  }
   // Yenileme: örnek çalışma alanı başa döner.
   await open("urunler");
   log(await physical() === "32 adet", tag + "sekmeler arasında gezinince stok 32 kalır");
@@ -1026,7 +1045,9 @@ async function run(label, options) {
   const netNow = async () => lira(await text(business.locator("tr.insight-total td")));
   const firstRows = await businessRows(), net0 = await netNow();
   const productProfit = lira(firstRows.find(r => r.startsWith("Komisyon sonrası ürün kârı")));
-  const businessRatio = ratio(await text(business.locator("tbody tr").filter({hasText: "Komisyon sonrası ürün kârı"}).locator("small")));
+  // #88: kâr satırında kapsam notu yok; rozet tablodaki satır sayısıyla (data-lines) aynı.
+  const profitCell = business.locator("tbody tr").filter({hasText: "Komisyon sonrası ürün kârı"}).locator("td");
+  const businessRatio = await profitCell.locator("small").count() === 0 ? (await profitCell.getAttribute("data-lines")).split("/").map(Number) : null;
   const businessBadge = squash(await text(business.locator(".completeness")));
   log(!!businessRatio && businessBadge === badgeFor("Kâr verisi", ...businessRatio), tag + "İşletme: veri tamlığı rozeti " + businessBadge);
   log(firstRows.some(r => /^Kira−₺4\.000,00/.test(r)) && firstRows.some(r => /^Reklam−₺2\.100,00/.test(r)) && firstRows.some(r => /^Yazılım−₺350,00/.test(r))
@@ -1034,8 +1055,9 @@ async function run(label, options) {
   const adRows = page.locator("section[aria-labelledby='isletme-reklam'] tbody tr");
   const tyAd = (await adRows.filter({hasText: "Trendyol"}).first().locator("td").allTextContents()).map(squash);
   const acos = Number((tyAd[2].match(/%([\d,]+)/)?.[1] ?? "").replace(",", "."));
-  log(tyAd[0] === "₺1.500,00" && Math.abs(acos - 100 * 150000 / lira(tyAd[1])) < 0.01 && await adRows.filter({hasText: "EV-405"}).count() === 1,
-    tag + "İşletme: Trendyol reklamı ACoS = reklam ÷ net satış " + JSON.stringify(tyAd.slice(0, 3)) + ", SKU'ya bağlı Hepsiburada reklamı ayrı satırda");
+  log(tyAd[0] === "₺1.500,00" && Math.abs(acos - 100 * 150000 / lira(tyAd[1])) < 0.01 && await adRows.filter({hasText: "EV-405"}).count() === 1
+    && !/ACoS/.test(await text("section[aria-labelledby='isletme-reklam']")) && (await page.locator("section[aria-labelledby='isletme-reklam'] thead th").allTextContents()).map(squash).includes("Reklam / satış"),
+    tag + "İşletme: Trendyol reklamı Reklam / satış = reklam ÷ net satış " + JSON.stringify(tyAd.slice(0, 3)) + ", SKU'ya bağlı Hepsiburada reklamı ayrı satırda; ACoS yok");
   const expenseDialog = page.getByRole("dialog");
   await page.getByRole("button", {name: "Gider ekle"}).click();
   await expenseDialog.getByLabel("Kategori").selectOption("staff");
@@ -1044,12 +1066,21 @@ async function run(label, options) {
   await expenseDialog.getByRole("button", {name: "Kaydet"}).click();
   await expenseDialog.waitFor({state: "detached"});
   log(await netNow() === net0 - 250000 && (await businessRows()).some(r => /^Personel−₺2\.500,00/.test(r)), tag + "İşletme: ₺2.500,00 personel gideri eklendi, net kâr ₺2.500,00 azaldı");
-  await page.getByRole("button", {name: /^Düzenle: Personel/}).click();
+  // #88: gider satırı tek satır (Tür · Hedef · Tutar); satıra dokunmak düzenlemeyi açar; Sil düzenleme penceresinde, onaylı.
+  const personelRow = page.locator("section[aria-labelledby='isletme-giderler'] tbody tr").filter({hasText: "Personel"});
+  log(JSON.stringify((await page.locator("section[aria-labelledby='isletme-giderler'] thead th").allTextContents()).map(squash)) === JSON.stringify(["Tür", "Hedef", "Tutar"])
+    && await page.locator("section[aria-labelledby='isletme-giderler'] tbody button", {hasText: /^Sil$/}).count() === 0, tag + "İşletme gider satırı: Tür · Hedef · Tutar, satırda Sil yok");
+  await personelRow.locator("td[data-label='Tutar']").click();
+  await expenseDialog.getByRole("heading", {name: "Gideri düzenle"}).waitFor();
   await expenseDialog.getByLabel("KDV hariç tutar").fill("3000");
   await expenseDialog.getByRole("button", {name: "Kaydet"}).click();
   await expenseDialog.waitFor({state: "detached"});
   log(await netNow() === net0 - 300000, tag + "İşletme: gider ₺3.000,00 olarak düzenlendi");
-  await page.getByRole("button", {name: /^Sil: Personel/}).click();
+  await page.getByRole("button", {name: /^Düzenle: Personel/}).click();
+  await expenseDialog.getByRole("button", {name: "Sil"}).click();
+  await expenseDialog.getByRole("group", {name: "Silme onayı"}).getByText("Bu gider silinsin mi?").waitFor();
+  await expenseDialog.getByRole("button", {name: "Evet, sil"}).click();
+  await expenseDialog.waitFor({state: "detached"});
   await page.waitForFunction(() => !/Personel/.test(document.querySelector("section[aria-labelledby='isletme-ozet']")?.textContent ?? ""));
   log(await netNow() === net0, tag + "İşletme: gider silindi, net kâr eski değerinde");
   await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
@@ -1069,7 +1100,7 @@ async function run(label, options) {
   log(errors.length === 0, tag + "İşletme sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Tekrar eden giderler (#70): kira ve yazılım "Her ay tekrarla" işaretli; gelecek ay Planlı görünür, net kâra girer;
-  // "Gerçekleşti olarak kaydet" gerçek kayıt üretir, net değişmez; gider penceresinde işaret.
+  // "Gerçekleşti olarak kaydet" gerçek kayıt üretir (#88: not satırda değil, düzenleme penceresinde), net değişmez; gider penceresinde işaret.
   const beforeRecurring = requests.length;
   const expenseList = page.locator("section[aria-labelledby='isletme-giderler']");
   const expenseRow = (name) => expenseList.locator("tbody tr").filter({has: page.locator("th", {hasText: name})});
@@ -1077,7 +1108,7 @@ async function run(label, options) {
   await page.getByRole("button", {name: "Sonraki ay"}).click();
   await expenseList.locator("tr[data-planned]").first().waitFor();
   const planned = (await expenseList.locator("tr[data-planned]").allTextContents()).map(squash);
-  log(planned.some(r => /^KiraPlanlı.*₺4\.000,00.*Depo kirası/.test(r)) && planned.some(r => /^YazılımPlanlı.*₺350,00/.test(r)) && planned.length === 2,
+  log(planned.some(r => /^KiraPlanlı.*₺4\.000,00/.test(r)) && planned.some(r => /^YazılımPlanlı.*₺350,00/.test(r)) && planned.length === 2,
     tag + "Tekrar eden giderler: gelecek ay Kira ₺4.000 ve Yazılım ₺350 Planlı " + JSON.stringify(planned));
   log((await businessRows()).some(r => /^Kira−₺4\.000,00/.test(r)) && /₺4\.350,00 planlı gider dahil/.test(await text(business.locator("tr.insight-total td"))),
     tag + "Planlı giderler net kâra dahil (₺4.350,00 planlı)");
@@ -1111,8 +1142,9 @@ async function run(label, options) {
   await cashWeeks.locator("tr.insight-total").waitFor();
   const cashTotal = async () => lira(squash(await cashWeeks.locator("tr.insight-total td[data-label='Tahmini tahsilat']").textContent()));
   const weekRows = cashWeeks.locator("tbody tr:not(.insight-total)");
+  // #88: art arda boş haftalar tek satır (data-empty = hafta sayısı); satırlar toplam 8 haftayı kapsar.
   const cumulativeOk = async () => {
-    let running = 0, ok = await weekRows.count() === 8;
+    let running = 0, ok = (await weekRows.evaluateAll(rows => rows.reduce((n, r) => n + Number(r.dataset.empty || 1), 0))) === 8;
     for (let i = 0; i < await weekRows.count(); i++) {
       const cell = async (name) => { const v = lira(squash(await weekRows.nth(i).locator("td[data-label='" + name + "']").evaluate(td => td.childNodes[0]?.textContent ?? ""))); return Number.isFinite(v) ? v : 0; };
       const net = await cell("Net"), collected = await cell("Tahmini tahsilat"), spent = await cell("İşletme gideri");
@@ -1124,7 +1156,15 @@ async function run(label, options) {
   const termRow = (name) => cashTerms.locator("tbody tr").filter({hasText: name});
   const total0 = await cashTotal();
   log(await cumulativeOk() && total0 > 0 && /Bu hafta/.test(await text(weekRows.first())), tag + "Nakit: 8 hafta, net = tahsilat − gider, kümülatif tutarlı; tahmini tahsilat " + total0);
-  log(/Vade girilmedi: Hepsiburada · Örnek HB mağazası/.test(await text(cashTerms)) && /28 gün/.test(await text(termRow("Trendyol")))
+  // #88: tahmin vadelerden önce; eksik vade tahminin üstünde tek satır uyarı; vade tablosu kapalı açılırda.
+  const cashMissing = page.locator(".cash-missing");
+  log(await cashWeeks.evaluate((w, t) => !!(w.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING), await cashTerms.elementHandle())
+    && await cashMissing.evaluate((m, w) => !!(m.compareDocumentPosition(w) & Node.DOCUMENT_POSITION_FOLLOWING), await cashWeeks.elementHandle())
+    && !(await cashTerms.locator("details").evaluate(d => d.open)), tag + "Nakit: uyarı → haftalık tahmin → kapalı Mağaza ödeme vadeleri");
+  const breakdownOk = (await cashWeeks.locator("tbody tr:not(.insight-total) td[data-label='Tahmini tahsilat']").evaluateAll(tds => tds.map(td => td.querySelectorAll("small").length))).every(n => n === 0 || n >= 2);
+  const emptyRows = (await cashWeeks.locator("tbody tr[data-empty] th").allTextContents()).map(squash);
+  log(breakdownOk && emptyRows.every(t => /: beklenen tahsilat ve gider yok$/.test(t)), tag + "Nakit: tek mağazalı haftada kırılım yok; boş hafta grupları " + JSON.stringify(emptyRows));
+  log(/Vade girilmedi: Hepsiburada · Örnek HB mağazası/.test(await text(cashMissing)) && /28 gün/.test(await text(termRow("Trendyol")))
     && /Vade girilmedi/.test(await text(termRow("Hepsiburada"))), tag + "Nakit: Trendyol 28 gün; vadesiz Hepsiburada uyarısı ve tahmine girmez");
   log(/Kira: ₺4\.000,00 · planlı/.test(await text(cashWeeks)), tag + "Nakit: gelecek ayın kirası ayın ilk haftasında, tekrar eden giderden planlı (#70)");
   const unknownLines = (await cashTerms.locator("td[data-label='Hesaplanamayan']").allTextContents()).reduce((n, t) => n + Number(squash(t).match(/^(\d+) satır/)?.[1] ?? 0), 0);
@@ -1140,21 +1180,22 @@ async function run(label, options) {
   await termDialog.getByLabel("Ödeme vadesi (gün)").fill("14");
   await termDialog.getByRole("button", {name: "Kaydet"}).click();
   await termDialog.waitFor({state: "detached"});
-  await page.waitForFunction(() => !/Vade girilmedi:/.test(document.querySelector("section[aria-labelledby='nakit-vadeler']")?.textContent ?? ""));
+  await page.waitForFunction(() => !document.querySelector(".cash-missing"));
   const total1 = await cashTotal(), hbCash = lira(squash(await termRow("Hepsiburada").locator("td[data-label='8 haftalık tahsilat']").evaluate(td => td.childNodes[0]?.textContent ?? "")));
   log(/14 gün/.test(await text(termRow("Hepsiburada"))) && hbCash > 0 && total1 === total0 + hbCash && await cumulativeOk(),
     tag + "Nakit: Hepsiburada 14 gün; tahsilat " + hbCash + " eklendi, kümülatif tutarlı");
+  await cashTerms.locator("summary").click();
   await page.getByRole("button", {name: "Hepsiburada · Örnek HB mağazası ödeme vadesini düzenle"}).click();
   await termDialog.getByRole("button", {name: "Vadeyi kaldır"}).click();
   await termDialog.waitFor({state: "detached"});
-  await cashTerms.getByText(/Vade girilmedi:/).waitFor();
+  await cashMissing.waitFor();
   log(await cashTotal() === total0, tag + "Nakit: vade kaldırıldı, tahmin eski değerinde");
   log(await overflow() <= 0, tag + "Nakit yatay taşma " + await overflow());
   await page.screenshot({path: path.join(shotDir, label + "-nakit.png"), fullPage: true});
   await page.getByRole("combobox", {name: "Para birimi"}).selectOption("USD");
   await cashWeeks.getByText(/· USD/).first().waitFor();
   // Tutar okuyucu (lira) yalnız ₺ biçimini okur; USD'de satır dökümü denetlenir.
-  log(/Shopify · Örnek Shopify: \$[\d.,]+/.test(await text(cashWeeks)) && !/Trendyol ·|₺/.test(await text(cashWeeks)), tag + "Nakit: USD takviminde yalnız Shopify tahsilatı, TRY tutarı yok");
+  log(/\$[\d.,]+/.test(await text(cashWeeks)) && !/Trendyol ·|₺/.test(await text(cashWeeks)), tag + "Nakit: USD takviminde yalnız USD tutarı, TRY tutarı ve Trendyol kırılımı yok");
   await page.getByRole("combobox", {name: "Para birimi"}).selectOption("TRY");
   const cashRequests = requests.slice(beforeCash).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(cashRequests.length === 0 && errors.length === 0, tag + "Nakit akışında veri isteği ve hata yok " + JSON.stringify([cashRequests.slice(0, 3), errors.slice(0, 3)]));
