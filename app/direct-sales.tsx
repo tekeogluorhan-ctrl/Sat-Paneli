@@ -291,6 +291,6 @@ export default function DirectSales({panel,connections,now,signedIn,signInUrl,sa
   return <div className="direct-grid">
     <SaleForm panel={panel} connections={connections} today={istanbulDate(now)} save={save} viewReceipt={viewReceipt}/>
     <p className="direct-help direct-inventory-link"><Boxes size={16} aria-hidden="true"/>
-      <button className="text-btn" type="button" onClick={openInventory}>Fiziki envanteri Ürünler ve stok'ta yönetin</button></p>
+      <button className="text-btn" type="button" onClick={openInventory}>{"Fiziki envanteri Ürünler ve stok'ta yönetin"}</button></p>
   </div>;
 }
