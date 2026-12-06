@@ -357,3 +357,12 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Bugün yapılacaklar:** Sayısı 0 olan madde (hazırlanacak sipariş, stok farkı, tükenmek üzere, zarar eden satır) gösterilmez; okunuyor ("…") ve okunamayan madde gösterilir. Gösterilecek madde yoksa "Bugün acil iş yok".
 - **Metrik kartları:** Genel bakışta yalnız Sipariş tutarı ve Sipariş sayısı; Hazırlanacak sipariş ve Stok farkı yalnız Bugün yapılacaklar'dadır.
 - Dikkat / açık kalan: #90 (#84) ve öncesi (#76–#83, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## Stok ve tedarik (#86)
+
+- **Sayfa içi sekmeler:** Ürünler ve stok üç sekme: Envanter (Fiziki envanter, Birleşik envanter, dip toplam) · Stok planı (Stok yeterliliği) · Tedarik maliyeti (Yerine koyma). Sekme adreste: `#urunler`, `#urunler/stok-plani`, `#urunler/tedarik`; ayrıştırma `productTabFromHash` (`lib/site-name.ts`), bileşen `app/product-tabs.tsx`. Ana menü Envanter'i açar; kokpit ve kurulum bağlantıları Stok planı'nı açar. Oturum yoksa yalnız envanter gösterilir.
+- **Stok planı süzgeçleri:** `coverageFilters` (`lib/commerce/insights.ts`): Sipariş ver (önerisi olan ürün) · Azalıyor (Tükendi + Kritik + Az) · Atıl · Tümü. Sayısı 0 olan çip gizlenir (Tümü ve seçili süzgeç hariç). Süzgeç verilmeden açılışta öneri varsa Sipariş ver, yoksa Tümü (`defaultCoverageFilter`). Kokpit maddeleri süzgeci taşır: Sipariş verilecek ürün → Sipariş ver, Atıl stok → Atıl, Tükenmek üzere → Azalıyor.
+- **Sıra:** Sipariş zamanı → Tükendi → Kritik → Az → Yeterli → Veri yetersiz → Atıl; grupta kaç gün yeter artan. Atıl üründe tedarik düğmesi yoktur.
+- **Tedarik bilgisi:** `app/supply-dialog.tsx` tek pencerede tedarik fiyatı ve tedarik süresi; boş alan kaydı siler. Doğrulama `supplyChange` yalnız değişen alanları döndürür. Kayıt mevcut `set-replacement` ve `set-lead-time` komutlarıyla sırayla yapılır; ikinci komut ilkinin döndürdüğü kartın güncel revizyonunu kullanır (`saveSupply`, `app/dashboard.tsx`). İkinci kayıt başarısızsa ilkinin kaydedildiği yazılır. Yeni uç veya şema yoktur. Fiziki kartta "Stok ekle" görünür; Sayım gir, Maliyeti düzenle ve Tedarik bilgisi "Diğer" menüsündedir.
+- **Doğrudan satış:** Yalnız satış formu; fiziki envanter Ürünler ve stok › Envanter'de yönetilir (bağlantı).
+- Dikkat / açık kalan: #91 (#85), #90 (#84) ve öncesi (#76–#83, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.

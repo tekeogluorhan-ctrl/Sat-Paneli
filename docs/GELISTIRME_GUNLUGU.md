@@ -687,3 +687,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel bakış sadeleştirme (#85)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #90 (#84), #83, #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #86 Stok ve tedarik · PR #92 · Yazan: Claude
+- Ne değişti:
+  - Ürünler ve stok üç sekmeye ayrıldı (Envanter · Stok planı · Tedarik maliyeti), sekme adreste; Tedarik maliyeti sekmesinin başında "N ilan tedarik fiyatıyla zarar ediyor · Gör".
+  - Stok planı: çipler Sipariş ver · Azalıyor · Atıl · Tümü (0 olan gizli), varsayılan Sipariş ver; sıra acil iş önce; atılda tedarik düğmesi yok.
+  - Tedarik fiyatı ve süresi tek "Tedarik bilgisi" penceresinde; fiziki kartta seyrek işler "Diğer" menüsünde. Doğrudan satış'tan fiziki envanter listesi kalktı.
+  - Testler: `tests/insights.test.ts` 2 yeni test (sıra, süzgeç sayıları ve varsayılan, aynı SKU'nun iki kanaldaki satışı; tedarik bilgisi doğrulaması), `tests/views.test.ts` 1 yeni test (sekme adresi); demo E2E sekmeler, birlikte fiyat + süre kaydı, Doğrudan satış bağlantısı, Tedarik maliyeti özeti (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok ve tedarik (#86)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #91 (#85), #90 (#84), #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Fiyat ve süre aynı anda değişince iki ayrı kayıt yapılır; ikincisi başarısızsa ilki kalır (pencere bunu yazar).
