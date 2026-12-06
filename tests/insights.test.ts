@@ -676,3 +676,39 @@ test("#74 veri tamlığı: aşağı yuvarlama, %100 yalnız eksik yokken, satır
   assert.deepEqual(completeness(14, 15), {percent: 93, missing: 1});
   assert.equal(completeness(0, 0), null);
 });
+
+import { coverageFilterCounts, coverageMatches, defaultCoverageFilter, visibleCoverageFilters } from "../lib/commerce/insights";
+
+test("#86 stok planı: acil iş önce sıralanır, süzgeç sayıları, varsayılan süzgeç ve 0 olan çip gizli", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}];
+  const windows: CoverageWindow[] = [{channel: "trendyol", account: accounts.trendyol, syncedAt: now - 3_600_000, from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false}];
+  // 30 günde her SKU 60 adet → 2/gün; tedarik 10 gün → hedef 34. Aynı SKU'nun iki kanaldaki satışı birlikte sayılır.
+  const sold = ["A", "B", "C", "D", "E", "F"].flatMap(sku => [pkg("trendyol", "2026-11-20", line(sku, 40, 1)), pkg("hepsiburada", "2026-11-22", line(sku, 20, 1))]);
+  const rows = salesLineReport({shipments: sold, products: [], entries: [], commission: () => undefined}).rows;
+  const card = (sku: string, quantity: number, leadDays: number | null = null) => ({id: sku, sku, name: "Ürün " + sku, quantity, unitCost: 100, leadDays});
+  const c = stockCoverage({rows, stores, windows, now, cards: [
+    card("A", 100), card("Z", 5), card("B", 20), card("C", 10), card("D", 0), card("E", 33, 10), card("F", 26, 10)]});
+  // Sipariş zamanı → Tükendi → Kritik → Az → Yeterli → Atıl; aynı grupta kaç gün yeter artan.
+  assert.deepEqual(c.items.map(i => [i.sku, i.state]), [["E", "order"], ["D", "out"], ["C", "critical"], ["B", "low"], ["F", "low"], ["A", "ok"], ["Z", "idle"]]);
+  const counts = coverageFilterCounts(c.items);
+  assert.deepEqual(counts, {reorder: 2, declining: 4, idle: 1, all: 7}, "Sipariş ver önerisi olan her ürün (Az durumdaki F dahil)");
+  assert.equal(defaultCoverageFilter(counts), "reorder");
+  assert.deepEqual(c.items.filter(i => coverageMatches(i, "reorder")).map(i => i.sku), ["E", "F"], "ilk satır sipariş zamanı gelen ürün");
+  const none = {reorder: 0, declining: 0, idle: 3, all: 3};
+  assert.equal(defaultCoverageFilter(none), "all");
+  assert.deepEqual(visibleCoverageFilters(none, "all"), ["idle", "all"]);
+  assert.deepEqual(visibleCoverageFilters(none, "reorder"), ["reorder", "idle", "all"], "bağlantıyla açılan süzgeç 0 olsa da görünür");
+});
+
+import { supplyChange } from "../app/supply-dialog";
+
+test("#86 tedarik bilgisi penceresi: fiyat ve süre birlikte doğrulanır, yalnız değişen alan gönderilir, boş alan siler", () => {
+  const item = {id: "1", name: "Kupa", sku: "EV-207", unitCost: 22_000, replacementCost: 26_500, leadDays: 14};
+  assert.deepEqual(supplyChange(item, "265,00", "14"), {change: {}});
+  assert.deepEqual(supplyChange(item, "280,50", "21"), {change: {replacementCost: 28_050, leadDays: 21}});
+  assert.deepEqual(supplyChange(item, "265,00", ""), {change: {leadDays: null}});
+  assert.deepEqual(supplyChange({...item, replacementCost: null, leadDays: null}, "300", ""), {change: {replacementCost: 30_000}});
+  assert.match((supplyChange(item, "265,00", "0") as {error: string}).error, /1 ile 180 gün/);
+  assert.match((supplyChange(item, "265,00", "181") as {error: string}).error, /1 ile 180 gün/);
+  assert.match((supplyChange(item, "abc", "10") as {error: string}).error, /320,00/);
+});

@@ -8,3 +8,10 @@ export function viewFromLocation(hash: string, search: string, allowed: readonly
   const view = hash.slice(1).split(/[/?]/)[0] || new URLSearchParams(search).get("view");
   return view && allowed.includes(view) ? view : null;
 }
+/** Ürünler ve stok sayfa içi sekmeleri (#86): `#urunler` Envanter, `#urunler/stok-plani`, `#urunler/tedarik`. */
+export const productTabs = ["envanter", "stok-plani", "tedarik"] as const;
+export type ProductTab = (typeof productTabs)[number];
+export function productTabFromHash(hash: string): ProductTab {
+  const [view, sub] = hash.replace(/^#/, "").split("?")[0].split("/");
+  return view === "urunler" && (productTabs as readonly string[]).includes(sub) ? sub as ProductTab : "envanter";
+}

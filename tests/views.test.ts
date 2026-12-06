@@ -84,3 +84,13 @@ test("Bugün yapılacaklar → İadeler kapsamı adresten (#72)", () => {
   assert.equal(returnKindFromHash("#yonetim/iadeler?kapsam=toString"), null, "nesne özelliği kapsam değildir");
   assert.equal(returnKindFromHash("#yonetim/iadeler"), null);
 });
+
+import { productTabFromHash } from "../lib/site-name";
+
+test("#86 Ürünler ve stok sekmeleri adresten okunur; bilinmeyen alt yol Envanter", () => {
+  assert.equal(productTabFromHash("#urunler"), "envanter");
+  assert.equal(productTabFromHash("#urunler/stok-plani"), "stok-plani");
+  assert.equal(productTabFromHash("#urunler/tedarik?x=1"), "tedarik");
+  assert.equal(productTabFromHash("#urunler/yok"), "envanter");
+  assert.equal(productTabFromHash("#yonetim/tedarik"), "envanter");
+});

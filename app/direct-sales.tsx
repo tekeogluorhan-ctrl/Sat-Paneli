@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { Banknote, Boxes, CircleCheck, Plus, Store, Trash2 } from "lucide-react";
+import { Banknote, Boxes, ChevronDown, CircleCheck, Plus, Store, Trash2 } from "lucide-react";
 import {
   directStock, maxDirectLines, maxDirectStock, stockSourceName,
   type DirectCommand, type DirectPanel, type DirectProduct, type DirectSaleLineInput,
@@ -11,6 +11,7 @@ import { istanbulDate, minor } from "@/lib/commerce/management";
 import { inputMinor, maxUnits, money, parseMinor, percent } from "@/lib/commerce/profit";
 import { minorText } from "@/lib/commerce/inventory";
 import { Dialog } from "./panel-ui";
+import { SupplyDialog, type SaveSupply } from "./supply-dialog";
 import { Pagination, SearchBox } from "./records";
 
 type Save = (command:DirectCommand)=>Promise<Order|undefined>;
@@ -220,37 +221,9 @@ function CostDialog({product,close,save}:{product:DirectProduct;close:()=>void;s
   </Dialog>;
 }
 
-/** Güncel tedarik fiyatı (#56): yerine koyma maliyeti; kayıtlı alış maliyeti, adet ve satışlar değişmez. */
-function ReplacementDialog({product,close,save}:{product:DirectProduct;close:()=>void;save:Save}) {
-  const [error,setError]=useState(""),[saving,setSaving]=useState(false),lock=useRef(false);
-  async function submit(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if(lock.current)return;
-    const text=String(new FormData(event.currentTarget).get("replacement")??"").trim();
-    const replacementCost=text?parseMinor(text):null;
-    if(text&&replacementCost===null){setError("Tedarik fiyatını 320,00 biçiminde girin veya alanı boşaltın.");return;}
-    lock.current=true;setSaving(true);setError("");
-    try{await save({action:"set-replacement",id:product.id,revision:product.revision,replacementCost});close();}
-    catch(e){setError(e instanceof Error?e.message:"Tedarik fiyatı kaydedilemedi.");}
-    finally{lock.current=false;setSaving(false);}
-  }
-  const current=product.replacementCost??null;
-  return <Dialog title="Güncel tedarik fiyatı" onClose={close} freeze={saving}>
-    <form onSubmit={submit}>
-      <fieldset className="direct-fields" disabled={saving}>
-        <p className="dialog-help">{product.name} · {product.sku} · Kayıtlı birim alış maliyeti {product.unitCost===null?"girilmedi":money(product.unitCost,"TRY")}</p>
-        <label className="field">Güncel tedarik fiyatı (KDV hariç, TRY)
-          <input name="replacement" inputMode="decimal" defaultValue={current===null?"":(current/100).toLocaleString("tr-TR",{minimumFractionDigits:2,useGrouping:false})}/></label>
-        <p className="dialog-help">Ürünü bugün yeniden alsanız ödeyeceğiniz birim fiyat (yerine koyma maliyeti). Kâr ve stok değeri iki esasla gösterilir; kayıtlı alış maliyeti, adet ve satışlar değişmez. Alanı boşaltırsanız tedarik fiyatı silinir.</p>
-        <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
-          <button className="btn primary" type="submit">{saving?"Kaydediliyor…":"Kaydet"}</button></div>
-      </fieldset>
-      {error&&<p className="inline-error" role="alert">{error}</p>}
-    </form>
-  </Dialog>;
-}
-
-export function PhysicalInventory({products,connections,save}:{products:DirectProduct[];connections:Connected[];save:Save}) {
+export function PhysicalInventory({products,connections,save,saveSupply}:{products:DirectProduct[];connections:Connected[];save:Save;
+  /** Tedarik bilgisi (#86): tedarik fiyatı ve süresi tek pencereden. */
+  saveSupply:SaveSupply}) {
   const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
   const [costing,setCosting]=useState<DirectProduct|null>(null);
   const [replacing,setReplacing]=useState<DirectProduct|null>(null);
@@ -275,6 +248,7 @@ export function PhysicalInventory({products,connections,save}:{products:DirectPr
         {product.countedAt===null&&<small>Mağaza düşümü için fiziki sayımı kaydedin.</small>}
         <small>Birim alış maliyeti {product.unitCost===null?"girilmedi":money(product.unitCost,"TRY")+" (KDV hariç)"}
           {product.unitCost!==null&&product.countedAt!==null&&" · Fiziki değer "+minorText(BigInt(product.quantity)*BigInt(product.unitCost))}</small>
+        {product.leadDays!=null&&<small>Tedarik süresi {countText(product.leadDays)} gün</small>}
         {product.replacementCost!=null&&<small>Güncel tedarik fiyatı {money(product.replacementCost,"TRY")}
           {product.unitCost?" ("+(product.replacementCost>product.unitCost?"+":"")+percent(100*(product.replacementCost-product.unitCost)/product.unitCost)+")":""}
           {product.replacementAt?" · "+dateTime(product.replacementAt,{day:"numeric",month:"short",year:"numeric"}):""}</small>}
@@ -282,24 +256,32 @@ export function PhysicalInventory({products,connections,save}:{products:DirectPr
       <div className="direct-stock-actions"><b>{countText(product.quantity)} adet</b>
         <button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
           onClick={()=>setEditing({product,counting:false})}>Stok ekle</button>
-        <button className="text-btn" type="button" aria-label={product.name+" için fiziki sayımı kaydet"}
-          onClick={()=>setEditing({product,counting:true})}>Sayım gir</button>
-        <button className="text-btn" type="button" aria-label={product.name+" için birim alış maliyetini düzenle"}
-          onClick={()=>setCosting(product)}>Maliyeti düzenle</button>
-        <button className="text-btn" type="button" aria-label={product.name+" için güncel tedarik fiyatını düzenle"}
-          onClick={()=>setReplacing(product)}>Tedarik fiyatı</button>
+        {/* #86: seyrek işler "Diğer" menüsünde; menü bir düğmeye basınca kapanır. */}
+        <details className="direct-more" onClick={e=>{if((e.target as HTMLElement).closest("button"))(e.currentTarget as HTMLDetailsElement).open=false;}}>
+          <summary aria-label={product.name+" için diğer işlemler"}>Diğer <ChevronDown size={14} aria-hidden="true"/></summary>
+          <div className="direct-more-menu">
+            <button className="text-btn" type="button" aria-label={product.name+" için fiziki sayımı kaydet"}
+              onClick={()=>setEditing({product,counting:true})}>Sayım gir</button>
+            <button className="text-btn" type="button" aria-label={product.name+" için birim alış maliyetini düzenle"}
+              onClick={()=>setCosting(product)}>Maliyeti düzenle</button>
+            <button className="text-btn" type="button" aria-label={product.name+" için tedarik bilgisini düzenle"}
+              onClick={()=>setReplacing(product)}>Tedarik bilgisi</button>
+          </div>
+        </details>
       </div>
     </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Ürünlerinizi ve saydığınız başlangıç adetlerini ekleyin."}</p>}
     <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
     {costing&&<CostDialog product={costing} close={()=>setCosting(null)} save={save}/>}
-    {replacing&&<ReplacementDialog product={replacing} close={()=>setReplacing(null)} save={save}/>}
+    {replacing&&<SupplyDialog item={replacing} close={()=>setReplacing(null)} save={saveSupply}/>}
   </section>;
 }
 
-export default function DirectSales({panel,connections,now,signedIn,signInUrl,save,viewReceipt}:{
+export default function DirectSales({panel,connections,now,signedIn,signInUrl,save,viewReceipt,openInventory}:{
   panel:DirectPanel;connections:Connected[];now:number;signedIn:boolean;signInUrl:string;
   save:Save;viewReceipt:(order:Order)=>void;
+  /** #86: fiziki envanter Ürünler ve stok › Envanter'de yönetilir. */
+  openInventory:()=>void;
 }) {
   if(!signedIn)return <div className="notice warning direct-sign-in">
     <Store size={18} aria-hidden="true"/>
@@ -308,6 +290,7 @@ export default function DirectSales({panel,connections,now,signedIn,signInUrl,sa
   </div>;
   return <div className="direct-grid">
     <SaleForm panel={panel} connections={connections} today={istanbulDate(now)} save={save} viewReceipt={viewReceipt}/>
-    <PhysicalInventory products={panel.products} connections={connections} save={save}/>
+    <p className="direct-help direct-inventory-link"><Boxes size={16} aria-hidden="true"/>
+      <button className="text-btn" type="button" onClick={openInventory}>Fiziki envanteri Ürünler ve stok'ta yönetin</button></p>
   </div>;
 }

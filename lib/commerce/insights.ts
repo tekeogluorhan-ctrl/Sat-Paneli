@@ -159,7 +159,26 @@ export function comparePeriods(rows: SalesLineRow[], a: Period, b: Period, curre
 /** "Sipariş zamanı" (#84): stoku 14 günden fazla yetse de tedarik süresine göre sipariş önerisi olan ürün; "Yeterli" denmez. */
 export const coverageStates = {out: "Tükendi", critical: "Kritik", low: "Az", order: "Sipariş zamanı", idle: "Atıl", ok: "Yeterli", unknown: "Veri yetersiz"} as const;
 export type CoverageState = keyof typeof coverageStates;
-const stateOrder: CoverageState[] = ["out", "critical", "low", "order", "idle", "ok", "unknown"];
+/** Liste sırası (#86): acil iş önce — Sipariş zamanı, Tükendi, Kritik, Az, Yeterli, Veri yetersiz, Atıl; grupta kaç gün yeter artan. */
+const stateOrder: CoverageState[] = ["order", "out", "critical", "low", "ok", "unknown", "idle"];
+/**
+ * Stok yeterliliği süzgeçleri (#86): "Sipariş ver" önerisi olan ürünler (#71), "Azalıyor" Tükendi + Kritik + Az, "Atıl",
+ * "Tümü". Sayısı 0 olan süzgeç gösterilmez (Tümü ve seçili süzgeç hariç).
+ */
+export const coverageFilters = ["reorder", "declining", "idle", "all"] as const;
+export type CoverageFilter = (typeof coverageFilters)[number];
+export const coverageFilterLabels: Record<CoverageFilter, string> = {reorder: "Sipariş ver", declining: "Azalıyor", idle: "Atıl", all: "Tümü"};
+const declining: CoverageState[] = ["out", "critical", "low"];
+export function coverageMatches(item: Pick<CoverageItem, "state" | "reorder">, filter: CoverageFilter) {
+  return filter === "all" || (filter === "reorder" ? item.reorder !== null : filter === "idle" ? item.state === "idle" : declining.includes(item.state));
+}
+export function coverageFilterCounts(items: Pick<CoverageItem, "state" | "reorder">[]): Record<CoverageFilter, number> {
+  return Object.fromEntries(coverageFilters.map(f => [f, items.filter(i => coverageMatches(i, f)).length])) as Record<CoverageFilter, number>;
+}
+/** Süzgeç verilmeden açılışta: öneri varsa "Sipariş ver", yoksa "Tümü". */
+export const defaultCoverageFilter = (counts: Record<CoverageFilter, number>): CoverageFilter => counts.reorder > 0 ? "reorder" : "all";
+export const visibleCoverageFilters = (counts: Record<CoverageFilter, number>, current: CoverageFilter) =>
+  coverageFilters.filter(f => f === "all" || f === current || counts[f] > 0);
 /** Satış hızının hesaplanabilmesi için gereken en az gözlem günü. */
 export const minCoverageDays = 7;
 export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null;
