@@ -117,7 +117,7 @@ export default function Channels({connections, direct, now, demo, scope, onScope
           {p.stores.length > 1 && !p.comparable && <p className="insight-muted">Birim kâr en az iki mağazada hesaplanamadığı için karşılaştırma işareti yok.</p>}
         </article>) : <p className="insight-muted">{multi ? "Bu dönemde birden çok mağazada satılan ürün yok." : "Bu dönemde satış yok."}</p>}
         {skus.length > shown && <button type="button" className="btn subtle" onClick={() => setShown(n => n + pageSize)}>Daha fazla göster ({countText(skus.length - shown)})</button>}
-        <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Telefonda ürün kartı birim net kâr ve marjı gösterir; diğer sütunlar geniş ekranda. Birim net kâr, kârı ve net adedi bilinen satırlardan hesaplanır; işaret yalnız en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse konur. İade oranı, sipariş edilen adetten iade veya iptalle düşen adettir.</p></HowCalculated>
+        <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Birim net kâr, kârı ve net adedi bilinen satırlardan hesaplanır; işaret yalnız en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse konur. İade oranı, sipariş edilen adetten iade veya iptalle düşen adettir. Telefonda ürün kartı birim net kâr ve marjı gösterir; diğer sütunlar geniş ekranda.</p></HowCalculated>
       </section>
     </>}
   </div>;
