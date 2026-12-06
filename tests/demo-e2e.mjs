@@ -891,7 +891,6 @@ async function run(label, options) {
     && await periodSummary.locator("td small").count() === 0, tag + "Dönemler: 'Dönem A' yok, başlıklar Bu dönem / Önceki dönem, hücre notu yok");
   log(/Geçmiş başlangıcı:/.test(await text(".insight-controls")), tag + "Dönemler: geçmiş başlangıcı ve 14 gün notu");
   const badgeFor = (label, known, total) => known === total ? label + " tam" : label + " %" + Math.floor(100 * known / total) + " tam · " + (total - known) + " satır eksik · Tamamla";
-  const ratio = (t) => { const m = (t ?? "").match(/(\d+) \/ (\d+) satır/); return m ? [Number(m[1]), Number(m[2])] : null; };
   // Veri tamlığı rozeti (#74, #87): tabloda tek rozet; biçim her görünümde aynı. Tam geçmişte kapsam satırı yazılmaz.
   const periodBadges = (await periodSummary.locator(".completeness").allTextContents()).map(squash);
   log(periodBadges.length === 1 && /^Kâr verisi (tam|%\d+ tam · \d+ satır eksik · Tamamla)$/.test(periodBadges[0])
