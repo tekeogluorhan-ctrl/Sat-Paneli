@@ -99,7 +99,7 @@ try {
     log((await field("Ödeme farkı")).startsWith("−₺10,00") && await status() === "Tutar farklı", tag + "banka ₺790 → −₺10,00 Tutar farklı");
     await page.waitForTimeout(500);
     log(api.length === 0, tag + "Hakediş açılışı, dosya, karşılaştırma ve banka girdisi /api isteği yok " + JSON.stringify(api));
-    await pickView("Kârlılık");
+    await pickView("Gerçekleşen kâr");
     await page.waitForTimeout(500);
     log(api.length === 0, tag + "aynı aktarımla Kârlılık'a dönüş yeniden yüklemez " + JSON.stringify(api) + " (menü açılışı: " + JSON.stringify(opening) + ")");
     await pickView("Hakediş");
@@ -140,14 +140,14 @@ try {
     const late = api.filter(r => r !== "GET /api/channels");
     log(late.length === 0, tag + "Hakediş açıkken dönen mağaza yenilemesi rapor/pin isteği başlatmaz " + JSON.stringify(late));
     api = [];
-    await pickView("Kârlılık");
+    await pickView("Gerçekleşen kâr");
     await page.waitForTimeout(1500);
     log(api.filter(r => r === "GET /api/management").length === 1 && api.filter(r => r === "POST /api/commissions").length === 1 && api.length === 2,
       tag + "Kârlılık'a dönüşte güncel aktarımla rapor bir kez yüklenir (mevcut davranış) " + JSON.stringify(api));
     api = [];
     await pickView("Satış satırları");
     await pickView("Hakediş");
-    await pickView("Kârlılık");
+    await pickView("Gerçekleşen kâr");
     await page.waitForTimeout(800);
     log(api.length === 0, tag + "aynı aktarımla görünüm değişimleri yeniden yüklemez " + JSON.stringify(api));
     log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));

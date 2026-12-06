@@ -350,3 +350,19 @@ td small{display:block;font-size:.77rem;color:var(--muted);margin-top:3px}
 .select-with-channel > select {
   padding-left:34px;
 }
+/* Telefon alt menüsü (#89): 640 px altında yan menünün sekmeleri ve sayfa açıklaması gizlenir; sabit alt çubuk ve "Diğer" menüsü gelir. */
+.phone-nav{display:none}
+@media(max-width:640px){
+  .sidebar nav,.heading p{display:none}
+  .sidebar{padding-bottom:8px}
+  main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  .phone-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--rail);padding:4px 4px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(20,16,40,.18)}
+  .phone-link{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:54px;padding:4px 2px;border:0;border-radius:9px;background:none;color:#d5d2e4;font:inherit;font-size:.72rem;font-weight:500;cursor:pointer}
+  .phone-link svg{color:#b7b3ce;stroke-width:1.8}
+  .phone-link.active{color:white;background:#413d5c}
+  .phone-link.active svg{color:var(--lime)}
+  .phone-more{position:absolute;right:6px;bottom:calc(100% + 6px);display:grid;gap:2px;min-width:230px;padding:6px;background:var(--surface,#fff);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(20,16,40,.18)}
+  .phone-more[hidden]{display:none}
+  .phone-more a{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 10px;border-radius:8px;color:var(--ink);font-size:.9rem}
+  .phone-more a.active{background:var(--line);font-weight:600}
+}

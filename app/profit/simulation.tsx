@@ -1,5 +1,5 @@
 "use client";
-// Ürün kârlılığı → Simülasyon (#59). Seçili SKU'nun her kanal/mağaza kaydına aynı fiyat, alış, kargo ve komisyon değişikliği
+// Fiyat ve maliyet planı → Simülasyon (#59; hazır değişiklikler #89). Seçili SKU'nun her kanal/mağaza kaydına aynı fiyat, alış, kargo ve komisyon değişikliği
 // uygulanır; yeni birim kâr, marj, başabaş fiyatı ve aynı toplam kâr için gereken adet gösterilir. Girdi kaydedilmez;
 // kayıt ve mağaza fiyatı değişmez. Hesap `simulateSku` (lib/commerce/profit.ts).
 import { useState } from "react";
@@ -25,6 +25,8 @@ export function ProfitSimulation({records, currency}: {records: ProfitRecord[]; 
   const result = invalid ? null : simulateSku(records, key, {price: {kind: form.priceKind, value: values.price!}, purchase: {kind: form.purchaseKind, value: values.purchase!},
     shipping: values.shipping!, commissionPoints: values.commission!});
   const set = (patch: Partial<typeof empty>) => setForm({...form, ...patch});
+  // Hazır değişiklikler (#89): her düğme yalnız kendi alanını doldurur; birlikte basılınca etkiler birleşir. Kargo tutarı kaydın para birimindedir.
+  const presets: [string, Partial<typeof empty>][] = [["%5 indirim", {price: "-5", priceKind: "percent"}], ["Kargo +" + money(1000, code), {shipping: "10"}], ["Komisyon +1 puan", {commission: "1"}]];
   const value = (n: number) => (n < 0 ? "−" : "") + money(Math.abs(n), code);
   const pair = (before: string, after: string | null) => <>{after ?? "—"}{after !== before && <small>önce {before}</small>}</>;
   const kind = (label: string, v: Kind, onChange: (k: Kind) => void) => <label>{label}
@@ -39,24 +41,28 @@ export function ProfitSimulation({records, currency}: {records: ProfitRecord[]; 
       <Select value={key} label="Simülasyon ürünü" onChange={v => setChosen(v)}>
         {skus.map(s => <option key={s.key} value={s.key}>{s.sku} · {s.name} · {s.currency} ({countText(s.count)} kayıt)</option>)}
       </Select>
+    </div>
+    <div className="simulation-presets" role="group" aria-label="Hazır değişiklikler">
+      {presets.map(([name, patch]) => <button key={name} type="button" className="btn subtle" aria-pressed={Object.entries(patch).every(([k, v]) => form[k as keyof typeof empty] === v)}
+        onClick={() => set(patch)}>{name}</button>)}
       <button type="button" className="btn subtle" onClick={() => setForm(empty)} disabled={JSON.stringify(form) === JSON.stringify(empty)}>
         <RotateCcw size={15} aria-hidden="true"/> Sıfırla</button>
     </div>
     <div className="insight-dates simulation-fields">
       <fieldset><legend>Satış fiyatı</legend>
-        <label>Fiyat değişimi<input inputMode="decimal" placeholder="−5" value={form.price} onChange={e => set({price: e.target.value})}/></label>
+        <label>Fiyat değişimi<input inputMode="decimal" value={form.price} onChange={e => set({price: e.target.value})}/></label>
         {kind("Fiyat değişimi türü", form.priceKind, k => set({priceKind: k}))}</fieldset>
       <fieldset><legend>Alış fiyatı</legend>
-        <label>Alış değişimi<input inputMode="decimal" placeholder="0" value={form.purchase} onChange={e => set({purchase: e.target.value})}/></label>
+        <label>Alış değişimi<input inputMode="decimal" value={form.purchase} onChange={e => set({purchase: e.target.value})}/></label>
         {kind("Alış değişimi türü", form.purchaseKind, k => set({purchaseKind: k}))}</fieldset>
       <fieldset><legend>Gider</legend>
-        <label>Kargo değişimi ({code})<input inputMode="decimal" placeholder="10" value={form.shipping} onChange={e => set({shipping: e.target.value})}/></label>
-        <label>Komisyon değişimi (puan)<input inputMode="decimal" placeholder="1" value={form.commission} onChange={e => set({commission: e.target.value})}/></label></fieldset>
+        <label>Kargo değişimi ({code})<input inputMode="decimal" value={form.shipping} onChange={e => set({shipping: e.target.value})}/></label>
+        <label>Komisyon değişimi (puan)<input inputMode="decimal" value={form.commission} onChange={e => set({commission: e.target.value})}/></label></fieldset>
     </div>
     <p className="insight-hint">Eksi değer indirim veya azalıştır (ör. −5). Yüzde, satış ve alış fiyatına uygulanır; komisyon puanı orana eklenir (12 + 1 = %13). Tutarlar KDV hariç, kaydın para birimindedir.</p>
     {invalid ? <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Değişiklikleri sayı olarak girin (ör. −5, 2,5 veya 10).</p> : result && <>
       <p className="insight-coverage">
-        <span><b>Toplam kâr (kayıttaki adetlerle):</b> {value(result.before)} → {result.after === null ? "—" : <span className={signClass(result.after)}>{value(result.after)}</span>}</span>
+        <span><b>Planlanan kâr (kayıttaki adetlerle):</b> {value(result.before)} → {result.after === null ? "—" : <span className={signClass(result.after)}>{value(result.after)}</span>}</span>
         {result.after !== null && <span><b>Fark:</b> <span className={signClass(result.after - result.before)}>{(result.after > result.before ? "+" : "") + value(result.after - result.before)}</span></span>}</p>
       <div className="insight-scroll"><table className="insight-table">
         <thead><tr><th scope="col">Kanal ve mağaza</th><th scope="col">Satış fiyatı</th><th scope="col">Birim kâr</th><th scope="col">Marj</th>

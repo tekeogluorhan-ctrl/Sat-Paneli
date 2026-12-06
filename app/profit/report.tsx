@@ -44,10 +44,10 @@ export function ProfitReport({records,example,currency,onCurrency,onEdit,onAdd}:
   function reset(){setQuery("");setChannel("all");setFilter("all");markPage();}
   function markPage(){setPage(1);setExpanded("");}
   return <><div className="profit-totals" aria-label="Gösterilen ürünlerin toplamları">
-    <div className="profit-total hero"><span className="sum-title"><CircleDollarSign size={19}/> Toplam kâr</span><strong className={totals.profit<0?"negative-amount":""}>{groups.length?money(totals.profit,currency):"—"}</strong><small>{groups.length} ürün kodu · {countText(totals.units)} analiz adedi</small></div>
+    <div className="profit-total hero"><span className="sum-title"><CircleDollarSign size={19}/> Planlanan kâr</span><strong className={totals.profit<0?"negative-amount":""}>{groups.length?money(totals.profit,currency):"—"}</strong><small>{groups.length} ürün kodu · {countText(totals.units)} analiz adedi</small></div>
     <div className="profit-total"><span className="sum-title">Toplam satış tutarı</span><strong>{groups.length?money(totals.sales,currency):"—"}</strong><small>Fiyat × analiz adedi</small></div>
     <div className="profit-total"><span className="sum-title">Toplam maliyet</span><strong>{groups.length?money(totals.cost,currency):"—"}</strong><small>Alış ve birim giderler dahil</small></div>
-    <div className="profit-total"><span className="sum-title">Ağırlıklı kâr marjı</span><strong className={signClass(totals.profit)}>{percent(groupMargin(totals))}</strong><small>Toplam kâr / satış tutarı</small></div>
+    <div className="profit-total"><span className="sum-title">Ağırlıklı kâr marjı</span><strong className={signClass(totals.profit)}>{percent(groupMargin(totals))}</strong><small>Planlanan kâr / satış tutarı</small></div>
   </div><section className="panel record-panel profit-panel"><div className="section-heading"><div className="section-inline"><span className="section-icon"><FileChartColumn size={19}/></span><h2>Ürün bazında kârlılık raporu</h2></div>
     <button className="btn subtle" disabled={!groups.length} onClick={()=>reportCsv(groups,example)}><Download size={16}/> CSV indir</button></div>
     {records.length>0&&<div className="filters profit-filters"><SearchBox q={query} setQ={v=>{setQuery(v);markPage();}} placeholder="Ürün adı veya SKU ara"/>

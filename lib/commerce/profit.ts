@@ -169,7 +169,7 @@ export function priceAdvice({listing, record, result, target: rawTarget, link = 
   // Aynı SKU başka varyantta da varsa kayıt hiçbir kâr hesabına ve gerekçeye katılmaz.
   const usable = record && !shared && sameListing(record, listing) ? record : null;
   const currentProfit = usable && current !== null ? measure({...usable, sale: current}).profit : null;
-  if (!usable && !shared) reasons.push("Maliyet girdisi yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için alış, kargo, diğer maliyet ve komisyonu kaydedin.");
+  if (!usable && !shared) reasons.push("Maliyet girdisi yok: Fiyat ve maliyet planı ekranında bu mağaza, para birimi ve SKU için alış, kargo, diğer maliyet ve komisyonu kaydedin.");
   if (current === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
   if (listing.currency !== market.currency) reasons.push(`Piyasa teklifleri ${market.currency}; ürün ${listing.currency}. Para birimleri karıştırılmaz.`);
   if (result.modelCheck !== "verified") reasons.push("Ürün eşleşmesi belirsiz: aramayı tam model adı veya barkodla daraltın.");
@@ -276,7 +276,7 @@ export function rebuyScenario({listing, record, result, cost: rawCost, link = nu
   const currentProfit = usable && current !== null ? measure({...usable, sale: current}).profit : null;
   if (rawCost === "invalid") reasons.push("Senaryo maliyeti geçersiz: tutarı 750,00 biçiminde yazın.");
   else if (rawCost === null) reasons.push("Senaryo alış maliyetini girin (1 satış birimi, tedarik kargosu dahil).");
-  if (!usable && !shared) reasons.push("Satış gideri kaydı yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için satıcı kargosu, diğer gider ve komisyonu kaydedin.");
+  if (!usable && !shared) reasons.push("Satış gideri kaydı yok: Fiyat ve maliyet planı ekranında bu mağaza, para birimi ve SKU için satıcı kargosu, diğer gider ve komisyonu kaydedin.");
   if (shared) reasons.push("Bu mağazada aynı SKU'yu taşıyan başka bir ürün veya varyant var; giderlerin hangi varyanta ait olduğu bilinemiyor.");
   if (current === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
   if (listing.currency !== result.currency) reasons.push(`Piyasa teklifleri ${result.currency}; ürün ${listing.currency}. Para birimleri karıştırılmaz.`);
@@ -579,7 +579,7 @@ export function replacementProfit({card, catalog, records}: {card: ReplacementCa
     if (listing.currency !== "TRY") reasons.push(`Ürün ${listing.currency}; tedarik fiyatı TRY. Para birimleri karıştırılmaz.`);
     if (listing.price === null) reasons.push("Mağazadaki satış fiyatı okunamadı.");
     if (shared) reasons.push("Bu mağazada aynı SKU'yu taşıyan başka bir ürün var; giderlerin hangi varyanta ait olduğu bilinemiyor.");
-    else if (!record) reasons.push("Satış gideri kaydı yok: Ürün kârlılığı ekranında bu mağaza, para birimi ve SKU için satıcı kargosu, diğer gider ve komisyonu kaydedin.");
+    else if (!record) reasons.push("Satış gideri kaydı yok: Fiyat ve maliyet planı ekranında bu mağaza, para birimi ve SKU için satıcı kargosu, diğer gider ve komisyonu kaydedin.");
     const usable = record && listing.currency === "TRY" && listing.price !== null;
     if (usable && unitCost === null) reasons.push("Kayıtlı birim alış maliyeti girilmedi.");
     const profit = (purchase: number | null) => usable && purchase !== null ? measure({...record!, purchase, sale: listing.price!}).profit : null;

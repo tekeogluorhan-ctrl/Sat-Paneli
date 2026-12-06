@@ -93,7 +93,7 @@ export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedI
         onEdit={r=>open({id:r.id,original:r,example:showingExamples})} onAdd={add}/>
       {/* Simülasyon (#59): kaydetmeden fiyat/gider değişikliğinin kanallardaki etkisi. */}
       <ProfitSimulation key={"simulation-"+mode} records={list} currency={currency}/></>}
-    <div className="profit-note"><Info size={16}/><p>{showingExamples?"Örnek raporda temsili fiyat ve giderler kullanılır. ":""}Toplam kâr, girilen analiz adedi üzerinden hesaplanır. Komisyon birim satış fiyatına uygulanır.</p></div>
+    <div className="profit-note"><Info size={16}/><p>{showingExamples?"Örnek raporda temsili fiyat ve giderler kullanılır. ":""}Planlanan kâr, girilen analiz adedi üzerinden hesaplanır; gerçekleşen kâr Yönetim raporu → Gerçekleşen kâr görünümündedir. Komisyon birim satış fiyatına uygulanır.</p></div>
     {edit&&<ProfitEditor key={edit.id} edit={edit} connections={connections} commissionSettings={commissionSettings} catalog={edit.example?sampleCatalog:liveCatalog} known={edit.example?examples:records}
       signedIn={signedIn} signInUrl={signInUrl} busy={busy} error={editError} onSave={v=>void mutate(v)} onDelete={()=>void mutate(null)} onSwitch={open} onClose={close}/>}
   </div>;
