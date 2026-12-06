@@ -76,3 +76,12 @@
 .sales-line-edit {display:block;margin:4px 0 0 auto;font-size:.76rem;padding:0}
 @media(min-width:1101px) {.sales-lines-grid {grid-template-columns:repeat(7,minmax(0,1fr))}}
 .sales-lines-blocked {padding:0 0 14px}
+/* #88: tek kapsam uyarısı ve kapalı kartta eksik gider. */
+.sales-lines-coverage {display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px;margin:0 16px 10px}
+.sales-lines-coverage > div {flex:1 1 260px}
+.sales-lines-coverage p,.sales-lines-coverage ul {margin:0}
+.sales-lines-coverage ul {padding-left:18px}
+.sales-lines > .insight-how {margin:0 16px 10px}
+.sales-line-card-missing {margin:6px 4px 0;font-size:.82rem;color:#79551e}
+.sales-line-card-missing .text-btn {font-size:.82rem}
+.sales-lines .insight-how .sales-lines-legend {margin:0}

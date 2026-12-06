@@ -92,3 +92,22 @@
 /* #87: Dönemler maliyet dökümü açılırı. */
 .insight-breakdown > summary {cursor:pointer;font-size:.86rem;font-weight:650;color:var(--accent, #5b3fd0);padding:4px 0}
 .insight-breakdown[open] > summary {margin-bottom:8px}
+/* #88: Nakit — vade tablosu açılırı ve eksik vade uyarısı. */
+.cash-terms > summary {list-style:none;display:flex;align-items:center;gap:6px}
+.cash-terms > summary::-webkit-details-marker {display:none}
+.cash-terms > summary::after {content:"▾";font-size:.8rem;color:var(--muted)}
+.cash-terms[open] > summary::after {content:"▴"}
+.cash-terms > summary h3 {margin:0;display:inline}
+.cash-missing {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.cash-missing > span {flex:1 1 220px}
+.insight-table tr[data-empty] th {font-weight:500;color:var(--muted)}
+/* #88: İşletme gider satırı tek satır; satıra dokunmak düzenlemeyi açar. */
+.expense-table tr.expense-row {cursor:pointer}
+.expense-table tr.expense-row:hover th,.expense-table tr.expense-row:hover td {background:#faf9fe}
+.expense-open {all:unset;cursor:pointer;font-weight:600;color:var(--ink);text-decoration:underline;text-decoration-color:#cfc8ee;text-underline-offset:3px}
+.expense-open:focus-visible {outline:2px solid #6b4fe0;outline-offset:2px;border-radius:3px}
+.expense-realize {margin-left:8px;font-size:.8rem}
+.expense-table {min-width:0}
+.expense-confirm {align-items:center}
+.expense-confirm > span {margin-right:auto;font-weight:600}
+@media (max-width:760px){ .expense-table tr {grid-template-columns:repeat(2,minmax(0,1fr))} }

@@ -589,6 +589,28 @@ export type CashForecast = {
   collections: number; expenses: number; net: number;
 };
 
+/**
+ * Haftalık nakit satırları (#88): tahsilatı ve gideri olmayan art arda iki veya daha çok hafta tek satırda toplanır; tek boş
+ * hafta kendi satırında kalır. `index` haftanın penceredeki sırasıdır (0 = bu hafta). Kümülatif son haftanınkidir.
+ */
+export type CashRow = {kind: "week"; week: CashWeek; index: number} | {kind: "empty"; start: number; end: number; weeks: number; cumulative: number};
+export function groupCashWeeks(weeks: CashWeek[]): CashRow[] {
+  const out: CashRow[] = [];
+  let run: {week: CashWeek; index: number}[] = [];
+  const flush = () => {
+    if (run.length >= 2) out.push({kind: "empty", start: run[0].week.start, end: run[run.length - 1].week.end, weeks: run.length, cumulative: run[run.length - 1].week.cumulative});
+    else out.push(...run.map(r => ({kind: "week" as const, ...r})));
+    run = [];
+  };
+  weeks.forEach((week, index) => {
+    if (!week.collections && !week.expenses) { run.push({week, index}); return; }
+    flush();
+    out.push({kind: "week", week, index});
+  });
+  flush();
+  return out;
+}
+
 /** Pencerenin hafta sınırları: ilk hafta bugünden pazar sonuna, sonrakiler pazartesi–pazar (Türkiye saati). */
 export function cashWindow(now: number, weeks = cashWeeks) {
   const today = startOfDay(now);
