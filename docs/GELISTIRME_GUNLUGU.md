@@ -716,3 +716,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit, İşletme ve Satış satırları sadeleştirme (#88)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #93 (#87), #92, #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #89 Adlar ve telefon gezinmesi · PR #95 · Yazan: Claude
+- Ne değişti:
+  - Adlar: "Ürün kârlılığı" → Fiyat ve maliyet planı (toplam: Planlanan kâr); Yönetim raporu "Kârlılık" → Gerçekleşen kâr. Adresler (`#karlilik`, `#yonetim/karlilik`) aynı.
+  - Simülasyon: yer tutucular kalktı; hazır düğmeler %5 indirim · Kargo +₺10,00 · Komisyon +1 puan · Sıfırla.
+  - Telefon (640 px altı): sabit alt çubuk Özet · Siparişler · Ürünler · Rapor · Diğer; yan menü sekmeleri ve sayfa açıklaması gizli; Gerçekleşen kâr sipariş listesi kapalı kartlar (sipariş no · tutar · net kâr), dokununca açılır.
+  - Testler: `tests/views.test.ts` görünüm adları güncellendi; demo E2E alt çubuk, Diğer menüsü, Escape, Rapor/Bağlantılar gezinmesi, kapalı sipariş kartı, simülasyon hazır düğmeleri (1280 ve 360 px); panel E2E 360 px alt çubuk gezinmesi ve 1280 px'te alt çubuk yokluğu.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Adlar ve telefon gezinmesi (#89)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #94 (#88), #93, #92, #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Gerçek telefonda (iOS güvenli alan, ekran klavyesi açıkken alt çubuk) elle denenmedi.

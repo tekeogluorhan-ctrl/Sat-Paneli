@@ -150,6 +150,20 @@ try {
     await pickView("Gerçekleşen kâr");
     await page.waitForTimeout(800);
     log(api.length === 0, tag + "aynı aktarımla görünüm değişimleri yeniden yüklemez " + JSON.stringify(api));
+    // 3. #89: 360 px'te alt çubuktan gezinme (Diğer → Bağlantılar, Rapor); 1280 px'te alt çubuk yok, yan menü aynı.
+    const phoneNav = page.getByRole("navigation", {name: "Telefon menüsü"});
+    if (width < 640) {
+      log(!(await page.getByRole("navigation", {name: "Ana menü"}).isVisible()) && await phoneNav.isVisible(), tag + "#89 telefonda alt çubuk görünür, yan menü gizli");
+      await phoneNav.getByRole("button", {name: "Diğer"}).click();
+      await phoneNav.getByRole("link", {name: "Bağlantılar"}).click();
+      await page.getByRole("heading", {level: 1, name: "Mağaza bağlantıları"}).waitFor();
+      await phoneNav.getByRole("link", {name: "Rapor"}).click();
+      await page.getByRole("heading", {level: 1, name: "Yönetim raporu"}).waitFor();
+      log(await page.evaluate(() => location.hash) === "#yonetim", tag + "#89 Diğer → Bağlantılar, sonra Rapor → #yonetim");
+    } else {
+      log(!(await phoneNav.isVisible()) && await page.getByRole("navigation", {name: "Ana menü"}).getByRole("link", {name: "Fiyat ve maliyet planı"}).isVisible(),
+        tag + "#89 masaüstünde alt çubuk yok; yan menüde Fiyat ve maliyet planı");
+    }
     log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
     await context.close();
   }
