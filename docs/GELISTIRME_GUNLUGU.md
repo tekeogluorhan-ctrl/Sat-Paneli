@@ -513,3 +513,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" güncellendi (açık esas zorunluluğu, kimlik alanlarıyla komisyon bağı, bozuk tırnak, rapor yüklemesi erteleme).
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Trendyol ekstresiyle şablon eşlemesi denenmedi.
+
+## 2026-12-06 · #96 Claude Code eklentileri proje ayarına eklendi · PR #97 · Yazan: Claude
+- Ne değişti:
+  - `.claude/settings.json` (yeni): `pr-review-toolkit`, `typescript-lsp`, `frontend-design`, `security-guidance`, `cloudflare` (Anthropic Directory) etkin.
+  - Doğrulama: geçici boş `HOME` ile `claude plugin install … --scope project` aynı dosyayı üretiyor (fark yok) ve eklenti proje kapsamında etkin listeleniyor.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Claude Code eklentileri (#96)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Uygulama koduna dokunmaz; #60–#95 yığınından bağımsızdır, main'den açıldı. `typescript-lsp` için dil sunucusu ayrıca kurulmalı; Cloudflare girişi kullanıcıya ait.
