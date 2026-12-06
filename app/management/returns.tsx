@@ -45,17 +45,16 @@ export default function Returns({connections, direct, now, demo, scope, onScope}
   const coverage = ready && period ? periodCoverage(period, connections, ready.windows, now) : null;
   const counts = result ? {high: result.skus.filter(s => s.high).length, returned: result.skus.filter(s => s.returned > 0).length, all: result.skus.length} : null;
   const skus = result ? result.skus.filter(s => kind === "all" || (kind === "high" ? s.high : s.returned > 0)) : [];
-  const amount = (a: PartialAmount) => a.of === 0 ? "—" : <>{a.known ? money(a.amount, currency) : "—"}
-    {a.known < a.of && <small>{countText(a.known)} / {countText(a.of)} satır</small>}</>;
+  // #87: hücre altı kapsam notu yok; telefonda kart İade oranı, İade adedi ve İade kargo zararı gösterir (diğerleri `desk-only`).
+  const amount = (a: PartialAmount) => a.of === 0 || !a.known ? "—" : money(a.amount, currency);
   const cells = (f: ReturnFigures) => <>
-    <td data-label="Sipariş adedi">{countText(f.ordered)}<small>{countText(f.orders)} sipariş</small></td>
+    <td data-label="Sipariş adedi" className="desk-only">{countText(f.ordered)}</td>
     <td data-label="İade adedi">{countText(f.returned)}{f.returned > 0 && <small>{countText(f.full)} tam · {countText(f.partial)} kısmi</small>}</td>
     <td data-label="İade oranı">{percent(f.rate)}</td>
-    <td data-label="İade edilen satış">{amount(f.refunded)}</td>
+    <td data-label="İade edilen satış" className="desk-only">{amount(f.refunded)}</td>
     <td data-label="İade kargo zararı" className={f.shipping.known && f.shipping.amount > 0 ? "loss" : undefined}>
-      {f.shipping.of === 0 ? "—" : <>{f.shipping.known ? "−" + money(f.shipping.amount, currency) : "—"}
-        <small>{countText(f.packages)} paket{f.shipping.known < f.shipping.of ? " · " + countText(f.shipping.of - f.shipping.known) + " satırda kargo yok" : ""}</small></>}</td>
-    <td data-label="Sonuç bekliyor">{f.pending ? countText(f.pending) + " satır" : "—"}</td>
+      {f.shipping.of === 0 || !f.shipping.known ? "—" : "−" + money(f.shipping.amount, currency)}</td>
+    <td data-label="Sonuç bekliyor" className="desk-only">{f.pending ? countText(f.pending) + " satır" : "—"}</td>
   </>;
   const head = (first: string) => <tr><th scope="col">{first}</th><th scope="col">Sipariş adedi</th><th scope="col">İade adedi</th><th scope="col">İade oranı</th>
     <th scope="col">İade edilen satış</th><th scope="col">İade kargo zararı</th><th scope="col">Sonuç bekliyor</th></tr>;
@@ -78,7 +77,7 @@ export default function Returns({connections, direct, now, demo, scope, onScope}
         <label>Bitiş<input type="date" value={scope.end} onChange={e => onScope({end: e.target.value})}/></label>
       </fieldset></div>}
       {period ? <p className="insight-periods">{dateTime(period.start, {day: "numeric", month: "short", year: "numeric"})} – {dateTime(period.end - day, {day: "numeric", month: "short", year: "numeric"})}
-        {coverage && <> · {coverage.status === "full" ? "Tam geçmiş" : coverage.status === "none" ? "Geçmiş yok" : "Kısmi geçmiş · " + countText(coverage.missingDays) + " mağaza-gün eksik"}</>}</p>
+        {coverage && coverage.status !== "full" && <> · {coverage.status === "none" ? "Geçmiş yok" : "Kısmi geçmiş · " + countText(coverage.missingDays) + " mağaza-gün eksik"}</>}</p>
         : <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Geçerli başlangıç ve bitiş tarihleri girin (en çok 400 gün).</p>}
     </section>
     {history.status === "loading" && <p className="notice" role="status">Sipariş geçmişi yükleniyor…</p>}

@@ -1,5 +1,5 @@
 "use client";
-// Yönetim Raporu → Dönemler (#52). İki dönemi kalıcı sipariş geçmişinden, Satış Satırları kurallarıyla karşılaştırır.
+// Yönetim Raporu → Dönemler (#52, #87: "Bu dönem / Önceki dönem", tek tamlık rozeti, 4 ölçü + maliyet dökümü). İki dönemi kalıcı sipariş geçmişinden, Satış Satırları kurallarıyla karşılaştırır.
 // Açılış ve dönem değişimi yalnızca salt okunur geçmiş okuması yapar; D1'e yazılmaz, mağazaya istek gitmez.
 import { useMemo, useState } from "react";
 import { CalendarRange, CircleAlert, Info } from "lucide-react";
@@ -30,7 +30,7 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
   onLines?: (initial: SalesLinesInitial) => void;
 }) {
   const client = usePanelClient();
-  // A dönemi ortak seçimdir (#69); özel tarihte B varsayılan olarak A'dan hemen önceki eş uzunlukta dönemdir ve burada değiştirilebilir.
+  // Bu dönem (a) ortak seçimdir (#69); özel tarihte önceki dönem (b) varsayılan olarak hemen önceki eş uzunlukta dönemdir ve burada değiştirilebilir.
   const preset = scope.preset, chosen = scope.currency;
   const setCurrency = (currency: string) => onScope({currency});
   const [customB, setCustomB] = useState<{start: string; end: string} | null>(null);
@@ -63,28 +63,39 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
     <p className="notice info"><Info size={17} aria-hidden="true"/>Dönem karşılaştırması mağaza bağlandıktan sonra kalıcı sipariş geçmişiyle çalışır.</p>
   </section>;
 
-  type MetricRow = {label: string; a: (s: PeriodSummary) => string; change: Change; delta: string; note?: (s: PeriodSummary) => string};
+  type MetricRow = {label: string; a: (s: PeriodSummary) => string; change: Change; delta: string};
+  // #87: varsayılan dört ölçü; sipariş ve maliyet kalemleri "Maliyet dökümü" açılırında. Hücre altı kapsam notu yok, tamlık rozette.
   const metrics: MetricRow[] = comparison ? [
-    {label: "Sipariş", a: s => countText(s.orders), change: comparison.changes.orders, delta: signedCount(comparison.changes.orders.delta)},
-    {label: "Net adet", a: s => s.units.known ? countText(s.units.amount) : "—", change: comparison.changes.units, delta: signedCount(comparison.changes.units.delta)},
     {label: "Net satış", a: s => value(s.sales.known ? s.sales.amount : null), change: comparison.changes.sales, delta: signedValue(comparison.changes.sales.delta)},
-    {label: "Bilinen ürün maliyeti", a: s => value(s.cost.known ? s.cost.amount : null), change: comparison.changes.cost, delta: signedValue(comparison.changes.cost.delta)},
-    {label: "Bilinen satıcı kargosu", a: s => value(s.shipping.known ? s.shipping.amount : null), change: comparison.changes.shipping, delta: signedValue(comparison.changes.shipping.delta)},
-    {label: "Bilinen komisyon", a: s => value(s.commission.known ? s.commission.amount : null), change: comparison.changes.commission, delta: signedValue(comparison.changes.commission.delta)},
-    {label: "Komisyon sonrası kâr", a: s => value(s.profit.known ? s.profit.amount : null), change: comparison.changes.profit, delta: signedValue(comparison.changes.profit.delta),
-      note: s => countText(s.profit.known) + " / " + countText(s.lines) + " satır" + (s.estimated ? " · " + countText(s.estimated) + " tahmini" : "")},
+    {label: "Net kâr", a: s => value(s.profit.known ? s.profit.amount : null), change: comparison.changes.profit, delta: signedValue(comparison.changes.profit.delta)},
     {label: "Marj", a: s => percent(s.margin), change: {...comparison.changes.margin, percent: null},
       delta: comparison.changes.margin.delta === null ? "—" : (comparison.changes.margin.delta > 0 ? "+" : comparison.changes.margin.delta < 0 ? "−" : "") +
         Math.abs(comparison.changes.margin.delta).toLocaleString("tr-TR", {maximumFractionDigits: 2}) + " puan"},
+    {label: "Net adet", a: s => s.units.known ? countText(s.units.amount) : "—", change: comparison.changes.units, delta: signedCount(comparison.changes.units.delta)},
+  ] : [];
+  const breakdown: MetricRow[] = comparison ? [
+    {label: "Sipariş", a: s => countText(s.orders), change: comparison.changes.orders, delta: signedCount(comparison.changes.orders.delta)},
+    {label: "Ürün maliyeti", a: s => value(s.cost.known ? s.cost.amount : null), change: comparison.changes.cost, delta: signedValue(comparison.changes.cost.delta)},
+    {label: "Satıcı kargosu", a: s => value(s.shipping.known ? s.shipping.amount : null), change: comparison.changes.shipping, delta: signedValue(comparison.changes.shipping.delta)},
+    {label: "Komisyon", a: s => value(s.commission.known ? s.commission.amount : null), change: comparison.changes.commission, delta: signedValue(comparison.changes.commission.delta)},
   ] : [];
   const noneA = coverage?.a.status === "none", noneB = coverage?.b.status === "none";
   const cell = (none: boolean, text: string) => none ? <span className="insight-muted">Geçmiş yok</span> : text;
+  const table = (rows: MetricRow[], label?: string) => comparison && <div className="insight-scroll"><table className="insight-table" aria-label={label}>
+    <thead><tr><th scope="col">Ölçü</th><th scope="col">Bu dönem</th><th scope="col">Önceki dönem</th>
+      <th scope="col">Değişim</th><th scope="col">%</th></tr></thead>
+    <tbody>{rows.map(r => <tr key={r.label}><th scope="row">{r.label}</th>
+      <td data-label="Bu dönem">{cell(noneA, r.a(comparison.a))}</td>
+      <td data-label="Önceki dönem">{cell(noneB, r.a(comparison.b))}</td>
+      <td data-label="Değişim" className={!noneA && !noneB && r.change.delta !== null && r.change.delta < 0 ? "loss" : undefined}>{noneA || noneB ? "—" : r.delta}</td>
+      <td data-label="%">{noneA || noneB ? "—" : pct(r.change)}</td></tr>)}</tbody>
+  </table></div>;
 
   return <div className="insight">
     <section className="panel insight-controls" aria-labelledby="donemler-title">
       <div className="insight-head">
         <h2 id="donemler-title"><CalendarRange size={19} aria-hidden="true"/> Dönem karşılaştırması</h2>
-        <p>Dönem A seçtiğiniz ana dönem, Dönem B karşılaştırma dönemidir. Değişim = A − B. Tutarlar KDV hariç, seçili para birimindedir.</p>
+        <p>Bu dönem seçtiğiniz ana dönem, önceki dönem karşılaştırma dönemidir. Değişim = bu dönem − önceki dönem. Tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       <div className="insight-filters">
         <Select value={preset} label="Dönem seçimi" onChange={v => onScope(presetPatch(v, scope, now))}>
@@ -94,16 +105,16 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
       </div>
       {preset === "custom" && <div className="insight-dates">
-        <fieldset><legend>Dönem A</legend>
+        <fieldset><legend>Bu dönem</legend>
           <label>Başlangıç<input type="date" value={scope.start} onChange={e => onScope({start: e.target.value})}/></label>
           <label>Bitiş<input type="date" value={scope.end} onChange={e => onScope({end: e.target.value})}/></label>
         </fieldset>
-        <fieldset><legend>Dönem B</legend>
+        <fieldset><legend>Önceki dönem</legend>
           <label>Başlangıç<input type="date" value={shownB.start} onChange={e => setCustomB({...shownB, start: e.target.value})}/></label>
           <label>Bitiş<input type="date" value={shownB.end} onChange={e => setCustomB({...shownB, end: e.target.value})}/></label>
         </fieldset>
       </div>}
-      {periods && <p className="insight-periods"><b>A:</b> {range(periods.a)} <span aria-hidden="true">·</span> <b>B:</b> {range(periods.b)}</p>}
+      {periods && <p className="insight-periods"><b>Bu dönem:</b> {range(periods.a)} <span aria-hidden="true">·</span> <b>Önceki dönem:</b> {range(periods.b)}</p>}
       {!periods && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Geçerli başlangıç ve bitiş tarihleri girin (her dönem en çok 400 gün).</p>}
       {tooLong && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>İki dönem birlikte en çok 400 günlük aralıkta olmalı.</p>}
       <p className="insight-hint"><Info size={13} aria-hidden="true"/> Geçmiş, mağaza verileri her yenilendiğinde kaydedilir.
@@ -116,40 +127,34 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
       {(coverage.a.limited || coverage.b.limited) && <p className="notice warning">Bu dönemlerde aktarım sınırına ulaşan yenileme var; bazı siparişler geçmişte olmayabilir.</p>}
       <section className="panel insight-table-panel" aria-labelledby="donemler-ozet">
         <h3 id="donemler-ozet">Dönem özeti · {currency}</h3>
-        <p className="insight-coverage"><span><b>Dönem A:</b> {coverageText(coverage.a)}</span><span><b>Dönem B:</b> {coverageText(coverage.b)}</span></p>
-        {periods && <div className="completeness-row">{(["a", "b"] as const).map(k => <Completeness key={k} label={"Dönem " + k.toUpperCase() + " kâr verisi"}
-          known={comparison[k].profit.known} total={comparison[k].lines}
-          onComplete={onLines ? () => onLines({...periodText(periods[k]), currency, focus: "missing"}) : undefined}/>)}</div>}
-        <div className="insight-scroll"><table className="insight-table">
-          <thead><tr><th scope="col">Ölçü</th><th scope="col">Dönem A</th><th scope="col">Dönem B</th>
-            <th scope="col">Değişim</th><th scope="col">%</th></tr></thead>
-          <tbody>{metrics.map(r => <tr key={r.label}><th scope="row">{r.label}</th>
-            <td data-label="Dönem A">{cell(noneA, r.a(comparison.a))}{!noneA && r.note && <small>{r.note(comparison.a)}</small>}</td>
-            <td data-label="Dönem B">{cell(noneB, r.a(comparison.b))}{!noneB && r.note && <small>{r.note(comparison.b)}</small>}</td>
-            <td data-label="Değişim" className={!noneA && !noneB && r.change.delta !== null && r.change.delta < 0 ? "loss" : undefined}>{noneA || noneB ? "—" : r.delta}</td>
-            <td data-label="%">{noneA || noneB ? "—" : pct(r.change)}</td></tr>)}</tbody>
-        </table></div>
+        {/* #87: kapsam yalnız geçmiş eksikse yazılır; kâr kapsamı tabloda tek rozet (iki dönemin satırları birlikte). */}
+        {(coverage.a.status !== "full" || coverage.b.status !== "full") && <p className="insight-coverage">
+          {coverage.a.status !== "full" && <span><b>Bu dönem:</b> {coverageText(coverage.a)}</span>}
+          {coverage.b.status !== "full" && <span><b>Önceki dönem:</b> {coverageText(coverage.b)}</span>}</p>}
+        {periods && <Completeness known={comparison.a.profit.known + comparison.b.profit.known} total={comparison.a.lines + comparison.b.lines}
+          onComplete={onLines ? () => onLines({...periodText({start: Math.min(periods.a.start, periods.b.start), end: Math.max(periods.a.end, periods.b.end)}), currency, focus: "missing"}) : undefined}/>}
+        {table(metrics)}
+        <details className="insight-breakdown"><summary>Maliyet dökümü</summary>{table(breakdown, "Maliyet dökümü")}</details>
         <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Kâr yalnız maliyeti, kargosu ve komisyonu bilinen satırlardan hesaplanır; bilinmeyen tutar sıfır sayılmaz.</p></HowCalculated>
       </section>
       {(noneA || noneB) ? <p className="notice info"><Info size={17} aria-hidden="true"/>Kanal ve ürün karşılaştırması için iki dönemde de sipariş geçmişi gerekir.</p> : <>
       <section className="panel insight-table-panel" aria-labelledby="donemler-magaza">
         <h3 id="donemler-magaza">Kanal ve mağaza</h3>
         {comparison.stores.length ? <div className="insight-scroll"><table className="insight-table">
-          <thead><tr><th scope="col">Mağaza</th><th scope="col">Net satış A</th><th scope="col">Net satış B</th><th scope="col">Kâr A</th><th scope="col">Kâr B</th></tr></thead>
+          <thead><tr><th scope="col">Mağaza</th><th scope="col">Net satış · bu dönem</th><th scope="col">Net satış · önceki</th><th scope="col">Kâr · bu dönem</th><th scope="col">Kâr · önceki</th></tr></thead>
           <tbody>{comparison.stores.map(s => {
-            const lacks = (c: PeriodCoverage) => c.stores.find(x => x.key === s.key)?.missingDays;
             return <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>
-              <td data-label="Net satış A">{value(s.a.sales.known ? s.a.sales.amount : null)}{!!lacks(coverage.a) && <small>{countText(lacks(coverage.a)!)} gün eksik</small>}</td>
-              <td data-label="Net satış B">{value(s.b.sales.known ? s.b.sales.amount : null)}{!!lacks(coverage.b) && <small>{countText(lacks(coverage.b)!)} gün eksik</small>}</td>
-              <td data-label="Kâr A">{value(s.a.profit.known ? s.a.profit.amount : null)}</td><td data-label="Kâr B">{value(s.b.profit.known ? s.b.profit.amount : null)}</td></tr>;
+              <td data-label="Net satış · bu dönem">{value(s.a.sales.known ? s.a.sales.amount : null)}</td>
+              <td data-label="Net satış · önceki">{value(s.b.sales.known ? s.b.sales.amount : null)}</td>
+              <td data-label="Kâr · bu dönem">{value(s.a.profit.known ? s.a.profit.amount : null)}</td><td data-label="Kâr · önceki">{value(s.b.profit.known ? s.b.profit.amount : null)}</td></tr>;
           })}</tbody></table></div> : <p className="insight-muted">Bu dönemlerde satış yok.</p>}
       </section>
       <section className="panel insight-table-panel" aria-labelledby="donemler-urun">
         <h3 id="donemler-urun">Kârı en çok değişen ürünler</h3>
         {comparison.products.length ? <div className="insight-scroll"><table className="insight-table">
-          <thead><tr><th scope="col">Ürün</th><th scope="col">Kâr A</th><th scope="col">Kâr B</th><th scope="col">Değişim</th></tr></thead>
+          <thead><tr><th scope="col">Ürün</th><th scope="col">Kâr · bu dönem</th><th scope="col">Kâr · önceki</th><th scope="col">Değişim</th></tr></thead>
           <tbody>{comparison.products.map(p => <tr key={p.key}><th scope="row">{p.name}<small className="mono">{p.sku || "SKU yok"}</small></th>
-            <td data-label="Kâr A">{value(p.profit.a)}</td><td data-label="Kâr B">{value(p.profit.b)}</td>
+            <td data-label="Kâr · bu dönem">{value(p.profit.a)}</td><td data-label="Kâr · önceki">{value(p.profit.b)}</td>
             <td data-label="Değişim" className={p.profit.delta! < 0 ? "loss" : "positive"}>{signedValue(p.profit.delta)}</td></tr>)}</tbody>
         </table></div> : <p className="insight-muted">Kârı iki dönemde de hesaplanabilen ve değişen ürün yok.</p>}
         <HowCalculated><p className="insight-hint">Ürün kârı, dönemdeki bütün satırlarının kârı hesaplanabiliyorsa gösterilir; satışı olmayan dönem ₺0 sayılır.</p></HowCalculated>

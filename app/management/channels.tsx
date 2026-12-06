@@ -45,18 +45,22 @@ export default function Channels({connections, direct, now, demo, scope, onScope
   const skus = result ? result.skus.filter(s => !multi || s.stores.length > 1) : [];
   const value = (n: number | null) => n === null ? "—" : (n < 0 ? "−" : "") + money(Math.abs(Math.round(n)), currency);
   const rate = (n: number | null) => n === null ? "—" : n.toLocaleString("tr-TR", {maximumFractionDigits: 2}) + " / gün";
-  const cells = (s: ChannelStats) => <>
-    <td data-label="Net adet">{s.units.known ? countText(s.units.amount) : "—"}<small>{countText(s.orders)} sipariş</small></td>
-    <td data-label="Net satış">{value(s.sales.known ? s.sales.amount : null)}</td>
-    <td data-label="Kâr" className={s.profit.known && s.profit.amount < 0 ? "loss" : undefined}>{value(s.profit.known ? s.profit.amount : null)}
-      {s.profit.known < s.lines && <small>{countText(s.profit.known)} / {countText(s.lines)} satır</small>}
-      {s.estimated > 0 && <small><span className="insight-badge">Tahmini</span> {countText(s.estimated)} satır</small>}</td>
-    <td data-label="Birim net kâr" className={s.unitProfit !== null && s.unitProfit < 0 ? "loss" : undefined}>{value(s.unitProfit)}</td>
-    <td data-label="Marj">{percent(s.margin)}</td>
-    <td data-label="İade">{percent(s.returns.rate)}{s.returns.returned > 0 && <small>{countText(s.returns.returned)} / {countText(s.returns.ordered)} adet</small>}</td>
-    <td data-label="Hız">{rate(s.daily)}</td>
-  </>;
-  const head = <tr><th scope="col">Mağaza</th><th scope="col">Net adet</th><th scope="col">Net satış</th><th scope="col">Kâr</th>
+  // #87: hücre altı kapsam notu yok (kapsam tek rozette). Telefonda kanal kartı Net adet, Net satış, Kâr, Marj, İade; ürün
+  // bazında mağaza kartı Birim net kâr ve Marj gösterir; diğer alanlar yalnız masaüstü tablosundadır (`desk-only`).
+  const cells = (s: ChannelStats, sku = false) => {
+    const desk = (on: boolean) => on ? "desk-only" : undefined;
+    return <>
+      <td data-label="Net adet" className={desk(sku)}>{s.units.known ? countText(s.units.amount) : "—"}</td>
+      <td data-label="Net satış" className={desk(sku)}>{value(s.sales.known ? s.sales.amount : null)}</td>
+      <td data-label="Kâr" className={[desk(sku), s.profit.known && s.profit.amount < 0 ? "loss" : ""].filter(Boolean).join(" ") || undefined}>
+        {value(s.profit.known ? s.profit.amount : null)}{s.estimated > 0 && <span className="insight-badge">Tahmini</span>}</td>
+      <td data-label="Birim net kâr" className={[desk(!sku), s.unitProfit !== null && s.unitProfit < 0 ? "loss" : ""].filter(Boolean).join(" ") || undefined}>{value(s.unitProfit)}</td>
+      <td data-label="Marj">{percent(s.margin)}</td>
+      <td data-label="İade" className={desk(sku)}>{percent(s.returns.rate)}</td>
+      <td data-label="Hız" className="desk-only">{rate(s.daily)}</td>
+    </>;
+  };
+  const head = () => <tr><th scope="col">Mağaza</th><th scope="col">Net adet</th><th scope="col">Net satış</th><th scope="col">Kâr</th>
     <th scope="col">Birim net kâr</th><th scope="col">Marj</th><th scope="col">İade</th><th scope="col">Hız</th></tr>;
 
   return <div className="insight">
@@ -77,7 +81,7 @@ export default function Channels({connections, direct, now, demo, scope, onScope
         <label>Bitiş<input type="date" value={scope.end} onChange={e => onScope({end: e.target.value})}/></label>
       </fieldset></div>}
       {period ? <p className="insight-periods">{dateTime(period.start, {day: "numeric", month: "short", year: "numeric"})} – {dateTime(period.end - day, {day: "numeric", month: "short", year: "numeric"})}
-        {coverage && <> · {coverage.status === "full" ? "Tam geçmiş" : coverage.status === "none" ? "Geçmiş yok" : "Kısmi geçmiş · " + countText(coverage.missingDays) + " mağaza-gün eksik"}</>}</p>
+        {coverage && coverage.status !== "full" && <> · {coverage.status === "none" ? "Geçmiş yok" : "Kısmi geçmiş · " + countText(coverage.missingDays) + " mağaza-gün eksik"}</>}</p>
         : <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Geçerli başlangıç ve bitiş tarihleri girin (en çok 400 gün).</p>}
     </section>
     {history.status === "loading" && <p className="notice" role="status">Sipariş geçmişi yükleniyor…</p>}
@@ -89,7 +93,7 @@ export default function Channels({connections, direct, now, demo, scope, onScope
         <Completeness known={result.totals.reduce((n, s) => n + s.profit.known, 0)} total={result.totals.reduce((n, s) => n + s.lines, 0)}
           onComplete={onLines && period ? () => onLines({...periodText(period), currency, focus: "missing"}) : undefined}/>
         {result.totals.length ? <div className="insight-scroll"><table className="insight-table">
-          <thead>{head}</thead>
+          <thead>{head()}</thead>
           <tbody>{result.totals.map(s => <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>{cells(s)}</tr>)}</tbody>
         </table></div> : <p className="insight-muted">Bu dönemde satış yok.</p>}
         {/* İadeler aynı başlıkta (#68): ürün bazında tam/kısmi iade ve iade kargo zararı ayrı görünümdedir. */}
@@ -106,14 +110,14 @@ export default function Channels({connections, direct, now, demo, scope, onScope
         {skus.length ? skus.slice(0, shown).map(p => <article key={p.key} className="insight-sku" aria-label={p.name}>
           <h4>{p.name}<small className="mono">{p.sku || "SKU yok"}</small></h4>
           <div className="insight-scroll"><table className="insight-table">
-            <thead>{head}</thead>
+            <thead>{head()}</thead>
             <tbody>{p.stores.map(s => <tr key={s.key} data-best={s.best || undefined}><th scope="row"><ChannelName channel={s.channel}/>
-              <small className="store-identity">{s.account}</small>{s.best && <span className="insight-badge" data-tone="ok">En yüksek birim kâr</span>}</th>{cells(s)}</tr>)}</tbody>
+              <small className="store-identity">{s.account}</small>{s.best && <span className="insight-badge" data-tone="ok">En yüksek birim kâr</span>}</th>{cells(s, true)}</tr>)}</tbody>
           </table></div>
           {p.stores.length > 1 && !p.comparable && <p className="insight-muted">Birim kâr en az iki mağazada hesaplanamadığı için karşılaştırma işareti yok.</p>}
         </article>) : <p className="insight-muted">{multi ? "Bu dönemde birden çok mağazada satılan ürün yok." : "Bu dönemde satış yok."}</p>}
         {skus.length > shown && <button type="button" className="btn subtle" onClick={() => setShown(n => n + pageSize)}>Daha fazla göster ({countText(skus.length - shown)})</button>}
-        <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Birim net kâr, kârı ve net adedi bilinen satırlardan hesaplanır; işaret yalnız en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse konur. İade oranı, sipariş edilen adetten iade veya iptalle düşen adettir.</p></HowCalculated>
+        <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Telefonda ürün kartı birim net kâr ve marjı gösterir; diğer sütunlar geniş ekranda. Birim net kâr, kârı ve net adedi bilinen satırlardan hesaplanır; işaret yalnız en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse konur. İade oranı, sipariş edilen adetten iade veya iptalle düşen adettir.</p></HowCalculated>
       </section>
     </>}
   </div>;
