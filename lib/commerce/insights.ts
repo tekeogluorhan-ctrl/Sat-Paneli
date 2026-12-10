@@ -160,6 +160,8 @@ export function comparePeriods(rows: SalesLineRow[], a: Period, b: Period, curre
 export const coverageStates = {out: "Tükendi", critical: "Kritik", low: "Az", order: "Sipariş zamanı", idle: "Atıl", ok: "Yeterli", unknown: "Veri yetersiz"} as const;
 export type CoverageState = keyof typeof coverageStates;
 const stateOrder: CoverageState[] = ["out", "critical", "low", "order", "idle", "ok", "unknown"];
+/** Sıralama aciliyete göre: önerisi olan Kritik ürün Kritik sırasında, önerisi olan Yeterli ürün Sipariş zamanı sırasında. */
+const rank = (i: {state: CoverageState; level: CoverageState}) => stateOrder.indexOf(i.level === "ok" ? i.state : i.level);
 /** Satış hızının hesaplanabilmesi için gereken en az gözlem günü. */
 export const minCoverageDays = 7;
 export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null;
@@ -179,7 +181,13 @@ export type CoverageItem = CoverageCard & {
   daily: number | null;
   /** Mevcut adedin yeteceği gün (aşağı yuvarlanmaz; ekranda tam güne indirilir). Satış yoksa null. */
   remaining: number | null;
+  /**
+   * Durum (#84 inceleme 7579081169): sipariş önerisi olan her ürün "order" (Sipariş zamanı); "Sipariş ver" süzgeci ile aynı
+   * kural (`reorder !== null`). Aciliyet `level` alanında korunur.
+   */
   state: CoverageState;
+  /** Stok aciliyeti: kalan güne göre Tükendi / Kritik / Az / Yeterli (veya Atıl, Veri yetersiz); hiçbir zaman "order" değil. */
+  level: Exclude<CoverageState, "order">;
   /** Atıl stokta bağlı sermaye (kuruş, KDV hariç TRY); maliyet yoksa null. */
   idleValue: bigint | null;
   /** Sipariş önerisi (#71); öneri yoksa (yeterli stok, satış yok, hız veya tedarik süresi bilinmiyor) null. */
@@ -244,10 +252,10 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30, par
     const enough = span >= minCoverageDays;
     const daily = enough ? s.units / span : null;
     const remaining = daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
-    let state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown || !verified ? "unknown" : "idle")
+    const level: Exclude<CoverageState, "order"> = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown || !verified ? "unknown" : "idle")
       : remaining! <= 7 ? "critical" : remaining! <= 14 ? "low" : "ok";
-    const idleValue = state === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
-    if (state === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
+    const idleValue = level === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
+    if (level === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
     // Sipariş önerisi (#71): hedef = ⌈satış × (tedarik + güvenlik) ÷ gün⌉ tam sayı aritmetiğiyle; öneri = hedef − stok.
     let reorder: Reorder | null = null;
     const lead = card.leadDays ?? null, stock = Math.max(0, card.quantity);
@@ -267,10 +275,12 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30, par
         if (reorder.cost === null) reorderSummary.missingCost++; else reorderSummary.cost += reorder.cost;
       }
     }
-    if (state === "ok" && reorder) state = "order";
+    // Ortak kural: önerisi olan ürün Sipariş zamanıdır. Tükendi / Kritik / Az sayıları aciliyete göre bu ürünleri de içerir.
+    const state: CoverageState = reorder ? "order" : level;
     counts[state]++;
-    return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, idleValue, reorder};
-  }).sort((x, y) => stateOrder.indexOf(x.state) - stateOrder.indexOf(y.state) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
+    if (state === "order" && level !== "ok") counts[level]++;
+    return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, level, idleValue, reorder};
+  }).sort((x, y) => rank(x) - rank(y) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
     || x.name.localeCompare(y.name, "tr"));
   return {start, end, days: span, gaps, limited, partial, items, counts, idle, unmatched, reorder: reorderSummary};
 }

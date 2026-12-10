@@ -738,3 +738,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Veri tamlığı rozeti: ulaşılabilir satır yoksa "Tamamla" gösterilmez; karma dönemde "Tamamla (N satır)"; eski satırlar için "N satır son mağaza aktarımından (14 gün) eski; Satış satırlarında listelenmediği için buradan tamamlanamaz". Görünüm kapsamı (dönem, para birimi) korunur. Dönemler, Kanallar, İşletme ve Nakit.
   - Testler: yeni `tests/completeness.test.ts` (eksikleri yalnız arşivde olan dönem, karma dönem, yalnız son aktarım, başka para birimi; rozet HTML'i).
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #84 PR #90 inceleme düzeltmesi: Sipariş ver = Sipariş zamanı, aciliyet korunur · PR #90 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage`: sipariş önerisi olan her ürünün durumu "Sipariş zamanı" (`order`); "Sipariş ver" süzgeciyle aynı kural (`reorder !== null`). Yeni `level` alanı aciliyeti (Tükendi / Kritik / Az / Yeterli) korur; Tükendi, Kritik ve Az sayıları ve süzgeçleri aciliyete göre bu ürünleri de içerir; sıra aciliyete göredir.
+  - Stok yeterliliği: Durum sütununda "Sipariş zamanı" yanında aciliyet rozeti (ör. "Kritik").
+  - Testler: `tests/insights.test.ts` yorumdaki Kritik örnek (60 adet / 30 gün, iki kanal, stok 10, tedarik 10 → öneri 24), Tükendi öneri, önerisiz tükenen, önerisi olan Yeterli; Sipariş ver = Sipariş zamanı; Az öneri `level` ile.
+- Şema: Değişiklik yok

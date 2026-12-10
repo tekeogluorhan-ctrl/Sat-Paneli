@@ -625,7 +625,42 @@ test("#84 Sipariş zamanı: 14 günden fazla yeten ama önerisi olan ürün 'Yet
   assert.equal(coverageStates.order, "Sipariş zamanı");
   assert.equal(run(40).items[0].state, "ok", "önerisi olmayan ürün Yeterli");
   assert.equal(run(33, null).items[0].state, "ok", "tedarik süresi yoksa öneri yok, durum Yeterli");
-  assert.equal(run(20).items[0].state, "low", "10 gün yeten ürün Az kalır (önerisi olsa da)");
+  // #84 inceleme 7579081169: önerisi olan Az ürün de Sipariş zamanı; aciliyet `level` ile korunur.
+  const low = run(20);
+  assert.deepEqual([low.items[0].state, low.items[0].level, low.counts.order, low.counts.low, low.reorder.count], ["order", "low", 1, 1, 1]);
+  assert.equal(run(40).items[0].level, "ok");
+});
+
+test("#84 inceleme 7579081169: Kritik öneri Sipariş zamanı sayılır, aciliyet korunur; Sipariş ver = Sipariş zamanı", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}, {channel: "hepsiburada" as const, label: "HB Mağaza"}];
+  const windows: CoverageWindow[] = stores.map(s => ({channel: s.channel, account: accounts[s.channel], syncedAt: now - 3_600_000,
+    from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false}));
+  // Yorumdaki örnek: 30 günde 60 adet (aynı SKU, iki kanal: 45 + 15), stok 10, tedarik 10 gün → 5 gün yeter: Kritik, öneri 24.
+  const rows = salesLineReport({shipments: [pkg("trendyol", "2026-11-12", line("KR-1", 45, 1)), pkg("hepsiburada", "2026-12-02", line("KR-1", 15, 1)),
+    pkg("trendyol", "2026-11-18", line("YT-1", 30, 1)), pkg("trendyol", "2026-11-18", line("TK-1", 30, 1))], products: [], entries: [], commission: () => undefined}).rows;
+  const cards = [
+    {id: "1", sku: "KR-1", name: "Kritik", quantity: 10, unitCost: 100, leadDays: 10},
+    {id: "2", sku: "YT-1", name: "Yeterli öneri", quantity: 30, unitCost: 100, leadDays: 30}, // 30 gün yeter; hedef 37 → 7 adet
+    {id: "3", sku: "TK-1", name: "Tükendi", quantity: 0, unitCost: 100, leadDays: 5},          // tükendi; hedef 12
+    {id: "4", sku: "KR-2", name: "Önerisiz kritik", quantity: 0, unitCost: 100, leadDays: null}, // satış yok, tükendi; öneri yok
+  ];
+  const c = stockCoverage({rows, cards, stores, windows, now});
+  const by = (sku: string) => c.items.find(i => i.sku === sku)!;
+  assert.deepEqual([by("KR-1").state, by("KR-1").level, by("KR-1").reorder!.quantity, by("KR-1").reorder!.by], ["order", "critical", 24, null]);
+  assert.deepEqual([by("YT-1").state, by("YT-1").level], ["order", "ok"]);
+  assert.deepEqual([by("TK-1").state, by("TK-1").level], ["order", "out"]);
+  assert.deepEqual([by("KR-2").state, by("KR-2").level, by("KR-2").reorder], ["out", "out", null]);
+  // Ortak kural: "Sipariş ver" süzgeci (reorder !== null) = Sipariş zamanı durumu.
+  const ordered = c.items.filter(i => i.reorder !== null).map(i => i.sku).sort();
+  assert.deepEqual(c.items.filter(i => i.state === "order").map(i => i.sku).sort(), ordered);
+  assert.equal(c.reorder.count, 3);
+  assert.equal(c.counts.order, c.reorder.count);
+  // Aciliyet sayıları korunur: Tükenmek üzere = Tükendi + Kritik = 3 (TK-1, KR-2, KR-1).
+  assert.deepEqual([c.counts.out, c.counts.critical, c.counts.ok], [2, 1, 0]);
+  // Sıra aciliyete göre: tükenenler, Kritik, sonra önerisi olan Yeterli.
+  assert.deepEqual(c.items.slice(0, 2).map(i => i.level), ["out", "out"]);
+  assert.equal(c.items.at(-1)!.sku, "YT-1");
+  assert.equal(c.items[2].sku, "KR-1");
 });
 
 test("#71 tedarik süresi komutu: 1–180 gün tam sayı veya temizleme", () => {
