@@ -510,7 +510,9 @@ try {
   const read=await history(detailUser);
   assert.equal(read.status,200,JSON.stringify(read.result));
   assert.deepEqual(read.result.orders.map(o=>[o.account,o.id]).sort(),[["4201","pkg-a"],["4201","pkg-b"],["4202","pkg-c"]]);
-  assert.equal(read.result.windows.length,2);
+  // #52 inceleme 7579040753: iki kayıtlı aktarım penceresi + her bağlı mağazanın son aktarımı (migration sonrası ilk yenilemeden önce de kapsam).
+  assert.equal(read.result.windows.length,4);
+  assert.deepEqual([...new Set(read.result.windows.map(w=>w.account))].sort(),["4201","4202"]);
   assert.equal(read.result.partial,false);
   assert.equal(Object.keys(read.result.revisions).length,2);
   assert.equal(await facts(detailUser),factsBefore,"geçmiş okuması komisyon kuralını sabitlemez");
