@@ -22,7 +22,7 @@ import { dateFloor, istanbulDate, lineKey, ranked, reportKey, reportRows, totals
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
-import { panelReportInput, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { focusSalesLines, panelReportInput, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
 
 type Draft={row:ReportRow;kind:EntryKind};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
@@ -254,7 +254,9 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const data=salesInput,commissionByLine=salesInput.byLine;
   // "Tamamla"nın ulaşabildiği eksik satırlar (#74 inceleme 7579082321): Satış satırları yalnız son aktarımı ve doğrudan satışları gösterir.
   // Tablodaki bütün satır anahtarları: geçmişte eksik görünen satır tabloda varsa "eski" sayılmaz (komisyon/gider kaydı farklı yüklenmiş olsa da).
-  const lineKeys=useMemo(()=>new Set(salesLineReport(salesInput).rows.map(r=>r.key)),[salesInput]);
+  const lineRows=useMemo(()=>salesLineReport(salesInput).rows,[salesInput]);
+  const lineKeys=useMemo(()=>new Set(lineRows.map(r=>r.key)),[lineRows]);
+  const fixableKeys=useMemo(()=>new Set(focusSalesLines(lineRows,"missing").map(r=>r.key)),[lineRows]);
   const updates=new Map(connections.map(c=>[storeKey(c.channel,c.label),c.syncedAt]));
   const directAccounts=[...new Set(direct.orders.map(order=>order.account))];
   const shops=[...connections,...directAccounts.map(label=>({channel:"manual" as const,label}))]
@@ -402,7 +404,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Nakit (#58): geçmişin salt okunur okuması ve giderler; yalnız mağaza ödeme vadesi yazar.
   if(view==="nakit")return <div className="view-stack management-view">
     {tabs}
-    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
+    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys} fixableKeys={fixableKeys}/>
   </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}
