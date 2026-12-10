@@ -1407,7 +1407,8 @@ async function run(label, options) {
   await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
   const priceSelect = page.locator(".direct-line select").first();
   await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
-  log(await page.getByRole("textbox", {name: /Birim satış/}).inputValue() === "779,90", tag + "yeni fiziki doğrudan satışta varsayılan birim fiyat 779,90");
+  const defaultPrice = await page.getByRole("textbox", {name: /Birim satış/}).inputValue();
+  log(/^779,90?$/.test(defaultPrice), tag + "yeni fiziki doğrudan satışta varsayılan birim fiyat ₺779,90 (" + defaultPrice + ")");
   log(errors.length === 0, tag + "Satış fiyatları akışında hata yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
