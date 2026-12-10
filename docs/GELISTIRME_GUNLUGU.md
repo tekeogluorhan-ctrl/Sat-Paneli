@@ -731,5 +731,5 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Ne değişti:
   - `cashForecast` tahsilatı hesaplanamayan, ödeme günü pencereye düşen satırların kimliklerini taşır (`unknown.keys`). Nakit rozeti ve "Tamamla" bu kümeyi kullanır; ödemesi geçmiş veya yalnız alış maliyeti eksik satır sırf geriye bakış aralığında olduğu için sayılmaz.
   - `keyReach`: kümeden Satış satırlarında eksik gider süzgecine giren (düzeltilebilir) satırlar ve tabloda olmayan (arşiv) satırlar. "Tamamla" Satış satırlarını yalnız bu kimliklerle açar (`SalesLinesInitial.keys`); listede "… N satır gösteriliyor · Süzgeci kaldır" notu.
-  - Testler: `tests/insights.test.ts` 5 ve 30 gün vadeli iki mağaza regresyonu; #58 testi `keys` alanına uyarlandı. Yalnız arşivdeki satırların açıklaması korunur.
+  - Testler: `tests/insights.test.ts` 5 ve 30 gün vadeli iki mağaza regresyonu; #58 testi `keys` alanına uyarlandı; `tests/completeness.test.ts` Satış satırlarının yalnız verilen kimlikleri gösterdiği render testi. Yalnız arşivdeki satırların açıklaması korunur.
 - Şema: Değişiklik yok
