@@ -542,3 +542,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Testler: `tests/history.test.ts` (yeni, 4 test); `tests/panel-api.mjs` pencere sayısı 2 kayıtlı + 2 son aktarım.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Yanıt sözleşmesine yeni alan eklenmedi; `windows` dizisi son aktarım pencerelerini de içerir. Üst dallar (#61, #62, #66, #82) bu kapsamı kullanır.
+
+## 2026-12-10 · #53 PR #61 inceleme düzeltmesi: doğrulanamayan satış yokluğu Atıl sayılmaz · PR #61 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage` geçmiş okumasının `partial` bilgisini alır ve `limited` (yalnız kısmi aktarımla kapsanan gün), `partial` (5.000 paket sınırı) döndürür. Gün boşluğu, kısmi aktarım veya kesik okumada satışsız ürün "Veri yetersiz" olur; Atıl sayısına ve bağlı sermayeye girmez. Stok ekranı nedeni yazar.
+  - Kokpit aynı `stockCoverage` sonucunu kullandığı için sayıları da aynı kurala uyar.
+  - Testler: `tests/insights.test.ts` 1 yeni test (tam kapsam, kesik okuma, kısmi aktarım, gün boşluğu; aynı SKU iki kanalda).
+- Şema: Değişiklik yok

@@ -177,6 +177,33 @@ test("#53 stok yeterliliği: bütün kanallardan net satış hızı, kalan gün,
   assert.equal(stockCoverage({rows, cards, stores: [], windows: [], now}).days, 30);
 });
 
+test("#53 inceleme 7579082927: boşluk, kısmi aktarım veya kesik okumada satışsız ürün Atıl değil; tam kapsamda Atıl", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}];
+  const win = (extra: Partial<CoverageWindow> = {}): CoverageWindow =>
+    ({channel: "trendyol", account: "TY Mağaza", syncedAt: now - 3_600_000, from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false, ...extra});
+  // Aynı SKU iki kanalda satılıyor; satılmayan MT-132 yalnız tam kapsamda Atıl.
+  const rows = salesLineReport({shipments: [pkg("trendyol", "2026-11-20", line("EV-207", 3, 90000)), pkg("hepsiburada", "2026-11-22", line("EV-207", 1, 30000))],
+    products: [], entries: [], commission: () => undefined}).rows;
+  const cards = [{id: "1", sku: "EV-207", name: "Kupa", quantity: 9, unitCost: 22000}, {id: "2", sku: "MT-132", name: "Tahta", quantity: 7, unitCost: 25000}];
+  const state = (c: ReturnType<typeof stockCoverage>) => Object.fromEntries(c.items.map(i => [i.sku, i.state]));
+  const fullCase = stockCoverage({rows, cards, stores, windows: [win()], now});
+  assert.deepEqual([state(fullCase)["MT-132"], fullCase.counts.idle, fullCase.idle.amount], ["idle", 1, BigInt(7 * 25000)]);
+  assert.deepEqual([fullCase.gaps, fullCase.limited, fullCase.partial], [false, false, false]);
+  // Kesik okuma (5.000 paket sınırı): satışları sınırın dışında kalmış olabilir.
+  const cut = stockCoverage({rows, cards, stores, windows: [win()], now, partial: true});
+  assert.deepEqual([state(cut)["MT-132"], cut.counts.idle, cut.idle.amount, cut.partial], ["unknown", 0, BigInt(0), true]);
+  // Pencerenin tamamı kısmi aktarımla kapsanıyor.
+  const limited = stockCoverage({rows, cards, stores, windows: [win({partial: true})], now});
+  assert.deepEqual([state(limited)["MT-132"], limited.counts.idle, limited.limited], ["unknown", 0, true]);
+  // Gün boşluğu: 30 günlük pencerenin ortasında yenilenmeyen günler.
+  const gap = stockCoverage({rows, cards, stores, now, windows: [
+    win({syncedAt: Date.parse("2026-11-12T12:00:00+03:00"), from: Date.parse("2026-10-01T00:00:00+03:00")}),
+    win({syncedAt: now - 3_600_000, from: Date.parse("2026-11-25T00:00:00+03:00")})]});
+  assert.deepEqual([state(gap)["MT-132"], gap.counts.idle, gap.gaps], ["unknown", 0, true]);
+  // Satışı olan ürünün durumu kapsamdan bağımsız hesaplanır (iki kanalın toplamı 4 adet).
+  for (const c of [fullCase, cut, limited, gap]) assert.equal(c.items.find(i => i.sku === "EV-207")!.units, 4);
+});
+
 test("#53 ürün kodu olmayan satır sessizce düşmez", () => {
   const noSku = pkg("trendyol", "2026-12-02", line("", 2, 20000));
   const rows = salesLineReport({shipments: [noSku], products: [], entries: [], commission: () => undefined}).rows;
