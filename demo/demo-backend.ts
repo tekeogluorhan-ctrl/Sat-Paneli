@@ -389,6 +389,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
               {replacementCost: c.replacementCost, replacementAt: c.replacementCost === null ? null : clock(), revision: revision = newId()});
           } else if (c.action === "set-lead-time") {
             Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin."), {leadDays: c.leadDays, revision: revision = newId()});
+          } else if (c.action === "set-price") {
+            Object.assign(own(c.id, c.revision, "Ürün kaydı başka bir oturumda değişti veya bulunamadı. Güncel satış fiyatını kontrol edip yeniden kaydedin."), {price: c.price, revision: revision = newId()});
           } else {
             const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
             if (prior) {

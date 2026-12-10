@@ -108,6 +108,18 @@ export async function setReplacementCost(owner:string,id:string,revision:string,
   return changed.revision;
 }
 
+/**
+ * Satış fiyatım (#98): fiziki kartın KDV dahil TRY satış fiyatı (kuruş). Yalnız oturum sahibinin kaydında ve aynı revizyonda
+ * yazar; adet, stok hareketi, mağaza ilan fiyatları ve kayıtlı satışlar değişmez. Bu yazmanın revizyonunu döner (RETURNING).
+ */
+export async function setDirectProductPrice(owner:string,id:string,revision:string,price:number):Promise<string> {
+  const changed=await getDb().update(directProducts).set({price,revision:crypto.randomUUID()})
+    .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
+    .returning({revision:directProducts.revision}).get();
+  if(!changed)throw new PanelError("Ürün kaydı başka bir oturumda değişti veya bulunamadı. Güncel satış fiyatını kontrol edip yeniden kaydedin.",409);
+  return changed.revision;
+}
+
 export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {
   const changed=await getDb().get<{id:string}>(sql`
     WITH ${physicalStock(owner)}

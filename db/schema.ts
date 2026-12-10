@@ -222,3 +222,25 @@ export const payoutTerms = sqliteTable("payout_terms", {
 }, t=>[
   primaryKey({columns:[t.owner,t.channel,t.account]}),
 ]);
+
+/**
+ * Satış fiyatları (#98): fiziki ürünün son piyasa kontrolü. Kullanıcı + fiziki kart başına tek özet; ham sağlayıcı yanıtı,
+ * anahtar veya kişisel veri tutulmaz. `status`: "found" doğrulanmış kargo dahil TRY toplamı var, "none" yok (`note` gerekçe).
+ * `startedAt` sunucunun isteği aldığı an: geç gelen eski istek daha yeni kontrolün üzerine yazmaz.
+ */
+export const marketChecks = sqliteTable("market_checks", {
+  owner:text("owner").notNull(),
+  productId:text("physical_product_id").notNull(),
+  status:text("status",{enum:["found","none"]}).notNull(),
+  startedAt:integer("started_at").notNull(),
+  checkedAt:integer("checked_at").notNull(),
+  query:text("query").notNull(),
+  totalMinor:integer("total_minor"),
+  priceMinor:integer("price_minor"),
+  shippingMinor:integer("shipping_minor"),
+  seller:text("seller"),
+  link:text("link"),
+  note:text("note"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.productId]}),
+]);
