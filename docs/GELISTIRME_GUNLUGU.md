@@ -602,6 +602,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Yönetim raporu gezinmesi (#68)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #67 ve öncesi (#60–#66) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #69 Ortak dönem ve para birimi · PR #77 · Yazan: Claude
+- Ne değişti:
+  - `ReportScope`, `scopeFromHash`, `scopeQuery`, `scopePeriod`, `scopeMonth`, `monthScope`, `presetPatch` (`app/management/views.ts`); `ManagementTab` ortak seçimi tutar ve adrese yazar.
+  - Dönemler, Kanallar, İadeler, İşletme ve Nakit yerel dönem/para birimi durumu yerine ortak seçimi kullanır; İşletme ayı ↔ ortak dönem eşlemesi.
+  - Testler: `tests/views.test.ts` 3 yeni test (adres ayrıştırma/yazma, geçersiz değerler, 400 gün sınırı, ay ↔ dönem ve yıl sınırı), demo E2E ortak seçim akışı (Kanallar USD → İadeler, İadeler Geçen ay → Kanallar/Dönemler/İşletme, İşletme Sonraki ay → Bu ay, iki ay önce → Özel tarih, yenileme, varsayılanda sorgusuz adres; 1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Ortak dönem ve para birimi (#69)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #76 (#68) ve öncesi (#60–#67) üzerine kuruludur; sırayla birleştirilmeli.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -632,4 +641,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `cashForecast` aktarım pencerelerini alır; vadesi girilmiş her mağaza için haftaya ödemesi düşecek sipariş günlerini (bugüne kadar) geçmişle karşılaştırır. Eksik veya kısmi kapsamlı hafta `missing` taşır, toplam `incomplete`.
   - Nakit ekranı: üstte "N haftanın tahsilatı eksik olabilir" uyarısı; hafta satırında "Eksik olabilir" rozeti ve mağaza bazında okunamayan sipariş günü. Kapsamsız hafta kesin sıfır gibi sunulmaz.
   - Testler: `tests/insights.test.ts` 1 yeni test (60 gün vade + 14 günlük aktarım, 7 gün vade tam kapsam, 90 günlük geçmiş, pencere yok, kısmi aktarım).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #69 PR #77 inceleme düzeltmesi: seçili para birimi korunur · PR #77 · Yazan: Claude
+- Ne değişti:
+  - `scopeCurrencies` (`app/management/views.ts`): seçili birim veride olmasa da korunur ve seçeneklere eklenir; Dönemler, Kanallar, İadeler, İşletme ve Nakit bunu kullanır. O birimde satır yoksa boş sonuç ve "Seçili dönemde USD satırı yok" notu; TRY'ye veya ilk birime düşülmez.
+  - Testler: `tests/views.test.ts` 1 yeni test; demo E2E İadeler Geçen ay + `?para=USD` (1280 ve 360 px).
 - Şema: Değişiklik yok

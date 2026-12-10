@@ -797,10 +797,12 @@ async function run(label, options) {
   // Nakit (#58): 8 haftalık tahmini tahsilat ve gider; kümülatif tutarlı; vadesiz Hepsiburada uyarısı; vade gir/kaldır; USD ayrı.
   const beforeCash = requests.length;
   await pickView("Nakit");
-  log(await page.evaluate(() => location.hash) === "#yonetim/nakit", tag + "seçili görünüm adreste: #yonetim/nakit (#68)");
+  // İşletme'de önceki ay seçildiği için ortak dönem (#69) adreste `?donem=gecen-ay` olarak durur.
+  const viewInHash = async () => (await page.evaluate(() => location.hash)).split("?")[0];
+  log(await viewInHash() === "#yonetim/nakit", tag + "seçili görünüm adreste: #yonetim/nakit (#68)");
   await page.goBack();
   await page.getByRole("heading", {name: "İşletme net kârı"}).waitFor();
-  log(await page.evaluate(() => location.hash) === "#yonetim/isletme", tag + "geri düğmesi önceki görünüme (İşletme) döner");
+  log(await viewInHash() === "#yonetim/isletme", tag + "geri düğmesi önceki görünüme (İşletme) döner");
   await page.goForward();
   const cashWeeks = page.locator("section[aria-labelledby='nakit-haftalar']");
   const cashTerms = page.locator("section[aria-labelledby='nakit-vadeler']");
@@ -849,6 +851,58 @@ async function run(label, options) {
   await page.getByRole("combobox", {name: "Para birimi"}).selectOption("TRY");
   const cashRequests = requests.slice(beforeCash).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(cashRequests.length === 0 && errors.length === 0, tag + "Nakit akışında veri isteği ve hata yok " + JSON.stringify([cashRequests.slice(0, 3), errors.slice(0, 3)]));
+
+  // Ortak dönem ve para birimi (#69): Kanallar'da USD → İadeler'de USD; İadeler'de Geçen ay → Kanallar, Dönemler ve
+  // İşletme aynı dönem; İşletme'de ay değişince Kanallar "Bu ay"; adres `?donem=…&para=…`; varsayılan adrese yazılmaz.
+  const beforeScope = requests.length;
+  const hashNow = () => page.evaluate(() => location.hash);
+  const periodSelect = page.getByRole("combobox", {name: "Dönem", exact: true});
+  const currencySelect = page.getByRole("combobox", {name: "Para birimi"});
+  await pickView("Kanallar");
+  await page.locator("section[aria-labelledby='kanallar-toplam']").waitFor();
+  await periodSelect.selectOption("last-30");
+  await currencySelect.selectOption("USD");
+  log(await hashNow() === "#yonetim/kanallar?para=USD", tag + "ortak seçim adreste: Son 30 gün varsayılan yazılmaz, para=USD " + await hashNow());
+  await pickView("İadeler");
+  await page.locator("section[aria-labelledby='iadeler-kanal']").waitFor();
+  log(await currencySelect.inputValue() === "USD" && await periodSelect.inputValue() === "last-30" && await hashNow() === "#yonetim/iadeler?para=USD",
+    tag + "Kanallar'da seçilen USD İadeler'de korunur");
+  await periodSelect.selectOption("last-month");
+  log(await hashNow() === "#yonetim/iadeler?donem=gecen-ay&para=USD", tag + "İadeler'de Geçen ay → adres donem=gecen-ay&para=USD");
+  // #69 inceleme 7579082598: dönemde USD satırı olmasa da ekran USD kalır (TRY'ye düşmez); boşsa bunu yazar.
+  const usdEmpty = await page.locator("[data-currency-empty]").count();
+  log(await currencySelect.inputValue() === "USD" && (await page.locator("[data-currency-empty]").first().textContent().then(t => t ?? "", () => "")).includes("USD") === (usdEmpty > 0),
+    tag + "#69 İadeler Geçen ay: para birimi USD kalır" + (usdEmpty ? " (USD satırı yok uyarısı)" : ""));
+  await pickView("Kanallar");
+  log(await periodSelect.inputValue() === "last-month", tag + "Kanallar aynı dönemi (Geçen ay) gösterir");
+  await pickView("Dönemler");
+  log(await page.getByRole("combobox", {name: "Dönem seçimi"}).inputValue() === "last-month", tag + "Dönemler A dönemi Geçen ay / Önceki ay");
+  await pickView("İşletme");
+  const monthInput = page.locator(".insight-month input");
+  await monthInput.waitFor();
+  const lastMonth = await monthInput.inputValue();
+  await page.getByRole("button", {name: "Sonraki ay"}).click();
+  const currentMonth = await monthInput.inputValue();
+  const [ly, lm] = lastMonth.split("-").map(Number);
+  log(currentMonth === (lm === 12 ? `${ly + 1}-01` : `${ly}-${String(lm + 1).padStart(2, "0")}`), tag + "İşletme geçen ayı (" + lastMonth + ") gösterir; Sonraki ay → " + currentMonth);
+  await pickView("Kanallar");
+  log(await periodSelect.inputValue() === "month-to-date" && /donem=bu-ay/.test(await hashNow()), tag + "İşletme'de bu ay seçilince Kanallar Bu ay (donem=bu-ay)");
+  await pickView("İşletme");
+  await page.getByRole("button", {name: "Önceki ay"}).click();
+  await page.getByRole("button", {name: "Önceki ay"}).click();
+  const olderMonth = await monthInput.inputValue();
+  await pickView("Kanallar");
+  log(await periodSelect.inputValue() === "custom" && (await hashNow()).includes("donem=" + olderMonth + "-01_"), tag + "İki ay önce → Kanallar Özel tarih (" + olderMonth + ")");
+  await page.reload();
+  await page.locator("section[aria-labelledby='kanallar-toplam']").waitFor();
+  log(await periodSelect.inputValue() === "custom" && await page.locator(".insight-dates input[type=date]").first().inputValue() === olderMonth + "-01",
+    tag + "yenilemede ortak seçim adresten geri gelir");
+  await periodSelect.selectOption("last-30");
+  await currencySelect.selectOption("TRY");
+  log(await hashNow() === "#yonetim/kanallar", tag + "varsayılana dönünce adres sorgusuz: #yonetim/kanallar");
+  log(await overflow() <= 0 && errors.length === 0, tag + "ortak seçim akışında taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
+  const scopeRequests = requests.slice(beforeScope).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(scopeRequests.length === 0, tag + "ortak seçim akışında veri isteği yok " + JSON.stringify(scopeRequests.slice(0, 3)));
 
   // Simülasyon (#59): EV-405'in üç kaydına (Trendyol 10, Hepsiburada 10, doğrudan satış 34 adet) %5 indirim ve kargo +₺10;
   // kayıtlar ve rapor değişmez; geçersiz girdi hesap üretmez.

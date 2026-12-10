@@ -7,6 +7,8 @@ import { CircleAlert, Info, Pencil, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import { scopeCurrencies } from "./views";
+import type { ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryNames, type BusinessExpense } from "@/lib/commerce/expenses";
 import { cashForecast, cashLookback, type CashStore } from "@/lib/commerce/insights";
@@ -18,14 +20,17 @@ type Load<T> = {status: "loading"} | {status: "error"; message: string} | {statu
 type Shop = {channel: Channel; account: string};
 const short = (t: number) => dateTime(t, {day: "numeric", month: "short"});
 
-export default function Cash({connections, direct, now, demo}: {
+export default function Cash({connections, direct, now, demo, scope, onScope}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
+  /** Ortak para birimi (#69); Nakit her zaman önümüzdeki 8 haftadır, dönemi kullanmaz. */
+  scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
 }) {
   const client = usePanelClient();
   const [terms, setTerms] = useState<Load<PayoutTerm>>({status: "loading"});
   const [expenses, setExpenses] = useState<Load<BusinessExpense>>({status: "loading"});
   const [attempt, setAttempt] = useState(0);
-  const [chosen, setCurrency] = useState("TRY");
+  const chosen = scope.currency;
+  const setCurrency = (currency: string) => onScope({currency});
   const [editing, setEditing] = useState<Shop | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,8 +61,7 @@ export default function Cash({connections, direct, now, demo}: {
   const expenseList = expenses.status === "ready" ? expenses.list : [];
   const rows = history.status === "ready" ? history.report.rows : null;
   const stores: Shop[] = connections.map(c => ({channel: c.channel, account: c.label}));
-  const codes = [...new Set([...(rows ?? []).filter(r => r.shipment.channel !== "manual").map(r => r.shipment.currency), ...expenseList.map(e => e.currency)])].sort();
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies([...(rows ?? []).filter(r => r.shipment.channel !== "manual").map(r => r.shipment.currency), ...expenseList.map(e => e.currency)], chosen);
   const ready = rows && terms.status === "ready" && expenses.status === "ready";
   const result = ready ? cashForecast({rows, terms: termList, expenses: expenseList, stores, currency, now, windows: history.status === "ready" ? history.windows : null}) : null;
   const signed = (n: number) => (n < 0 ? "−" : "") + money(Math.abs(n), currency);
@@ -90,6 +94,7 @@ export default function Cash({connections, direct, now, demo}: {
         <p>Önümüzdeki 8 haftada pazaryerlerinden gelecek tahmini ödemeler ve işletme giderleri. Tahsilat = net satış − komisyon − satıcı kargosu; sipariş günü + mağaza vadesine yazılır. Tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       {codes.length > 1 && <div className="insight-filters"><Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select></div>}
+      {noCurrency && (history.status === "ready") && <p className="notice info" data-currency-empty>{currency} satırı ve gideri yok; tutarlar boş.</p>}
       {result && <p className="insight-periods">{dateTime(result.start, {day: "numeric", month: "short", year: "numeric"})} – {dateTime(result.end - day, {day: "numeric", month: "short", year: "numeric"})}
         {result.lookback > 0 && <> · Geçmiş {countText(result.lookback)} gün geriden okundu</>}</p>}
     </section>
