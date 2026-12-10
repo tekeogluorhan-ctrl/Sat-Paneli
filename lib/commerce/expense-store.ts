@@ -25,9 +25,10 @@ export async function saveExpense(owner: string, m: Save) {
   const db = getDb(), identity = and(eq(table.owner, owner), eq(table.id, m.id)), fields = m.entry;
   const previous = await db.select().from(table).where(identity).get();
   if (m.revision && !previous) throw missing();
+  // Aynı formun veya planın gerçekleşmesinin yeniden gönderimi (#70): kayıt zaten aynıysa sonuç değişmez.
+  const same = (row: typeof previous) => !!row && Object.entries(fields).every(([key, value]) => row[key as keyof typeof fields] === value);
   if (!m.revision && previous) {
-    // Aynı formun yeniden gönderimi: kayıt zaten aynıysa sonuç değişmez.
-    if (Object.entries(fields).every(([key, value]) => previous[key as keyof typeof fields] === value)) return;
+    if (same(previous)) return;
     throw stale();
   }
   if (fields.channel && fields.account && !(previous && previous.channel === fields.channel && previous.account === fields.account)) {
@@ -40,7 +41,10 @@ export async function saveExpense(owner: string, m: Save) {
   const saved = m.revision
     ? await db.update(table).set({...fields, revision}).where(and(identity, eq(table.revision, m.revision))).returning({id: table.id}).get()
     : await db.insert(table).values({...fields, owner, id: m.id, revision}).onConflictDoNothing().returning({id: table.id}).get();
-  if (!saved) throw stale();
+  if (saved) return;
+  // Eşzamanlı aynı yeni kayıt: diğer istek önce yazdıysa ve alanlar aynıysa ikinci istek de başarılıdır.
+  if (!m.revision && same(await db.select().from(table).where(identity).get())) return;
+  throw stale();
 }
 
 export async function removeExpense(owner: string, id: string, revision: string) {

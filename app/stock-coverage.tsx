@@ -25,7 +25,8 @@ export default function StockCoverageSection({source, filter: initial = "all", o
   const [filter, setFilter] = useState<CoverageFilter>(initial);
   const [editing, setEditing] = useState<CoverageItem | null>(null);
   const c = source.status === "ready" ? source.coverage : null;
-  const items = c ? c.items.filter(i => filter === "all" || (filter === "reorder" ? i.reorder !== null : i.state === filter)) : [];
+  const items = c ? c.items.filter(i => filter === "all" || (filter === "reorder" ? i.reorder !== null
+    : filter === "out" || filter === "critical" || filter === "low" ? i.level === filter : i.state === filter)) : [];
   const short = (t: number) => dateTime(t, {day: "numeric", month: "short"});
   const daily = (n: number | null) => n === null ? "—" : n.toLocaleString("tr-TR", {maximumFractionDigits: 2}) + " / gün";
   return <section className="panel insight-table-panel stock-coverage" id="stok-yeterliligi" aria-labelledby="stok-yeterliligi-title">
@@ -41,12 +42,15 @@ export default function StockCoverageSection({source, filter: initial = "all", o
         dateTime(c.end - day, {day: "numeric", month: "short", year: "numeric"}) : "Geçmiş yok"}</span>
         <span><b>Tükenmek üzere:</b> {countText(c.counts.out + c.counts.critical)}</span>
         <span><b>Atıl stok sermayesi:</b> {minorText(c.idle.amount)}{c.idle.missingCost ? " · " + countText(c.idle.missingCost) + " üründe maliyet girilmedi" : ""}</span>
-        <span><b>Sipariş önerisi:</b> {countText(c.reorder.count)} ürün{c.reorder.count ? " · " + money(c.reorder.cost, "TRY") : ""}
+        <span><b>Sipariş önerisi:</b> {countText(c.reorder.count)} ürün{c.reorder.count ? " · " + minorText(c.reorder.cost) : ""}
           {c.reorder.missingCost ? " · " + countText(c.reorder.missingCost) + " üründe maliyet yok" : ""}
-          {c.reorder.missingLead ? " · " + countText(c.reorder.missingLead) + " satan üründe tedarik süresi girilmedi" : ""}</span></p>
+          {c.reorder.missingLead ? " · " + countText(c.reorder.missingLead) + " satan üründe tedarik süresi girilmedi" : ""}
+          {c.reorder.unknownRate ? " · " + countText(c.reorder.unknownRate) + " üründe net adedi belirsiz satış var, öneri hesaplanmadı" : ""}</span></p>
       {c.days < 30 && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Sipariş geçmişi 30 günden kısa; hız mevcut {countText(c.days)} günden hesaplandı (en az 7 gün gerekir).</p>}
       {c.unmatched > 0 && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Pencerede ürün kodu olmayan {countText(c.unmatched)} satış satırı hiçbir fiziki karta bağlanamadı ve hıza dahil edilmedi.</p>}
       {c.gaps && <p className="notice warning">Pencerede mağaza verisi yenilenmeyen günler var; satış hızı düşük görünebilir. Mağaza verilerini en az 14 günde bir yenileyin.</p>}
+      {(c.limited || c.partial) && <p className="notice warning">{c.partial ? "Sipariş geçmişi 5.000 paket sınırında kesildi" : "Pencerede bazı günler yalnız kısmi mağaza aktarımıyla kapsanıyor"}; satış hızı düşük görünebilir.</p>}
+      {(c.gaps || c.limited || c.partial) && <p className="notice info">Satış yokluğu doğrulanamadığı için satışsız ürünler Atıl değil “Veri yetersiz” sayılır.</p>}
       <div className="insight-filters" role="group" aria-label="Stok yeterliliği durumu">
         {filters.map(f => <button key={f} type="button" className="btn subtle insight-chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
           {f === "all" ? "Tümü" : f === "reorder" ? "Sipariş ver" : coverageStates[f]} <b>{countText(f === "all" ? c.items.length : f === "reorder" ? c.reorder.count : c.counts[f])}</b></button>)}
@@ -60,10 +64,11 @@ export default function StockCoverageSection({source, filter: initial = "all", o
           <td data-label={"Satış (" + countText(c.days) + " gün)"}>{countText(i.units)} adet{i.unknown ? <small>{countText(i.unknown)} satırın net adedi bekleniyor</small> : null}</td>
           <td data-label="Hız">{daily(i.daily)}</td>
           <td data-label="Kaç gün yeter">{i.remaining === null ? "—" : countText(Math.floor(i.remaining)) + " gün"}</td>
-          <td data-label="Durum"><span className="insight-badge" data-tone={tone[i.state]}>{coverageStates[i.state]}</span></td>
+          <td data-label="Durum"><span className="insight-badge" data-tone={tone[i.state]}>{coverageStates[i.state]}</span>
+            {i.state === "order" && i.level !== "ok" && <span className="insight-badge" data-tone={tone[i.level]} data-level={i.level}>{coverageStates[i.level]}</span>}</td>
           <td data-label="Sipariş önerisi">{i.reorder ? <><b>{countText(i.reorder.quantity)} adet</b>
               {i.reorder.by === null ? <span className="insight-badge" data-tone="warn">Hemen</span> : <small>en geç {short(i.reorder.by)}</small>}
-              <small>{i.reorder.cost === null ? "Maliyet girilmedi" : money(i.reorder.cost, "TRY") + (i.reorder.basis === "purchase" ? " · alış maliyetiyle" : "")}</small></>
+              <small>{i.reorder.cost === null ? "Maliyet girilmedi" : minorText(i.reorder.cost) + (i.reorder.basis === "purchase" ? " · alış maliyetiyle" : "")}</small></>
             : i.leadDays == null && i.daily ? <span className="insight-muted">Tedarik süresi girilmedi</span> : "—"}
             {onLead && <button type="button" className="text-btn coverage-lead" aria-label={i.name + " tedarik süresini " + (i.leadDays == null ? "gir" : "düzenle")}
               onClick={() => setEditing(i)}><Truck size={13} aria-hidden="true"/> {i.leadDays == null ? "Tedarik süresi gir" : "Tedarik " + countText(i.leadDays) + " gün"}</button>}</td>
