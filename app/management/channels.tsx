@@ -87,6 +87,8 @@ export default function Channels({connections, direct, now, demo}: {
           <thead>{head}</thead>
           <tbody>{result.totals.map(s => <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>{cells(s)}</tr>)}</tbody>
         </table></div> : <p className="insight-muted">Bu dönemde satış yok.</p>}
+        {/* İadeler aynı başlıkta (#68): ürün bazında tam/kısmi iade ve iade kargo zararı ayrı görünümdedir. */}
+        {result.totals.some(s => s.returns.returned > 0) && <p className="insight-link"><a href="#yonetim/iadeler">İade ayrıntısı ve iade kargo zararı: İadeler görünümü <span aria-hidden="true">→</span></a></p>}
       </section>
       <section className="panel insight-table-panel" aria-labelledby="kanallar-urun">
         <h3 id="kanallar-urun">Ürün bazında mağazalar</h3>

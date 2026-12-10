@@ -71,8 +71,10 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[sandbox]);
-  function go(v:View) {
-    if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==v)window.location.hash=v;window.scrollTo({top:0});}
+  /** `sub`: bölümün alt yolu (ör. Yönetim raporu görünümü `satirlar` → `#yonetim/satirlar`, #68). */
+  function go(v:View,sub?:string) {
+    const hash=sub?v+"/"+sub:v;
+    if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==hash)window.location.hash=hash;window.scrollTo({top:0});}
     setPage(v);setDetail(null);
   }
   function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
@@ -144,7 +146,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     if(target.kind==="orders")goOrders("open");
     else if(target.kind==="stock"){setStockFilter("diff");go("urunler");}
     else if(target.kind==="coverage")openCoverage();
-    else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim");}
+    else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim","satirlar");}
   }
   const activeIds=[...new Set(demo?data.orders.map(o=>o.channel):[...connected.map(r=>r.channel),...direct.orders.map(o=>o.channel)])];
   async function change(change:ConnectionAction) {

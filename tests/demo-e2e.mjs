@@ -200,6 +200,10 @@ async function run(label, options) {
   const open = async (id) => { await nav.and(page.locator(`[href='#${id}']`)).click(); await h1(id).waitFor(); };
   const mobile = (options.viewport?.width ?? 1280) < 700;
   const tag = label + ": ";
+  // Yönetim raporu görünümü (#68): masaüstünde üç başlıklı düğme grupları, 640 px altında gruplu açılır liste.
+  const viewButtons = page.getByRole("group", {name: "Yönetim raporu görünümü"});
+  const viewSelect = page.getByRole("combobox", {name: "Görünüm", exact: true});
+  const pickView = async (name) => (await viewSelect.isVisible()) ? viewSelect.selectOption({label: name}) : viewButtons.getByRole("button", {name, exact: true}).click();
 
   // Menü, demo işareti ve dokuz sekme
   await page.goto(origin + "/");
@@ -314,7 +318,7 @@ async function run(label, options) {
   // Yönetim raporu: Kârlılık ve Satış satırları
   await open("yonetim");
   log(await page.getByRole("region", {name: "Kârlılık özeti"}).count() + await page.locator("[aria-label='Kârlılık özeti']").count() > 0, tag + "Yönetim raporu: Kârlılık görünümü açılır");
-  await page.getByRole("group", {name: "Yönetim raporu görünümü"}).getByRole("button", {name: "Satış satırları"}).click();
+  await pickView("Satış satırları");
   const lines = page.locator(mobile ? ".sales-line-cards > li" : "tr.sales-line-row");
   const lineOf = (product, order) => lines.filter({hasText: product}).filter({hasText: order}).first();
   const field = async (row, name) => squash(mobile
@@ -348,7 +352,7 @@ async function run(label, options) {
   const homeRates = (await page.locator(".commission-table tbody tr").filter({hasText: "Ev tekstili ve dekor"}).allTextContents()).map(squash);
   log(homeRates.some(r => /%20/.test(r)) && homeRates.some(r => /%13/.test(r)), tag + "Komisyon: HB ev tekstili eski dönem kapandı, %20 yeni dönem eklendi " + JSON.stringify(homeRates));
   await open("yonetim");
-  await page.getByRole("group", {name: "Yönetim raporu görünümü"}).getByRole("button", {name: "Satış satırları"}).click();
+  await pickView("Satış satırları");
   await lineOf("Keten masa örtüsü", "HB-3003").waitFor();
   const commissions = [await field(lineOf("Keten masa örtüsü", "HB-3003"), "Komisyon"), await field(lineOf("Keten peçete", "ÖRN-2051"), "Komisyon")];
   log(commissions[0].startsWith("₺144,00") && commissions[1].startsWith("₺65,76"), tag + "Komisyon: HB-3003 ₺93,60 → ₺144,00, Trendyol ÖRN-2051 ₺65,76 değişmez " + JSON.stringify(commissions));
@@ -358,7 +362,7 @@ async function run(label, options) {
   await open("siparisler");
   log(await orderRows.filter({hasText: saleNo}).count() === 0, tag + "yenileme: satış siparişlerden kalkar");
   await open("yonetim");
-  await page.getByRole("group", {name: "Yönetim raporu görünümü"}).getByRole("button", {name: "Satış satırları"}).click();
+  await pickView("Satış satırları");
   await page.getByRole("combobox", {name: "Satır para birimi"}).selectOption("USD");
   const usd = await total();
   log(try_.includes("₺") && !try_.includes("$") && await lines.filter({hasText: "#1901"}).count() === 1 && /\$/.test(usd) && !usd.includes("₺"),
@@ -487,11 +491,15 @@ async function run(label, options) {
   await page.reload();
   await h1("piyasa").waitFor();
   await open("yonetim");
-  const hkViews = page.getByRole("group", {name: "Yönetim raporu görünümü"});
-  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İadeler", "İşletme", "Nakit", "Hakediş"]),
-    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Kanallar, İadeler, İşletme, Nakit, Hakediş");
+  const viewNames = (mobile ? await viewSelect.locator("option").allTextContents() : await viewButtons.getByRole("button").allTextContents()).map(squash);
+  const groupNames = mobile ? await viewSelect.locator("optgroup").evaluateAll(g => g.map(x => x.label))
+    : await viewButtons.getByRole("group").evaluateAll(g => g.map(x => x.getAttribute("aria-label")));
+  log(await viewSelect.isVisible() === mobile && await viewButtons.isVisible() === !mobile, tag + "Yönetim raporu gezinmesi (#68): " + (mobile ? "dar ekranda açılır liste" : "masaüstünde düğme grupları"));
+  log(JSON.stringify(viewNames) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İadeler", "İşletme", "Nakit", "Hakediş"]) &&
+    JSON.stringify(groupNames) === JSON.stringify(["Kâr", "Ürün ve kanal", "Para"]),
+    tag + "Yönetim raporu görünümleri üç başlıkta: Kâr (Kârlılık, Satış satırları, Dönemler), Ürün ve kanal (Kanallar, İadeler), Para (İşletme, Nakit, Hakediş)");
   const beforeHakedis = requests.length;
-  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  await pickView("Hakediş");
   await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
   const hkTemplate = page.waitForEvent("download");
   await page.getByRole("button", {name: "Şablon"}).click();
@@ -544,11 +552,11 @@ async function run(label, options) {
   await settlementDialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
   // Görünüm değişiminde oturum içi girdi korunur; mevcut rapor görünümleri çalışır.
   await hkBank("HK-1001").fill("790,00");
-  await hkViews.getByRole("button", {name: "Kârlılık"}).click();
+  await pickView("Kârlılık");
   log(await page.locator("[aria-label='Kârlılık özeti']").count() === 1, tag + "Hakediş'ten sonra Kârlılık görünümü açılır");
-  await hkViews.getByRole("button", {name: "Satış satırları"}).click();
+  await pickView("Satış satırları");
   await page.locator(mobile ? ".sales-line-cards > li" : "tr.sales-line-row").first().waitFor();
-  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  await pickView("Hakediş");
   log(await hkBank("HK-1001").inputValue() === "790,00" && await hkStatus("HK-1001") === "Tutar farklı", tag + "görünüm değişiminde dosya ve banka girdisi korunur");
   // Hata dosyası: çelişen tekrar, bilinmeyen tür, USD ve başka mağaza; kesin mutabakat yok.
   const hkHead = "Şablon sürümü;Satıcı kimliği;İşlem kimliği;İşlem tarihi;İşlem türü;Para birimi;Tutar;Tutar esası;Sipariş no;Paket kimliği;Ödeme emri kimliği;Ödeme durumu;İlgili tarih";
@@ -605,16 +613,16 @@ async function run(label, options) {
   await hkRelease();
   log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: yeni dosya seçimi sonrası eski okuma uygulanmaz");
   await hkChooseLate("geciken-4.csv");
-  await hkViews.getByRole("button", {name: "Kârlılık"}).click();
+  await pickView("Kârlılık");
   await hkRelease();
-  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  await pickView("Hakediş");
   log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: görünüm kapandıktan sonra eski okuma uygulanmaz");
   // Yenileme: dosya ve banka girdisi silinir.
   await page.getByRole("button", {name: "Örnek dosyayı yükle"}).click();
   await hkBank("HK-1001").fill("790,00");
   await page.reload();
   await h1("yonetim").waitFor();
-  await hkViews.getByRole("button", {name: "Hakediş"}).click();
+  await pickView("Hakediş");
   log(await page.locator(".settlement-order").count() === 0 && await page.locator(".settlement-empty").count() === 1, tag + "yenileme: hakediş dosyası ve banka girdisi temizlenir");
   const hakedisRequests = requests.slice(beforeHakedis).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:"));
   log(hakedisRequests.length === 0, tag + "Hakediş akışında veri isteği yok " + JSON.stringify(hakedisRequests.slice(0, 3)));
@@ -622,7 +630,7 @@ async function run(label, options) {
 
   // Dönemler (#52): bellekteki 120 günlük örnek geçmiş; hazır ve özel dönem, kapsam, kanal ve ürün tabloları.
   const beforePeriods = requests.length;
-  await hkViews.getByRole("button", {name: "Dönemler"}).click();
+  await pickView("Dönemler");
   await page.getByRole("heading", {name: "Dönem karşılaştırması"}).waitFor();
   const periodSummary = page.locator("section[aria-labelledby='donemler-ozet']");
   await periodSummary.waitFor();
@@ -653,7 +661,7 @@ async function run(label, options) {
   const lira = (t) => { const m = (t ?? "").match(/(−?)₺([\d.]+),(\d\d)/); return m ? (m[1] ? -1 : 1) * (Number(m[2].replace(/\./g, "")) * 100 + Number(m[3])) : NaN; };
   // Kanallar (#55): ürün bazında mağaza karşılaştırması; en yüksek birim kâr işareti tek ve tutarlı; USD ayrı.
   const beforeChannels = requests.length;
-  await hkViews.getByRole("button", {name: "Kanallar"}).click();
+  await pickView("Kanallar");
   const channelTotals = page.locator("section[aria-labelledby='kanallar-toplam']");
   await channelTotals.locator("tbody tr").first().waitFor();
   const totalNames = (await channelTotals.locator("tbody th").allTextContents()).map(squash);
@@ -688,7 +696,9 @@ async function run(label, options) {
 
   // İadeler (#57): mağaza ortalamaları, ürün × mağaza iadeleri; Yüksek iade işareti kurala uygun, toplamlar tutarlı, USD ayrı.
   const beforeReturns = requests.length;
-  await hkViews.getByRole("button", {name: "İadeler"}).click();
+  // Kanallar'dan İadeler'e bağlantı (#68): aynı başlıkta, adres #yonetim/iadeler.
+  await page.getByRole("link", {name: /İadeler görünümü/}).click();
+  log(await page.evaluate(() => location.hash) === "#yonetim/iadeler", tag + "Kanallar → İade ayrıntısı bağlantısı İadeler'i açar (#yonetim/iadeler)");
   const returnStores = page.locator("section[aria-labelledby='iadeler-kanal']");
   await returnStores.locator("tbody tr").first().waitFor();
   const pct = (t) => { const m = (t ?? "").match(/%(\d+)(?:,(\d+))?/); return m ? Number(m[1] + "." + (m[2] ?? "0")) : NaN; };
@@ -738,7 +748,7 @@ async function run(label, options) {
 
   // İşletme (#54): bellekteki örnek giderler; ekleme, düzenleme ve silme net kârı değiştirir; reklam/satış oranı; USD ayrı; önceki ay.
   const beforeBusiness = requests.length;
-  await hkViews.getByRole("button", {name: "İşletme"}).click();
+  await pickView("İşletme");
   const business = page.locator("section[aria-labelledby='isletme-ozet']");
   await business.locator("tr.insight-total").waitFor();
   const businessRows = async () => (await business.locator("tbody tr").allTextContents()).map(squash);
@@ -786,7 +796,12 @@ async function run(label, options) {
 
   // Nakit (#58): 8 haftalık tahmini tahsilat ve gider; kümülatif tutarlı; vadesiz Hepsiburada uyarısı; vade gir/kaldır; USD ayrı.
   const beforeCash = requests.length;
-  await hkViews.getByRole("button", {name: "Nakit"}).click();
+  await pickView("Nakit");
+  log(await page.evaluate(() => location.hash) === "#yonetim/nakit", tag + "seçili görünüm adreste: #yonetim/nakit (#68)");
+  await page.goBack();
+  await page.getByRole("heading", {name: "İşletme net kârı"}).waitFor();
+  log(await page.evaluate(() => location.hash) === "#yonetim/isletme", tag + "geri düğmesi önceki görünüme (İşletme) döner");
+  await page.goForward();
   const cashWeeks = page.locator("section[aria-labelledby='nakit-haftalar']");
   const cashTerms = page.locator("section[aria-labelledby='nakit-vadeler']");
   await cashWeeks.locator("tr.insight-total").waitFor();
@@ -877,6 +892,19 @@ async function run(label, options) {
     tag + "Simülasyon: Sıfırla; kârlılık raporu ve kayıtlar değişmedi");
   const simulationRequests = requests.slice(beforeSimulation).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
   log(simulationRequests.length === 0 && errors.length === 0, tag + "Simülasyon akışında veri isteği ve hata yok " + JSON.stringify([simulationRequests.slice(0, 3), errors.slice(0, 3)]));
+
+  // Doğrudan bağlantı (#68): başka sekmeden #yonetim/iadeler İadeler'i açar; yenilemede aynı görünüm kalır.
+  await page.evaluate(() => { location.hash = "yonetim/iadeler"; });
+  await page.getByRole("heading", {name: "İade analizi"}).waitFor();
+  log(await h1("yonetim").isVisible() && (mobile ? await viewSelect.inputValue() === "iadeler" : await viewButtons.getByRole("button", {name: "İadeler"}).getAttribute("aria-pressed") === "true"),
+    tag + "#yonetim/iadeler bağlantısı Yönetim raporu → İadeler'i açar");
+  await page.reload();
+  await page.getByRole("heading", {name: "İade analizi"}).waitFor();
+  await page.evaluate(() => { location.hash = "yonetim/bilinmeyen"; });
+  await page.locator(".management-summary, section[aria-label='Yönetim raporu filtreleri']").first().waitFor();
+  log(mobile ? await viewSelect.inputValue() === "karlilik" : await viewButtons.getByRole("button", {name: "Kârlılık"}).getAttribute("aria-pressed") === "true",
+    tag + "yenilemede aynı görünüm; bilinmeyen görünüm Kârlılık'a düşer");
+  log(await overflow() <= 0 && errors.length === 0, tag + "adres akışında taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];

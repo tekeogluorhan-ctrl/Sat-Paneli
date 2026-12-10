@@ -592,6 +592,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Fiyat simülasyonu (#59)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #66, #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #68 Yönetim raporu gezinmesi · PR #76 · Yazan: Claude
+- Ne değişti:
+  - `app/management/views.ts` (görünüm grupları, `viewFromHash`, `viewHash`); Yönetim Raporu görünümleri Kâr / Ürün ve kanal / Para başlıklarında, 640 px altında gruplu açılır liste.
+  - Seçili görünüm adreste (`#yonetim/<görünüm>`); geri/ileri, bağlantı ve yenileme aynı görünümü açar. `viewFromLocation` alt yolu yok sayar; kokpit Satış satırları açılışı `#yonetim/satirlar`.
+  - Kanallar'da İadeler görünümüne bağlantı.
+  - Testler: yeni `tests/views.test.ts` (2 test), demo E2E (gruplar, açılır liste, Kanallar → İadeler bağlantısı, adres, geri düğmesi, doğrudan bağlantı, yenileme, bilinmeyen görünüm; 1280 ve 360 px), demo ve panel E2E görünüm geçişleri ortak yardımcıyla.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Yönetim raporu gezinmesi (#68)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #67 ve öncesi (#60–#66) üzerine kuruludur; sırayla birleştirilmeli.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
