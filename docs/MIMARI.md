@@ -410,3 +410,36 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - Simülasyon alanlarında örnek değer (yer tutucu) yoktur. "Hazır değişiklikler" düğmeleri (%5 indirim, Kargo +10 kaydın para biriminde, Komisyon +1 puan) yalnız kendi alanını doldurur; birlikte basılınca etkiler birleşir; seçili düğme `aria-pressed`. Sıfırla tümünü boşaltır.
 - 640 px altında yan menünün sekmeleri ve sayfa açıklaması gizlenir; sabit alt çubuk (`nav[aria-label="Telefon menüsü"]`) gelir: Özet · Siparişler · Ürünler · Rapor · Diğer. Çubuk ana `nav` listesinden üretilir (`phoneMain` kısa adları; kalanlar "Diğer" menüsünde), yeni sekme eklenince otomatik olarak Diğer'e düşer. Diğer menüsü Escape, dışarı dokunma veya gezinmeyle kapanır; etkin sekme Diğer'deyse Diğer düğmesi etkin görünür. 1280 px düzeni değişmez.
 - Gerçekleşen kâr sipariş listesi telefonda kapalı kartlardır: başlıkta sipariş no, tutar ve net kâr; düğmeye dokununca ürün satırları ve sipariş toplamı açılır (`aria-expanded`). Masaüstünde düğme gizlidir ve satırlar her zaman görünür. Açık kart durumu yalnız bileşen belleğindedir.
+
+## Satış fiyatları (#98)
+
+- **Ekran:** Ürünler ve stok → **Satış fiyatları** dördüncü alt sekmedir (`#urunler/satis-fiyatlari`, `productTabs` / `productTabFromHash`, `app/sale-prices.tsx`).
+  - Satır kaynağı fiziki karttır (`DirectPanel.products`): aynı karta bağlı mağaza ilanları satırı ve adedi çoğaltmaz.
+  - Alanlar: Ürün / SKU (barkodla), Fiziki stok (sayım bekleyende "Sayım bekliyor", eksik adet ayrıca), Satış fiyatım, En düşük piyasa fiyatı.
+  - Ad, SKU ve barkodla arama; 12'lik sayfalama (`SearchBox`, `Pagination`). Dar ekranda satır etiketli karta döner (`insight-table`); dört sekme iki satıra sarılır.
+  - Yalnız mağaza ilanında olan SKU'lar sayıyla belirtilir; fiziki kart eklenip SKU eşleşince listeye gelir.
+- **Satış fiyatım:** `direct_products.sale_minor`, KDV dahil TRY kuruş.
+  - `set-price` komutu (`/api/direct-sales`) `owner + id + revision` ile `UPDATE … RETURNING revision` yapar ve yeni revizyonu yanıtın `revision` alanında döner. Eski revizyon veya başka kullanıcının kartı 409 alır.
+  - Adet, stok hareketi, stok senkronu (tetiklenmez), mağaza ilan fiyatları ve kayıtlı satışlar değişmez.
+  - Doğrudan satış formu fiziki kartı seçince birim fiyatı karttan alır; bu yüzden kaydedilen fiyat yeni satışta varsayılan gelir ve satırda değiştirilebilir.
+- **Piyasa özeti:** `market_checks` tablosu (`owner + physical_product_id`). Saklananlar: durum (`found`/`none`), sunucunun isteği aldığı an (`started_at`), son kontrol (`checked_at`), sorgu, toplam/fiyat/kargo (kuruş), satıcı, güvenli HTTPS bağlantı (`safeLink`) ve gerekçe notu. Ham sağlayıcı yanıtı, anahtar veya kişisel veri yazılmaz.
+  - Hesap sunucudadır: `marketCheckOf` (`lib/commerce/profit.ts`).
+  - Sayısal toplam yalnız şu koşullar birlikte sağlanınca yazılır: sorgu kartın barkodu veya adı, `listingLink` varyant/paket bağı tamam, `modelCheck === "verified"` (fiyat önerisi ve yeniden alımla aynı kural). Toplam `marketStats(...).reference`'tan gelir: kesin eşleşen, kargosu bilinen TRY teklifi.
+  - Aksi hâlde durum `none` olur, gerekçe `note`'a yazılır. İstemciden tutar, satıcı veya bağlantı kabul edilmez.
+- **Uç (`/api/market`):**
+  - `GET` oturum sahibinin hâlâ var olan kartlarının özetlerini topluca okur; sağlayıcıya gitmez. Açılış, arama ve sayfa değişimi yalnız bunu kullanır.
+  - `POST {productId}` satır yenilemesidir. Kart sahiplikle okunur (başkasınınki 404, sağlayıcıya istek yok). Sorgu `cardMarketQuery` ile üretilir: geçerli barkod, yoksa Piyasa Analizi'ndeki gibi ürün adı.
+  - `POST {query, productId}` Piyasa Analizi → Kendi ürünüm aramasıdır. Seçili ürünün kartı `linkedCard` ile bulunur: kartın kendisi veya `physicalLinked` ilanın aynı SKU'lu tek kartı. Sorgu kartın kendi barkodu veya adıysa (`ownCardQuery`) sonuç aynı özete yazılır; bağımsız sorgu yazılmaz.
+  - Yazma tek koşullu ifadedir (`saveMarketCheck`). Kart oturum sahibinde değilse yazmaz. `started_at` kayıttakinden yeni değilse yazmaz; geciken eski istek yeni kontrolü ezmez. Yanıt saklanan güncel özeti (`check`) taşır.
+  - Sağlayıcı hatasında (kota, süre, kesinti, yapılandırma) özet yazılmaz; yanıt hata kodu ve önceki özetle döner. Ekran "Yenileme başarısız … Önceki sonuç korunuyor" yazar. İstemci de satır başına en son isteği izler.
+- **Durumlar:** kayıt yok → "Henüz kontrol edilmedi"; `none` → "Doğrulanmış teklif yok" + kontrol zamanı (+ gerekçe); `found` → tutar, satıcı, fiyat + kargo, son kontrol, varsa "Teklif" bağlantısı.
+- **Statik demo:** `demo/demo-backend.ts`, `PanelClient.market.refresh` / `checks` sözleşmesini bellekte uygular.
+  - Teklifler aynı SKU'lu örnek ilanın fiyatından türetilir (`exampleMarket`); "Satış fiyatım" düzenlemesi örnek piyasa toplamını değiştirmez.
+  - EV-207 ve MT-132'de teklifli, MT-411'de teklifsiz önceden kontrol vardır; diğerleri kontrol edilmemiştir.
+  - Ağ veya `/api` isteği yoktur.
+- **Testler:**
+  - `tests/sale-prices.test.ts`: senaryo 3 (719 + 30 = ₺749; 760, kargosuz 690, farklı varyant 599 ve USD dışarıda), model/barkod/varyant kapıları, güvensiz bağlantı, kartın kendi sorgusu, liste yardımcıları ve demo akışı.
+  - `tests/panel-api.mjs` (Worker + D1): set-price revizyonu/409/başka kullanıcı, satış sonrası adet, eski satışın fiyatı, açılışta sağlayıcı çağrısı yok, kota sonrası korunan sonuç, bağımsız arama, teklifsiz durum, iki kullanıcı, geciken iki yanıt.
+  - `tests/panel-e2e.mjs`: üretim derlemesinde yenileme sonrası kalıcılık.
+  - `tests/demo-e2e.mjs`: 1280 ve 360 px'te arama, fiyat düzenleme, yenileme, varsayılan satış fiyatı ve ağ isteği yokluğu.
+- **Şema:** `drizzle/0014_market_checks.sql` (yeni tablo). Önceki migration'lara dokunulmadı.

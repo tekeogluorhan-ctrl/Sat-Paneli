@@ -882,3 +882,20 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `MIMARI.md` ve bu günlük: iki taraftaki bütün girdiler korundu (satır kaybı yok, denetlendi).
   - Kabul ölçütü Orhan kararıyla güncellendi: temiz klonda bir kez `npm run claude:plugins` → beş eklenti proje kapsamında etkin. `MIMARI.md`'ye işlendi.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #98 Ürünler ve stok → Satış fiyatları · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Yeni alt sekme `#urunler/satis-fiyatlari`. Fiziki kart başına bir satır: fiziki adet, düzenlenebilir KDV dahil satış fiyatı, en düşük doğrulanmış kargo dahil piyasa fiyatı. Arama ve sayfalama; telefonda etiketli kart.
+  - `set-price` komutu: revizyonlu, `UPDATE … RETURNING` revizyonu döner. Stok senkronu, adet, ilan fiyatı ve eski satışlar değişmez. Yeni fiziki satışta varsayılan fiyat olur.
+  - `market_checks` özeti ve `/api/market` genişletmesi:
+    - `GET` toplu okuma (sağlayıcısız);
+    - `POST {productId}` satır yenilemesi;
+    - Kendi ürünüm araması kartın kendi sorgusuysa aynı kayda yazılır.
+  - Özet sunucuda hesaplanır. Geciken eski yanıt yeniyi ezmez; sağlayıcı hatası önceki sonucu silmez.
+  - Statik demo aynı akışı bellekte, örnek tekliflerle gösterir.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış fiyatları (#98)".
+- Şema: `drizzle/0014_market_checks.sql` (yeni tablo).
+- Dikkat / açık kalan:
+  - Canlı D1'e migration 0014 uygulanmalı (operatör).
+  - Gerçek SerpApi ile canlı doğrulama yapılmadı.
+  - Tedarik maliyeti sekmesindeki not kart fiyatını "KDV hariç" diye anıyor; bu issue kart fiyatını KDV dahil kabul ediyor. Kapsam dışı, ayrıca değerlendirilmeli.
