@@ -644,6 +644,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `stockCoverage` geçmiş okumasının `partial` bilgisini alır ve `limited` (yalnız kısmi aktarımla kapsanan gün), `partial` (5.000 paket sınırı) döndürür. Gün boşluğu, kısmi aktarım veya kesik okumada satışsız ürün "Veri yetersiz" olur; Atıl sayısına ve bağlı sermayeye girmez. Stok ekranı nedeni yazar.
   - Kokpit aynı `stockCoverage` sonucunu kullandığı için sayıları da aynı kurala uyar.
   - Testler: `tests/insights.test.ts` 1 yeni test (tam kapsam, kesik okuma, kısmi aktarım, gün boşluğu; aynı SKU iki kanalda).
+## 2026-12-10 · #52 PR #60 ikinci inceleme: sipariş kapsamı bayrağı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `ordersPartial` (`lib/commerce/history-store.ts`): aktarımın sipariş kapsamı genel `partial` veya `stockOrdersPartial` ise kısmidir (ör. n11'de tarihi olmayan paket atlandı). Arşive yazılan pencere ve yanıta eklenen son aktarım penceresi bu tek kuralı kullanır; bayrağı olmayan eski anlık görüntülerde yalnız `partial`.
+  - Testler: `tests/history.test.ts` — `partial:false, stockOrdersPartial:true` için arşiv penceresi SQL'i (partial=1), son aktarım penceresi ve kapsam sınırlı; eski anlık görüntü uyumu. 5.000 sınırı ve tekilleştirme testleri korunur.
 - Şema: Değişiklik yok
 
 ## 2026-12-10 · #54 PR #62 inceleme düzeltmesi: geçmişi olmayan ay satışsız ay sayılmaz · PR #62 · Yazan: Claude
