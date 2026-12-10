@@ -59,6 +59,14 @@ function OfferTable({offers, winnerId, caption, sample = false}: {offers: Market
  * request: Ürünler ve Stok detayındaki "Piyasada ara" ile gelen ürün. Katalogdaki aynı kayıt (kanal, mağaza, kayıt kimliği)
  * seçilir, tam ürün adı arama alanına yazılır; arama kullanıcı başlatana kadar yapılmaz.
  */
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Seçili ürünün fiziki kartı (#98): kartın kendisi veya fiziki bağı doğrulanmış ilanın aynı SKU'lu tek kartı. */
+export function linkedCard(selected: Product | null, physical: Product[]): Product | null {
+  if (!selected) return null;
+  const found = selected.channel === "manual" ? physical.filter(p => p.id === selected.id)
+    : selected.physicalLinked ? physical.filter(p => p.sku === selected.sku) : [];
+  return found.length === 1 && uuidPattern.test(found[0].id) ? found[0] : null;
+}
 const recordsFailure = (e: unknown) => e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi.";
 
 /**
@@ -142,7 +150,10 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
     pending.current = controller;
     setState({status: "loading", query: query.query});
     try {
-      const {ok, reply} = await client.search(query.query, controller.signal);
+      // #98: seçili ürünün kesin SKU bağlı fiziki kartı; sunucu sorgu kartın kendi barkodu veya adıysa sonucu kartın piyasa
+      // özetine de yazar (Satış fiyatları), bağımsız sorguyu yazmaz.
+      const card = linkedCard(selected, physical);
+      const {ok, reply} = await client.search(query.query, controller.signal, card?.id);
       if (controller.signal.aborted) return;
       setState(ok && reply?.result ? {status: "done", result: reply.result} : {status: "error", error: reply?.error || failure, code: reply?.code});
     } catch {

@@ -715,3 +715,20 @@
 .product-tab { display: inline-flex; align-items: center; gap: 6px; flex: 1 0 auto; justify-content: center; padding: 8px 12px; border-radius: 9px; font-size: .86rem; font-weight: 600; color: var(--muted); text-decoration: none; white-space: nowrap; }
 .product-tab[aria-current="page"] { background: #efeafd; color: #4b2fb0; }
 @media (max-width: 640px) { .product-tab { padding: 7px 8px; font-size: .78rem; gap: 4px; } .product-tab svg { width: 14px; } }
+
+/* Satış fiyatları (#98): dört alan; dar ekranda `insight-table` satırı etiketli karta dönüşür. */
+.price-table td { min-width: 120px; }
+.price-edit { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.price-edit input { width: 110px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; text-align: right; }
+.price-edit small, .price-market small { display: block; width: 100%; }
+.price-market { display: grid; justify-items: end; gap: 3px; }
+.price-market a { display: inline-flex; align-items: center; gap: 3px; font-size: .8rem; }
+.price-error { color: #b42318; display: flex; gap: 4px; align-items: flex-start; }
+.price-saved { color: #067647; }
+.price-refresh { padding: 4px 9px; font-size: .78rem; display: inline-flex; gap: 5px; align-items: center; }
+.price-refresh .spin { animation: price-spin 1s linear infinite; }
+@keyframes price-spin { to { transform: rotate(360deg); } }
+@media (max-width: 640px) {
+  .price-edit, .price-market { justify-content: flex-start; justify-items: start; }
+  .price-edit input { width: 100%; max-width: 160px; }
+}
