@@ -4,6 +4,7 @@ import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucid
 import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
 import { countText, dateTime, recordKey, type Product } from "@/lib/commerce/model";
 import { marketStats, type ProfitRecord } from "@/lib/commerce/profit";
+import { linkedPhysical } from "@/lib/commerce/inventory";
 import { exampleFor, exampleMarket, exampleProfitRecords, isExample } from "@/lib/commerce/demo";
 import { CatalogPicker, MarketStatsPanel, PriceAdviceCard, RebuyCard, productQuery } from "./market-advice";
 import type { MarketClient } from "./market-client";
@@ -59,6 +60,12 @@ function OfferTable({offers, winnerId, caption, sample = false}: {offers: Market
  * request: Ürünler ve Stok detayındaki "Piyasada ara" ile gelen ürün. Katalogdaki aynı kayıt (kanal, mağaza, kayıt kimliği)
  * seçilir, tam ürün adı arama alanına yazılır; arama kullanıcı başlatana kadar yapılmaz.
  */
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Seçili ürünün fiziki kartı (#98): mevcut kesin SKU bağı (`linkedPhysical`); örnek kartlar (uuid olmayan) gönderilmez. */
+export function linkedCard(selected: Product | null, physical: Product[]): Product | null {
+  const card = selected ? linkedPhysical(selected, physical) : null;
+  return card && uuidPattern.test(card.id) ? card : null;
+}
 const recordsFailure = (e: unknown) => e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi.";
 
 /**
@@ -142,7 +149,10 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
     pending.current = controller;
     setState({status: "loading", query: query.query});
     try {
-      const {ok, reply} = await client.search(query.query, controller.signal);
+      // #98: seçili ürünün kesin SKU bağlı fiziki kartı; sunucu sorgu kartın kendi barkodu veya adıysa sonucu kartın piyasa
+      // özetine de yazar (Satış fiyatları), bağımsız sorguyu yazmaz.
+      const card = linkedCard(selected, physical);
+      const {ok, reply} = await client.search(query.query, controller.signal, card?.id);
       if (controller.signal.aborted) return;
       setState(ok && reply?.result ? {status: "done", result: reply.result} : {status: "error", error: reply?.error || failure, code: reply?.code});
     } catch {

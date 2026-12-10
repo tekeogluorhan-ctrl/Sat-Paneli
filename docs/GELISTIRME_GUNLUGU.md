@@ -882,3 +882,55 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `MIMARI.md` ve bu günlük: iki taraftaki bütün girdiler korundu (satır kaybı yok, denetlendi).
   - Kabul ölçütü Orhan kararıyla güncellendi: temiz klonda bir kez `npm run claude:plugins` → beş eklenti proje kapsamında etkin. `MIMARI.md`'ye işlendi.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #98 Ürünler ve stok → Satış fiyatları · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Yeni alt sekme `#urunler/satis-fiyatlari`. Fiziki kart başına bir satır: fiziki adet, düzenlenebilir KDV dahil satış fiyatı, en düşük doğrulanmış kargo dahil piyasa fiyatı. Arama ve sayfalama; telefonda etiketli kart.
+  - `set-price` komutu: revizyonlu, `UPDATE … RETURNING` revizyonu döner. Stok senkronu, adet, ilan fiyatı ve eski satışlar değişmez. Yeni fiziki satışta varsayılan fiyat olur.
+  - `market_checks` özeti ve `/api/market` genişletmesi:
+    - `GET` toplu okuma (sağlayıcısız);
+    - `POST {productId}` satır yenilemesi;
+    - Kendi ürünüm araması kartın kendi sorgusuysa aynı kayda yazılır.
+  - Özet sunucuda hesaplanır. Geciken eski yanıt yeniyi ezmez; sağlayıcı hatası önceki sonucu silmez.
+  - Statik demo aynı akışı bellekte, örnek tekliflerle gösterir.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Satış fiyatları (#98)".
+- Şema: `drizzle/0014_market_checks.sql` (yeni tablo).
+- Dikkat / açık kalan:
+  - Canlı D1'e migration 0014 uygulanmalı (operatör).
+  - Gerçek SerpApi ile canlı doğrulama yapılmadı.
+  - Tedarik maliyeti sekmesindeki not kart fiyatını "KDV hariç" diye anıyor; bu issue kart fiyatını KDV dahil kabul ediyor. Kapsam dışı, ayrıca değerlendirilmeli.
+
+## 2026-12-10 · #98 inceleme düzeltmesi (5 bulgu) · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Piyasa özeti (4873690762): en düşük toplam yalnız fiziki kartla aynı paket adedi, kapasite, durum ve ölçüdeki tekliflerden seçilir (`sameCardVariant`). Tekli kartta yalnız aynı barkodlu altılı set gelirse "Doğrulanmış teklif yok"; daha ucuz set + tekli teklifte tekli teklifin fiyatı, satıcısı ve bağlantısı. `listingLink` ve Piyasa Analizi değişmedi.
+  - Kişisel veri (4873690780): ham sorgu özetten ve tablodan çıkarıldı. Satıcı adı `safeSeller`, bağlantı `safeOfferLink` ile arındırılır (yalnız HTTPS kökü + ürün yolu; ürünü tanımlamayan bağlantı saklanmaz).
+  - Geciken toplu piyasa okuması (4873690788) satır bazında birleşir. Bu açılışta yenilenen satırın sonucu korunur; `checkedAt` sağlayıcı zamanı olabildiğinden sıralamada kullanılmaz.
+  - 409 çakışma uyarısı (4873690793) satır kimliğiyle üst bileşende tutulur; güncel fiyat yüklenince de görünür.
+  - Geciken stok okuması (4873690805): doğrudan satış verisi damgayla uygulanır; kayıttan önce başlamış okuma kaydedilen fiyatı geri almaz.
+- Şema: `drizzle/0014_market_checks.sql` `query` sütunu olmadan drizzle-kit ile yeniden üretildi. 0014 birleşmemiş ve canlıya uygulanmamıştı. 0013 ve öncesi, snapshot'ları ve önceki günlük girdileri değişmedi.
+- Dikkat / açık kalan:
+  - Eski 0014'ü uygulamış yerel D1 kopyaları yeniden oluşturulmalı. Canlı D1'de `d1_migrations` içinde 0014 olmadığı doğrulanmalı.
+  - Çok adetli kartta tekli teklifler sayılmaz: sonuç "Doğrulanmış teklif yok" olabilir.
+  - KDV esası (Tedarik maliyeti) Orhan'ın kapsam kararını bekliyor.
+
+## 2026-12-10 · #98 inceleme düzeltmesi, 2. tur (3 bulgu) · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Kart ölçüsü (4874391211): kartta yazan ölçü teklifte tek ve eşdeğer değerle (500 ml = 0,5 L) yazılmalı. Ölçüsüz, farklı veya çelişkili teklif sayılmaz.
+  - Varyant referansı (4874391227): `compareOffers` isteğe bağlı kart referansı alır. Özet, teklifleri kartın paket, kapasite, durum ve ölçüsüyle yeniden karşılaştırır. Çoğunluk 55 inç olsa da 43 inç kart ₺749'u, altılı kart doğrulanmış altılı teklifi bulur. Genel Piyasa Analizi değişmedi; satır yenilemesi ve Kendi ürünüm aynı kuralı kullanır.
+  - Kişisel veri (4874391234): `safeSeller` fiziki adres ve iletişim bölümlerini atar, görünen adı korur. `safeOfferLink` iletişim, profil veya hesap bölümü ya da telefon içeren yolu saklamaz.
+- Şema: Değişiklik yok (0014 bu turda değişmedi).
+- Dikkat / açık kalan:
+  - Ad ile adres aynı bölümde (ayraçsız) yazılmışsa bölüm bütünüyle atılır; satıcı "Satıcı adı yok" görünebilir.
+  - Kartın adında ölçü yazmıyorsa ölçü denetlenmez (barkod/model doğrulaması geçerli).
+
+## 2026-12-10 · #98 inceleme düzeltmesi, 3. tur (2 bulgu) · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Çelişen ölçü (4874559289): kartın adında yazmayan varyant ölçüsü tekliflerde çelişiyorsa sayısal özet üretilmez. "Televizyon T500" + 55 inç ₺800/₺830 + 43 inç ₺599 → "Doğrulanmış teklif yok". "Televizyon T500 43 inç" → ₺599, satıcı ve bağlantı. Genel Piyasa Analizi değişmedi (55 inç, ₺800).
+  - Türkçe harf (4874559305): adres, iletişim ve yol sözcükleri `plainText` ile karşılaştırılır. "ATATÜRK MAHALLESİ, İSMET İNÖNÜ CADDESİ, DAİRE 4" atılır, "Örnek Mağaza" kalır. URL kodlu `/İLETİŞİM` yolu saklanmaz.
+- Şema: Değişiklik yok.
+- Dikkat / açık kalan: Ölçüsüz kartta teklifler tek ölçüde birleşiyorsa (ör. hepsi 55 inç) o ölçü kabul edilir.
+
+## 2026-12-10 · #98 ölçü karşılaştırması düzeltmesi · PR #99 · Yazan: ChatGPT
+- Kartın bilinen paket adedi, kapasitesi, ürün durumu ve ölçüleri doğrulanmadan teklif, kartta eksik olan varyant ölçüsünü belirlemek için kullanılmaz. Ölçüsü yazılmamış tekli termos kartında farklı boydaki altılı set, ₺749'luk tekli teklifi elemez.
+- Ekran boyutu varyant ölçüsü olduğunda, boyutu yazılmamış teklif en düşük özet fiyatına alınmaz. Uygun teklifler farklı ekran boyutlarına işaret ediyorsa ölçüsüz kartta doğrulanmış fiyat oluşmaz. Genel Piyasa Analizi aynı referans kuralını kullanır.
+- Şema değişikliği yok.

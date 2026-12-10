@@ -31,7 +31,9 @@ export type DirectCommand =
   | {action:"count-stock"; id:string; revision:string; balance:number; quantity:number}
   | {action:"set-cost"; id:string; revision:string; unitCost:number|null}
   | {action:"set-replacement"; id:string; revision:string; replacementCost:number|null}
-  | {action:"set-lead-time"; id:string; revision:string; leadDays:number|null};
+  | {action:"set-lead-time"; id:string; revision:string; leadDays:number|null}
+  /** Satış fiyatım (#98): KDV dahil TRY kuruş; yeni fiziki doğrudan satışta varsayılan birim fiyat. */
+  | {action:"set-price"; id:string; revision:string; price:number};
 
 export type StoreStock = {quantity:number|null; linked:boolean};
 export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>};

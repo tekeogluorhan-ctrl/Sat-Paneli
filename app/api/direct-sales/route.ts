@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { addDirectProduct, addDirectStock, countPhysicalStock, readDirectPanel, recordDirectSale, setDirectProductCost, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
+import { addDirectProduct, addDirectStock, countPhysicalStock, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
 import { directCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
 import { triggerStockSync } from "@/lib/commerce/stock-sync";
@@ -40,9 +40,10 @@ export async function POST(request:Request) {
     // Tedarik yazmaları kendi UPDATE … RETURNING revizyonunu ayrı alanda döner (#86 inceleme 7580735789); panel ayrıca okunur.
     else if(input.action==="set-replacement")revision=await setReplacementCost(owner,input.id,input.revision,input.replacementCost);
     else if(input.action==="set-lead-time")revision=await setLeadTime(owner,input.id,input.revision,input.leadDays);
+    else if(input.action==="set-price")revision=await setDirectProductPrice(owner,input.id,input.revision,input.price);
     else await addDirectProduct(owner,input);
-    // Maliyet ve tedarik fiyatı güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.
-    if(input.action!=="set-cost"&&input.action!=="set-replacement"&&input.action!=="set-lead-time")triggerStockSync(owner);
+    // Maliyet, tedarik ve satış fiyatı güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.
+    if(input.action!=="set-cost"&&input.action!=="set-replacement"&&input.action!=="set-lead-time"&&input.action!=="set-price")triggerStockSync(owner);
     return json({panel:await readDirectPanel(owner),saleId,revision});
   }catch(e){
     if(e instanceof PanelError)return json({error:e.message},e.status);

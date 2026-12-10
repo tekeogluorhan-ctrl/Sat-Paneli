@@ -16,7 +16,7 @@ import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, typ
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
 import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, payoutCommand, profitCommand } from "@/lib/commerce/panel-commands";
-import type { PriceBasis, ProfitCommissionBasis, ProfitRecord, ScenarioProduct } from "@/lib/commerce/profit";
+import { cardMarketQuery, marketCheckOf, ownCardQuery, type MarketCheck, type PriceBasis, type ProfitCommissionBasis, type ProfitRecord, type ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 import { monthOf, shiftMonth, type CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
@@ -213,7 +213,19 @@ export function demoSeed(start: number) {
     {channel: "trendyol", account: demoAccounts.trendyol, days: 28, revision: seedId(6200), updatedAt: start - 5 * day},
     {channel: "shopify", account: demoAccounts.shopify, days: 7, revision: seedId(6201), updatedAt: start - 5 * day},
   ];
-  return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified, expenses, payoutTerms,
+  // Satış fiyatları (#98): iki kartta önceden yapılmış örnek piyasa kontrolü (biri teklifli, biri doğrulanmış teklifsiz);
+  // diğerleri "Henüz kontrol edilmedi". Teklifler örnek ilandan türetilir, ağ isteği yoktur.
+  const marketChecks = new Map<string, MarketCheck>(), marketStarted = new Map<string, number>();
+  for (const sku of ["EV-207", "MT-132"]) {
+    const card = physical.find(p => p.sku === sku)!, result = exampleMarket(item(sku), start - 5 * 3600000)!;
+    marketChecks.set(card.id, marketCheckOf(card, result));
+    marketStarted.set(card.id, result.checkedAt);
+  }
+  const quiet = physical.find(p => p.sku === "MT-411")!;
+  marketChecks.set(quiet.id, {productId: quiet.id, status: "none", checkedAt: start - 26 * 3600000, total: null, price: null,
+    shipping: null, seller: null, link: null, note: null});
+  marketStarted.set(quiet.id, start - 26 * 3600000);
+  return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified, expenses, payoutTerms, marketChecks, marketStarted,
     sync: {running: false, finishedAt: null, stores: []} as StockSyncStatus};
 }
 
@@ -324,6 +336,27 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     return input.id;
   }
 
+  /**
+   * Örnek piyasa araması (ağ yok). Teklifler aynı SKU'lu örnek mağaza ilanının fiyatından türetilir; "Satış fiyatım"
+   * düzenlemesi örnek piyasa toplamını değiştirmez. productId verilip sorgu kartın kendi barkodu veya adıysa özet yazılır.
+   */
+  function marketSearch(query: string, productId?: string, refresh = false) {
+    const startedAt = clock();
+    const card = productId ? s.physical.find(p => p.id === productId) : undefined;
+    const target = card && ownCardQuery(card, query) ? card : undefined;
+    const text = exampleText(query);
+    const product = text ? channels().flatMap(c => c.products).concat(panel().products)
+      .find(p => exampleText(p.name) === text || !!p.barcode && p.barcode === text) : undefined;
+    const result = product ? exampleMarket({...product, example: true, priceBasis: "net"} as Product, clock()) : null;
+    if (!result) return {ok: false, reply: {error: "Bu arama için örnek teklif yok. Örnek katalogdaki bir ürünün adını veya barkodunu arayın.", code: "no_example",
+      ...(target ? {check: structuredClone(s.marketChecks.get(target.id) ?? null)} : {})}};
+    if (!target) return {ok: true, reply: structuredClone({result})};
+    const prior = s.marketStarted.get(target.id) ?? -Infinity;
+    // Üretimdeki kural: satır yenilemesi her sonucu, Kendi ürünüm araması yalnız doğrulanmış bağla yazar.
+    const summary = marketCheckOf(target, result);
+    if (startedAt > prior && (refresh || summary.note === null)) { s.marketChecks.set(target.id, summary); s.marketStarted.set(target.id, startedAt); }
+    return {ok: true, reply: structuredClone({result, check: s.marketChecks.get(target.id) ?? null})};
+  }
   const client: PanelClient = {
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),
@@ -389,6 +422,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
               {replacementCost: c.replacementCost, replacementAt: c.replacementCost === null ? null : clock(), revision: revision = newId()});
           } else if (c.action === "set-lead-time") {
             Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin."), {leadDays: c.leadDays, revision: revision = newId()});
+          } else if (c.action === "set-price") {
+            Object.assign(own(c.id, c.revision, "Ürün kaydı başka bir oturumda değişti veya bulunamadı. Güncel satış fiyatını kontrol edip yeniden kaydedin."), {price: c.price, revision: revision = newId()});
           } else {
             const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
             if (prior) {
@@ -580,14 +615,16 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       return list();
     },
     market: {
-      async search(query) {
-        const text = exampleText(query);
-        const product = text ? channels().flatMap(c => c.products).concat(panel().products)
-          .find(p => exampleText(p.name) === text || !!p.barcode && p.barcode === text) : undefined;
-        const result = product ? exampleMarket({...product, example: true, priceBasis: "net"} as Product, clock()) : null;
-        if (!result) return {ok: false, reply: {error: "Bu arama için örnek teklif yok. Örnek katalogdaki bir ürünün adını veya barkodunu arayın.", code: "no_example"}};
-        return {ok: true, reply: structuredClone({result})};
+      search: async (query, _signal, productId) => marketSearch(query, productId),
+      // Satış fiyatları (#98): kartın kendi sorgusu (barkod, yoksa ad) örnek tekliflerle; özet yalnız bu bellekte tutulur.
+      async refresh(productId) {
+        const card = s.physical.find(p => p.id === productId);
+        if (!card) return {ok: false, reply: {error: "Fiziki ürün bulunamadı.", code: "not_found"}};
+        const query = cardMarketQuery(card);
+        if (!query) return {ok: false, reply: {error: "Bu ürünün barkodu veya adı piyasa araması için uygun değil.", code: "invalid_query"}};
+        return marketSearch(query.query, productId, true);
       },
+      checks: async () => structuredClone([...s.marketChecks.values()].filter(c => s.physical.some(p => p.id === c.productId))),
       records: async () => structuredClone(s.profits),
     },
     // Hakediş örnek dosyası (#50): örnek Trendyol siparişlerinden tek paketli üçüne bağlanır (temsili; kişisel veri yok).

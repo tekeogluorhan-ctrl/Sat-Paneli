@@ -2,6 +2,7 @@ import { amountText, recordKey, salesNames, storeKey, type Product, type SalesCh
 import { basisNames, categoryFor, commissionAmount, type CategoryMapping, type CommissionBasis, type CommissionRule } from "./commission";
 import { netDirectSale } from "./direct-sale";
 import { linkedPhysical, physicalCurrency, physicalValue } from "./inventory";
+import { compareOffers, listingLink, marketQuery, plainText, safeLink, type MarketResult } from "./market";
 
 export type AnalysisChannel = SalesChannel;
 export const analysisNames = salesNames;
@@ -254,6 +255,110 @@ export function marketStats(result: MarketInput): MarketStats {
     listing: stat(listing.map(o => o.price!)), delivery: stat(delivery.map(o => o.total!)),
     reference: best && {id: best.id, store: best.store, price: best.price!, shipping: best.total! - best.price!, total: best.total!,
       link: best.links.merchant ?? best.links.google, checkedAt: result.checkedAt}};
+}
+
+/**
+ * Satış fiyatları (#98): fiziki kartın son piyasa kontrolü. `found`: aynı ürün ve varyantın en düşük doğrulanmış kargo dahil
+ * TRY toplamı; `none`: uygun teklif yok (`note` varsa neden sayısal toplam kaydedilmediği). Tutarlar kuruş.
+ */
+export type MarketCheck = {
+  productId: string; status: "found" | "none"; checkedAt: number;
+  total: number | null; price: number | null; shipping: number | null; seller: string | null; link: string | null; note: string | null;
+};
+export type MarketCard = {name: string; barcode: string};
+
+/** Kartın kendi piyasa sorgusu: geçerli barkod (8–14 hane) varsa barkod, yoksa Piyasa Analizi'ndeki gibi ürün adı. */
+export function cardMarketQuery(card: MarketCard): {query: string; kind: "text" | "barcode"} | null {
+  const code = marketQuery(card.barcode);
+  return code?.kind === "barcode" ? code : marketQuery(card.name.trim().slice(0, 120));
+}
+/** Sorgu kartın kendi barkodu veya adı mı? Değilse (bağımsız arama) sonuç karta yazılmaz. */
+export function ownCardQuery(card: MarketCard, query: string): boolean {
+  const asked = marketQuery(query);
+  if (!asked) return false;
+  return asked.kind === "barcode" ? asked.query === card.barcode : asked.query === marketQuery(card.name.trim().slice(0, 120))?.query;
+}
+
+// Türkiye telefon numarası: isteğe bağlı 0 veya 90 öneki + 2–5 ile başlayan 10 hane (sabit hat ve mobil).
+const phoneDigits = /^(?:90|0)?[2-5]\d{9}$/;
+/** Metinde telefon numarası var mı? Rakam grupları tek tek ve en çok üç karakterlik ayraçla (boşluk, nokta, tire, parantez) birleşerek denetlenir. */
+function hasPhone(text: string): boolean {
+  const parts = text.split(/(\d+)/), tokens: {digits: string; sep: string}[] = [];
+  for (let i = 1; i < parts.length; i += 2) tokens.push({digits: parts[i], sep: parts[i - 1]});
+  for (let i = 0; i < tokens.length; i++) {
+    let joined = "";
+    for (let j = i; j < tokens.length && joined.length <= 13; j++) {
+      if (j > i && !/^[\s.()+-]{1,3}$/.test(tokens[j].sep)) break;
+      joined += tokens[j].digits;
+      if (phoneDigits.test(joined)) return true;
+    }
+  }
+  return false;
+}
+// Fiziki adres ve iletişim sözcükleri (satıcı adının bir bölümünde geçerse o bölüm saklanmaz).
+// Karşılaştırma `plainText` üzerinde yapılır (Türkçe büyük harf ve şapkasız yazım dahil: "MAHALLESİ", "Mahallesi", "mahallesi").
+const addressWords = /(?<!\p{L})(?:mahalle(?:si)?|mah|mh|cadde(?:si)?|cad|cd|sokak|sokagi|sok|sk|bulvar(?:i)?|blv|apartman(?:i)?|apt|daire|kat|no|numara|posta\s*kodu|koyu?|mevkii?|osb|organize\s+sanayi|is\s*merkezi|blok|tel|telefon|gsm|whatsapp|iletisim|adres(?:i)?|e-?posta|mail|faks|fax)(?!\p{L})|(?<!\d)\d{5}(?!\d)/u;
+
+/**
+ * Satıcının görünen adı (#98 inceleme 4873690780, 4874391234). Sağlayıcı metni ayraçlarla (·, |, virgül, noktalı virgül,
+ * eğik çizgi, parantez, boşluklu tire) bölümlere ayrılır. Önce e-posta, adres (URL) ve telefon numarası silinir;
+ * fiziki adres veya iletişim sözcüğü (Mahallesi, Caddesi, No:, Daire, posta kodu, Tel …) içeren bölüm bütünüyle atılır;
+ * kalan bölümler görünen addır.
+ * Ad ile adres ayrılamıyorsa (aynı bölümde) bölüm bütünüyle atılır; hiçbir şey kalmazsa null ("Satıcı adı yok").
+ */
+export function safeSeller(raw: string | null): string | null {
+  if (!raw) return null;
+  const parts = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\S*@\S*/g, " ").replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S*/gi, " ")
+    .replace(/\+?\d[\d\s().-]{6,}\d/g, m => m.replace(/\D/g, "").length >= 10 || hasPhone(m) ? " " : m)
+    .split(/[·|•,;/()\[\]]|\s[-–—]\s/)
+    .map(part => part.replace(/\s+/g, " ").trim().replace(/^[\s:-]+|[\s:-]+$/g, ""))
+    .filter(part => part && !hasPhone(part) && !addressWords.test(plainText(part)) && part.replace(/\D/g, "").length < 10);
+  const text = parts.join(" · ");
+  return text ? text.slice(0, 120) : null;
+}
+
+// Ürün sayfası olmayan yol bölümleri: iletişim, profil, hesap, sepet, arama ve yönlendirme. Çözülmüş bölüm `plainText` ile
+// karşılaştırılır ("İLETİŞİM", "%C4%B0LET%C4%B0%C5%9E%C4%B0M", "Iletisim").
+const unsafeSegment = /^(?:iletisim|contact(?:-us)?|telefon|tel|phone|whatsapp|wa|adres|address|profil|profile|kullanici|uye|user|users|member|members|hesap|account|login|signin|giris|sepet|cart|checkout|search|url|aclk|redirect|redir|r|out|go|click|track)$/u;
+
+/**
+ * Teklif bağlantısı (#98 inceleme 4873690780, 4874391234): yalnız güvenli HTTPS kökü ve ürün yolu saklanır. Sorgu
+ * parametreleri ve parça (#) atılır. Yol şu durumlarda güvenli ürün yolu sayılmaz ve bağlantı saklanmaz (null): kök yol;
+ * `;` yol parametresi; e-posta benzeri metin; telefon numarası; iletişim, profil, hesap, sepet, arama veya yönlendirme
+ * bölümü (`/iletisim/…`); Google'da `/shopping/product/…` dışı yol.
+ */
+export function safeOfferLink(raw: string | null): string | null {
+  const href = safeLink(raw);
+  if (!href) return null;
+  const url = new URL(href), path = url.pathname;
+  let decoded: string;
+  try { decoded = decodeURIComponent(path); } catch { return null; }
+  if (path === "/" || /[@;]/.test(decoded) || hasPhone(decoded)) return null;
+  if (decoded.split("/").some(segment => unsafeSegment.test(plainText(segment)))) return null;
+  if (/(?:^|\.)google\.[a-z.]+$/i.test(url.hostname) && !/^\/shopping\/product\/[\w-]+\/?$/.test(path)) return null;
+  return url.origin + path;
+}
+
+/**
+ * Arama sonucundan kartın piyasa özeti (#98). Teklifler genel sonuçtaki sınıflandırmayla değil, fiziki kartın kendi
+ * varyantıyla yeniden karşılaştırılır (`compareOffers(..., card)`): paket adedi, kapasite, durum ve ölçüler kartın adından
+ * gelir; kartta yazan ölçü teklifte eşdeğer değerle doğrulanmalıdır. Barkod/model doğrulaması (`modelCheck: "verified"`),
+ * kartın kendi sorgusu (`listingLink`) ve kargo/TRY kuralları (`marketStats`) aynıdır. Genel Piyasa Analizi sonucu
+ * değişmez. Satır yenilemesi ve Kendi ürünüm araması bu kuralı birlikte kullanır. Ham sorgu saklanmaz; satıcı adı ve
+ * bağlantı kişisel veri ve kimlik bilgisinden arındırılır (`safeSeller`, `safeOfferLink`).
+ */
+export function marketCheckOf(card: MarketCard & {id: string}, result: MarketResult): MarketCheck {
+  const base = {productId: card.id, checkedAt: result.checkedAt, total: null, price: null, shipping: null, seller: null, link: null};
+  const own: MarketResult = {...result, ...compareOffers(result.query, result.kind, result.offers, card)};
+  const linkReason = listingLink(card, own);
+  if (linkReason) return {...base, status: "none", note: linkReason};
+  if (own.modelCheck !== "verified") return {...base, status: "none", note: "Ürün eşleşmesi belirsiz: model kodu veya barkod tekliflerde doğrulanamadı."};
+  const best = marketStats(own).reference;
+  if (!best) return {...base, status: "none", note: null};
+  const offer = own.offers.find(o => o.id === best.id)!;
+  return {...base, status: "found", total: best.total, price: best.price, shipping: best.shipping, seller: safeSeller(best.store),
+    link: safeOfferLink(offer.links.merchant) ?? safeOfferLink(offer.links.google), note: null};
 }
 
 /**

@@ -23,6 +23,7 @@ import ManagementTab, { type ManagementTarget } from "./management/tab";
 import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
+import SalePrices, { type SavePrice } from "./sale-prices";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
 import { useHistory } from "./management/history-data";
 import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
@@ -71,6 +72,13 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const [period,setPeriod]=useState(7),[chosenCode,setCode]=useState("TRY"),[filter,setFilter]=useState<OrderFilter>("all"),[stockFilter,setStockFilter]=useState<StockFilter>("all"),[channel,setChannel]=useState<SalesChannel|"all">("all");
   const [detail,setDetail]=useState<Order|null>(null),[initialProblem,setInitialProblem]=useState(initialError),[message,setMessage]=useState(""),[problem,setProblem]=useState("");
   const [busy,setBusy]=useState<string|null>(null), lock=useRef(false);
+  // Doğrudan satış verisinin sırası (#98 inceleme 4873690805): okumalar başlarken, yazmalar uygulanırken damga alır; yanıt
+  // yalnız son uygulanandan yeniyse uygulanır. Kayıttan önce başlamış periyodik okuma kaydedilen değeri geri almaz.
+  const directClock=useRef(0),directApplied=useRef(0);
+  const applyDirect=useCallback((panel:DirectPanel,stamp=++directClock.current)=>{
+    if(stamp<=directApplied.current)return false;
+    directApplied.current=stamp;setDirect(panel);setDirectProblem("");return true;
+  },[]);
   const [analysisRequest,setAnalysisRequest]=useState<AnalyzeRequest|null>(null);
   const clearAnalysisRequest=useCallback(()=>setAnalysisRequest(null),[]);
   const [marketRequest,setMarketRequest]=useState<Product|null>(null);
@@ -209,7 +217,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     try {
       const {ok,body:json}=await client.channels.act(payload);
       if(!ok||!Array.isArray(json.channels)||!json.panel)throw new Error(json.error||"İşlem tamamlanamadı.");
-      setConnected(json.channels);setDirect(json.panel);setDirectProblem("");setNow(Date.now());setInitialProblem("");
+      setConnected(json.channels);applyDirect(json.panel);setNow(Date.now());setInitialProblem("");
       setMessage(names[c]+(account?" · "+account:"")+(action==="connect"?" mağazası bağlandı.":action==="sync"?" verileri yenilendi.":" bağlantısı kaldırıldı."));return true;
     } catch(e) {
       const problem=e instanceof Error?e.message:"İşlem tamamlanamadı.";setProblem(problem);
@@ -219,17 +227,18 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   }
   /** Mağaza ve doğrudan satış kayıtlarını salt okunur yeniden okur; mağaza listesi alınabildiyse true döner. */
   const reloadStock=useCallback(async():Promise<boolean>=>{
+    const stamp=++directClock.current;
     const [panel,stores]=await Promise.allSettled([
       client.direct.read().then(r=>r.ok?r.body:null),
       client.channels.list().then(r=>r.ok?r.body:null),
     ]);
-    if(panel.status==="fulfilled"&&panel.value?.panel){setDirect(panel.value.panel);setDirectProblem("");}
+    if(panel.status==="fulfilled"&&panel.value?.panel)applyDirect(panel.value.panel,stamp);
     if(stores.status==="fulfilled"&&stores.value?.signedIn&&Array.isArray(stores.value.channels)){
       setConnected(stores.value.channels);setInitialProblem("");
       return true;
     }
     return false;
-  },[client]);
+  },[client,applyDirect]);
   // Aktarım uyuşmazlığında mağaza kayıtları salt okunur GET'lerle yenilenir; bağlantılar değişince rapor da yeniden okunur.
   // Sonsuz döngüye girmemek için en çok iki deneme; sonra arıza gösterilir.
   // Her uyuşmaz yanıt için en çok bir yenileme (aynı yanıtla tekrar tetiklenmez).
@@ -263,6 +272,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
    * kullanılmaz (#86 inceleme 7579081739). Sıralama ve yeniden deneme `writeSupply` içinde.
    */
   const saveSupply:SaveSupply=async command=>writtenRevision(await saveDirectPanel(command));
+  /** Satış fiyatım (#98): tek komut; yanıt bu yazmanın revizyonunu taşır. */
+  const savePrice:SavePrice=async command=>writtenRevision(await saveDirectPanel(command));
   async function saveDirectPanel(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");
     lock.current=true;
@@ -274,7 +285,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
         throw new Error(reply.error??"Kayıt doğrulanamadı. Aynı formu tekrar gönderin.");
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
-      setDirect(reply.panel);setDirectProblem("");setNow(Math.max(Date.now(),order?.at??0));
+      applyDirect(reply.panel);setNow(Math.max(Date.now(),order?.at??0));
       return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision};
     }finally{lock.current=false;}
   }
@@ -320,6 +331,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="stok-plani"&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onSupply={saveSupply}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="satis-fiyatlari"&&<SalePrices cards={direct.products} listings={stocked.flatMap(c=>c.products)} market={client.market} save={savePrice}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}

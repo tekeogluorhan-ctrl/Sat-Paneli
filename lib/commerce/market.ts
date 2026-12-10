@@ -359,6 +359,16 @@ function mostCommon<T>(values: T[]): T | null {
   return best;
 }
 
+/** Kartta yazan her ölçü boyutu teklif başlığında tek değerle ve eşdeğer anahtarla geçmeli. */
+function cardMeasureReason(d: Draft, wanted: Map<string, Measure[]>): string | null {
+  const own = byDimension(measuresOf(d.title));
+  for (const [dim, values] of wanted) {
+    const found = own.get(dim) ?? [], keys = new Set(found.map(m => m.key));
+    if (keys.size === 1 && values.some(w => keys.has(w.key))) continue;
+    return keys.size === 1 && !values.some(w => w.value === null) && !found.some(m => m.value === null) ? "Farklı ölçü" : "Ölçü doğrulanamadı";
+  }
+  return null;
+}
 function variantReason(d: Draft, reference: MarketReference): string | null {
   if (reference.storage && d.storage !== reference.storage) return d.storage ? "Farklı depolama kapasitesi" : "Depolama kapasitesi doğrulanamadı";
   if (!reference.storage && d.storage) return "Depolama kapasitesi doğrulanamadı";
@@ -376,6 +386,11 @@ function variantReason(d: Draft, reference: MarketReference): string | null {
 // Mouse Pad" → pad, "Cezve Sapı Yedek Parça" → sap, "İçin Cezve Seti" → set. Baştaki sıfat veya ortak ürün sözcüğü
 // ("kablosuz", "kahve") türü kanıtlamaz. Model kodunun başlıkta geçmesi tür kanıtı değildir.
 const foldText = (text: string) => lower(text).normalize("NFC").replace(/[çğıöşü]/g, c => fold[c]);
+/**
+ * Karşılaştırma metni: Türkçe büyük/küçük harf kurallarıyla küçültülür (İ → i, I → ı), Türkçe harfler sadeleştirilir
+ * (ı → i, ş → s …) ve kalan birleşik işaretler atılır. "İLETİŞİM", "ILETISIM" ve "iletişim" aynı metne iner.
+ */
+export const plainText = (text: string) => foldText(text.normalize("NFC")).normalize("NFD").replace(/\p{M}/gu, "");
 const partMarkers = new Set(["yedek", "yedegi", "aksesuar", "aksesuari", "aksesuarlari", "spare", "replacement"]);
 const compatMarkers = new Set(["uyumlu", "compatible", "icin"]);
 const partFillers = new Set(["parca", "parcasi", "parcalari", "part", "parts", "ile"]);
@@ -468,7 +483,14 @@ const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace
  * Referans kapasite önce sorgudan, yoksa doğrulanmış tekliflerin en sık değerinden gelir. Kazanan yalnızca kesin
  * eşleşen, TRY, fiyatı ve kargosu bilinen tekliflerden seçilir.
  */
-export function compareOffers(query: string, kind: "text" | "barcode", drafts: Draft[]): {
+/**
+ * Karşılaştırma referansı fiziki karttan (#98 piyasa özeti): paket adedi, depolama kapasitesi, ürün durumu ve ölçüler
+ * tekliflerin çoğunluğundan değil kartın adından gelir (adda yoksa tek adet, kapasitesiz, yeni). Kartta yazan her ölçü
+ * boyutu teklifte tek ve eşdeğer değerle (500 ml = 0,5 L) yazılmalıdır; ölçüsü eksik, farklı veya çelişkili teklif
+ * kesin eşleşme sayılmaz. Barkod/model, para birimi ve kargo kuralları değişmez.
+ */
+export type CardReference = { name: string };
+export function compareOffers(query: string, kind: "text" | "barcode", drafts: Draft[], card?: CardReference): {
   offers: MarketOffer[]; winnerId: string | null; reference: MarketReference; modelCheck: ModelCheck; alternatives: MarketAlternative[];
 } {
   // Sorgudaki parça ifadesi ("yedek", "aksesuar", "uyumlu") aramanın parça araması olduğunu söyler; parça ifadesi
@@ -547,6 +569,18 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
       for (const d of drafts) if (reasons.get(d) === null) { suggest(partQuery(types.get(d)!.head!)); reasons.set(d, "Parça türü seçilmedi"); }
     }
   }
+  const cardMeasures = card ? byDimension(measuresOf(card.name)) : null;
+  const productId = kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null;
+  const cardReference: MarketReference | null = card && cardMeasures ? {
+    storage: storageOf(card.name), measures: [...cardMeasures.values()].flat().map(m => m.text), pack: packOf(card.name),
+    condition: conditionOf(card.name), productId,
+  } : null;
+  // Kartın bilinen varyantıyla uyuşmayan teklif, kartta eksik olan ölçüyü belirlemek için kullanılamaz.
+  if (cardReference && cardMeasures) {
+    for (const d of drafts) {
+      if (reasons.get(d) === null) reasons.set(d, variantReason(d, cardReference) ?? cardMeasureReason(d, cardMeasures));
+    }
+  }
   // Sorguda olmayan ölçüler: aynı modelin teklifleri bir ölçüde çelişiyorsa (43/55/65 inç) ya da ekran 10 inç ve
   // üzeriyse (TV, monitör, dizüstü, tablet aynı adla farklı boyutta satılır) bu ölçüler varyanttır. Varyant ölçülerinin
   // hepsi tek değerle yazılmış teklifler aynı imzada toplanır; kaynakta gerçekten bulunan en kalabalık imza (eşitlikte
@@ -555,11 +589,21 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
   const matched = drafts.filter(d => reasons.get(d) === null);
   const measured = new Map(matched.map(d => [d, byDimension(measuresOf(d.title))]));
   const referenceMeasures = [...queryMeasures.values()].map(list => list[0].text);
-  const variantDims = [...new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))].filter(dim => !queryMeasures.has(dim) && dim !== "mm" &&
+  const variantDims = [...new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))].filter(dim => !queryMeasures.has(dim) && !cardMeasures?.has(dim) && dim !== "mm" &&
     (new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key))).size > 1 ||
       (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(largeScreen)))))
     .sort((a, b) => Number(b === "inç") - Number(a === "inç") || a.localeCompare(b));
-  if (variantDims.length) {
+  if (cardReference) {
+    // Kartta yazmayan varyant ölçüsü uygun tekliflerde tek değerde birleşmeli. Ölçüsüz teklif o değeri doğrulamaz.
+    for (const dim of variantDims) {
+      const keys = new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key)));
+      for (const d of matched) {
+        if (reasons.get(d)) continue;
+        if (keys.size > 1) reasons.set(d, "Ölçü ürün kaydında yok; teklifler farklı ölçüde");
+        else if (!measured.get(d)!.has(dim)) reasons.set(d, "Ölçü doğrulanamadı");
+      }
+    }
+  } else if (variantDims.length) {
     const groups = new Map<string, { offers: Draft[]; measures: Measure[] }>();
     for (const d of matched) {
       const picked = variantDims.map(dim => measured.get(d)!.get(dim) ?? []);
@@ -578,14 +622,14 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     if (chosen) referenceMeasures.push(...chosen.measures.map(m => m.text));
   }
   const candidates = drafts.filter(d => reasons.get(d) === null);
-  const reference: MarketReference = {
+  const reference: MarketReference = cardReference ?? {
     storage: storageOf(query) ?? mostCommon(candidates.map(d => d.storage)) ?? null,
     measures: referenceMeasures,
     // Sorguda paket adedi yoksa tek adet karşılaştırılır; tek adet teklif yoksa en sık paket adedi.
     pack: /\d\s*['’]?\s*(li|lı|lu|lü|adet|paket)(?![\p{L}\p{N}])/iu.test(query) ? packOf(query)
       : candidates.some(d => d.pack === 1) ? 1 : mostCommon(candidates.map(d => d.pack)) ?? 1,
     condition: conditionOf(query),
-    productId: kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null,
+    productId,
   };
   const offers = drafts.map((d): MarketOffer => {
     // Önce model/barkod/ölçü gerekçesi; yoksa varyant (kapasite, paket, durum) denetlenir.

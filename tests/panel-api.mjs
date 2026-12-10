@@ -11,6 +11,7 @@ const stockWrites=[], stockBatches=new Map();
 const orderDetailRequests=[];
 const marketRequests=[];
 const serpApiKey="serpapi-test-key";
+const ev207={code:"8690000000207",mode:"ok",holds:[],rows:[]};
 const mf = new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root,
@@ -24,6 +25,16 @@ const mf = new Miniflare({
       if(q==="kota")return Response.json({error:"Your account has run out of searches."},{status:429});
       if(q==="kesinti")return new Response("Internal Server Error",{status:500});
       if(q==="bos sonuc")return Response.json({search_metadata:{status:"Success"},error:"Google hasn't returned any results for this query."});
+      // #98 Satış fiyatları: kartın barkoduyla ürün yenilemesi; mod ve bekletme testten değiştirilir.
+      if(q===ev207.code){
+        if(ev207.mode==="quota")return Response.json({error:"Your account has run out of searches."},{status:429});
+        // Satırlar istek geldiği anda alınır; bekletilen yanıt sonradan değişen satırları görmez.
+        const rows=ev207.rows.map((r,i)=>({position:i+1,title:"Taş seramik kupa EV-207",product_id:"k"+i,extensions:["Barkod "+ev207.code],
+          link:"https://magaza"+(i+1)+".example/ev-207",...r}));
+        const hold=ev207.holds.shift();
+        if(hold)await hold;
+        return Response.json({search_metadata:{status:"Success"},shopping_results:rows});
+      }
       if(q?.startsWith("Arçelik TKM 3341")){
         const row=(position,source,price,shown,title,delivery)=>({position,title,product_id:"t"+position,source,price:shown,extracted_price:price,delivery});
         return Response.json({search_metadata:{status:"Success",processed_at:"2026-12-02 04:30:00 UTC"},shopping_results:[
@@ -486,6 +497,13 @@ try {
   assert.equal(stockWrites.length,2);
   assert.equal((await direct(stockUser)).result.panel.products[0].quantity,expected);
   assert.deepEqual([...shopFixtures.values()].map(shop=>shop.quantity),[expected,expected]);
+  // #98: satış fiyatı düzenlemesi stok senkronu tetiklemez; adet, mağaza stoğu ve senkron durumu aynı kalır.
+  const pricedShared=(await direct(stockUser)).result.panel.products[0];
+  assert.equal((await direct(stockUser,{action:"set-price",id:pricedShared.id,revision:pricedShared.revision,price:15000})).status,200);
+  const afterPrice=(await direct(stockUser)).result.panel;
+  assert.deepEqual([afterPrice.products[0].price,afterPrice.products[0].quantity],[150,expected]);
+  assert.deepEqual((await stockJob(stockUser)).result.stores.map(shop=>shop.state),["matched","matched"],"fiyat kaydı senkron başlatmaz");
+  assert.equal(stockWrites.length,2,"fiyat kaydı mağazaya stok yazmaz");
 
   const zeroSale={...physicalSale,id:crypto.randomUUID(),lines:[{...physicalSale.lines[0],units:expected}]};
   assert.equal((await direct(stockUser,zeroSale)).status,200);
@@ -730,7 +748,198 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  // #98 Satış fiyatları: satış fiyatı komutu, piyasa özeti, ürün yenilemesi, kullanıcı ayrımı ve geciken yanıtlar.
+  {
+    const seller="price-qa-seller", rival="price-qa-rival";
+    const card={action:"add-product",id:crypto.randomUUID(),sku:"EV-207",name:"Taş seramik kupa EV-207",barcode:ev207.code,quantity:24,price:79990,unitCost:21000};
+    assert.equal((await direct(seller,card)).status,200);
+    const read=async user=>(await direct(user)).result.panel.products.find(p=>p.id===card.id);
+    const first=await read(seller);
+    assert.deepEqual([first.price,first.quantity],[799.9,24]);
+    // Fiyat düzenleme: yeni revizyon yanıtta; stok değişmez; eski revizyon 409; başka kullanıcı yazamaz.
+    const priced=await direct(seller,{action:"set-price",id:card.id,revision:first.revision,price:77990});
+    assert.equal(priced.status,200,JSON.stringify(priced.result));
+    const second=await read(seller);
+    assert.deepEqual([second.price,second.quantity,priced.result.revision],[779.9,24,second.revision]);
+    assert.equal((await direct(seller,{action:"set-price",id:card.id,revision:first.revision,price:70000})).status,409);
+    assert.equal((await direct(rival,{action:"set-price",id:card.id,revision:second.revision,price:1})).status,409);
+    assert.equal((await read(seller)).price,779.9);
+    // Fiziki doğrudan satış 1 adet düşer; satır fiyatı satışta kalır, kart fiyatı değişmez.
+    const sale={action:"sell",id:crypto.randomUUID(),source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",date:new Date().toISOString().slice(0,10),
+      lines:[{productId:card.id,units:1,price:77990,vatBp:2000,unitCost:null}]};
+    const sold=await direct(seller,sale);
+    assert.equal(sold.status,200,JSON.stringify(sold.result));
+    assert.deepEqual([(await read(seller)).quantity,(await read(seller)).price],[23,779.9]);
+    const third=await read(seller);
+    await direct(seller,{action:"set-price",id:card.id,revision:third.revision,price:76990});
+    const order=(await direct(seller)).result.panel.orders.find(o=>o.id===sale.id);
+    assert.equal(order.lines[0].shippedValue,77990,"geçmiş satış yeniden fiyatlanmaz");
+
+    // Liste okuması sağlayıcıya gitmez; ilk kontrolden önce özet yok.
+    const calls=marketRequests.length;
+    assert.deepEqual((await market(seller)).result,{checks:[]});
+    assert.equal((await market(null)).status,401);
+    assert.equal(marketRequests.length,calls,"liste açılışı canlı arama yapmaz");
+    // Senaryo 3: 719 + 30 = 749, 760 + 0, kargosu bilinmeyen 690, farklı varyant 599, USD → ₺749.
+    ev207.rows=[{source:"Mağaza A",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo"},{source:"Mağaza B",price:"₺760,00",extracted_price:760,delivery:"Ücretsiz kargo"},
+      {source:"Mağaza C",price:"₺690,00",extracted_price:690},{source:"Mağaza D",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Taş seramik kupa EV-207 6'lı set"},
+      {source:"Shop E",price:"$20.00",extracted_price:20,delivery:"Free shipping"}];
+    const refreshed=await market(seller,{productId:card.id});
+    assert.equal(refreshed.status,200,JSON.stringify(refreshed.result));
+    assert.equal(marketRequests.at(-1).q,ev207.code,"yenileme kartın barkoduyla");
+    const c1=refreshed.result.check;
+    assert.deepEqual([c1.status,c1.total,c1.price,c1.shipping,c1.seller,c1.link],["found",74900,71900,3000,"Mağaza A","https://magaza1.example/ev-207"]);
+    assert.deepEqual((await market(seller)).result.checks,[c1],"yenilemeden sonra da aynı değer");
+    assert.ok(!JSON.stringify((await market(seller)).result).includes(serpApiKey));
+    // Başka kullanıcı kartı yenileyemez ve özeti okuyamaz.
+    const before=marketRequests.length;
+    assert.equal((await market(rival,{productId:card.id})).status,404);
+    assert.deepEqual((await market(rival)).result,{checks:[]});
+    assert.equal(marketRequests.length,before,"başka kullanıcının kartı sağlayıcıya gitmez");
+    // Kota: önceki sonuç korunur ve yanıtta döner.
+    ev207.mode="quota";
+    const quota=await market(seller,{productId:card.id});
+    assert.deepEqual([quota.status,quota.result.code,quota.result.check],[429,"quota",c1]);
+    assert.deepEqual((await market(seller)).result.checks,[c1]);
+    ev207.mode="ok";
+    // Bağımsız sorgu kartın özetine yazılmaz; Kendi ürünüm (kartın barkodu) yazılır.
+    ev207.rows=[{source:"Mağaza B",price:"₺760,00",extracted_price:760,delivery:"Ücretsiz kargo"}];
+    const free=await market(seller,{query:"iphone 15 128gb",productId:card.id});
+    assert.equal(free.status,200); assert.equal(free.result.check,undefined);
+    assert.deepEqual((await market(seller)).result.checks,[c1]);
+    const own=await market(seller,{query:ev207.code,productId:card.id});
+    assert.deepEqual([own.result.check.total,own.result.check.seller],[76000,"Mağaza B"]);
+    // Kendi ürünüm ad araması doğrulanmış bağ kurmazsa (model kodu olmayan genel ad) kayıtlı sonucu silmez.
+    const plain={action:"add-product",id:crypto.randomUUID(),sku:"EV-208",name:"Hasır sepet",barcode:ev207.code,quantity:3,price:30000,unitCost:null};
+    assert.equal((await direct(seller,plain)).status,200);
+    ev207.rows=[{source:"Mağaza A",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo",title:"Hasır sepet"}];
+    const plainFound=(await market(seller,{productId:plain.id})).result.check;
+    assert.deepEqual([plainFound.status,plainFound.total],["found",74900],JSON.stringify(plainFound));
+    const vague=await market(seller,{query:"Hasır sepet",productId:plain.id});
+    assert.equal(vague.status,200);
+    assert.deepEqual(vague.result.check,plainFound,"genel ad araması (doğrulanmamış bağ) kayda yazılmaz");
+    // Doğrulanmış teklif kalmadı → "none" ve kontrol zamanı.
+    ev207.rows=[{source:"Mağaza C",price:"₺690,00",extracted_price:690}];
+    const none=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([none.status,none.total,none.seller],["none",null,null]);
+    assert.ok(none.checkedAt>=c1.checkedAt);
+    // Geciken iki yanıt: önce başlayan A bekletilir, sonra başlayan B önce biter; A geç gelince B'nin üzerine yazmaz.
+    let release;
+    ev207.holds.push(new Promise(r=>{release=r;}));
+    ev207.rows=[{source:"Eski Mağaza",price:"₺700,00",extracted_price:700,delivery:"Ücretsiz kargo"}];
+    const slow=market(seller,{productId:card.id});
+    while(!marketRequests.length||marketRequests.at(-1).q!==ev207.code||ev207.holds.length)await new Promise(r=>setTimeout(r,10));
+    await new Promise(r=>setTimeout(r,20));
+    const rowsForB=[{source:"Yeni Mağaza",price:"₺720,00",extracted_price:720,delivery:"Ücretsiz kargo"}];
+    ev207.rows=rowsForB;
+    const fast=await market(seller,{productId:card.id});
+    assert.equal(fast.result.check.seller,"Yeni Mağaza");
+    release();
+    const late=await slow;
+    assert.equal(late.status,200);
+    assert.equal(late.result.check.seller,"Yeni Mağaza","geç gelen eski yanıt yeni kontrolü ezmez");
+    assert.equal((await market(seller)).result.checks.find(c=>c.productId===card.id).seller,"Yeni Mağaza");
+    assert.equal((await market(seller)).result.checks.find(c=>c.productId===plain.id).total,74900,"diğer kart değişmez");
+
+    // İnceleme 4873690762: tekli kartta yalnız aynı barkodlu altılı set → doğrulanmış teklif yok; daha ucuz set + tekli → tekli.
+    const six={source:"Setçi",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Taş seramik kupa EV-207 6'lı set"};
+    ev207.rows=[six];
+    const onlySix=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([onlySix.status,onlySix.total,onlySix.price,onlySix.seller,onlySix.link],["none",null,null,null,null],JSON.stringify(onlySix));
+    ev207.rows=[six,{source:"Mağaza A",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo"}];
+    const single=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([single.status,single.total,single.price,single.shipping,single.seller,single.link],
+      ["found",74900,71900,3000,"Mağaza A","https://magaza2.example/ev-207"],JSON.stringify(single));
+
+    // İnceleme 4873690780: sentetik kişisel veri ve kimlik bilgisi D1 kaydına ve toplu okuma yanıtına geçmez; ham sorgu saklanmaz.
+    ev207.rows=[{source:"Ayşe Yılmaz ayse.yilmaz@example.test 0532 123 45 67",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo",
+      link:"https://magaza.example/urun/ev-207-p-123?email=ayse.yilmaz%40example.test&token=gizli-oturum#tel=05321234567"}];
+    const clean=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([clean.status,clean.total,clean.seller,clean.link],["found",74900,"Ayşe Yılmaz","https://magaza.example/urun/ev-207-p-123"]);
+    const stored=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,card.id).first();
+    assert.equal("query" in stored,false,"ham sorgu sütunu yok");
+    const listed=(await market(seller)).result;
+    assert.equal(Object.hasOwn(listed.checks[0],"query"),false);
+    const dirty=["@","example.test","0532","123 45 67","token","gizli","tel=",serpApiKey];
+    for(const [where,text] of [["D1",JSON.stringify(stored)],["GET /api/market",JSON.stringify(listed)]])
+      for(const bad of dirty)assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
+    // Barkodsuz kartın adı (kişisel veri içerebilir) özet kaydına yazılmaz.
+    const named={action:"add-product",id:crypto.randomUUID(),sku:"EV-209",name:"Ayşe Hanım için hediye kupa",barcode:"",quantity:1,price:10000,unitCost:null};
+    assert.equal((await direct(seller,named)).status,200,"barkodsuz kart");
+    const namedCheck=await market(seller,{productId:named.id});
+    assert.equal(namedCheck.status,200,JSON.stringify(namedCheck.result));
+    const namedRow=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,named.id).first();
+    assert.ok(namedRow,"barkodsuz kartın özeti yazıldı");
+    assert.equal(JSON.stringify(namedRow).includes("Ayşe"),false,"kart adı özette yok");
+
+    // İnceleme 4874391211: kartta yazan ölçü (500 ml) teklifte eşdeğer değerle doğrulanmalı; ölçüsüz teklif sayılmaz.
+    const termos={action:"add-product",id:crypto.randomUUID(),sku:"TR-123",name:"Termos X123 500 ml",barcode:ev207.code,quantity:5,price:90000,unitCost:null};
+    assert.equal((await direct(seller,termos)).status,200);
+    const bare={source:"Ucuz Mağaza",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Termos X123"};
+    ev207.rows=[bare];
+    const bareOnly=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([bareOnly.status,bareOnly.total,bareOnly.seller],["none",null,null],JSON.stringify(bareOnly));
+    ev207.rows=[bare,{source:"Doğru Mağaza",price:"₺720,00",extracted_price:720,delivery:"+₺29,00 kargo",title:"Termos X123 0,5 L"}];
+    const litre=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([litre.status,litre.total,litre.seller,litre.link],["found",74900,"Doğru Mağaza","https://magaza2.example/ev-207"],JSON.stringify(litre));
+    // Kendi ürünüm araması (kartın barkodu) aynı kuralla yazar.
+    ev207.rows=[bare];
+    const ownBare=await market(seller,{query:ev207.code,productId:termos.id});
+    assert.equal(ownBare.result.check.status,"none","Kendi ürünüm de ölçüsüz teklifi saymaz");
+
+    // İnceleme 4874391227: varyant referansı karttan; çoğunluk 55 inç olsa da 43 inç kartın özeti 43 inç tekliften.
+    const tv={action:"add-product",id:crypto.randomUUID(),sku:"TV-43",name:"Televizyon T5 43 inç",barcode:ev207.code,quantity:2,price:1500000,unitCost:null};
+    assert.equal((await direct(seller,tv)).status,200);
+    ev207.rows=[{source:"Mağaza 55a",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Televizyon T5 55 inç"},
+      {source:"Mağaza 55b",price:"₺630,00",extracted_price:630,delivery:"Ücretsiz kargo",title:"Televizyon T5 55 inç"},
+      {source:"Mağaza 43",price:"₺749,00",extracted_price:749,delivery:"Ücretsiz kargo",title:"Televizyon T5 43 inç"}];
+    const tvRow=await market(seller,{productId:tv.id});
+    assert.deepEqual(tvRow.result.result.reference.measures,["55 inç"],"genel sonuç çoğunluk ölçüsünü korur");
+    const tvCheck=tvRow.result.check;
+    assert.deepEqual([tvCheck.status,tvCheck.total,tvCheck.seller,tvCheck.link],["found",74900,"Mağaza 43","https://magaza3.example/ev-207"],JSON.stringify(tvCheck));
+    const tvOwn=await market(seller,{query:ev207.code,productId:tv.id});
+    assert.deepEqual([tvOwn.result.check.total,tvOwn.result.check.seller],[74900,"Mağaza 43"],"Kendi ürünüm aynı özet kuralı");
+
+    // İnceleme 4874391234: satıcı alanındaki fiziki adres ve bağlantı yolundaki iletişim bilgisi D1'e ve toplu okumaya geçmez.
+    ev207.rows=[{source:"Örnek Mağaza · Atatürk Mahallesi, İsmet İnönü Caddesi No: 12 Daire: 4",price:"₺720,00",extracted_price:720,
+      delivery:"+₺29,00 kargo",title:"Termos X123 500 ml",link:"https://magaza.example/urun/termos-x123/iletisim/05321234567"}];
+    const addressed=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([addressed.status,addressed.total,addressed.seller,addressed.link],["found",74900,"Örnek Mağaza",null],JSON.stringify(addressed));
+    const addressRow=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,termos.id).first();
+    const addressList=(await market(seller)).result;
+    assert.equal(addressRow.seller,"Örnek Mağaza"); assert.equal(addressRow.link,null);
+    for(const [where,text] of [["D1",JSON.stringify(addressRow)],["GET /api/market",JSON.stringify(addressList)]])
+      for(const bad of ["Atatürk","İnönü","Mahallesi","Daire","No: 12","iletisim","0532"])assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
+
+    // İnceleme 4874559289: ölçüsüz kartta çelişen 55/43 inç tekliflerden fiyat seçilmez; 43 inç kart ₺599 teklifi bulur.
+    const t500={action:"add-product",id:crypto.randomUUID(),sku:"TV-500",name:"Televizyon T500",barcode:ev207.code,quantity:1,price:1200000,unitCost:null};
+    const t500s={action:"add-product",id:crypto.randomUUID(),sku:"TV-500-43",name:"Televizyon T500 43 inç",barcode:ev207.code,quantity:1,price:1100000,unitCost:null};
+    assert.equal((await direct(seller,t500)).status,200); assert.equal((await direct(seller,t500s)).status,200);
+    ev207.rows=[{source:"Mağaza 55a",price:"₺800,00",extracted_price:800,delivery:"Ücretsiz kargo",title:"Televizyon T500 55 inç"},
+      {source:"Mağaza 55b",price:"₺830,00",extracted_price:830,delivery:"Ücretsiz kargo",title:"Televizyon T500 55 inç"},
+      {source:"Mağaza 43",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Televizyon T500 43 inç"}];
+    const t500Row=await market(seller,{productId:t500.id});
+    assert.deepEqual(t500Row.result.result.reference.measures,["55 inç"],"genel sonuç değişmez");
+    assert.deepEqual([t500Row.result.check.status,t500Row.result.check.total],["none",null],JSON.stringify(t500Row.result.check));
+    const t500Own=await market(seller,{query:ev207.code,productId:t500.id});
+    assert.equal(t500Own.result.check.total,null,"Kendi ürünüm de çelişen ölçüden fiyat seçmez");
+    const t500sCheck=(await market(seller,{productId:t500s.id})).result.check;
+    assert.deepEqual([t500sCheck.status,t500sCheck.total,t500sCheck.seller,t500sCheck.link],["found",59900,"Mağaza 43","https://magaza3.example/ev-207"],JSON.stringify(t500sCheck));
+
+    // İnceleme 4874559305: Türkçe büyük harfli adres ve URL kodlu /İLETİŞİM yolu D1'e ve toplu okumaya geçmez; ad korunur.
+    ev207.rows=[{source:"Örnek Mağaza · ATATÜRK MAHALLESİ, İSMET İNÖNÜ CADDESİ, DAİRE 4",price:"₺720,00",extracted_price:720,
+      delivery:"+₺29,00 kargo",title:"Termos X123 500 ml",link:"https://magaza.example/urun/termos-x123/%C4%B0LET%C4%B0%C5%9E%C4%B0M"}];
+    const upper=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([upper.status,upper.total,upper.seller,upper.link],["found",74900,"Örnek Mağaza",null],JSON.stringify(upper));
+    const upperRow=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,termos.id).first();
+    const upperList=(await market(seller)).result;
+    assert.deepEqual([upperRow.seller,upperRow.link],["Örnek Mağaza",null]);
+    assert.deepEqual(upperList.checks.filter(c=>c.productId===termos.id).map(c=>[c.seller,c.link]),[["Örnek Mağaza",null]]);
+    for(const [where,text] of [["D1",JSON.stringify(upperRow)],["GET /api/market",JSON.stringify(upperList)]])
+      for(const bad of ["ATATÜRK","MAHALLES","İNÖNÜ","CADDES","DAİRE","%C4%B0LET","İLETİŞİM","iletisim"])assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
+  }
+
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98)");
 } finally {
   await mf.dispose();
 }
