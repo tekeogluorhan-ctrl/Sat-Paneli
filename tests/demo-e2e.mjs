@@ -858,21 +858,29 @@ async function run(label, options) {
   await page.getByRole("heading", {name: "Dönem karşılaştırması"}).waitFor();
   const periodSummary = page.locator("section[aria-labelledby='donemler-ozet']");
   await periodSummary.waitFor();
-  const summaryRows = await periodSummary.locator("tbody tr").allTextContents();
-  log(summaryRows.length === 8 && /^Net satış₺/.test(squash(summaryRows[2])) && /Komisyon sonrası kâr₺[\d.,]+\d+ \/ \d+ satır/.test(squash(summaryRows[6])),
-    tag + "Dönemler: Son 30 gün özeti, net satış ve kâr kapsamı " + squash(summaryRows[2]).slice(0, 60));
+  // #87: "Bu dönem / Önceki dönem"; varsayılan dört ölçü, sipariş ve maliyet kalemleri "Maliyet dökümü" açılırında; hücre notu yok.
+  const summaryRows = (await periodSummary.locator(".insight-scroll").first().locator("tbody th").allTextContents()).map(squash);
+  const breakdownBox = periodSummary.locator("details.insight-breakdown");
+  const breakdownClosed = !(await breakdownBox.evaluate(d => d.open));
+  await breakdownBox.locator("summary").click();
+  const breakdownRows = (await breakdownBox.locator("tbody th").allTextContents()).map(squash);
+  log(JSON.stringify(summaryRows) === JSON.stringify(["Net satış", "Net kâr", "Marj", "Net adet"]) && breakdownClosed
+    && JSON.stringify(breakdownRows) === JSON.stringify(["Sipariş", "Ürün maliyeti", "Satıcı kargosu", "Komisyon"]),
+    tag + "Dönemler: 4 ölçü " + JSON.stringify(summaryRows) + ", Maliyet dökümü kapalı başlar " + JSON.stringify(breakdownRows));
+  const periodHeads = (await periodSummary.locator("thead th").allTextContents()).map(squash);
+  log(!/Dönem A|Dönem B/.test(await text(".insight")) && periodHeads.includes("Bu dönem") && periodHeads.includes("Önceki dönem")
+    && await periodSummary.locator("td small").count() === 0, tag + "Dönemler: 'Dönem A' yok, başlıklar Bu dönem / Önceki dönem, hücre notu yok");
   log(/Geçmiş başlangıcı:/.test(await text(".insight-controls")), tag + "Dönemler: geçmiş başlangıcı ve 14 gün notu");
-  // Veri tamlığı rozeti (#74): biçim her görünümde aynı; sayı tablonun "x / y satır" notuyla aynı, yüzde aşağı yuvarlanır.
   const badgeFor = (label, known, total) => known === total ? label + " tam" : label + " %" + Math.floor(100 * known / total) + " tam · " + (total - known) + " satır eksik · Tamamla";
   const ratio = (t) => { const m = (t ?? "").match(/(\d+) \/ (\d+) satır/); return m ? [Number(m[1]), Number(m[2])] : null; };
-  const profitRow = periodSummary.locator("tbody tr").filter({hasText: "Komisyon sonrası kâr"});
-  const ratioA = ratio(await text(profitRow.locator("td[data-label='Dönem A'] small"))), ratioB = ratio(await text(profitRow.locator("td[data-label='Dönem B'] small")));
+  // Veri tamlığı rozeti (#74, #87): tabloda tek rozet; biçim her görünümde aynı. Tam geçmişte kapsam satırı yazılmaz.
   const periodBadges = (await periodSummary.locator(".completeness").allTextContents()).map(squash);
-  log(!!ratioA && !!ratioB && JSON.stringify(periodBadges) === JSON.stringify([badgeFor("Dönem A kâr verisi", ...ratioA), badgeFor("Dönem B kâr verisi", ...ratioB)]),
-    tag + "Dönemler: veri tamlığı rozetleri " + JSON.stringify(periodBadges));
+  log(periodBadges.length === 1 && /^Kâr verisi (tam|%\d+ tam · \d+ satır eksik · Tamamla)$/.test(periodBadges[0])
+    && (await periodSummary.locator(".insight-coverage").count() === 0 || !/Tam geçmiş/.test(await text(periodSummary.locator(".insight-coverage")))),
+    tag + "Dönemler: tek veri tamlığı rozeti " + JSON.stringify(periodBadges));
   log(await page.locator("section[aria-labelledby='donemler-magaza'] tbody tr").count() >= 2, tag + "Dönemler: kanal ve mağaza kırılımı");
   await page.getByRole("combobox", {name: "Dönem seçimi"}).selectOption("last-month");
-  await periodSummary.locator(".insight-coverage").getByText(/Tam geçmiş|Kısmi geçmiş/).first().waitFor();
+  await page.locator("section[aria-labelledby='donemler-urun'] tbody tr").first().waitFor();
   log(await page.locator("section[aria-labelledby='donemler-urun'] tbody tr").count() >= 1, tag + "Dönemler: Geçen ay / Önceki ay, kârı değişen ürünler");
   await page.getByRole("combobox", {name: "Dönem seçimi"}).selectOption("custom");
   const dateInputs = page.locator(".insight-dates input[type=date]");
@@ -898,6 +906,13 @@ async function run(label, options) {
   await channelTotals.locator("tbody tr").first().waitFor();
   const totalNames = (await channelTotals.locator("tbody th").allTextContents()).map(squash);
   log(totalNames.some(n => /Trendyol/.test(n)) && totalNames.some(n => /Hepsiburada/.test(n)), tag + "Kanallar: kanal toplamları " + JSON.stringify(totalNames));
+  // #87: hücre notu yok; telefonda kanal kartı 5 alan, ürün kartı 2 alan; masaüstünde bütün sütunlar.
+  const visibleLabels = (row) => row.locator("td").evaluateAll(tds => tds.filter(td => td.offsetParent !== null).map(td => td.dataset.label));
+  const totalLabels = await visibleLabels(channelTotals.locator("tbody tr").first());
+  const skuLabels = await visibleLabels(page.locator("section[aria-labelledby='kanallar-urun'] article.insight-sku tbody tr").first());
+  log(await channelTotals.locator("td small").count() === 0 && (mobile
+    ? JSON.stringify(totalLabels) === JSON.stringify(["Net adet", "Net satış", "Kâr", "Marj", "İade"]) && JSON.stringify(skuLabels) === JSON.stringify(["Birim net kâr", "Marj"])
+    : totalLabels.length === 7 && skuLabels.length === 7), tag + "Kanallar kartları: kanal " + JSON.stringify(totalLabels) + " · ürün " + JSON.stringify(skuLabels));
   const skuCards = page.locator("section[aria-labelledby='kanallar-urun'] article.insight-sku");
   const scopeChips = page.getByRole("group", {name: "Ürün kapsamı"});
   const multiCount = Number((await text(scopeChips.getByRole("button", {name: /^Birden çok/}))).match(/(\d+)$/)?.[1]);
@@ -972,6 +987,9 @@ async function run(label, options) {
   const totalReturned = Number(returnLine.match(/İade:\s*(\d+) \//)?.[1]);
   log("Trendyol" in storeRates && "Hepsiburada" in storeRates && /Genel iade oranı: %/.test(returnLine) && totalShipping === storeShipping && totalShipping < 0
     && totalReturned === storeReturned && totalReturned > 0, tag + "İadeler: mağaza ortalamaları ve genel oran; kargo zararı ve iade adedi toplamları tutarlı " + JSON.stringify([storeRates, totalShipping, totalReturned]));
+  const returnLabels = await visibleLabels(storeRows.first());
+  log(mobile ? JSON.stringify(returnLabels) === JSON.stringify(["İade adedi", "İade oranı", "İade kargo zararı"]) : returnLabels.length === 6,
+    tag + "İadeler kartı: " + JSON.stringify(returnLabels));
   const returnScope = page.getByRole("group", {name: "İade kapsamı"});
   const returnRows = page.locator("section[aria-labelledby='iadeler-urun'] tbody tr");
   const returnChip = async (name) => Number((await text(returnScope.getByRole("button", {name: new RegExp("^" + name)}))).match(/(\d+)$/)?.[1]);

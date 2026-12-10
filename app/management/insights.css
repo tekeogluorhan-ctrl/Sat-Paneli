@@ -88,3 +88,8 @@
 /* #86: Tedarik maliyeti sekmesinin başında zarar eden ilan özeti. */
 .replacement-alert {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0;padding:10px 12px;border-radius:10px;background:#fff6e8;color:#79551e;font-size:.88rem}
 .replacement-alert b {color:#5d3f10}
+/* #87: telefonda kartta gösterilmeyen sütunlar (tablo yapısı ve erişilebilir başlıklar değişmez). */
+@media (max-width:760px){ .insight-table .desk-only {display:none} }
+/* #87: Dönemler maliyet dökümü açılırı. */
+.insight-breakdown > summary {cursor:pointer;font-size:.86rem;font-weight:650;color:var(--accent, #5b3fd0);padding:4px 0}
+.insight-breakdown[open] > summary {margin-bottom:8px}

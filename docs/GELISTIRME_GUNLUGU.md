@@ -697,6 +697,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok ve tedarik (#86)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #91 (#85), #90 (#84), #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Fiyat ve süre aynı anda değişince iki ayrı kayıt yapılır; ikincisi başarısızsa ilki kalır (pencere bunu yazar).
+
+## 2026-12-06 · #87 Dönemler, Kanallar, İadeler sadeleştirme · PR #93 · Yazan: Claude
+- Ne değişti:
+  - Dönemler "Bu dönem / Önceki dönem"; özet 4 ölçü (Net satış, Net kâr, Marj, Net adet), sipariş ve maliyet kalemleri "Maliyet dökümü" açılırında; iki rozet yerine tek rozet.
+  - Kanallar ve İadeler'de hücre altı kapsam notları kalktı; "Tam geçmiş" yalnız eksikse görünür. Telefonda Kanallar kanal kartı 5, ürün kartı 2, İadeler kartı 3 alan.
+  - Testler: demo E2E ölçü ve döküm, başlıklar, tek rozet, hücre notu yok, telefon/masaüstü görünen alanlar (1280 ve 360 px). Hesap kodu değişmediği için yeni birim testi yok.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Dönemler, Kanallar ve İadeler sadeleştirme (#87)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #92 (#86), #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -791,4 +800,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `setReplacementCost` ve `setLeadTime` kendi `UPDATE … RETURNING` revizyonunu döner; `/api/direct-sales` bu değeri yanıtta ayrı `revision` alanıyla verir (panel ve diğer komutların yanıtı değişmez). Statik demo arka ucu aynı alanı döner.
   - İstemci (`writtenRevision`) revizyonu yanıttaki panelden değil bu alandan alır; alan yoksa hata verir.
   - Testler: `tests/insights.test.ts` ilk yazma r1, panel okumasından önce dış süre 15 gün (r2): ikinci yazma r1 ile 409, 15 gün korunur; tekrar denemede fiyat yeniden yazılmaz. `tests/panel-api.mjs` iki yazmada dönen revizyon kaydın revizyonudur.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #87 PR #93 inceleme: Dönemler rozeti birleşimin benzersiz satırları · PR #93 · Yazan: Claude
+- Ne değişti:
+  - `unionCompleteness`: iki dönemin birleşimindeki benzersiz satırlardan rozetin bilinen/toplam sayısı ve eksik gider kimlikleri; ayrık dönemlerde aradaki günler alınmaz, örtüşen dönemde satır bir kez sayılır. İki sütunlu karşılaştırma ve tek rozet korunur.
+  - "Tamamla" Satış satırlarını bu kimliklerle açar (`keys`); `sumReach` kaldırıldı. `keyReach` (#82) ile düzeltilebilir ve arşivdeki eski satırlar ayrılır.
+  - Testler: `tests/completeness.test.ts` ayrık (1–4 Kasım / 1–4 Aralık) ve örtüşen (10–30 Kasım / 20 Kasım–4 Aralık) özel tarih senaryoları.
 - Şema: Değişiklik yok
