@@ -170,7 +170,7 @@ export const reorderSafetyDays = 7;
  * Sipariş önerisi (#71): adet, en geç sipariş günü (null = hemen) ve tutar. Tutar tedarik fiyatıyla; yoksa birim alış
  * maliyetiyle (`basis`); ikisi de yoksa null.
  */
-export type Reorder = {quantity: number; by: number | null; cost: number | null; basis: "replacement" | "purchase" | null};
+export type Reorder = {quantity: number; by: number | null; cost: bigint | null; basis: "replacement" | "purchase" | null};
 export type CoverageItem = CoverageCard & {
   /** Penceredeki net satış adedi (iade düşülmüş, bütün kanallar); net adedi bilinmeyen satırlar `unknown`. */
   units: number; unknown: number;
@@ -200,7 +200,8 @@ export type StockCoverage = {
   /** Pencerede ürün kodu olmayan (hiçbir fiziki karta bağlanamayan) satış satırı sayısı. */
   unmatched: number;
   /** Sipariş önerisi özeti (#71): öneri sayısı, bilinen tutarların toplamı, tutarı olmayan öneri ve tedarik süresi eksik satan ürün. */
-  reorder: {count: number; cost: number; missingCost: number; missingLead: number};
+  /** #71: tutarlar kuruş, bigint. `unknownRate`: net adedi belirsiz satışı olduğu için kesin öneri verilmeyen ürün. */
+  reorder: {count: number; cost: bigint; missingCost: number; missingLead: number; unknownRate: number};
 };
 /**
  * Fiziki kartların son `days` gündeki satış hızına göre stok yeterliliği. Satış adedi Satış Satırları'ndan (bekleyen ve
@@ -236,7 +237,7 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30, par
   }
   const counts = Object.fromEntries(stateOrder.map(s => [s, 0])) as Record<CoverageState, number>;
   const idle = {amount: BigInt(0), missingCost: 0};
-  const reorderSummary = {count: 0, cost: 0, missingCost: 0, missingLead: 0};
+  const reorderSummary = {count: 0, cost: BigInt(0), missingCost: 0, missingLead: 0, unknownRate: 0};
   const items = cards.map((card): CoverageItem => {
     const s = sold.get(card.sku) ?? {units: 0, unknown: 0};
     const enough = span >= minCoverageDays;
@@ -250,14 +251,17 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30, par
     // Sipariş önerisi (#71): hedef = ⌈satış × (tedarik + güvenlik) ÷ gün⌉ tam sayı aritmetiğiyle; öneri = hedef − stok.
     let reorder: Reorder | null = null;
     const lead = card.leadDays ?? null, stock = Math.max(0, card.quantity);
-    if (enough && s.units > 0 && lead === null) reorderSummary.missingLead++;
-    if (enough && s.units > 0 && lead !== null) {
+    // Net adedi belirsiz satır varsa hız kesin değildir: kesin öneri verilmez, ayrıca sayılır (#71 inceleme 7579082038).
+    const known = enough && s.units > 0 && s.unknown === 0;
+    if (enough && s.units > 0 && s.unknown > 0) reorderSummary.unknownRate++;
+    if (known && lead === null) reorderSummary.missingLead++;
+    if (known && lead !== null) {
       const target = Math.floor((s.units * (lead + reorderSafetyDays) + span - 1) / span), quantity = target - stock;
       if (quantity > 0) {
         // Kalan gün tedarik süresinden az veya eşitse hemen; değilse bugün + ⌊kalan gün⌋ − tedarik süresi.
         const by = stock * span <= lead * s.units ? null : startOfDay(now) + (Math.floor(stock * span / s.units) - lead) * day;
         const unit = card.replacementCost ?? card.unitCost ?? null;
-        reorder = {quantity, by, cost: unit === null ? null : quantity * unit,
+        reorder = {quantity, by, cost: unit === null ? null : BigInt(quantity) * BigInt(unit),
           basis: card.replacementCost != null ? "replacement" : card.unitCost != null ? "purchase" : null};
         reorderSummary.count++;
         if (reorder.cost === null) reorderSummary.missingCost++; else reorderSummary.cost += reorder.cost;

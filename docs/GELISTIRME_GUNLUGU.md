@@ -671,3 +671,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `saveExpense`: revizyonsuz eklemede kayıt çakışırsa yeniden okunur; alanlar aynıysa ikinci istek de başarılıdır (eşzamanlı veya yeniden gönderim), farklıysa 409.
   - Testler: `tests/insights.test.ts` kimlik testi (aynı kaynak+ay aynı, başka ay/kaynak farklı, komut şeması kabul eder); `tests/panel-api.mjs` iki eşzamanlı gerçekleşme + yeniden gönderim tek gider bırakır, başka kullanıcıya yazılmaz.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #71 PR #79 inceleme düzeltmesi: belirsiz hızlı ürüne öneri yok, tutar kuruşta · PR #79 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage`: penceresinde net adedi belirsiz satır olan SKU'ya (bilinen adet pozitif olsa da) kesin sipariş önerisi üretilmez; özet `unknownRate` ile sayılır ve Stok yeterliliğinde "net adedi belirsiz satış var, öneri hesaplanmadı" yazılır.
+  - Öneri tutarı ve toplamı `bigint` kuruş; ekranda atıl stokla aynı `minorText` biçimi. Güvenli tamsayı sınırını aşan tutar kaybolmaz.
+  - Testler: `tests/insights.test.ts` karma (iki kanal bilinen + belirsiz satır) ve büyük tutar regresyonu; mevcut #71 testi bigint'e uyarlandı.
+- Şema: Değişiklik yok
