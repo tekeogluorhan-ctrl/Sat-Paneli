@@ -12,7 +12,7 @@ import { money, signClass } from "@/lib/commerce/profit";
 import { expenseNames, type CockpitSummary, type ExpenseKind, type SalesLineFocus } from "@/lib/commerce/sales-lines";
 
 export type CockpitFinance = {status: "loading"} | {status: "error"; message: string} | {status: "ready"; summary: CockpitSummary};
-export type CockpitTarget = {kind: "orders"} | {kind: "stock"} | {kind: "coverage"; filter?: "reorder" | "idle"} | {kind: "lines"; focus: SalesLineFocus}
+export type CockpitTarget = {kind: "orders"} | {kind: "stock"} | {kind: "coverage"; filter?: "reorder" | "declining" | "idle"} | {kind: "lines"; focus: SalesLineFocus}
   | {kind: "cash"; currency: string} | {kind: "returns"; currency: string};
 
 const expenseIcons: Record<ExpenseKind, typeof Package> = {cost: Package, shipping: Truck, commission: ReceiptText};
@@ -68,7 +68,7 @@ export function Cockpit({finance, onRetry, currency, period, openOrders, stockDi
     openOrders > 0 && <Item key="orders" icon={PackageOpen} label="Hazırlanacak sipariş" note="Yeni ve hazırlanan · tekil sipariş" value={countText(openOrders)} onClick={() => onOpen({kind: "orders"})}/>,
     stockDiff > 0 && <Item key="stock" icon={GitCompareArrows} label="Stok farkı" note="Fark görülen ürün kodu" value={countText(stockDiff)} onClick={() => onOpen({kind: "stock"})}/>,
     lowStock !== undefined && lowStock !== 0 && <Item key="low" icon={Gauge} label="Tükenmek üzere" note="Tükendi veya 7 gün içinde bitecek fiziki ürün" value={lowStock === null ? "…" : countText(lowStock)}
-      onClick={() => onOpen({kind: "coverage"})}/>,
+      onClick={() => onOpen({kind: "coverage", filter: "declining"})}/>,
     s ? s.loss.rows > 0 && <Item key="loss" icon={TrendingDown} label="Zarar eden satış satırı" onClick={lines("loss")} value={countText(s.loss.rows)}
       note={<>{money(s.loss.amount, currency)}{s.loss.estimated ? <> · <span className="sales-line-badge">{countText(s.loss.estimated)} tahmini</span></> : null}</>}/>
       : <li key="loss"><Problem finance={finance}/></li>,

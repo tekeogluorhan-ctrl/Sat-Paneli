@@ -85,6 +85,16 @@ test("Bugün yapılacaklar → İadeler kapsamı adresten (#72)", () => {
   assert.equal(returnKindFromHash("#yonetim/iadeler"), null);
 });
 
+import { productTabFromHash } from "../lib/site-name";
+
+test("#86 Ürünler ve stok sekmeleri adresten okunur; bilinmeyen alt yol Envanter", () => {
+  assert.equal(productTabFromHash("#urunler"), "envanter");
+  assert.equal(productTabFromHash("#urunler/stok-plani"), "stok-plani");
+  assert.equal(productTabFromHash("#urunler/tedarik?x=1"), "tedarik");
+  assert.equal(productTabFromHash("#urunler/yok"), "envanter");
+  assert.equal(productTabFromHash("#yonetim/tedarik"), "envanter");
+});
+
 test("#69 inceleme 7579082598: seçili para birimi veride olmasa da korunur, seçeneklere eklenir ve boş sonuç işaretlenir", () => {
   // Yalnız TRY verisi olan dönem, ?para=USD adresinde USD kalır; TRY tutarı gösterilmez.
   const usd = scopeFromHash("#yonetim/iadeler?para=USD", Date.parse("2026-12-05T15:00:00+03:00"));

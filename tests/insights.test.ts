@@ -658,9 +658,9 @@ test("#84 inceleme 7579081169: Kritik öneri Sipariş zamanı sayılır, aciliye
   // Aciliyet sayıları korunur: Tükenmek üzere = Tükendi + Kritik = 3 (TK-1, KR-2, KR-1).
   assert.deepEqual([c.counts.out, c.counts.critical, c.counts.ok], [2, 1, 0]);
   // Sıra aciliyete göre: tükenenler, Kritik, sonra önerisi olan Yeterli.
-  assert.deepEqual(c.items.slice(0, 2).map(i => i.level), ["out", "out"]);
-  assert.equal(c.items.at(-1)!.sku, "YT-1");
-  assert.equal(c.items[2].sku, "KR-1");
+  // Sıra (#86): önce Sipariş zamanı grubu kaç gün yeter artan (TK-1 0, KR-1 5, YT-1 30 gün), sonra önerisiz tükenen.
+  assert.deepEqual(c.items.map(i => i.sku), ["TK-1", "KR-1", "YT-1", "KR-2"]);
+  assert.deepEqual(coverageFilterCounts(c.items), {reorder: 3, declining: 3, idle: 0, all: 4});
 });
 
 test("#71 tedarik süresi komutu: 1–180 gün tam sayı veya temizleme", () => {
@@ -836,6 +836,96 @@ test("#74 veri tamlığı: aşağı yuvarlama, %100 yalnız eksik yokken, satır
   assert.equal(completeness(0, 0), null);
 });
 
+import { coverageFilterCounts, coverageMatches, defaultCoverageFilter, visibleCoverageFilters } from "../lib/commerce/insights";
+
+test("#86 stok planı: acil iş önce sıralanır, süzgeç sayıları, varsayılan süzgeç ve 0 olan çip gizli", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}];
+  const windows: CoverageWindow[] = [{channel: "trendyol", account: accounts.trendyol, syncedAt: now - 3_600_000, from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false}];
+  // 30 günde her SKU 60 adet → 2/gün; tedarik 10 gün → hedef 34. Aynı SKU'nun iki kanaldaki satışı birlikte sayılır.
+  const sold = ["A", "B", "C", "D", "E", "F"].flatMap(sku => [pkg("trendyol", "2026-11-20", line(sku, 40, 1)), pkg("hepsiburada", "2026-11-22", line(sku, 20, 1))]);
+  const rows = salesLineReport({shipments: sold, products: [], entries: [], commission: () => undefined}).rows;
+  const card = (sku: string, quantity: number, leadDays: number | null = null) => ({id: sku, sku, name: "Ürün " + sku, quantity, unitCost: 100, leadDays});
+  const c = stockCoverage({rows, stores, windows, now, cards: [
+    card("A", 100), card("Z", 5), card("B", 20), card("C", 10), card("D", 0), card("E", 33, 10), card("F", 26, 10)]});
+  // Sipariş zamanı → Tükendi → Kritik → Az → Yeterli → Atıl; aynı grupta kaç gün yeter artan.
+  // #84 inceleme 7579081169: önerisi olan Az ürün F de Sipariş zamanı; aciliyeti `level` "low" olarak korunur ve Azalıyor'da sayılır.
+  assert.deepEqual(c.items.map(i => [i.sku, i.state, i.level]), [["F", "order", "low"], ["E", "order", "ok"], ["D", "out", "out"], ["C", "critical", "critical"],
+    ["B", "low", "low"], ["A", "ok", "ok"], ["Z", "idle", "idle"]]);
+  const counts = coverageFilterCounts(c.items);
+  assert.deepEqual(counts, {reorder: 2, declining: 4, idle: 1, all: 7}, "Sipariş ver önerisi olan her ürün (Az durumdaki F dahil)");
+  assert.equal(defaultCoverageFilter(counts), "reorder");
+  assert.deepEqual(c.items.filter(i => coverageMatches(i, "reorder")).map(i => i.sku), ["F", "E"], "ilk satırlar sipariş zamanı gelen ürünler, kaç gün yeter artan");
+  assert.deepEqual(c.items.filter(i => coverageMatches(i, "reorder")), c.items.filter(i => i.state === "order"), "Sipariş ver = Sipariş zamanı");
+  const none = {reorder: 0, declining: 0, idle: 3, all: 3};
+  assert.equal(defaultCoverageFilter(none), "all");
+  assert.deepEqual(visibleCoverageFilters(none, "all"), ["idle", "all"]);
+  assert.deepEqual(visibleCoverageFilters(none, "reorder"), ["reorder", "idle", "all"], "bağlantıyla açılan süzgeç 0 olsa da görünür");
+});
+
+import { supplyChange } from "../app/supply-dialog";
+
+test("#86 tedarik bilgisi penceresi: fiyat ve süre birlikte doğrulanır, yalnız değişen alan gönderilir, boş alan siler", () => {
+  const item = {id: "1", name: "Kupa", sku: "EV-207", unitCost: 22_000, replacementCost: 26_500, leadDays: 14};
+  assert.deepEqual(supplyChange(item, "265,00", "14"), {change: {}});
+  assert.deepEqual(supplyChange(item, "280,50", "21"), {change: {replacementCost: 28_050, leadDays: 21}});
+  assert.deepEqual(supplyChange(item, "265,00", ""), {change: {leadDays: null}});
+  assert.deepEqual(supplyChange({...item, replacementCost: null, leadDays: null}, "300", ""), {change: {replacementCost: 30_000}});
+  assert.match((supplyChange(item, "265,00", "0") as {error: string}).error, /1 ile 180 gün/);
+  assert.match((supplyChange(item, "265,00", "181") as {error: string}).error, /1 ile 180 gün/);
+  assert.match((supplyChange(item, "abc", "10") as {error: string}).error, /320,00/);
+});
+
+import { writeSupply, type SupplyBase, type SupplyCommand } from "../app/supply-dialog";
+
+test("#86 inceleme 7579081739: tedarik penceresi açılış revizyonuyla yazar; dış güncelleme ezilmez, ikinci adım yeniden denenir", async () => {
+  // Sunucu benzeri kart: her yazma revizyonu kontrol eder ve yeni revizyon verir; eski revizyon 409.
+  const server = (initial: {revision: string; replacementCost: number | null; leadDays: number | null}) => {
+    const card = {...initial}, sent: SupplyCommand[] = [];
+    let n = 0, failLead = 0;
+    const save = async (c: SupplyCommand) => {
+      sent.push(c);
+      if (c.revision !== card.revision) throw new Error("Kayıt başka bir oturumda değişti (409).");
+      if (c.action === "set-lead-time" && failLead > 0) { failLead--; throw new Error("Bağlantı kesildi."); }
+      if (c.action === "set-replacement") card.replacementCost = c.replacementCost; else card.leadDays = c.leadDays;
+      card.revision = "r" + ++n;
+      return card.revision;
+    };
+    return {card, sent, save, external: (patch: Partial<typeof card>) => { Object.assign(card, patch, {revision: "dis" + ++n}); },
+      failLeadOnce: () => { failLead = 1; }};
+  };
+  const opening: SupplyBase = {revision: "r0", replacementCost: 26_500, leadDays: 14};
+
+  // 1) Pencere açıkken başka oturum tedarik fiyatını değiştirir; eski form açılış revizyonuyla gider → 409, dış değer korunur.
+  const a = server(opening);
+  a.external({replacementCost: 30_000});
+  const steps: SupplyBase[] = [];
+  await assert.rejects(writeSupply("1", opening, {replacementCost: 28_050, leadDays: 21}, a.save, s => steps.push(s)), /409/);
+  assert.deepEqual(a.sent.map(c => [c.action, c.revision]), [["set-replacement", "r0"]], "en yeni revizyon kullanılmadı");
+  assert.deepEqual([a.card.replacementCost, a.card.leadDays], [30_000, 14], "eşzamanlı değişiklik ezilmedi");
+  assert.equal(steps.length, 0);
+
+  // 2) İlk adım başarılı, ikinci adım kesilir; yeniden denemede yalnız ikinci adım ilk yanıtın revizyonuyla gider.
+  const b = server(opening);
+  b.failLeadOnce();
+  let base = opening;
+  await assert.rejects(writeSupply("1", base, {replacementCost: 28_050, leadDays: 21}, b.save, s => { base = s; }),
+    /Tedarik fiyatı kaydedildi; tedarik süresi kaydedilemedi/);
+  assert.deepEqual(base, {revision: "r1", replacementCost: 28_050, leadDays: 14}, "ilk adımın sonucu forma işlendi");
+  const retry = supplyChange(base, "280,50", "21");
+  assert.ok("change" in retry);
+  assert.deepEqual(retry.change, {leadDays: 21}, "yeniden denemede fiyat tekrar gönderilmez");
+  const done = await writeSupply("1", base, retry.change, b.save, s => { base = s; });
+  assert.deepEqual(b.sent.map(c => [c.action, c.revision]), [["set-replacement", "r0"], ["set-lead-time", "r1"], ["set-lead-time", "r1"]]);
+  assert.deepEqual([b.card.replacementCost, b.card.leadDays, done.revision], [28_050, 21, "r2"]);
+
+  // 3) İki adım arasında dış güncelleme: ikinci adım ilk yanıtın revizyonuyla gider ve 409 alır; dış süre korunur.
+  const c = server(opening);
+  const save = async (cmd: SupplyCommand) => { const r = await c.save(cmd); if (cmd.action === "set-replacement") c.external({leadDays: 30}); return r; };
+  await assert.rejects(writeSupply("1", opening, {replacementCost: 28_050, leadDays: 21}, save, () => {}), /tedarik süresi kaydedilemedi.*409/);
+  assert.deepEqual(c.sent.map(x => [x.action, x.revision]), [["set-replacement", "r0"], ["set-lead-time", "r1"]]);
+  assert.equal(c.card.leadDays, 30);
+});
+
 import { keyReach } from "../lib/commerce/insights";
 
 test("#74 inceleme 7580735314: Nakit rozeti ve Tamamla aynı satırlar; farklı vadeli iki mağaza", () => {
@@ -870,4 +960,41 @@ test("#74 inceleme 7580735314: Nakit rozeti ve Tamamla aynı satırlar; farklı 
   assert.deepEqual(reach, {keys: [tyNew.key], reachable: 1, older: 1});
   // Eski hesap (lineReach) geriye bakışın bütün kâr eksiklerini sayardı; yeni küme tyOld'u içermez.
   assert.equal(reach.keys.includes(tyOld.key), false);
+});
+
+import { writtenRevision } from "../app/supply-dialog";
+
+test("#86 inceleme 7580735789: ikinci yazma ilk UPDATE'in ürettiği revizyonu kullanır; panel okumasından önce gelen dış değişiklik korunur", async () => {
+  // Sunucu modeli (route.ts): UPDATE … RETURNING r1 → (başka oturum süreyi 15 güne çevirir, r2) → panel okunur → yanıt {panel, revision}.
+  const card = {revision: "r0", replacementCost: 26_500 as number | null, leadDays: 14 as number | null};
+  let n = 0, raceOnce = true;
+  const sent: SupplyCommand[] = [];
+  const route = async (c: SupplyCommand) => {
+    sent.push(c);
+    if (c.revision !== card.revision) return {status: 409, body: {error: "Ürün kaydı değişti veya bulunamadı."}};
+    if (c.action === "set-replacement") card.replacementCost = c.replacementCost; else card.leadDays = c.leadDays;
+    const written = card.revision = "r" + ++n;
+    if (raceOnce) { raceOnce = false; card.leadDays = 15; card.revision = "r" + ++n; } // başka oturum, panel okumasından önce
+    return {status: 200, body: {panel: {products: [{id: "1", ...card}]}, revision: written}};
+  };
+  const save = async (c: SupplyCommand) => {
+    const res = await route(c);
+    if (res.status !== 200) throw new Error((res.body as {error: string}).error + " (409)");
+    return writtenRevision(res.body as {revision?: string});
+  };
+  const opening: SupplyBase = {revision: "r0", replacementCost: 26_500, leadDays: 14};
+  let base = opening;
+  await assert.rejects(writeSupply("1", opening, {replacementCost: 28_050, leadDays: 20}, save, s => { base = s; }), /tedarik süresi kaydedilemedi.*409/);
+  assert.deepEqual(sent.map(c => [c.action, c.revision]), [["set-replacement", "r0"], ["set-lead-time", "r1"]], "ikinci yazma r1 ile (panelin r2'si değil)");
+  assert.deepEqual([card.replacementCost, card.leadDays, card.revision], [28_050, 15, "r2"], "15 gün korunur, 20 yazılmaz");
+  // Tekrar denemede fiyat yeniden yazılmaz; yalnız süre, ilk yazmanın revizyonuyla gider ve yine 409 alır.
+  assert.deepEqual(base, {revision: "r1", replacementCost: 28_050, leadDays: 14});
+  const retry = supplyChange(base, "280,50", "20");
+  assert.ok("change" in retry);
+  assert.deepEqual(retry.change, {leadDays: 20});
+  await assert.rejects(writeSupply("1", base, retry.change, save, s => { base = s; }), /409/);
+  assert.deepEqual(sent.slice(2).map(c => [c.action, c.revision]), [["set-lead-time", "r1"]]);
+  assert.equal(card.leadDays, 15);
+  // Revizyon alanı olmayan yanıt panelden tamamlanmaz.
+  assert.throws(() => writtenRevision({}), /yeniden açın/);
 });

@@ -710,3 +710,8 @@
   .liquidation-values { grid-template-columns: minmax(0, 1fr); }
   .liquidation-rate input { max-width: none; }
 }
+/* #86: Ürünler ve stok sayfa içi sekmeleri. */
+.product-tabs { display: flex; gap: 6px; margin-bottom: 14px; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
+.product-tab { display: inline-flex; align-items: center; gap: 6px; flex: 1 0 auto; justify-content: center; padding: 8px 12px; border-radius: 9px; font-size: .86rem; font-weight: 600; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.product-tab[aria-current="page"] { background: #efeafd; color: #4b2fb0; }
+@media (max-width: 640px) { .product-tab { padding: 7px 8px; font-size: .78rem; gap: 4px; } .product-tab svg { width: 14px; } }

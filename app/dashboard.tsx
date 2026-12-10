@@ -5,7 +5,9 @@ import { type Connected, type Order, type Product, type SalesChannel, countOrder
 import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
-import { siteName, viewFromLocation } from "@/lib/site-name";
+import { productTabFromHash, siteName, viewFromLocation, type ProductTab } from "@/lib/site-name";
+import { ProductTabs } from "./product-tabs";
+import { writtenRevision, type SaveSupply } from "./supply-dialog";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { Cockpit, type CockpitFinance, type CockpitTarget } from "./cockpit";
@@ -56,6 +58,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   directSignInUrl:string;marketSignInUrl:string;channelSignInUrl:string;profitSignInUrl:string;signedIn:boolean;initialTime:number;sandbox?:Sandbox;
 }) {
   const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
+  const [productTab,setProductTab]=useState<ProductTab>("envanter");
   const [direct,setDirect]=useState(initialDirect),[directProblem,setDirectProblem]=useState(initialDirectError);
   const [period,setPeriod]=useState(7),[chosenCode,setCode]=useState("TRY"),[filter,setFilter]=useState<OrderFilter>("all"),[stockFilter,setStockFilter]=useState<StockFilter>("all"),[channel,setChannel]=useState<SalesChannel|"all">("all");
   const [detail,setDetail]=useState<Order|null>(null),[initialProblem,setInitialProblem]=useState(initialError),[message,setMessage]=useState(""),[problem,setProblem]=useState("");
@@ -70,7 +73,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     const read=()=>{
       const {hash,search}=window.location;
       const alias=sandbox?.aliases[hash.slice(1)];
-      setPage((alias??viewFromLocation(hash,search,nav.map(n=>n.id))??"ozet") as View);setDetail(null);
+      setPage((alias??viewFromLocation(hash,search,nav.map(n=>n.id))??"ozet") as View);setProductTab(productTabFromHash(hash));setDetail(null);
     };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[sandbox]);
@@ -78,10 +81,10 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   function go(v:View,sub?:string) {
     const hash=sub?v+"/"+sub:v;
     if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==hash)window.location.hash=hash;window.scrollTo({top:0});}
-    setPage(v);setDetail(null);
+    setPage(v);setProductTab(productTabFromHash("#"+hash));setDetail(null);
   }
   function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
-  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setCoverageOpen({filter:"all",nonce:0});}go(v);}}
+  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setCoverageOpen({filter:undefined,nonce:0});}go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
@@ -171,10 +174,10 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     else openCoverage();
   }
   // Stok yeterliliği süzgeci kokpitten taşınır (Sipariş ver, Atıl); her açılış bileşeni yeniden kurar.
-  const [coverageOpen,setCoverageOpen]=useState<{filter:CoverageFilter;nonce:number}>({filter:"all",nonce:0});
-  function openCoverage(filter:CoverageFilter="all"){
-    setCoverageOpen({filter,nonce:Date.now()});go("urunler");
-    window.setTimeout(()=>document.getElementById("stok-yeterliligi")?.scrollIntoView({block:"start"}),50);
+  // #86: Stok planı sekmesinde açılır; süzgeç verilmezse bileşen varsayılanı seçer (öneri varsa Sipariş ver).
+  const [coverageOpen,setCoverageOpen]=useState<{filter:CoverageFilter|undefined;nonce:number}>({filter:undefined,nonce:0});
+  function openCoverage(filter?:CoverageFilter){
+    setCoverageOpen({filter,nonce:Date.now()});go("urunler","stok-plani");
   }
   // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
   const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
@@ -244,6 +247,15 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     return ()=>window.clearInterval(timer);
   },[signedIn,page,reloadStock]);
   async function saveDirect(command:DirectCommand) {
+    const {panel,saleId}=await saveDirectPanel(command);
+    return panel.orders.find(order=>order.id===saleId);
+  }
+  /**
+   * Tedarik bilgisi (#86): tek komut; revizyonu pencere verir (açılış veya önceki adımın yanıtı), en yeni kart revizyonu
+   * kullanılmaz (#86 inceleme 7579081739). Sıralama ve yeniden deneme `writeSupply` içinde.
+   */
+  const saveSupply:SaveSupply=async command=>writtenRevision(await saveDirectPanel(command));
+  async function saveDirectPanel(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");
     lock.current=true;
     try{
@@ -255,7 +267,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
       setDirect(reply.panel);setDirectProblem("");setNow(Math.max(Date.now(),order?.at??0));
-      return order;
+      return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision};
     }finally{lock.current=false;}
   }
   const dated=page==="siparisler"||page==="ozet";
@@ -289,17 +301,14 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
-      signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onLead={async(id,leadDays)=>{
-      // Tedarik süresi (#71): kartın güncel revizyonuyla; çakışmada (409) kayıtlar yenilenir ve hata pencerede gösterilir.
-      const card=direct.products.find(p=>p.id===id);
-      if(!card)throw new Error("Ürün kaydı bulunamadı. Sayfayı yenileyin.");
-      await saveDirect({action:"set-lead-time",id,revision:card.revision,leadDays});
-    }}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
+      signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
+    {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}
+    {page==="urunler"&&signedIn&&!directProblem&&<ProductTabs tab={productTab}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="stok-plani"&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onSupply={saveSupply}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
-    {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
+    {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
       onMarket={p=>{setMarketRequest(p);go("piyasa");}} scenario={scenario} now={now}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}

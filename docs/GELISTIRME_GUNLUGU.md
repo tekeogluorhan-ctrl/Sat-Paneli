@@ -687,6 +687,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel bakış sadeleştirme (#85)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #90 (#84), #83, #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #86 Stok ve tedarik · PR #92 · Yazan: Claude
+- Ne değişti:
+  - Ürünler ve stok üç sekmeye ayrıldı (Envanter · Stok planı · Tedarik maliyeti), sekme adreste; Tedarik maliyeti sekmesinin başında "N ilan tedarik fiyatıyla zarar ediyor · Gör".
+  - Stok planı: çipler Sipariş ver · Azalıyor · Atıl · Tümü (0 olan gizli), varsayılan Sipariş ver; sıra acil iş önce; atılda tedarik düğmesi yok.
+  - Tedarik fiyatı ve süresi tek "Tedarik bilgisi" penceresinde; fiziki kartta seyrek işler "Diğer" menüsünde. Doğrudan satış'tan fiziki envanter listesi kalktı.
+  - Testler: `tests/insights.test.ts` 2 yeni test (sıra, süzgeç sayıları ve varsayılan, aynı SKU'nun iki kanaldaki satışı; tedarik bilgisi doğrulaması), `tests/views.test.ts` 1 yeni test (sekme adresi); demo E2E sekmeler, birlikte fiyat + süre kaydı, Doğrudan satış bağlantısı, Tedarik maliyeti özeti (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok ve tedarik (#86)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #91 (#85), #90 (#84), #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Fiyat ve süre aynı anda değişince iki ayrı kayıt yapılır; ikincisi başarısızsa ilki kalır (pencere bunu yazar).
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -759,6 +769,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Stok yeterliliği: Durum sütununda "Sipariş zamanı" yanında aciliyet rozeti (ör. "Kritik").
   - Testler: `tests/insights.test.ts` yorumdaki Kritik örnek (60 adet / 30 gün, iki kanal, stok 10, tedarik 10 → öneri 24), Tükendi öneri, önerisiz tükenen, önerisi olan Yeterli; Sipariş ver = Sipariş zamanı; Az öneri `level` ile.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #86 PR #92 inceleme düzeltmesi: tedarik penceresi açılış revizyonuyla yazar · PR #92 · Yazan: Claude
+- Ne değişti:
+  - Tedarik bilgisi penceresi açılış revizyonunu ve değerlerini taşır (`SupplyBase`). `writeSupply` ilk yazmada açılış revizyonunu, ikinci yazmada ilk yanıtın yeni revizyonunu kullanır; panelin en yeni kart revizyonu kullanılmaz. Araya başka oturumun değişikliği girerse sunucu 409 verir, değişiklik ezilmez.
+  - İkinci adım başarısızsa pencere ilk adımın sonucunu (yeni revizyon, kaydedilen fiyat) tutar; yeniden denemede yalnız kalan adım gönderilir.
+  - `saveSupply` (pano) tek komut kaydedip yeni revizyonu döndürür.
+  - Testler: `tests/insights.test.ts` dış güncelleme (açılış revizyonu → 409, dış değer korunur), ikinci adım kesilip yeniden denenmesi, iki adım arasında dış güncelleme.
+- Şema: Değişiklik yok
 - Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
 
 ## 2026-12-10 · #74 PR #82 ikinci inceleme: Nakit rozeti ve Tamamla aynı satırlar · PR #82 · Yazan: Claude
@@ -766,4 +784,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `cashForecast` tahsilatı hesaplanamayan, ödeme günü pencereye düşen satırların kimliklerini taşır (`unknown.keys`). Nakit rozeti ve "Tamamla" bu kümeyi kullanır; ödemesi geçmiş veya yalnız alış maliyeti eksik satır sırf geriye bakış aralığında olduğu için sayılmaz.
   - `keyReach`: kümeden Satış satırlarında eksik gider süzgecine giren (düzeltilebilir) satırlar ve tabloda olmayan (arşiv) satırlar. "Tamamla" Satış satırlarını yalnız bu kimliklerle açar (`SalesLinesInitial.keys`); listede "… N satır gösteriliyor · Süzgeci kaldır" notu.
   - Testler: `tests/insights.test.ts` 5 ve 30 gün vadeli iki mağaza regresyonu; #58 testi `keys` alanına uyarlandı; `tests/completeness.test.ts` Satış satırlarının yalnız verilen kimlikleri gösterdiği render testi. Yalnız arşivdeki satırların açıklaması korunur.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #86 PR #92 ikinci inceleme: ilk yazmanın gerçek revizyonu · PR #92 · Yazan: Claude
+- Ne değişti:
+  - `setReplacementCost` ve `setLeadTime` kendi `UPDATE … RETURNING` revizyonunu döner; `/api/direct-sales` bu değeri yanıtta ayrı `revision` alanıyla verir (panel ve diğer komutların yanıtı değişmez). Statik demo arka ucu aynı alanı döner.
+  - İstemci (`writtenRevision`) revizyonu yanıttaki panelden değil bu alandan alır; alan yoksa hata verir.
+  - Testler: `tests/insights.test.ts` ilk yazma r1, panel okumasından önce dış süre 15 gün (r2): ikinci yazma r1 ile 409, 15 gün korunur; tekrar denemede fiyat yeniden yazılmaz. `tests/panel-api.mjs` iki yazmada dönen revizyon kaydın revizyonudur.
 - Şema: Değişiklik yok

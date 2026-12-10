@@ -1,5 +1,5 @@
 "use client";
-// Ürünler ve stok → Yerine koyma maliyeti (#56). Fiziki kartın güncel tedarik fiyatıyla kayıtlı alış maliyetini, stok
+// Ürünler ve stok › Tedarik maliyeti → Yerine koyma maliyeti (#56, #86). Fiziki kartın güncel tedarik fiyatıyla kayıtlı alış maliyetini, stok
 // değerini ve mağaza ilanlarındaki birim kârı iki esasla gösterir. Hesap `replacementProfit` (lib/commerce/profit.ts);
 // bileşen yazma yapmaz, kârlılık kayıtları stok satış senaryosunun okumasından gelir.
 import { useState } from "react";
@@ -27,7 +27,11 @@ export default function ReplacementSection({cards, catalog, records}: {cards: Di
       <h2 id="yerine-koyma-title"><Repeat size={19} aria-hidden="true"/> Yerine koyma maliyeti</h2>
       <p>Ürünü bugünkü tedarik fiyatıyla yeniden alsaydınız kârınız ne olurdu? Kayıtlı alış maliyeti ve güncel tedarik fiyatı (KDV hariç, TRY) yan yana.</p>
     </div>
-    {!entered.length ? <p className="notice info"><Info size={17} aria-hidden="true"/>Fiziki envanterdeki bir üründe “Tedarik fiyatı” girildiğinde stok değeri ve mağaza kârı iki esasla burada görünür.</p> : <>
+    {/* #86: sekmenin başında zarar eden ilan özeti; "Gör" zarar edenler listesine götürür. */}
+    {records.status === "ready" && totals.losses.length > 0 && <p className="replacement-alert" data-replacement="losses">
+      <CircleAlert size={17} aria-hidden="true"/><b>{countText(totals.losses.length)} ilan tedarik fiyatıyla zarar ediyor</b>
+      <button type="button" className="text-btn" onClick={() => { setOnlyLoss(true); document.getElementById("yerine-koyma-ilan")?.scrollIntoView({block: "start"}); }}>Gör</button></p>}
+    {!entered.length ? <p className="notice info"><Info size={17} aria-hidden="true"/>Envanter sekmesinde bir ürünün “Diğer › Tedarik bilgisi” penceresinden tedarik fiyatı girildiğinde stok değeri ve mağaza kârı iki esasla burada görünür.</p> : <>
       <p className="insight-coverage">
         <span><b>Stok değeri · kayıtlı maliyet:</b> {minorText(totals.recorded)}</span>
         <span><b>Tedarik fiyatıyla:</b> {minorText(totals.replacement)}</span>

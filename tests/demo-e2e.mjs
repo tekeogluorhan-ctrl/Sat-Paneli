@@ -198,6 +198,9 @@ async function run(label, options) {
   const h1 = (id) => page.getByRole("heading", {level: 1, name: heading[id], exact: true});
   const nav = page.locator("nav[aria-label='Ana menü'] a");
   const open = async (id) => { await nav.and(page.locator(`[href='#${id}']`)).click(); await h1(id).waitFor(); };
+  // #86: Ürünler ve stok sayfa içi sekmeleri (Envanter · Stok planı · Tedarik maliyeti), adreste tutulur.
+  const productTab = async (name, hash) => { await open("urunler"); await page.locator(".product-tabs").getByRole("link", {name}).click();
+    await page.waitForFunction(h => location.hash === h, hash); };
   const mobile = (options.viewport?.width ?? 1280) < 700;
   const tag = label + ": ";
   // Yönetim raporu görünümü (#68): masaüstünde üç başlıklı düğme grupları, 640 px altında gruplu açılır liste.
@@ -228,15 +231,22 @@ async function run(label, options) {
   // EV-405 örnek doğrudan satış: 34 → 32, sipariş ve rapor satırı, sekmeler arası korunur, yenilemede sıfırlanır.
   const stockLine = () => page.locator(".direct-stock-list > li").filter({hasText: "EV-405"});
   const physical = async () => squash(await stockLine().locator(".direct-stock-actions b").textContent());
+  await open("urunler");
+  log(await physical() === "34 adet", tag + "EV-405 fiziki stok 34 adet (Ürünler ve stok › Envanter)");
+  // #86: Doğrudan satış'ta fiziki envanter listesi yok; bağlantı Ürünler ve stok › Envanter'i açar. Satış formu çalışır.
   await open("dogrudan-satis");
-  log(await physical() === "34 adet", tag + "EV-405 fiziki stok 34 adet");
+  log(await page.locator(".direct-stock-list").count() === 0, tag + "Doğrudan satış: fiziki envanter listesi yok");
+  await page.getByRole("button", {name: "Fiziki envanteri Ürünler ve stok'ta yönetin"}).click();
+  await h1("urunler").waitFor();
+  log(await page.evaluate(() => location.hash) === "#urunler" && await stockLine().count() === 1, tag + "Doğrudan satış → Ürünler ve stok › Envanter");
+  await open("dogrudan-satis");
   await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
   const productSelect = page.locator(".direct-line select").first();
   await productSelect.selectOption(await productSelect.locator("option", {hasText: "EV-405"}).first().getAttribute("value"));
   const units = page.getByRole("spinbutton", {name: "Adet"});
   await units.fill("35");
   await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
-  log(/mevcut stoğu kontrol edin/.test(await text(page.getByRole("alert"))) && await physical() === "34 adet", tag + "35 adet (stoktan fazla) reddedilir, stok 34 kalır");
+  log(/mevcut stoğu kontrol edin/.test(await text(page.getByRole("alert"))), tag + "35 adet (stoktan fazla) reddedilir");
   await units.fill("2");
   await page.getByRole("textbox", {name: /Birim satış/}).fill("465");
   await page.getByRole("textbox", {name: /KDV oranı/}).fill("20");
@@ -244,21 +254,40 @@ async function run(label, options) {
   const receipt = page.locator(".direct-success");
   await receipt.waitFor();
   const saleNo = (await text(receipt)).match(/DS-[0-9A-F]+/)?.[0] ?? "";
-  log(!!saleNo && /kaydedildi\. Stok düşüldü\./.test(await text(receipt)) && await physical() === "32 adet", tag + "2 adet satış " + saleNo + " kaydedildi, fiziki stok 34 → 32");
+  log(!!saleNo && /kaydedildi\. Stok düşüldü\./.test(await text(receipt)), tag + "2 adet satış " + saleNo + " kaydedildi");
   // Ürünler ve stok
   await open("urunler");
+  log(await physical() === "32 adet", tag + "fiziki stok 34 → 32");
   const evRow = page.locator(".inventory-table tbody tr").filter({hasText: "EV-405"}).first();
   const evCells = (await evRow.locator("td").allTextContents()).map(squash);
   log(evCells[0] === "32" && evCells.some(c => c.startsWith("₺7.040,00")), tag + "Ürünler ve stok: EV-405 fiziki 32, değer ₺7.040,00 " + JSON.stringify(evCells));
   // Stok yeterliliği (#53): 30 günlük örnek geçmişten satış hızı, durum süzgeci ve atıl stok sermayesi; kokpitten geçiş.
   const coverage = page.locator("#stok-yeterliligi");
+  log(await coverage.count() === 0 && await page.locator("#yerine-koyma").count() === 0, tag + "Envanter sekmesinde stok planı ve tedarik maliyeti yok");
+  await productTab("Stok planı", "#urunler/stok-plani");
   await coverage.locator("tbody tr").first().waitFor();
   const coverageLine = await text(coverage.locator(".insight-coverage"));
   log(/Pencere: 30 gün/.test(coverageLine) && /Atıl stok sermayesi: ₺[\d.,]+,\d\d/.test(coverageLine),
     tag + "Stok yeterliliği: kullanılan pencere ve atıl stok sermayesi yazar " + coverageLine);
   const coverageChips = coverage.getByRole("group", {name: "Stok yeterliliği durumu"});
   const chipCount = async (name) => Number((await text(coverageChips.getByRole("button", {name: new RegExp("^" + name)}))).match(/(\d+)$/)?.[1]);
-  const coverageTotal = await chipCount("Tümü"), idleCount = await chipCount("Atıl"), lowCount = await chipCount("Tükendi") + await chipCount("Kritik");
+  // #86: varsayılan süzgeç "Sipariş ver" (öneri var) ve ilk satır sipariş zamanı gelen ürün; çipler Sipariş ver · Azalıyor · Atıl · Tümü,
+  // 0 olan çip gizli; Tümü'de sıra Sipariş zamanı → Tükendi → Kritik → Az → Yeterli → Veri yetersiz → Atıl; atılda tedarik düğmesi yok.
+  const chipNames = (await coverageChips.getByRole("button").allTextContents()).map(t => squash(t).replace(/\s*\d+$/, ""));
+  log(await coverageChips.getByRole("button", {name: /^Sipariş ver/}).getAttribute("aria-pressed") === "true"
+    && squash(await text(coverage.locator("tbody tr").first().locator("td[data-label='Durum']"))) === "Sipariş zamanı"
+    && chipNames.every(n => ["Sipariş ver", "Azalıyor", "Atıl", "Tümü"].includes(n)) && chipNames.at(-1) === "Tümü",
+    tag + "Stok planı: varsayılan Sipariş ver, ilk satır Sipariş zamanı; çipler " + JSON.stringify(chipNames));
+  await coverageChips.getByRole("button", {name: /^Tümü/}).click();
+  const rowStates = await coverage.locator("tbody tr").evaluateAll(rows => rows.map(r => r.dataset.state));
+  const rank = ["order", "out", "critical", "low", "ok", "unknown", "idle"];
+  const declining = rowStates.filter(st => ["out", "critical", "low"].includes(st)).length;
+  log(rowStates.every((st, i) => i === 0 || rank.indexOf(rowStates[i - 1]) <= rank.indexOf(st))
+    && (declining ? await chipCount("Azalıyor") === declining : await coverageChips.getByRole("button", {name: /^Azalıyor/}).count() === 0)
+    && await coverage.locator("tbody tr[data-state='idle'] .coverage-lead").count() === 0,
+    tag + "Stok planı: sıra " + JSON.stringify([...new Set(rowStates)]) + ", Azalıyor " + declining + ", atılda tedarik düğmesi yok");
+  const coverageTotal = await chipCount("Tümü"), idleCount = await chipCount("Atıl");
+  const lowCount = rowStates.filter(st => st === "out" || st === "critical").length;
   await coverageChips.getByRole("button", {name: /^Atıl/}).click();
   const idleStates = (await coverage.locator("tbody td[data-label='Durum']").allTextContents()).map(squash);
   log(coverageTotal >= idleCount && idleCount > 0 && idleStates.length === idleCount && idleStates.every(t => t === "Atıl")
@@ -297,21 +326,27 @@ async function run(label, options) {
     && orderStates.length === await chipCount("Sipariş ver"), tag + "Sipariş zamanı: EV-207 ve MT-132 'Yeterli' değil; Sipariş ver " + orderStates.length);
   await coverageChips.getByRole("button", {name: /^Tümü/}).click();
   log(/Tedarik süresi girilmedi/.test(await reorderCell("EV-405")), tag + "EV-405: Tedarik süresi girilmedi");
-  await reorderRow("EV-405").getByRole("button", {name: /tedarik süresini gir$/}).click();
-  const leadDialog = page.getByRole("dialog", {name: "Tedarik süresi"});
+  await reorderRow("EV-405").getByRole("button", {name: /tedarik bilgisini gir$/}).click();
+  // #86: tek Tedarik bilgisi penceresi; fiyat ve süre birlikte kaydedilir.
+  const leadDialog = page.getByRole("dialog", {name: "Tedarik bilgisi"});
+  const supplyPrice = leadDialog.getByLabel(/Güncel tedarik fiyatı/);
+  log(await supplyPrice.inputValue() === "265,00", tag + "Tedarik bilgisi: EV-405 kayıtlı tedarik fiyatı 265,00 dolu gelir");
   await leadDialog.getByLabel("Tedarik süresi (gün)").fill("0");
   await leadDialog.getByRole("button", {name: "Kaydet"}).click();
   log(/1 ile 180 gün/.test(await text(leadDialog.getByRole("alert"))), tag + "Tedarik süresi 0 reddedilir");
   await leadDialog.getByLabel("Tedarik süresi (gün)").fill("45");
+  await supplyPrice.fill("270,00");
   await leadDialog.getByRole("button", {name: "Kaydet"}).click();
   await leadDialog.waitFor({state: "hidden"});
-  await reorderRow("EV-405").getByRole("button", {name: /tedarik süresini düzenle$/}).waitFor();
-  const e405 = await expectedReorder("EV-405", 45, 26_500), ev405 = await reorderCell("EV-405");
+  await reorderRow("EV-405").getByRole("button", {name: /tedarik bilgisini düzenle$/}).waitFor();
+  const e405 = await expectedReorder("EV-405", 45, 27_000), ev405 = await reorderCell("EV-405");
   log(e405 !== null && matches(ev405, e405) && await chipCount("Sipariş ver") === 3 && (await text(coverage.locator(".insight-coverage"))).includes(tl(reorderTotal + e405.cost)),
-    tag + "EV-405 tedarik 45 gün → " + ev405 + "; toplam 3 ürün " + tl(reorderTotal + (e405?.cost ?? 0)));
+    tag + "EV-405 tedarik 45 gün ve ₺270,00 birlikte → " + ev405 + "; toplam 3 ürün " + tl(reorderTotal + (e405?.cost ?? 0)));
   log(await overflow() <= 0, tag + "Sipariş önerisi yatay taşma " + await overflow());
-  await reorderRow("EV-405").getByRole("button", {name: /tedarik süresini düzenle$/}).click();
-  await leadDialog.getByRole("button", {name: "Süreyi kaldır"}).click();
+  await reorderRow("EV-405").getByRole("button", {name: /tedarik bilgisini düzenle$/}).click();
+  await leadDialog.getByLabel("Tedarik süresi (gün)").fill("");
+  await supplyPrice.fill("265,00");
+  await leadDialog.getByRole("button", {name: "Kaydet"}).click();
   await leadDialog.waitFor({state: "hidden"});
   await reorderRow("EV-405").getByText("Tedarik süresi girilmedi").waitFor();
   log(await chipCount("Sipariş ver") === 2, tag + "tedarik süresi kaldırılınca öneri kalkar");
@@ -350,8 +385,9 @@ async function run(label, options) {
   await ruleItem("Sipariş verilecek ürün").click();
   await h1("urunler").waitFor();
   await coverage.locator("tbody tr").first().waitFor();
-  log(await coverageChips.getByRole("button", {name: /^Sipariş ver/}).getAttribute("aria-pressed") === "true" && await coverage.locator("tbody tr").count() === 2,
-    tag + "Sipariş verilecek ürün → Stok yeterliliği · Sipariş ver süzgeci (2 ürün)");
+  log(await coverageChips.getByRole("button", {name: /^Sipariş ver/}).getAttribute("aria-pressed") === "true" && await coverage.locator("tbody tr").count() === 2
+    && await page.evaluate(() => location.hash) === "#urunler/stok-plani",
+    tag + "Sipariş verilecek ürün → Stok planı · Sipariş ver süzgeci (2 ürün)");
   await open("ozet");
   await ruleItem("Atıl stok").click();
   await h1("urunler").waitFor();
@@ -369,9 +405,10 @@ async function run(label, options) {
     && Number((await text(highChip)).match(/(\d+)$/)?.[1]) === highRule && await highRows.count() === highRule && highRule > 0,
     tag + "Yüksek iadeli ürün (" + highRule + ") → İadeler · Yüksek iade süzgeci, son 30 gün");
   // #84: kurulumun tedarik adımı atıl ürünleri saymaz; sayı satan stoklu ürünlerden fazla olamaz.
-  await open("urunler");
+  await productTab("Stok planı", "#urunler/stok-plani");
   await coverage.locator("tbody tr").first().waitFor();
-  const sellingCount = await chipCount("Tümü") - await chipCount("Atıl") - await chipCount("Tükendi");
+  await coverageChips.getByRole("button", {name: /^Tümü/}).click();
+  const sellingCount = (await coverage.locator("tbody tr").evaluateAll(rows => rows.map(r => r.dataset.state))).filter(st => st !== "idle" && st !== "out").length;
   // Panel kurulumu (#73, #85): dört kalıcı adım; varsayılan tek satır "Kurulum %N · Sıradaki: …"; yüzde = tamam / hesaplanabilen.
   // Hepsiburada'nın vadesi yok: sıradaki adım "Ödeme vadesi gir" ve Nakit'i açar. Alış/kargo/komisyon eksikleri kokpitte kalır.
   await open("ozet");
@@ -415,7 +452,7 @@ async function run(label, options) {
   await h1("urunler").waitFor();
   await coverage.waitFor();
   log(await coverage.isVisible(), tag + "Tedarik bilgileri → Ürünler ve stok · Stok yeterliliği");
-  await open("urunler");
+  await productTab("Tedarik maliyeti", "#urunler/tedarik");
   // Yerine koyma maliyeti (#56): kayıtlı maliyet ve tedarik fiyatıyla stok değeri; tedarik fiyatı girişi ilanı zarara çevirir.
   const replacement = page.locator("#yerine-koyma");
   await replacement.locator("tbody tr").first().waitFor();
@@ -425,11 +462,16 @@ async function run(label, options) {
   const replacementChips = page.getByRole("group", {name: "Yerine koyma ilan kapsamı"});
   const lossCount = async () => Number((await text(replacementChips.getByRole("button", {name: /^Tedarik fiyatıyla zarar/}))).match(/(\d+)$/)?.[1]);
   const lossesBefore = await lossCount();
-  await page.getByRole("button", {name: "Amber kokulu mum için güncel tedarik fiyatını düzenle"}).click();
-  const replacementDialog = page.getByRole("dialog");
+  // #86: tedarik fiyatı fiziki kartın "Diğer › Tedarik bilgisi" penceresinden (Envanter sekmesi).
+  await open("urunler");
+  await stockLine().getByLabel("Amber kokulu mum için diğer işlemler").click();
+  await page.getByRole("button", {name: "Amber kokulu mum için tedarik bilgisini düzenle"}).click();
+  const replacementDialog = page.getByRole("dialog", {name: "Tedarik bilgisi"});
   await replacementDialog.getByLabel(/Güncel tedarik fiyatı/).fill("480,00");
   await replacementDialog.getByRole("button", {name: "Kaydet"}).click();
   await replacementDialog.waitFor({state: "detached"});
+  const cardText = await text(stockLine());
+  await productTab("Tedarik maliyeti", "#urunler/tedarik");
   await page.waitForFunction((n) => {
     const b = [...document.querySelectorAll("[aria-label='Yerine koyma ilan kapsamı'] button")].find(x => x.textContent.startsWith("Tedarik fiyatıyla zarar"));
     return !!b && Number(b.textContent.match(/(\d+)$/)?.[1]) > n;
@@ -437,8 +479,14 @@ async function run(label, options) {
   const tyLoss = (await replacement.locator("table").nth(1).locator("tbody tr").filter({hasText: "Amber kokulu mum"}).filter({hasText: "Trendyol"}).locator("td").allTextContents()).map(squash);
   log(tyLoss[0] === "₺465,00" && tyLoss[1] === "₺129,20" && tyLoss[2] === "−₺130,80" && /Tedarik fiyatıyla zarar/.test(tyLoss[3]),
     tag + "Yerine koyma: EV-405 tedarik ₺480,00 → Trendyol ₺129,20 yerine −₺130,80, zarar listesinde " + JSON.stringify(tyLoss));
-  log(/Güncel tedarik fiyatı ₺480,00/.test(await text(page.locator(".direct-stock-list > li").filter({hasText: "EV-405"}))) && await overflow() <= 0,
+  log(/Güncel tedarik fiyatı ₺480,00/.test(cardText) && await overflow() <= 0,
     tag + "Yerine koyma: fiziki kartta güncel tedarik fiyatı, yatay taşma " + await overflow());
+  // #86: sekmenin başında "N ilan tedarik fiyatıyla zarar ediyor → Gör".
+  const lossAlert = page.locator("[data-replacement='losses']");
+  log(squash(await text(lossAlert)) === (await lossCount()) + " ilan tedarik fiyatıyla zarar ediyorGör", tag + "Tedarik maliyeti özeti: " + squash(await text(lossAlert)));
+  await replacementChips.getByRole("button", {name: /^Tüm ilanlar/}).click();
+  await lossAlert.getByRole("button", {name: "Gör"}).click();
+  log(await replacementChips.getByRole("button", {name: /^Tedarik fiyatıyla zarar/}).getAttribute("aria-pressed") === "true", tag + "Gör → zarar eden ilanlar süzgeci");
   await replacement.screenshot({path: path.join(shotDir, label + "-yerine-koyma.png")});
   // Siparişler: kanal filtresi, arama ve ayrıntı
   await open("siparisler");
@@ -506,11 +554,11 @@ async function run(label, options) {
   await page.screenshot({path: path.join(shotDir, label + "-satis-satirlari.png"), fullPage: true});
   log(await overflow() <= 0, tag + "Satış satırları yatay taşma " + await overflow());
   // Yenileme: örnek çalışma alanı başa döner.
-  await open("dogrudan-satis");
+  await open("urunler");
   log(await physical() === "32 adet", tag + "sekmeler arasında gezinince stok 32 kalır");
   await page.reload();
-  await h1("dogrudan-satis").waitFor();
-  log(await physical() === "34 adet" && await page.locator(".direct-success").count() === 0, tag + "yenileme: EV-405 stoku yeniden 34");
+  await h1("urunler").waitFor();
+  log(await physical() === "34 adet", tag + "yenileme: EV-405 stoku yeniden 34");
 
   // Komisyon: Hepsiburada ev tekstili oranı %13 → %20; yalnızca HB satırı değişir. Siparişler ve Yönetim raporu sipariş kârını
   // hesaplarken orandan bulunan komisyonu siparişe sabitler (üretimdeki gibi); bu yüzden oran, yenilemeden sonra bu ekranlardan önce değişir.
@@ -654,7 +702,8 @@ async function run(label, options) {
   log(/₺250,00, Amber kokulu mum fiziki kartına güncel tedarik fiyatı/.test(await text(confirmReplacement)), tag + "Piyasa: tedarik fiyatı kaydı onay ister");
   await confirmReplacement.getByRole("button", {name: "Evet, kaydet"}).click();
   await page.getByRole("status").filter({hasText: "güncel tedarik fiyatı olarak kaydedildi"}).waitFor();
-  await open("urunler");
+  await productTab("Tedarik maliyeti", "#urunler/tedarik");
+  await page.locator("#yerine-koyma table tbody tr").first().waitFor();
   const savedReplacement = (await page.locator("#yerine-koyma table").first().locator("tbody tr").filter({hasText: "EV-405"}).locator("td").allTextContents()).map(squash);
   log(savedReplacement[1] === "₺220,00" && savedReplacement[2].startsWith("₺250,00"), tag + "Piyasa → Yerine koyma: EV-405 tedarik fiyatı ₺250,00, kayıtlı maliyet ₺220,00 " + JSON.stringify(savedReplacement.slice(0, 3)));
   await open("piyasa");
