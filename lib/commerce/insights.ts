@@ -177,6 +177,11 @@ export type StockCoverage = {
   start: number; end: number; days: number;
   /** Pencerede kapsanmayan mağaza-gün var (yenileme boşluğu). */
   gaps: boolean;
+  /**
+   * Pencerede yalnız kısmi aktarımla kapsanan gün var (`limited`) veya geçmiş okuması 5.000 paket sınırında kesildi
+   * (`partial`). Boşluk, kısmi aktarım veya kesik okuma varken satış yokluğu doğrulanamaz; ürün Atıl sayılmaz (#53 inceleme).
+   */
+  limited: boolean; partial: boolean;
   items: CoverageItem[];
   counts: Record<CoverageState, number>;
   idle: {amount: bigint; missingCost: number};
@@ -188,8 +193,10 @@ export type StockCoverage = {
  * iptal hariç, net adet) SKU ile bütün kanallardan toplanır. Pencere, bütün bağlı mağazaların geçmişinin başladığı güne
  * kırpılır; böylece bir mağazanın bilinmeyen günleri hızı düşük göstermez. Pencere 7 günden kısaysa durum "Veri yetersiz".
  */
-export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
+export function stockCoverage({rows, cards, stores, windows, now, days = 30, partial = false}: {
   rows: SalesLineRow[]; cards: CoverageCard[]; stores: {channel: Channel; label: string}[]; windows: CoverageWindow[]; now: number; days?: number;
+  /** Geçmiş okuması sınırda kesildi (`readHistory().partial`). */
+  partial?: boolean;
 }): StockCoverage {
   const end = startOfDay(now) + day;
   let start = end - days * day;
@@ -199,7 +206,10 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     start = Math.max(start, first);
   }
   const span = Math.max(0, Math.round((end - start) / day));
-  const gaps = span > 0 && periodCoverage({start, end}, stores, windows, now).missingDays > 0;
+  const scope = span > 0 ? periodCoverage({start, end}, stores, windows, now) : null;
+  const gaps = !!scope && scope.missingDays > 0, limited = !!scope?.limited;
+  // Satış yokluğu yalnız tam kapsamlı pencerede doğrulanır; aksi hâlde satışsız ürün "Bilinmiyor"dur, Atıl değil.
+  const verified = !gaps && !limited && !partial;
   const sold = new Map<string, {units: number; unknown: number}>();
   let unmatched = 0;
   for (const r of focusSalesLines(rows, "coverage")) {
@@ -217,7 +227,7 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     const enough = span >= minCoverageDays;
     const daily = enough ? s.units / span : null;
     const remaining = daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
-    const state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown ? "unknown" : "idle")
+    const state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown || !verified ? "unknown" : "idle")
       : remaining! <= 7 ? "critical" : remaining! <= 14 ? "low" : "ok";
     const idleValue = state === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
     if (state === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
@@ -225,7 +235,7 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, idleValue};
   }).sort((x, y) => stateOrder.indexOf(x.state) - stateOrder.indexOf(y.state) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
     || x.name.localeCompare(y.name, "tr"));
-  return {start, end, days: span, gaps, items, counts, idle, unmatched};
+  return {start, end, days: span, gaps, limited, partial, items, counts, idle, unmatched};
 }
 
 // ── İşletme net kârı ve reklam (#54) ───────────────────────────────────────────────────────────────────────────
