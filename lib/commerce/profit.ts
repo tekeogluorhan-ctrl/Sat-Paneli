@@ -2,6 +2,7 @@ import { amountText, recordKey, salesNames, storeKey, type Product, type SalesCh
 import { basisNames, categoryFor, commissionAmount, type CategoryMapping, type CommissionBasis, type CommissionRule } from "./commission";
 import { netDirectSale } from "./direct-sale";
 import { linkedPhysical, physicalCurrency, physicalValue } from "./inventory";
+import { listingLink, marketQuery, safeLink, type MarketResult } from "./market";
 
 export type AnalysisChannel = SalesChannel;
 export const analysisNames = salesNames;
@@ -254,6 +255,44 @@ export function marketStats(result: MarketInput): MarketStats {
     listing: stat(listing.map(o => o.price!)), delivery: stat(delivery.map(o => o.total!)),
     reference: best && {id: best.id, store: best.store, price: best.price!, shipping: best.total! - best.price!, total: best.total!,
       link: best.links.merchant ?? best.links.google, checkedAt: result.checkedAt}};
+}
+
+/**
+ * Satış fiyatları (#98): fiziki kartın son piyasa kontrolü. `found`: aynı ürün ve varyantın en düşük doğrulanmış kargo dahil
+ * TRY toplamı; `none`: uygun teklif yok (`note` varsa neden sayısal toplam kaydedilmediği). Tutarlar kuruş.
+ */
+export type MarketCheck = {
+  productId: string; status: "found" | "none"; checkedAt: number; query: string;
+  total: number | null; price: number | null; shipping: number | null; seller: string | null; link: string | null; note: string | null;
+};
+export type MarketCard = {name: string; barcode: string};
+
+/** Kartın kendi piyasa sorgusu: geçerli barkod (8–14 hane) varsa barkod, yoksa Piyasa Analizi'ndeki gibi ürün adı. */
+export function cardMarketQuery(card: MarketCard): {query: string; kind: "text" | "barcode"} | null {
+  const code = marketQuery(card.barcode);
+  return code?.kind === "barcode" ? code : marketQuery(card.name.trim().slice(0, 120));
+}
+/** Sorgu kartın kendi barkodu veya adı mı? Değilse (bağımsız arama) sonuç karta yazılmaz. */
+export function ownCardQuery(card: MarketCard, query: string): boolean {
+  const asked = marketQuery(query);
+  if (!asked) return false;
+  return asked.kind === "barcode" ? asked.query === card.barcode : asked.query === marketQuery(card.name.trim().slice(0, 120))?.query;
+}
+
+/**
+ * Arama sonucundan kartın piyasa özeti. Sayısal toplam yalnız model/barkod doğrulanmış (`modelCheck: "verified"`), arama
+ * kartın barkodu veya adıyla yapılmış ve varyantı karta bağlanmışsa (`listingLink`) `marketStats(...).reference`'tan
+ * gelir: kesin eşleşen, kargosu bilinen TRY teklifi. Bağlantı yalnız güvenli HTTPS adresidir.
+ */
+export function marketCheckOf(card: MarketCard & {id: string}, result: MarketResult): MarketCheck {
+  const base = {productId: card.id, checkedAt: result.checkedAt, query: result.query, total: null, price: null, shipping: null, seller: null, link: null};
+  const linkReason = listingLink(card, result);
+  if (linkReason) return {...base, status: "none", note: linkReason};
+  if (result.modelCheck !== "verified") return {...base, status: "none", note: "Ürün eşleşmesi belirsiz: model kodu veya barkod tekliflerde doğrulanamadı."};
+  const best = marketStats(result).reference;
+  if (!best) return {...base, status: "none", note: null};
+  return {...base, status: "found", total: best.total, price: best.price, shipping: best.shipping, seller: best.store.slice(0, 180),
+    link: safeLink(best.link), note: null};
 }
 
 /**
