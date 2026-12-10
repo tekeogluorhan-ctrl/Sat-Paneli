@@ -755,3 +755,4 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Stok yeterliliği: Durum sütununda "Sipariş zamanı" yanında aciliyet rozeti (ör. "Kritik").
   - Testler: `tests/insights.test.ts` yorumdaki Kritik örnek (60 adet / 30 gün, iki kanal, stok 10, tedarik 10 → öneri 24), Tükendi öneri, önerisiz tükenen, önerisi olan Yeterli; Sipariş ver = Sipariş zamanı; Az öneri `level` ile.
 - Şema: Değişiklik yok
+- Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
