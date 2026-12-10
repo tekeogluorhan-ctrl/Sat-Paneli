@@ -19,8 +19,9 @@ test("#74 inceleme: eksik satırları yalnız arşivde olan dönem → Tamamla y
   const archive = [pkg("a1", "2026-10-03", [line("1", "EV-1")]), pkg("a2", "2026-10-20", [line("2", "EV-2")])];
   const recent = [pkg("r1", "2026-12-02", [line("3", "EV-1")])];
   const history = report([...archive, ...recent]);
-  const keys = new Set(focusSalesLines(report(recent), "missing").map(r => r.key));
-  assert.equal(keys.size, 1, "Satış satırlarında yalnız son aktarımın eksik satırı");
+  const keys = new Set(report(recent).map(r => r.key));
+  assert.equal(keys.size, 1, "Satış satırlarında yalnız son aktarımın satırı");
+  assert.equal(focusSalesLines(report(recent), "missing").length, 1);
 
   const october = periodOf("2026-10-01", "2026-10-31");
   const summary = periodSummary(history, october, "TRY");
@@ -45,6 +46,8 @@ test("#74 inceleme: eksik satırları yalnız arşivde olan dönem → Tamamla y
   const plain = render({known: 0, total: 1, onComplete: () => {}, reach: {reachable: 1, older: 0}});
   assert.match(plain, />Tamamla</);
   assert.doesNotMatch(plain, /completeness-older/);
+  // Tabloda olan ama tabloda gideri tamamlanmış görünen satır (geçmiş farklı kayıtla yüklenmiş) "eski" sayılmaz.
+  assert.deepEqual(lineReach(history, december, "TRY", new Set(report(recent).map(r => r.key))), {reachable: 1, older: 0});
   // Başka para birimi kapsam dışı.
   assert.deepEqual(lineReach(history, autumn, "USD", keys), {reachable: 0, older: 0});
 });

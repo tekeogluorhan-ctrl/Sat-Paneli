@@ -773,3 +773,4 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `saveSupply` (pano) tek komut kaydedip yeni revizyonu döndürür.
   - Testler: `tests/insights.test.ts` dış güncelleme (açılış revizyonu → 409, dış değer korunur), ikinci adım kesilip yeniden denenmesi, iki adım arasında dış güncelleme.
 - Şema: Değişiklik yok
+- Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
