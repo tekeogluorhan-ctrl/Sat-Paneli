@@ -59,9 +59,39 @@ export function forgetOrders(db: Db, owner: string, channel: Channel) {
   ];
 }
 
+type HistoryRow = {channel: Channel; account: string; payload: string};
+
 /**
- * Oturumdaki kullanıcının [start, end) aralığındaki geçmiş paketleri. Yalnızca hâlâ bağlı mağazalar; son aktarımdaki paket
- * geçmişteki aynı paketin yerine geçer. En yeni `historyLimit` paket döner, fazlası `partial`.
+ * Arşiv satırlarını ve son aktarımı birleştirir (#52, inceleme 7579040753). Önce tekilleştirir (son aktarımdaki paket
+ * arşivdeki aynı paketin yerine geçer), tarihe göre sıralar, sonra `historyLimit` sınırını uygular; sınır aşılırsa veya
+ * arşiv okuması kesildiyse `partial`. Her bağlı mağazanın son aktarımı da bir kapsam penceresi olarak eklenir; böylece
+ * migration'dan sonra henüz yenilenmemiş mağazanın son 14 günü "Geçmiş yok" sayılmaz.
+ */
+export function mergeHistory(rows: HistoryRow[], windows: HistoryWindow[], stores: Connected[], start: number, end: number, archiveCut: boolean) {
+  const connected = new Set(stores.map(s => JSON.stringify([s.channel, s.label])));
+  const byKey = new Map<string, Shipment>();
+  for (const row of rows) {
+    if (!connected.has(JSON.stringify([row.channel, row.account]))) continue;
+    const order = JSON.parse(row.payload) as Order;
+    byKey.set(JSON.stringify([row.channel, row.account, order.id]), {...order, account: row.account});
+  }
+  for (const store of stores) for (const order of store.orders) {
+    if (order.at < start || order.at >= end) continue;
+    byKey.set(JSON.stringify([store.channel, store.label, order.id]), {...order, account: store.label});
+  }
+  const merged = [...byKey.values()].sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const snapshotWindows: HistoryWindow[] = stores.filter(s => s.syncedAt > 0)
+    .map(s => ({channel: s.channel, account: s.label, syncedAt: s.syncedAt, from: since(s.syncedAt, 14), partial: s.partial}));
+  return {
+    orders: merged.slice(0, historyLimit),
+    windows: [...windows.filter(w => connected.has(JSON.stringify([w.channel, w.account]))), ...snapshotWindows],
+    partial: archiveCut || merged.length > historyLimit,
+  };
+}
+
+/**
+ * Oturumdaki kullanıcının [start, end) aralığındaki geçmiş paketleri. Yalnızca hâlâ bağlı mağazalar; birleştirme ve sınır
+ * `mergeHistory` içindedir. Arşivden en yeni `historyLimit + 1` satır okunur; fazlası varsa okuma kesilmiştir (`partial`).
  */
 export async function readHistory(db: Db, owner: string, stores: Connected[], start: number, end: number) {
   const [rows, windows] = await Promise.all([
@@ -72,21 +102,6 @@ export async function readHistory(db: Db, owner: string, stores: Connected[], st
       from: orderHistoryWindows.from, partial: orderHistoryWindows.partial}).from(orderHistoryWindows)
       .where(eq(orderHistoryWindows.owner, owner)).orderBy(asc(orderHistoryWindows.syncedAt)),
   ]);
-  const connected = new Map(stores.map(s => [JSON.stringify([s.channel, s.label]), s]));
-  const partial = rows.length > historyLimit;
-  const byKey = new Map<string, Shipment>();
-  for (const row of rows.slice(0, historyLimit)) {
-    if (!connected.has(JSON.stringify([row.channel, row.account]))) continue;
-    const order = JSON.parse(row.payload) as Order;
-    byKey.set(JSON.stringify([row.channel, row.account, order.id]), {...order, account: row.account});
-  }
-  for (const store of stores) for (const order of store.orders) {
-    if (order.at < start || order.at >= end) continue;
-    byKey.set(JSON.stringify([store.channel, store.label, order.id]), {...order, account: store.label});
-  }
-  return {
-    orders: [...byKey.values()].sort((a, b) => b.at - a.at),
-    windows: windows.filter(w => connected.has(JSON.stringify([w.channel, w.account]))) as HistoryWindow[],
-    partial,
-  };
+  const cut = rows.length > historyLimit;
+  return mergeHistory(cut ? rows.slice(0, historyLimit) : rows, windows as HistoryWindow[], stores, start, end, cut);
 }

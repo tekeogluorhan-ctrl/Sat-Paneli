@@ -22,7 +22,7 @@ import { dateFloor, istanbulDate, lineKey, ranked, reportKey, reportRows, totals
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
-import { panelReportInput, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { focusSalesLines, panelReportInput, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
 
 type Draft={row:ReportRow;kind:EntryKind};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
@@ -252,6 +252,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const salesInput=useMemo(()=>panelReportInput({demo,now,connections,direct,entries,commissions:report.commissions}),
     [demo,now,connections,direct,entries,report.commissions]);
   const data=salesInput,commissionByLine=salesInput.byLine;
+  // "Tamamla"nın ulaşabildiği eksik satırlar (#74 inceleme 7579082321): Satış satırları yalnız son aktarımı ve doğrudan satışları gösterir.
+  const lineKeys=useMemo(()=>new Set(focusSalesLines(salesLineReport(salesInput).rows,"missing").map(r=>r.key)),[salesInput]);
   const updates=new Map(connections.map(c=>[storeKey(c.channel,c.label),c.syncedAt]));
   const directAccounts=[...new Set(direct.orders.map(order=>order.account))];
   const shops=[...connections,...directAccounts.map(label=>({channel:"manual" as const,label}))]
@@ -379,12 +381,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
   if(view==="donemler")return <div className="view-stack management-view">
     {tabs}
-    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
   </div>;
   // Kanallar (#55): ürün bazında mağaza karşılaştırması; geçmişin salt okunur okuması.
   if(view==="kanallar")return <div className="view-stack management-view">
     {tabs}
-    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
   </div>;
   // İadeler (#57): ürün ve mağaza bazında iade dökümü; geçmişin salt okunur okuması.
   if(view==="iadeler")return <div className="view-stack management-view">
@@ -394,12 +396,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
   if(view==="isletme")return <div className="view-stack management-view">
     {tabs}
-    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
   </div>;
   // Nakit (#58): geçmişin salt okunur okuması ve giderler; yalnız mağaza ödeme vadesi yazar.
   if(view==="nakit")return <div className="view-stack management-view">
     {tabs}
-    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines}/>
+    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
   </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}

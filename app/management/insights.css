@@ -83,4 +83,5 @@
 .completeness[data-complete] {background:#e8f3eb;color:#357047}
 .completeness svg {flex:none}
 .completeness-action {padding:0;font-size:inherit;font-weight:700;color:inherit;text-decoration:underline}
+.completeness-older {flex-basis:100%;font-size:.92em;opacity:.9}
 .completeness-row {display:flex;flex-wrap:wrap;gap:6px}
