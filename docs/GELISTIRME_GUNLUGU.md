@@ -650,6 +650,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Panel kurulumu (#73)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #80 (#72), #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #74 Katlanır açıklamalar ve veri tamlığı rozeti · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `HowCalculated` ve `Completeness` (`app/management/insight-ui.tsx`, `insights.css`); `completeness` (`lib/commerce/insights.ts`).
+  - Hesap açıklamaları yedi yerde "Nasıl hesaplanır?" arkasında; Kanallar, Dönemler, İşletme ve Nakit'te tek tip rozet. İşletme'deki eksik satır uyarısı ve Nakit'teki hesaplanamayan satır notu rozete dönüştü.
+  - "Tamamla": `ManagementTab.openLines` Satış satırlarını görünümün dönemi, para birimi ve eksik gider süzgeciyle açar.
+  - Testler: `tests/insights.test.ts` 1 yeni test (999/1000 → %99, %99,6 → %99, 0/0 → yok), demo E2E açıklamanın kapalı başlaması, tıklama/klavye, dört rozetin tablo notlarıyla tutarlılığı ve Kanallar → Tamamla (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Katlanır açıklamalar ve veri tamlığı rozeti (#74)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #81 (#73), #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Satış satırları son 14 günün aktarımını gösterdiği için rozetin daha eski eksik satırları orada görünmez.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -707,4 +717,19 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `todoRules`: atıl stok ve sipariş önerisi maddeleri Stok yeterliliğindeki `bigint` kuruşu olduğu gibi taşır (`Number` dönüşümü kaldırıldı).
   - Kokpit notları stok ekranıyla aynı `minorText` biçimleyicisini kullanır; iki görünüm büyük tutarda da aynı metni yazar.
   - Testler: `tests/insights.test.ts` 999.999.999 adet × 999.999.999 kuruş regresyonu (999.999.998.000.000.001 kuruş, iki görünümde aynı metin); #72 testi bigint'e uyarlandı.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #74 PR #82 inceleme düzeltmesi: "Tamamla" yalnız ulaşabildiği satırlara · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `lineReach` (`lib/commerce/insights.ts`): görünüm kapsamındaki eksik gider satırlarını Satış satırlarında açılabilen (son mağaza aktarımı + doğrudan satış) ve arşivde kalan eski satırlar olarak ayırır. Yönetim raporu Satış satırlarındaki eksik satır anahtarlarını görünümlere verir.
+  - Veri tamlığı rozeti: ulaşılabilir satır yoksa "Tamamla" gösterilmez; karma dönemde "Tamamla (N satır)"; eski satırlar için "N satır son mağaza aktarımından (14 gün) eski; Satış satırlarında listelenmediği için buradan tamamlanamaz". Görünüm kapsamı (dönem, para birimi) korunur. Dönemler, Kanallar, İşletme ve Nakit.
+  - Testler: yeni `tests/completeness.test.ts` (eksikleri yalnız arşivde olan dönem, karma dönem, yalnız son aktarım, başka para birimi; rozet HTML'i).
+- Şema: Değişiklik yok
+- Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
+
+## 2026-12-10 · #74 PR #82 ikinci inceleme: Nakit rozeti ve Tamamla aynı satırlar · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `cashForecast` tahsilatı hesaplanamayan, ödeme günü pencereye düşen satırların kimliklerini taşır (`unknown.keys`). Nakit rozeti ve "Tamamla" bu kümeyi kullanır; ödemesi geçmiş veya yalnız alış maliyeti eksik satır sırf geriye bakış aralığında olduğu için sayılmaz.
+  - `keyReach`: kümeden Satış satırlarında eksik gider süzgecine giren (düzeltilebilir) satırlar ve tabloda olmayan (arşiv) satırlar. "Tamamla" Satış satırlarını yalnız bu kimliklerle açar (`SalesLinesInitial.keys`); listede "… N satır gösteriliyor · Süzgeci kaldır" notu.
+  - Testler: `tests/insights.test.ts` 5 ve 30 gün vadeli iki mağaza regresyonu; #58 testi `keys` alanına uyarlandı; `tests/completeness.test.ts` Satış satırlarının yalnız verilen kimlikleri gösterdiği render testi. Yalnız arşivdeki satırların açıklaması korunur.
 - Şema: Değişiklik yok

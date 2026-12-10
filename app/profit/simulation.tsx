@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { CircleAlert, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
+import { HowCalculated } from "../management/insight-ui";
 import { countText } from "@/lib/commerce/model";
 import { money, parseSigned, percent, signClass, simulateSku, simulationSkus, type ProfitRecord, type SimulationShift } from "@/lib/commerce/profit";
 
@@ -71,8 +72,8 @@ export function ProfitSimulation({records, currency}: {records: ProfitRecord[]; 
           <td data-label="Aynı toplam kâr için">{r.units !== null ? countText(r.units) + " adet" : "—"}
             {r.note && <small>{r.note === "Kârla korunamaz" ? <span className="insight-badge" data-tone="warn">{r.note}</span> : r.note}</small>}</td></tr>)}</tbody>
       </table></div>
-      <p className="insight-hint">Başabaş fiyatı yeni giderlerle birim kârı sıfırlayan en düşük satış fiyatıdır. Gereken adet, kayıttaki toplam kârı yeni birim kârla korumak için yukarı yuvarlanır;
-        yeni birim kâr sıfır veya altındaysa “Kârla korunamaz”. Komisyon kademeleri yeniden seçilmez.</p>
+      <HowCalculated><p className="insight-hint">Başabaş fiyatı yeni giderlerle birim kârı sıfırlayan en düşük satış fiyatıdır. Gereken adet, kayıttaki toplam kârı yeni birim kârla korumak için yukarı yuvarlanır;
+        yeni birim kâr sıfır veya altındaysa “Kârla korunamaz”. Komisyon kademeleri yeniden seçilmez.</p></HowCalculated>
     </>}
   </section>;
 }

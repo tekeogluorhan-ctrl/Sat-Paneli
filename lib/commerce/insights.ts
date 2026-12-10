@@ -597,7 +597,11 @@ export type CashForecast = {
   /** Vadesi girilmiş en uzun süre: geçmiş bu kadar gün geriden okunmalıdır. */
   lookback: number;
   weeks: CashWeek[]; stores: CashStore[];
-  unknown: {lines: number; sales: number};
+  /**
+   * Ödeme günü pencereye düşen ve tahsilatı hesaplanamayan satırlar; `keys` bu satırların kimlikleri (#74 inceleme 7580735314).
+   * Rozet ve "Tamamla" bu kümeyi esas alır; yalnız alış maliyeti eksik veya ödemesi geçmiş satır bu kümede değildir.
+   */
+  unknown: {lines: number; sales: number; keys: string[]};
   /** Başlangıcı bugünden önce olan bu ayın giderleri: gerçekleşmiş sayılır, tahmine girmez. */
   pastExpenses: number;
   collections: number; expenses: number; net: number;
@@ -638,7 +642,7 @@ export function cashForecast({rows, terms, expenses, stores, currency, now, wind
     days: termOf.get(storeKey(s.channel, s.account)) ?? null, amount: 0, lines: 0, unknown: {lines: 0, sales: 0}}))
     .sort((a, b) => a.channel.localeCompare(b.channel) || a.account.localeCompare(b.account, "tr"));
   const byKey = new Map(cash.map(s => [s.key, s]));
-  const unknown = {lines: 0, sales: 0};
+  const unknown = {lines: 0, sales: 0, keys: [] as string[]};
   for (const r of focusSalesLines(rows.filter(x => x.shipment.currency === currency), "coverage")) {
     if (r.state === "returned" || r.shipment.channel === "manual") continue;
     const store = byKey.get(storeKey(r.shipment.channel, r.shipment.account));
@@ -646,7 +650,7 @@ export function cashForecast({rows, terms, expenses, stores, currency, now, wind
     const week = weekOf(startOfDay(r.shipment.at) + store.days * day);
     if (!week) continue;
     if (r.sales === null || r.commission === null || r.shipping === null) {
-      store.unknown.lines++; unknown.lines++;
+      store.unknown.lines++; unknown.lines++; unknown.keys.push(r.key);
       if (r.sales !== null) { store.unknown.sales += r.sales; unknown.sales += r.sales; }
       continue;
     }
@@ -758,4 +762,31 @@ export function setupChecklist({stores, missing, terms, expenses, cards, month}:
   const done = steps.filter(s => s.state === "done").length;
   const counted = done + steps.filter(s => s.state === "missing").length;
   return {steps, done, counted, percent: counted ? Math.floor(100 * done / counted) : null, complete: done === steps.length};
+}
+
+// ── Veri tamlığı (#74) ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** Tutarı bilinen satır payı, aşağı yuvarlanmış yüzde (%99,6 → %99; %100 yalnız eksik yokken). Satır yoksa null. */
+/**
+ * Görünüm kapsamındaki eksik gider satırlarından Satış satırlarında açılabilenler (#74 inceleme 7579082321).
+ * Satış satırları yalnız son mağaza aktarımını (son 14 gün) ve doğrudan satışları içerir; `keys` o tablodaki bütün satır
+ * anahtarlarıdır. Tabloda hiç olmayan (yalnız arşivde kalan) eksik satırlar `older` sayılır; "Tamamla" onlara ulaşamaz.
+ */
+export function lineReach(rows: SalesLineRow[], period: Period, currency: string, keys: ReadonlySet<string>): {reachable: number; older: number} {
+  const missing = focusSalesLines(rows.filter(r => r.shipment.currency === currency && r.shipment.at >= period.start && r.shipment.at < period.end), "missing");
+  const reachable = missing.filter(r => keys.has(r.key)).length;
+  return {reachable, older: missing.length - reachable};
+}
+/**
+ * Belirli satır kimliklerinden Satış satırlarında düzeltilebilenler ve tabloda olmayanlar (#74 inceleme 7580735314, #87 inceleme).
+ * `table`: tablodaki bütün satır anahtarları; `fixable`: tabloda eksik gider süzgecine giren satırlar. Kimlikler tekilleştirilir.
+ */
+export function keyReach(keys: Iterable<string>, table: ReadonlySet<string>, fixable: ReadonlySet<string>) {
+  const unique = [...new Set(keys)];
+  const reachable = unique.filter(k => fixable.has(k));
+  return {keys: reachable, reachable: reachable.length, older: unique.filter(k => !table.has(k)).length};
+}
+export function completeness(known: number, total: number): {percent: number; missing: number} | null {
+  if (total <= 0) return null;
+  return {percent: Math.floor(100 * known / total), missing: total - known};
 }

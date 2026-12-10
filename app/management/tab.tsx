@@ -22,7 +22,7 @@ import { dateFloor, istanbulDate, lineKey, ranked, reportKey, reportRows, totals
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
-import { panelReportInput, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { focusSalesLines, panelReportInput, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
 
 type Draft={row:ReportRow;kind:EntryKind};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
@@ -220,7 +220,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     window.addEventListener("hashchange",read);window.addEventListener("popstate",read);
     return()=>{window.removeEventListener("hashchange",read);window.removeEventListener("popstate",read);};
   },[now]);
-  function pickView(next:ManagementView){
+  // Veri tamlığı rozetinden "Tamamla" (#74): Satış satırları görünümün dönemi ve para birimiyle, eksik gider süzgeciyle açılır.
+  const [linesTarget,setLinesTarget]=useState<ManagementTarget|null>(null);
+  function openLines(initial:SalesLinesInitial){setLinesTarget(t=>({...initial,nonce:(t?.nonce??0)+1}));pickView("satirlar",true);}
+  /** `keep`: rozetten açılan Satış satırları süzgecini korur; menüden seçim süzgeci bırakır. */
+  function pickView(next:ManagementView,keep=false){
+    if(!keep)setLinesTarget(null);
     setView(next);
     // Tarayıcı geçmişine kayıt eklenir; geri/ileri `popstate` ve `hashchange` ile aynı görünümü açar.
     const hash=viewHash(next)+scopeQuery(scope);
@@ -247,6 +252,11 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const salesInput=useMemo(()=>panelReportInput({demo,now,connections,direct,entries,commissions:report.commissions}),
     [demo,now,connections,direct,entries,report.commissions]);
   const data=salesInput,commissionByLine=salesInput.byLine;
+  // "Tamamla"nın ulaşabildiği eksik satırlar (#74 inceleme 7579082321): Satış satırları yalnız son aktarımı ve doğrudan satışları gösterir.
+  // Tablodaki bütün satır anahtarları: geçmişte eksik görünen satır tabloda varsa "eski" sayılmaz (komisyon/gider kaydı farklı yüklenmiş olsa da).
+  const lineRows=useMemo(()=>salesLineReport(salesInput).rows,[salesInput]);
+  const lineKeys=useMemo(()=>new Set(lineRows.map(r=>r.key)),[lineRows]);
+  const fixableKeys=useMemo(()=>new Set(focusSalesLines(lineRows,"missing").map(r=>r.key)),[lineRows]);
   const updates=new Map(connections.map(c=>[storeKey(c.channel,c.label),c.syncedAt]));
   const directAccounts=[...new Set(direct.orders.map(order=>order.account))];
   const shops=[...connections,...directAccounts.map(label=>({channel:"manual" as const,label}))]
@@ -374,12 +384,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
   if(view==="donemler")return <div className="view-stack management-view">
     {tabs}
-    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
   </div>;
   // Kanallar (#55): ürün bazında mağaza karşılaştırması; geçmişin salt okunur okuması.
   if(view==="kanallar")return <div className="view-stack management-view">
     {tabs}
-    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
   </div>;
   // İadeler (#57): ürün ve mağaza bazında iade dökümü; geçmişin salt okunur okuması.
   if(view==="iadeler")return <div className="view-stack management-view">
@@ -389,12 +399,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
   if(view==="isletme")return <div className="view-stack management-view">
     {tabs}
-    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Business connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
   </div>;
   // Nakit (#58): geçmişin salt okunur okuması ve giderler; yalnız mağaza ödeme vadesi yazar.
   if(view==="nakit")return <div className="view-stack management-view">
     {tabs}
-    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope}/>
+    <Cash connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys} fixableKeys={fixableKeys}/>
   </div>;
   if(view==="hakedis")return <div className="view-stack management-view">
     {tabs}
@@ -409,8 +419,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     return <div className="view-stack management-view">
       {tabs}
       {changed&&<p className="notice success" role="status">{changed}</p>}
-      <SalesLines key={target?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
-        initial={target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
+      <SalesLines key={(linesTarget??target)?.nonce??0} input={salesInput} now={now} warnings={warnings} onOpen={setOpened} demo={demo}
+        initial={linesTarget??target??undefined} onEdit={!demo&&signedIn?edit:undefined} blocked={blocked}/>
       {opened&&<OrderDetail o={opened} remote={!demo} close={()=>setOpened(null)}
         parts={parts.map(o=>({order:o,profit:orderMoney?.profits[orderProfitKey(o)],charges:orderMoney?.charges[orderProfitKey(o)]}))}/>}
       {!blocked&&dialogs}

@@ -326,3 +326,10 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Veri:** Kural maddeleriyle (#72) aynı salt okunur vade ve gider okuması; ek istek yoktur. Örnek veride (`demoMode`) kart gösterilmez.
 - **Ekran:** `app/setup.tsx` `SetupCard`, Genel bakışta kokpitin altında. Bağlantılar: Kanal ayarları; Satış satırları (Eksik alış maliyeti / satıcı kargosu / komisyon, kokpit dönemi); Nakit (Mağaza ödeme vadeleri); İşletme; Ürünler ve stok · Stok yeterliliği. Tamamlanınca tek satır "Kurulum tamam".
 - Dikkat / açık kalan: #80 (#72) ve öncesi (#76–#79, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## Katlanır açıklamalar ve veri tamlığı rozeti (#74)
+
+- **Bileşenler** (`app/management/insight-ui.tsx`): `HowCalculated` uzun hesap açıklamasını "Nasıl hesaplanır?" (`details`/`summary`, varsayılan kapalı, klavyeyle açılır) arkasına koyar; metin değişmez. Dönemler, Kanallar, İadeler, İşletme, Nakit, Stok yeterliliği ve Simülasyon'da kullanılır; koşullu notlar ve giriş yardımları açık kalır.
+- **Rozet:** `Completeness` — "Kâr verisi %93 tam · 3 satır eksik · Tamamla", eksik yoksa "Kâr verisi tam", satır yoksa gösterilmez. Yüzde `completeness` (`lib/commerce/insights.ts`): bilinen ÷ toplam satır, aşağı yuvarlanır. Kanallar (kanal toplamları), Dönemler (A ve B ayrı), İşletme (ürün kârı; eski eksik satır uyarısının yerine) ve Nakit ("Tahsilat verisi": ödeme günü pencerede olan satırlardan tahsilatı hesaplanabilenler; eski hesaplanamayan satır notunun yerine).
+- **Tamamla:** `ManagementTab` içinde `openLines` Satış satırlarını görünümün dönemi, para birimi ve "Eksik gideri olanlar" süzgeciyle açar; menüden Satış satırları seçilince süzgeç bırakılır. Satış satırları mağaza aktarımının son 14 gününü kapsadığı için daha eski eksik satırlar orada görünmez.
+- Dikkat / açık kalan: #81 (#73) ve öncesi (#76–#80, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.

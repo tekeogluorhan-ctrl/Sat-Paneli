@@ -7,18 +7,24 @@ import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
 import { presetPatch, scopePeriod, singlePreset, type ReportScope, scopeCurrencies } from "./views";
+import { Completeness, HowCalculated } from "./insight-ui";
+import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
-import { channelComparison, periodCoverage, type ChannelStats } from "@/lib/commerce/insights";
+import { channelComparison, lineReach, periodCoverage, periodText, type ChannelStats } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
 import { money, percent } from "@/lib/commerce/profit";
 
 const presets = {"last-30": "Son 30 gün", "month-to-date": "Bu ay", "last-month": "Geçen ay"} as const;
 const pageSize = 20;
 
-export default function Channels({connections, direct, now, demo, scope, onScope}: {
+export default function Channels({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
+  /** Veri tamlığı rozetinden Satış satırları (#74). */
+  onLines?: (initial: SalesLinesInitial) => void;
+  /** Satış satırları tablosundaki satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
+  lineKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   const preset = singlePreset(scope), chosen = scope.currency;
@@ -82,6 +88,9 @@ export default function Channels({connections, direct, now, demo, scope, onScope
       {ready?.partial && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Geçmiş okuma sınırına ulaşıldı (5.000 paket); daha kısa dönem seçin.</p>}
       <section className="panel insight-table-panel" aria-labelledby="kanallar-toplam">
         <h3 id="kanallar-toplam">Kanal toplamları · {currency}</h3>
+        <Completeness known={result.totals.reduce((n, s) => n + s.profit.known, 0)} total={result.totals.reduce((n, s) => n + s.lines, 0)}
+          onComplete={onLines && period ? () => onLines({...periodText(period), currency, focus: "missing"}) : undefined}
+          reach={ready && period && lineKeys ? lineReach(ready.report.rows, period, currency, lineKeys) : null}/>
         {result.totals.length ? <div className="insight-scroll"><table className="insight-table">
           <thead>{head}</thead>
           <tbody>{result.totals.map(s => <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>{cells(s)}</tr>)}</tbody>
@@ -107,7 +116,7 @@ export default function Channels({connections, direct, now, demo, scope, onScope
           {p.stores.length > 1 && !p.comparable && <p className="insight-muted">Birim kâr en az iki mağazada hesaplanamadığı için karşılaştırma işareti yok.</p>}
         </article>) : <p className="insight-muted">{multi ? "Bu dönemde birden çok mağazada satılan ürün yok." : "Bu dönemde satış yok."}</p>}
         {skus.length > shown && <button type="button" className="btn subtle" onClick={() => setShown(n => n + pageSize)}>Daha fazla göster ({countText(skus.length - shown)})</button>}
-        <p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Birim net kâr, kârı ve net adedi bilinen satırlardan hesaplanır; işaret yalnız en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse konur. İade oranı, sipariş edilen adetten iade veya iptalle düşen adettir.</p>
+        <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Birim net kâr, kârı ve net adedi bilinen satırlardan hesaplanır; işaret yalnız en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse konur. İade oranı, sipariş edilen adetten iade veya iptalle düşen adettir.</p></HowCalculated>
       </section>
     </>}
   </div>;
