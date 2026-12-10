@@ -178,6 +178,11 @@ export type StockCoverage = {
   start: number; end: number; days: number;
   /** Pencerede kapsanmayan mağaza-gün var (yenileme boşluğu). */
   gaps: boolean;
+  /**
+   * Pencerede yalnız kısmi aktarımla kapsanan gün var (`limited`) veya geçmiş okuması 5.000 paket sınırında kesildi
+   * (`partial`). Boşluk, kısmi aktarım veya kesik okuma varken satış yokluğu doğrulanamaz; ürün Atıl sayılmaz (#53 inceleme).
+   */
+  limited: boolean; partial: boolean;
   items: CoverageItem[];
   counts: Record<CoverageState, number>;
   idle: {amount: bigint; missingCost: number};
@@ -189,8 +194,10 @@ export type StockCoverage = {
  * iptal hariç, net adet) SKU ile bütün kanallardan toplanır. Pencere, bütün bağlı mağazaların geçmişinin başladığı güne
  * kırpılır; böylece bir mağazanın bilinmeyen günleri hızı düşük göstermez. Pencere 7 günden kısaysa durum "Veri yetersiz".
  */
-export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
+export function stockCoverage({rows, cards, stores, windows, now, days = 30, partial = false}: {
   rows: SalesLineRow[]; cards: CoverageCard[]; stores: {channel: Channel; label: string}[]; windows: CoverageWindow[]; now: number; days?: number;
+  /** Geçmiş okuması sınırda kesildi (`readHistory().partial`). */
+  partial?: boolean;
 }): StockCoverage {
   const end = startOfDay(now) + day;
   let start = end - days * day;
@@ -200,7 +207,10 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     start = Math.max(start, first);
   }
   const span = Math.max(0, Math.round((end - start) / day));
-  const gaps = span > 0 && periodCoverage({start, end}, stores, windows, now).missingDays > 0;
+  const scope = span > 0 ? periodCoverage({start, end}, stores, windows, now) : null;
+  const gaps = !!scope && scope.missingDays > 0, limited = !!scope?.limited;
+  // Satış yokluğu yalnız tam kapsamlı pencerede doğrulanır; aksi hâlde satışsız ürün "Bilinmiyor"dur, Atıl değil.
+  const verified = !gaps && !limited && !partial;
   const sold = new Map<string, {units: number; unknown: number}>();
   let unmatched = 0;
   for (const r of focusSalesLines(rows, "coverage")) {
@@ -218,7 +228,7 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     const enough = span >= minCoverageDays;
     const daily = enough ? s.units / span : null;
     const remaining = daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
-    const state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown ? "unknown" : "idle")
+    const state: CoverageState = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown || !verified ? "unknown" : "idle")
       : remaining! <= 7 ? "critical" : remaining! <= 14 ? "low" : "ok";
     const idleValue = state === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
     if (state === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
@@ -226,7 +236,7 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30}: {
     return {...card, units: s.units, unknown: s.unknown, daily, remaining, state, idleValue};
   }).sort((x, y) => stateOrder.indexOf(x.state) - stateOrder.indexOf(y.state) || (x.remaining ?? Infinity) - (y.remaining ?? Infinity)
     || x.name.localeCompare(y.name, "tr"));
-  return {start, end, days: span, gaps, items, counts, idle, unmatched};
+  return {start, end, days: span, gaps, limited, partial, items, counts, idle, unmatched};
 }
 
 // ── İşletme net kârı ve reklam (#54) ───────────────────────────────────────────────────────────────────────────
@@ -256,8 +266,13 @@ export type BusinessMonth = {
   summary: PeriodSummary;
   categories: {category: ExpenseCategory; amount: number; count: number}[];
   ads: number; other: number; expenses: number;
-  /** Ürün kârı − işletme giderleri. Satırlar var ama hiçbirinin kârı hesaplanamıyorsa yok (tahmin üretilmez). */
+  /**
+   * Ürün kârı − işletme giderleri. Satırlar var ama hiçbirinin kârı hesaplanamıyorsa yok (tahmin üretilmez). Ayın hiçbir
+   * mağaza-günü kapsanmıyorsa da yok: satışsız ay ile geçmişi olmayan ay ayrıdır (#54 inceleme).
+   */
   net: number | null;
+  /** Ayın mağaza-gün kapsamı ve geçmiş okumasının 5.000 paket sınırında kesilip kesilmediği; verilmezse tam kabul edilir. */
+  coverage: PeriodCoverage | null; partial: boolean;
   /** Reklam: mağazaya bağlı (SKU'suz), SKU'ya bağlı ve mağazaya bağlanmamış (genel) toplam. */
   stores: AdTarget[]; skus: AdTarget[]; general: number;
   /** Toplam reklam ÷ ayın net satışı × 100. */
@@ -265,8 +280,8 @@ export type BusinessMonth = {
 };
 
 /** Seçili ay ve para biriminde işletme net kârı, kategori dökümü ve reklam/satış oranları. Para birimleri birleştirilmez. */
-export function businessMonth({rows, expenses, month, currency}: {
-  rows: SalesLineRow[]; expenses: BusinessExpense[]; month: string; currency: string;
+export function businessMonth({rows, expenses, month, currency, coverage = null, partial = false}: {
+  rows: SalesLineRow[]; expenses: BusinessExpense[]; month: string; currency: string; coverage?: PeriodCoverage | null; partial?: boolean;
 }): BusinessMonth {
   const period = monthPeriod(month);
   const summary = periodSummary(rows, period, currency);
@@ -301,7 +316,8 @@ export function businessMonth({rows, expenses, month, currency}: {
   const all = [...targets.values()];
   return {
     month, currency, period, summary, categories, ads, other: total - ads, expenses: total,
-    net: summary.lines > 0 && !summary.profit.known ? null : summary.profit.amount - total,
+    net: coverage?.status === "none" || (summary.lines > 0 && !summary.profit.known) ? null : summary.profit.amount - total,
+    coverage, partial,
     stores: all.filter(t => t.sku === null).sort(order), skus: all.filter(t => t.sku !== null).sort(order), general,
     acos: summary.sales.known && summary.sales.amount > 0 ? 100 * ads / summary.sales.amount : null,
   };
@@ -494,6 +510,11 @@ export type CashWeek = {
   collections: number; expenses: number; net: number; cumulative: number;
   stores: {key: string; channel: Channel; account: string; amount: number}[];
   items: {category: ExpenseCategory; month: string; amount: number}[];
+  /**
+   * Vadesi girilmiş mağazalardan, bu haftaya ödemesi düşecek sipariş günlerinin (bugüne kadar) geçmişi eksik olanlar
+   * (#58 inceleme): `days` kapsanmayan sipariş günü, `limited` yalnız kısmi aktarımla kapsanan gün. Boşsa hafta tam kapsamlıdır.
+   */
+  missing: {key: string; channel: Channel; account: string; days: number; limited: boolean}[];
 };
 export type CashForecast = {
   currency: string; start: number; end: number;
@@ -504,6 +525,8 @@ export type CashForecast = {
   /** Başlangıcı bugünden önce olan bu ayın giderleri: gerçekleşmiş sayılır, tahmine girmez. */
   pastExpenses: number;
   collections: number; expenses: number; net: number;
+  /** Tahsilatı eksik olabilecek hafta sayısı (sipariş geçmişi kapsamı yetersiz). */
+  incomplete: number;
 };
 
 /** Pencerenin hafta sınırları: ilk hafta bugünden pazar sonuna, sonrakiler pazartesi–pazar (Türkiye saati). */
@@ -526,10 +549,12 @@ export function cashLookback(terms: Pick<PayoutTerm, "days">[], now: number): Pe
  * sipariş günü + mağaza vadesine; iptal, iade ve bekleyen satır ve doğrudan satış tahsilata girmez. İşletme giderleri
  * ayın ilk gününün haftasına yazılır. Bugünden önceki ödeme ve gider günleri gerçekleşmiş sayılır. Para birimleri birleştirilmez.
  */
-export function cashForecast({rows, terms, expenses, stores, currency, now}: {
+export function cashForecast({rows, terms, expenses, stores, currency, now, windows = null}: {
   rows: SalesLineRow[]; terms: PayoutTerm[]; expenses: BusinessExpense[]; stores: {channel: Channel; account: string}[]; currency: string; now: number;
+  /** Sipariş geçmişinin aktarım pencereleri; verilmezse kapsam denetlenmez (tam kabul edilir). */
+  windows?: CoverageWindow[] | null;
 }): CashForecast {
-  const weeks: CashWeek[] = cashWindow(now).map(w => ({...w, collections: 0, expenses: 0, net: 0, cumulative: 0, stores: [], items: []}));
+  const weeks: CashWeek[] = cashWindow(now).map(w => ({...w, collections: 0, expenses: 0, net: 0, cumulative: 0, stores: [], items: [], missing: []}));
   const start = weeks[0].start, end = weeks[weeks.length - 1].end;
   const weekOf = (time: number) => weeks.find(w => time >= w.start && time < w.end);
   const termOf = new Map(terms.map(t => [storeKey(t.channel, t.account), t.days]));
@@ -566,6 +591,16 @@ export function cashForecast({rows, terms, expenses, stores, currency, now}: {
       if (item) item.amount += e.amount; else week.items.push({category: e.category, month: e.month, amount: e.amount});
     } else if (e.month === current && first < start) pastExpenses += e.amount;
   }
+  // Kapsam (#58 inceleme): haftaya ödemesi düşecek sipariş günleri [hafta − vade), bugüne kadar, aktarım pencereleriyle karşılaştırılır.
+  if (windows) for (const store of cash) {
+    if (store.days === null) continue;
+    for (const w of weeks) {
+      const orders = {start: w.start - store.days * day, end: w.end - store.days * day};
+      if (orders.start > startOfDay(now)) continue;
+      const c = periodCoverage(orders, [{channel: store.channel, label: store.account}], windows, now);
+      if (c.missingDays || c.limited) w.missing.push({key: store.key, channel: store.channel, account: store.account, days: c.missingDays, limited: c.limited});
+    }
+  }
   let running = 0;
   for (const w of weeks) {
     w.net = w.collections - w.expenses; running += w.net; w.cumulative = running;
@@ -574,5 +609,5 @@ export function cashForecast({rows, terms, expenses, stores, currency, now}: {
   }
   const collections = weeks.reduce((n, w) => n + w.collections, 0), spent = weeks.reduce((n, w) => n + w.expenses, 0);
   return {currency, start, end, lookback: Math.max(0, ...terms.map(t => t.days)), weeks, stores: cash, unknown, pastExpenses,
-    collections, expenses: spent, net: collections - spent};
+    collections, expenses: spent, net: collections - spent, incomplete: weeks.filter(w => w.missing.length).length};
 }

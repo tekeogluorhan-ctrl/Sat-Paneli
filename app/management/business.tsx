@@ -9,7 +9,7 @@ import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryIds, expenseCategoryNames, monthPattern, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "@/lib/commerce/expenses";
-import { businessMonth, monthOf, monthPeriod, shiftMonth, type AdTarget } from "@/lib/commerce/insights";
+import { businessMonth, monthOf, monthPeriod, periodCoverage, shiftMonth, type AdTarget } from "@/lib/commerce/insights";
 import { countText, dateTime, names, storeKey, type Channel, type Connected } from "@/lib/commerce/model";
 import { inputMinor, money, parseMinor, percent } from "@/lib/commerce/profit";
 
@@ -52,7 +52,11 @@ export default function Business({connections, direct, now, demo}: {
   const rows = history.status === "ready" ? history.report.rows : null;
   const codes = [...new Set([...(rows ?? []).map(r => r.shipment.currency), ...own.map(e => e.currency)])].sort();
   const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
-  const result = rows && expenses.status === "ready" && valid ? businessMonth({rows, expenses: list, month, currency}) : null;
+  // Ayın mağaza-gün kapsamı (#54 inceleme): geçmişi hiç olmayan ayda net kâr bilinmiyor; kısmi kapsam ve okuma sınırı yazılır.
+  const coverage = history.status === "ready" && valid ? periodCoverage(monthPeriod(month), connections, history.windows, now) : null;
+  const result = rows && expenses.status === "ready" && valid
+    ? businessMonth({rows, expenses: list, month, currency, coverage, partial: history.status === "ready" && history.partial}) : null;
+  const uncovered = result?.coverage?.status === "none";
   const value = (n: number | null) => n === null ? "—" : (n < 0 ? "−" : "") + money(Math.abs(n), currency);
   const minus = (n: number) => n ? "−" + money(n, currency) : money(0, currency);
 
@@ -97,16 +101,19 @@ export default function Business({connections, direct, now, demo}: {
         <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Kalem</th><th scope="col">Tutar</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Net satış</th><td data-label="Tutar">{value(result.summary.sales.known ? result.summary.sales.amount : null)}
-              <small>{countText(result.summary.orders)} tekil sipariş</small></td></tr>
-            <tr><th scope="row">Komisyon sonrası ürün kârı</th><td data-label="Tutar">{value(result.summary.lines && !result.summary.profit.known ? null : result.summary.profit.amount)}
-              <small>{countText(result.summary.profit.known)} / {countText(result.summary.lines)} satır{result.summary.estimated ? " · " + countText(result.summary.estimated) + " tahmini" : ""}</small></td></tr>
+            <tr><th scope="row">Net satış</th><td data-label="Tutar">{value(!uncovered && result.summary.sales.known ? result.summary.sales.amount : null)}
+              <small>{uncovered ? "Sipariş geçmişi yok" : countText(result.summary.orders) + " tekil sipariş"}</small></td></tr>
+            <tr><th scope="row">Komisyon sonrası ürün kârı</th><td data-label="Tutar">{value(uncovered || (result.summary.lines && !result.summary.profit.known) ? null : result.summary.profit.amount)}
+              <small>{uncovered ? "Bilinmiyor" : countText(result.summary.profit.known) + " / " + countText(result.summary.lines) + " satır" + (result.summary.estimated ? " · " + countText(result.summary.estimated) + " tahmini" : "")}</small></td></tr>
             {result.categories.map(c => <tr key={c.category}><th scope="row">{expenseCategoryNames[c.category]}</th>
               <td data-label="Tutar" className="loss">{minus(c.amount)}<small>{countText(c.count)} kayıt</small></td></tr>)}
             <tr className="insight-total"><th scope="row">İşletme net kârı</th>
               <td data-label="Tutar" className={result.net !== null && result.net < 0 ? "loss" : "positive"}><b>{value(result.net)}</b></td></tr>
           </tbody>
         </table></div>
+        {uncovered && <p className="notice warning" data-coverage="none">Bu ay için bağlı mağazaların sipariş geçmişi yok; satış ve ürün kârı bilinmediği için işletme net kârı hesaplanmadı. Giderler aşağıda listelenir.</p>}
+        {!uncovered && result.coverage?.status === "partial" && <p className="notice warning" data-coverage="partial">Ayın {countText(result.coverage.missingDays)} mağaza-günü için sipariş geçmişi yok; satış ve ürün kârı eksik olabilir.</p>}
+        {!uncovered && (result.coverage?.limited || result.partial) && <p className="notice warning" data-coverage="limited">{result.partial ? "Sipariş geçmişi 5.000 paket sınırında kesildi" : "Bazı günler yalnız kısmi mağaza aktarımıyla kapsanıyor"}; satış ve ürün kârı eksik olabilir.</p>}
         {result.summary.lines > result.summary.profit.known && <p className="notice warning">{countText(result.summary.lines - result.summary.profit.known)} satış satırının maliyeti, kargosu veya komisyonu eksik; bu satırların kârı hesaba girmedi. Satış satırlarından tamamlayın.</p>}
         {month === monthOf(now) && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Ay sürüyor: satışlar bugüne kadardır, aylık giderler ayın tamamı içindir.</p>}
         <p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Ürün kârı yalnız hesaplanabilen satırlardan; bilinmeyen tutar sıfır sayılmaz. Başka para birimindeki giderler bu sonuca girmez.</p>

@@ -34,6 +34,8 @@ export default function StockCoverageSection({source}: {source: CoverageSource})
       {c.days < 30 && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Sipariş geçmişi 30 günden kısa; hız mevcut {countText(c.days)} günden hesaplandı (en az 7 gün gerekir).</p>}
       {c.unmatched > 0 && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Pencerede ürün kodu olmayan {countText(c.unmatched)} satış satırı hiçbir fiziki karta bağlanamadı ve hıza dahil edilmedi.</p>}
       {c.gaps && <p className="notice warning">Pencerede mağaza verisi yenilenmeyen günler var; satış hızı düşük görünebilir. Mağaza verilerini en az 14 günde bir yenileyin.</p>}
+      {(c.limited || c.partial) && <p className="notice warning">{c.partial ? "Sipariş geçmişi 5.000 paket sınırında kesildi" : "Pencerede bazı günler yalnız kısmi mağaza aktarımıyla kapsanıyor"}; satış hızı düşük görünebilir.</p>}
+      {(c.gaps || c.limited || c.partial) && <p className="notice info">Satış yokluğu doğrulanamadığı için satışsız ürünler Atıl değil “Veri yetersiz” sayılır.</p>}
       <div className="insight-filters" role="group" aria-label="Stok yeterliliği durumu">
         {filters.map(f => <button key={f} type="button" className="btn subtle insight-chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
           {f === "all" ? "Tümü" : coverageStates[f]} <b>{countText(f === "all" ? c.items.length : c.counts[f])}</b></button>)}
