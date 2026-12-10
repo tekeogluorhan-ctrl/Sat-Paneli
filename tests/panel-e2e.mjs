@@ -56,6 +56,12 @@ try {
     "1;4101;T5;01.12.2026;Diğer kesinti;TRY;-30,00;;;;PO-1;Ödendi;",
     "1;4101;T6;03.12.2026;Ödeme;TRY;800,00;;;;PO-1;Ödendi;03.12.2026",
   ].join("\r\n");
+  // #98 Satış fiyatları: oturum sahibinin fiziki kartı ve saklanan son piyasa kontrolü (sentetik; sağlayıcı anahtarı yok).
+  const cardId = crypto.randomUUID();
+  await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .bind("qa-owner", cardId, crypto.randomUUID(), "EV-207", "Taş seramik kupa EV-207", "8690000000207", 24, now, 79990, 21000).run();
+  await db.prepare("INSERT INTO market_checks (owner,physical_product_id,status,started_at,checked_at,query,total_minor,price_minor,shipping_minor,seller,link,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind("qa-owner", cardId, "found", now - 3_600_000, now - 3_600_000, "8690000000207", 74900, 71900, 3000, "Mağaza A", "https://magaza.example/ev-207", null).run();
   const browser = await chromium.launch();
   for (const width of [1280, 360]) {
     const tag = `[${width}] `;
@@ -164,6 +170,37 @@ try {
       log(!(await phoneNav.isVisible()) && await page.getByRole("navigation", {name: "Ana menü"}).getByRole("link", {name: "Fiyat ve maliyet planı"}).isVisible(),
         tag + "#89 masaüstünde alt çubuk yok; yan menüde Fiyat ve maliyet planı");
     }
+    // 4. #98 Satış fiyatları: açılış yalnız saklanan özetleri okur; fiyat kaydı ve piyasa sonucu yenilemede korunur;
+    // sağlayıcı hatasında (anahtar yok) önceki sonuç kalır ve hata yazılır.
+    api = [];
+    await page.goto(url.href + "#urunler/satis-fiyatlari");
+    const row = page.locator("section.sale-prices tr[data-sku='EV-207']");
+    await row.locator("[data-market='found']").waitFor({timeout: 30_000});
+    await page.waitForLoadState("networkidle");
+    const marketCalls = api.filter(r => r.includes("/api/market"));
+    log(JSON.stringify(marketCalls) === JSON.stringify(["GET /api/market"]), tag + "#98 açılış canlı piyasa çağrısı yapmaz " + JSON.stringify(marketCalls));
+    log(/24 adet/.test(squash(await row.locator("td").first().textContent())) && /₺749,00.*Mağaza A/.test(squash(await row.locator(".price-market").textContent())),
+      tag + "#98 fiziki adet ve saklanan piyasa toplamı ₺749,00 görünür");
+    const was = await row.locator("input").inputValue(), next = (Number(was.replace(",", ".")) - 10).toFixed(2).replace(".", ",");
+    await row.locator("input").fill(next);
+    await row.getByRole("button", {name: "Kaydet"}).click();
+    await row.locator(".price-saved").waitFor();
+    await page.reload();
+    await row.locator("[data-market='found']").waitFor({timeout: 30_000});
+    log(await row.locator("input").inputValue() === next && /24 adet/.test(squash(await row.locator("td").first().textContent())),
+      tag + "#98 kayıtlı satış fiyatı (" + was + " → " + next + ") yenilemeden sonra görünür; adet değişmedi");
+    log((await db.prepare("SELECT sale_minor AS p FROM direct_products WHERE id=?").bind(cardId).first()).p === Math.round(Number(next.replace(",", ".")) * 100),
+      tag + "#98 D1'de sale_minor güncellendi");
+    const errorsBefore = errors.length;
+    await row.getByRole("button", {name: /yenile/}).click();
+    await row.locator(".price-error").waitFor();
+    // Bilinçli sağlayıcı hatası (anahtar yok → 503): tarayıcının yalnız bu kaynak satırı hata listesinden çıkarılır.
+    const expected = errors.splice(errorsBefore).filter(e => !/status of 503/.test(e));
+    errors.push(...expected);
+    log(/Yenileme başarısız.*Önceki sonuç korunuyor/.test(squash(await row.locator(".price-error").textContent())) && /₺749,00/.test(squash(await row.locator(".price-market").textContent())),
+      tag + "#98 sağlayıcı hatasında önceki sonuç korunur ve hata yazılır");
+    const overflow98 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    log(overflow98 <= 0, tag + "#98 Satış fiyatları yatay taşma yok (" + overflow98 + ")");
     log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
     await context.close();
   }
