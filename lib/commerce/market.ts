@@ -359,6 +359,16 @@ function mostCommon<T>(values: T[]): T | null {
   return best;
 }
 
+/** Kartta yazan her ölçü boyutu teklif başlığında tek değerle ve eşdeğer anahtarla geçmeli. */
+function cardMeasureReason(d: Draft, wanted: Map<string, Measure[]>): string | null {
+  const own = byDimension(measuresOf(d.title));
+  for (const [dim, values] of wanted) {
+    const found = own.get(dim) ?? [], keys = new Set(found.map(m => m.key));
+    if (keys.size === 1 && values.some(w => keys.has(w.key))) continue;
+    return keys.size === 1 && !values.some(w => w.value === null) && !found.some(m => m.value === null) ? "Farklı ölçü" : "Ölçü doğrulanamadı";
+  }
+  return null;
+}
 function variantReason(d: Draft, reference: MarketReference): string | null {
   if (reference.storage && d.storage !== reference.storage) return d.storage ? "Farklı depolama kapasitesi" : "Depolama kapasitesi doğrulanamadı";
   if (!reference.storage && d.storage) return "Depolama kapasitesi doğrulanamadı";
@@ -468,7 +478,14 @@ const sameBarcode = (a: string, b: string) => a.replace(/^0+/, "") === b.replace
  * Referans kapasite önce sorgudan, yoksa doğrulanmış tekliflerin en sık değerinden gelir. Kazanan yalnızca kesin
  * eşleşen, TRY, fiyatı ve kargosu bilinen tekliflerden seçilir.
  */
-export function compareOffers(query: string, kind: "text" | "barcode", drafts: Draft[]): {
+/**
+ * Karşılaştırma referansı fiziki karttan (#98 piyasa özeti): paket adedi, depolama kapasitesi, ürün durumu ve ölçüler
+ * tekliflerin çoğunluğundan değil kartın adından gelir (adda yoksa tek adet, kapasitesiz, yeni). Kartta yazan her ölçü
+ * boyutu teklifte tek ve eşdeğer değerle (500 ml = 0,5 L) yazılmalıdır; ölçüsü eksik, farklı veya çelişkili teklif
+ * kesin eşleşme sayılmaz. Barkod/model, para birimi ve kargo kuralları değişmez.
+ */
+export type CardReference = { name: string };
+export function compareOffers(query: string, kind: "text" | "barcode", drafts: Draft[], card?: CardReference): {
   offers: MarketOffer[]; winnerId: string | null; reference: MarketReference; modelCheck: ModelCheck; alternatives: MarketAlternative[];
 } {
   // Sorgudaki parça ifadesi ("yedek", "aksesuar", "uyumlu") aramanın parça araması olduğunu söyler; parça ifadesi
@@ -559,7 +576,8 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     (new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key))).size > 1 ||
       (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(largeScreen)))))
     .sort((a, b) => Number(b === "inç") - Number(a === "inç") || a.localeCompare(b));
-  if (variantDims.length) {
+  // Kart referansında varyant tekliflerin çoğunluğundan seçilmez; ölçüler aşağıda karta göre denetlenir.
+  if (variantDims.length && !card) {
     const groups = new Map<string, { offers: Draft[]; measures: Measure[] }>();
     for (const d of matched) {
       const picked = variantDims.map(dim => measured.get(d)!.get(dim) ?? []);
@@ -578,7 +596,11 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     if (chosen) referenceMeasures.push(...chosen.measures.map(m => m.text));
   }
   const candidates = drafts.filter(d => reasons.get(d) === null);
-  const reference: MarketReference = {
+  const cardMeasures = card ? byDimension(measuresOf(card.name)) : null;
+  const reference: MarketReference = card ? {
+    storage: storageOf(card.name), measures: [...cardMeasures!.values()].flat().map(m => m.text), pack: packOf(card.name),
+    condition: conditionOf(card.name), productId: kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null,
+  } : {
     storage: storageOf(query) ?? mostCommon(candidates.map(d => d.storage)) ?? null,
     measures: referenceMeasures,
     // Sorguda paket adedi yoksa tek adet karşılaştırılır; tek adet teklif yoksa en sık paket adedi.
@@ -589,7 +611,7 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
   };
   const offers = drafts.map((d): MarketOffer => {
     // Önce model/barkod/ölçü gerekçesi; yoksa varyant (kapasite, paket, durum) denetlenir.
-    const reason = reasons.get(d) ?? variantReason(d, reference);
+    const reason = reasons.get(d) ?? (cardMeasures && cardMeasureReason(d, cardMeasures)) ?? variantReason(d, reference);
     const match: OfferMatch = reason ? "similar" : "exact";
     const group: OfferGroup = d.price === null ? "no-price" : match === "similar" ? "similar" : d.currency === null ? "unknown-currency"
       : d.currency !== marketCurrency ? "other-currency" : d.total === null ? "missing-shipping" : "verified";

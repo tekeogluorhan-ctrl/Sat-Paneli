@@ -871,6 +871,45 @@ try {
     const namedRow=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,named.id).first();
     assert.ok(namedRow,"barkodsuz kartın özeti yazıldı");
     assert.equal(JSON.stringify(namedRow).includes("Ayşe"),false,"kart adı özette yok");
+
+    // İnceleme 4874391211: kartta yazan ölçü (500 ml) teklifte eşdeğer değerle doğrulanmalı; ölçüsüz teklif sayılmaz.
+    const termos={action:"add-product",id:crypto.randomUUID(),sku:"TR-123",name:"Termos X123 500 ml",barcode:ev207.code,quantity:5,price:90000,unitCost:null};
+    assert.equal((await direct(seller,termos)).status,200);
+    const bare={source:"Ucuz Mağaza",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Termos X123"};
+    ev207.rows=[bare];
+    const bareOnly=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([bareOnly.status,bareOnly.total,bareOnly.seller],["none",null,null],JSON.stringify(bareOnly));
+    ev207.rows=[bare,{source:"Doğru Mağaza",price:"₺720,00",extracted_price:720,delivery:"+₺29,00 kargo",title:"Termos X123 0,5 L"}];
+    const litre=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([litre.status,litre.total,litre.seller,litre.link],["found",74900,"Doğru Mağaza","https://magaza2.example/ev-207"],JSON.stringify(litre));
+    // Kendi ürünüm araması (kartın barkodu) aynı kuralla yazar.
+    ev207.rows=[bare];
+    const ownBare=await market(seller,{query:ev207.code,productId:termos.id});
+    assert.equal(ownBare.result.check.status,"none","Kendi ürünüm de ölçüsüz teklifi saymaz");
+
+    // İnceleme 4874391227: varyant referansı karttan; çoğunluk 55 inç olsa da 43 inç kartın özeti 43 inç tekliften.
+    const tv={action:"add-product",id:crypto.randomUUID(),sku:"TV-43",name:"Televizyon T5 43 inç",barcode:ev207.code,quantity:2,price:1500000,unitCost:null};
+    assert.equal((await direct(seller,tv)).status,200);
+    ev207.rows=[{source:"Mağaza 55a",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Televizyon T5 55 inç"},
+      {source:"Mağaza 55b",price:"₺630,00",extracted_price:630,delivery:"Ücretsiz kargo",title:"Televizyon T5 55 inç"},
+      {source:"Mağaza 43",price:"₺749,00",extracted_price:749,delivery:"Ücretsiz kargo",title:"Televizyon T5 43 inç"}];
+    const tvRow=await market(seller,{productId:tv.id});
+    assert.deepEqual(tvRow.result.result.reference.measures,["55 inç"],"genel sonuç çoğunluk ölçüsünü korur");
+    const tvCheck=tvRow.result.check;
+    assert.deepEqual([tvCheck.status,tvCheck.total,tvCheck.seller,tvCheck.link],["found",74900,"Mağaza 43","https://magaza3.example/ev-207"],JSON.stringify(tvCheck));
+    const tvOwn=await market(seller,{query:ev207.code,productId:tv.id});
+    assert.deepEqual([tvOwn.result.check.total,tvOwn.result.check.seller],[74900,"Mağaza 43"],"Kendi ürünüm aynı özet kuralı");
+
+    // İnceleme 4874391234: satıcı alanındaki fiziki adres ve bağlantı yolundaki iletişim bilgisi D1'e ve toplu okumaya geçmez.
+    ev207.rows=[{source:"Örnek Mağaza · Atatürk Mahallesi, İsmet İnönü Caddesi No: 12 Daire: 4",price:"₺720,00",extracted_price:720,
+      delivery:"+₺29,00 kargo",title:"Termos X123 500 ml",link:"https://magaza.example/urun/termos-x123/iletisim/05321234567"}];
+    const addressed=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([addressed.status,addressed.total,addressed.seller,addressed.link],["found",74900,"Örnek Mağaza",null],JSON.stringify(addressed));
+    const addressRow=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,termos.id).first();
+    const addressList=(await market(seller)).result;
+    assert.equal(addressRow.seller,"Örnek Mağaza"); assert.equal(addressRow.link,null);
+    for(const [where,text] of [["D1",JSON.stringify(addressRow)],["GET /api/market",JSON.stringify(addressList)]])
+      for(const bad of ["Atatürk","İnönü","Mahallesi","Daire","No: 12","iletisim","0532"])assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
   }
 
   console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98)");
