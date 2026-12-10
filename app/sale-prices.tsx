@@ -99,15 +99,18 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   const [problems, setProblems] = useState<Record<string, string>>({});
   // Satır başına en son yenileme isteği: geciken eski yanıt yeni sonucun üzerine yazılmaz (sunucu da aynı kuralı uygular).
   const latest = useRef(new Map<string, number>()), controllers = useRef(new Map<string, AbortController>());
+  // Bu açılışta satır yenilemesinden özet almış kartlar: toplu okuma bunların üzerine yazmaz. (`checkedAt` sağlayıcının işlem
+  // zamanı olabildiğinden sıralama için kullanılmaz.)
+  const refreshed = useRef(new Set<string>());
   useEffect(() => {
     let live = true;
-    // Toplu okuma satır bazında birleştirilir: okuma sürerken satır yenilemesi daha yeni bir sonuç getirdiyse o korunur,
-    // yanıtta olmayan kart silinmez (#98 inceleme 4873690788).
+    // Toplu okuma satır bazında birleştirilir: okuma sürerken satır yenilemesi sonuç getirdiyse o korunur, yanıtta olmayan
+    // kart silinmez (#98 inceleme 4873690788).
     market.checks().then(list => {
       if (!live) return;
       setChecks(m => {
         const next = new Map(m);
-        for (const c of list) { const shown = next.get(c.productId); if (!shown || c.checkedAt > shown.checkedAt) next.set(c.productId, c); }
+        for (const c of list) if (!refreshed.current.has(c.productId)) next.set(c.productId, c);
         return next;
       });
       setLoad({status: "ready"});
@@ -128,7 +131,7 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
     try {
       const {ok, reply} = await market.refresh(card.id, controller.signal);
       if (latest.current.get(card.id) !== seq) return;
-      if (reply?.check) setChecks(m => new Map(m).set(card.id, reply.check!));
+      if (reply?.check) { refreshed.current.add(card.id); setChecks(m => new Map(m).set(card.id, reply.check!)); }
       if (!ok) error = reply?.error || "Fiyat arama servisine şu an ulaşılamıyor.";
     } catch {
       if (latest.current.get(card.id) !== seq) return;

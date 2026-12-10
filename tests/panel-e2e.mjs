@@ -217,11 +217,12 @@ try {
       tag + "#98 sağlayıcı hatasında önceki sonuç korunur ve hata yazılır");
 
     // 5. İnceleme 4873690788: açılıştaki toplu okuma geciktiğinde satır yenilemesinin daha yeni sonucu (₺700,00) korunur.
-    // Bekletilen GET'in eski yanıtı (₺749,00) yenilemeden önce sunucudan alınır, yenilemeden sonra teslim edilir.
+    // Bekletilen GET'in eski yanıtı (₺749,00) yenilemeden önce sunucudan alınır, yenilemeden sonra teslim edilir. Yenileme
+    // sonucunun kontrol zamanı (sağlayıcı işlem zamanı) kayıttakinden eskidir: sıra kontrol zamanına göre belirlenmez.
     const other = page.locator("section.sale-prices tr[data-sku='MT-132']");
     for (const late of ["eski", "boş"]) {
       const heldMarket = [];
-      const fresh = {productId: cardId, status: "found", checkedAt: Date.now() + 60_000, total: 70000, price: 70000, shipping: 0, seller: "Yeni Mağaza", link: null, note: null};
+      const fresh = {productId: cardId, status: "found", checkedAt: Date.now() - 3 * 3_600_000, total: 70000, price: 70000, shipping: 0, seller: "Yeni Mağaza", link: null, note: null};
       await page.route("**/api/market", route => route.request().method() === "GET" ? void heldMarket.push(route)
         : route.fulfill({json: {result: null, check: fresh}}));
       await page.reload(); // adres zaten #urunler/satis-fiyatlari; goto yalnız hash değiştirip yeniden yüklemezdi
