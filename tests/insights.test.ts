@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
 import { addMonths, businessMonth, cashForecast, cashLookback, cashWindow, change, channelComparison, comparePeriods, highReturn, lineReturn, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
-  monthOf, monthPeriod, returnAnalysis, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
+  monthOf, realizedExpenseId, monthPeriod, returnAnalysis, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
 import type { BusinessExpense } from "../lib/commerce/expenses";
 import { expenseCommand, payoutCommand } from "../lib/commerce/panel-commands";
 import type { PayoutTerm } from "../lib/commerce/payout";
@@ -586,4 +586,14 @@ test("#58 inceleme 7579081453: 60 gün vadeli mağazada yalnız 14 günlük akta
   // Kısmi aktarım kapsamı da eksik sayılır.
   const partialHb = cashForecast({rows: [], terms, expenses: [], stores, currency: "TRY", now: today, windows: [long, {...recent("hepsiburada"), partial: true}]});
   assert.ok(partialHb.weeks.some(w => w.missing.some(m => m.channel === "hepsiburada" && m.limited)));
+});
+
+test("#70 inceleme 7579083574: gerçekleşme kimliği kaynak ve aydan türetilir", async () => {
+  const a = await realizedExpenseId("kira-1", "2026-08");
+  assert.equal(a, await realizedExpenseId("kira-1", "2026-08"), "iki sekme aynı kimliği üretir");
+  assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.ok(expenseCommand.safeParse({action: "save", id: a, revision: null, entry: {month: "2026-08", category: "rent", channel: null, account: null, sku: null,
+    currency: "TRY", amount: 100, note: "", recurring: true}}).success, "komut şeması kimliği kabul eder");
+  assert.notEqual(a, await realizedExpenseId("kira-1", "2026-09"), "başka ay ayrı kayıt");
+  assert.notEqual(a, await realizedExpenseId("kira-2", "2026-08"), "başka kaynak ayrı kayıt");
 });

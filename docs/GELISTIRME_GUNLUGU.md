@@ -654,3 +654,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `scopeCurrencies` (`app/management/views.ts`): seçili birim veride olmasa da korunur ve seçeneklere eklenir; Dönemler, Kanallar, İadeler, İşletme ve Nakit bunu kullanır. O birimde satır yoksa boş sonuç ve "Seçili dönemde USD satırı yok" notu; TRY'ye veya ilk birime düşülmez.
   - Testler: `tests/views.test.ts` 1 yeni test; demo E2E İadeler Geçen ay + `?para=USD` (1280 ve 360 px).
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #70 PR #78 inceleme düzeltmesi: planlı gider tek kez gerçekleşir · PR #78 · Yazan: Claude
+- Ne değişti:
+  - "Gerçekleşti olarak kaydet" her tıklamada rastgele UUID yerine `realizedExpenseId(kaynak, ay)` ile kaynak ve aydan türetilen sabit UUID kullanır; kullanıcı ayrımı sunucuda `(owner, id)` anahtarıyla korunur.
+  - `saveExpense`: revizyonsuz eklemede kayıt çakışırsa yeniden okunur; alanlar aynıysa ikinci istek de başarılıdır (eşzamanlı veya yeniden gönderim), farklıysa 409.
+  - Testler: `tests/insights.test.ts` kimlik testi (aynı kaynak+ay aynı, başka ay/kaynak farklı, komut şeması kabul eder); `tests/panel-api.mjs` iki eşzamanlı gerçekleşme + yeniden gönderim tek gider bırakır, başka kullanıcıya yazılmaz.
+- Şema: Değişiklik yok

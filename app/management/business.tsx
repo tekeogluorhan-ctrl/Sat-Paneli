@@ -10,7 +10,7 @@ import { useHistory } from "./history-data";
 import { monthScope, scopeMonth, type ReportScope, scopeCurrencies } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryIds, expenseCategoryNames, monthPattern, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "@/lib/commerce/expenses";
-import { businessMonth, monthExpenses, monthOf, monthPeriod, periodCoverage, shiftMonth, type AdTarget, type PlannedExpense } from "@/lib/commerce/insights";
+import { businessMonth, monthExpenses, monthOf, monthPeriod, periodCoverage, realizedExpenseId, shiftMonth, type AdTarget, type PlannedExpense } from "@/lib/commerce/insights";
 import { countText, dateTime, names, storeKey, type Channel, type Connected } from "@/lib/commerce/model";
 import { inputMinor, money, parseMinor, percent } from "@/lib/commerce/profit";
 
@@ -76,8 +76,11 @@ export default function Business({connections, direct, now, demo, scope, onScope
     } catch (e) { setProblem(e instanceof Error ? e.message : "Gider kaydedilemedi."); return false; }
     finally { lock.current = false; setBusy(false); }
   }
-  /** Planlı gideri ayın gerçek kaydı yapar (#70): aynı alanlar ve tekrar işaretiyle yeni kayıt; plan kendiliğinden kalkar. */
-  const realize = (e: PlannedExpense) => mutate({action: "save", id: crypto.randomUUID(), revision: null, entry: {month: e.month, category: e.category,
+  /**
+   * Planlı gideri ayın gerçek kaydı yapar (#70): aynı alanlar ve tekrar işaretiyle yeni kayıt; plan kendiliğinden kalkar.
+   * Kimlik kaynak ve aydan türetilir; iki sekmeden gelen gerçekleşme tek kayıt bırakır.
+   */
+  const realize = async (e: PlannedExpense) => mutate({action: "save", id: await realizedExpenseId(e.source, e.month), revision: null, entry: {month: e.month, category: e.category,
     channel: e.channel, account: e.account, sku: e.sku, currency: e.currency, amount: e.amount, note: e.note, recurring: true}});
   const target = (t: Pick<AdTarget, "channel" | "account" | "sku">) => <><ChannelName channel={t.channel}/>
     <small className="store-identity">{t.account}{t.sku ? <> · <span className="mono">{t.sku}</span></> : null}</small></>;

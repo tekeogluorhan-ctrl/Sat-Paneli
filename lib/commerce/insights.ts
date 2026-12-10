@@ -305,6 +305,16 @@ export function plannedExpenses(expenses: BusinessExpense[], month: string): Pla
   return out.sort((a, b) => expenseCategoryIds.indexOf(a.category) - expenseCategoryIds.indexOf(b.category) ||
     a.note.localeCompare(b.note, "tr") || a.source.localeCompare(b.source));
 }
+/**
+ * Planlı giderin gerçek kaydının kimliği (#70): kaynak ve ay için her zaman aynı UUID. Kullanıcı ayrımı sunucuda
+ * (owner, id) anahtarıyla yapılır; iki sekmeden veya yeniden gönderimle gelen gerçekleşme aynı kayda düşer.
+ */
+export async function realizedExpenseId(source: string, month: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("realized:" + source + ":" + month))).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 /** Ayın gerçek ve planlı giderleri. */
 export const monthExpenses = (expenses: BusinessExpense[], month: string): (BusinessExpense | PlannedExpense)[] =>
   [...expenses.filter(e => e.month === month), ...plannedExpenses(expenses, month)];
