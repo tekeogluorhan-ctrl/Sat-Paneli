@@ -1,0 +1,1 @@
+ALTER TABLE `direct_products` ADD `lead_days` integer;

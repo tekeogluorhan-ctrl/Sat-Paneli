@@ -1,11 +1,13 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
+import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
 import { type Connected, type Order, type Product, type SalesChannel, countOrders, names, dateTime, since, storeKey } from "@/lib/commerce/model";
 import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
-import { siteName, viewFromLocation } from "@/lib/site-name";
+import { productTabFromHash, siteName, viewFromLocation, type ProductTab } from "@/lib/site-name";
+import { ProductTabs } from "./product-tabs";
+import { writtenRevision, type SaveSupply } from "./supply-dialog";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { Cockpit, type CockpitFinance, type CockpitTarget } from "./cockpit";
@@ -22,18 +24,29 @@ import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
+import { useHistory } from "./management/history-data";
+import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
+import ReplacementSection from "./replacement";
+import { cashForecast, cashLookback, presetPeriods, returnAnalysis, setupChecklist, stockCoverage, todoRules, type SetupStepId } from "@/lib/commerce/insights";
+import { SetupCard } from "./setup";
+import type { BusinessExpense } from "@/lib/commerce/expenses";
+import type { PayoutTerm } from "@/lib/commerce/payout";
 
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
   {id:"dogrudan-satis",label:"Doğrudan satış",icon:Banknote},
-  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Ürün kârlılığı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
+  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Fiyat ve maliyet planı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
 ] as const;
+// Telefon alt menüsü (#89): 640 px altında yan menü yerine sabit alt çubuk. Aynı `nav` listesinden üretilir: dört ana sekme kısa adla,
+// kalanlar "Diğer" menüsünde. Masaüstü düzeni değişmez.
+const phoneMain: Partial<Record<View,string>> = {ozet:"Özet",siparisler:"Siparişler",urunler:"Ürünler",yonetim:"Rapor"};
+const phoneTabs=nav.filter(n=>n.id in phoneMain), phoneMore=nav.filter(n=>!(n.id in phoneMain));
 const headings: Record<View,[string,string]> = {
   ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
   siparisler:["Siparişler","Tüm satış kanallarındaki siparişleri ve paket durumlarını inceleyin."],
   "dogrudan-satis":["Doğrudan satış","Elden teslim ettiğiniz ürünlerin satışını ve stok düşümünü kaydedin."],
   urunler:["Ürünler ve stok","Mağazalarınızın ürünlerini, stoklarını ve satış fiyatlarını izleyin."],
-  karlilik:["Ürün kârlılığı","Ürünlerin satış fiyatını, birim maliyetini ve kâr marjını karşılaştırın."],
+  karlilik:["Fiyat ve maliyet planı","Planlanan satış fiyatı, birim maliyet ve analiz adediyle beklenen kârı hesaplayın. Gerçekleşen kâr Yönetim raporundadır."],
   piyasa:["Piyasa Analizi","Bir ürünü arayın; Türkiye’deki pazaryeri ve mağaza tekliflerini kargo dahil toplamla karşılaştırın."],
   yonetim:["Yönetim raporu","En çok satan ürünleri, sipariş kârlılığını ve son katalog durumunu inceleyin."],
   komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
@@ -49,6 +62,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   directSignInUrl:string;marketSignInUrl:string;channelSignInUrl:string;profitSignInUrl:string;signedIn:boolean;initialTime:number;sandbox?:Sandbox;
 }) {
   const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
+  const [productTab,setProductTab]=useState<ProductTab>("envanter");
+  const [moreOpen,setMoreOpen]=useState(false);const moreButton=useRef<HTMLButtonElement>(null);
+  // "Diğer" menüsü dışarı dokunulunca kapanır (#89).
+  useEffect(()=>{if(!moreOpen)return;const close=(e:PointerEvent)=>{if(!(e.target as Element|null)?.closest?.(".phone-nav"))setMoreOpen(false);};
+    document.addEventListener("pointerdown",close);return ()=>document.removeEventListener("pointerdown",close);},[moreOpen]);
   const [direct,setDirect]=useState(initialDirect),[directProblem,setDirectProblem]=useState(initialDirectError);
   const [period,setPeriod]=useState(7),[chosenCode,setCode]=useState("TRY"),[filter,setFilter]=useState<OrderFilter>("all"),[stockFilter,setStockFilter]=useState<StockFilter>("all"),[channel,setChannel]=useState<SalesChannel|"all">("all");
   const [detail,setDetail]=useState<Order|null>(null),[initialProblem,setInitialProblem]=useState(initialError),[message,setMessage]=useState(""),[problem,setProblem]=useState("");
@@ -63,16 +81,18 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     const read=()=>{
       const {hash,search}=window.location;
       const alias=sandbox?.aliases[hash.slice(1)];
-      setPage((alias??viewFromLocation(hash,search,nav.map(n=>n.id))??"ozet") as View);setDetail(null);
+      setPage((alias??viewFromLocation(hash,search,nav.map(n=>n.id))??"ozet") as View);setProductTab(productTabFromHash(hash));setDetail(null);
     };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
   },[sandbox]);
-  function go(v:View) {
-    if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==v)window.location.hash=v;window.scrollTo({top:0});}
-    setPage(v);setDetail(null);
+  /** `sub`: bölümün alt yolu (ör. Yönetim raporu görünümü `satirlar` → `#yonetim/satirlar`, #68). */
+  function go(v:View,sub?:string) {
+    const hash=sub?v+"/"+sub:v;
+    if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==hash)window.location.hash=hash;window.scrollTo({top:0});}
+    setPage(v);setProductTab(productTabFromHash("#"+hash));setDetail(null);
   }
   function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
-  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler")setStockFilter("all");go(v);}}
+  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setCoverageOpen({filter:undefined,nonce:0});}go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
@@ -122,13 +142,62 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const finance:CockpitFinance=reportState.state==="error"?{status:"error",message:reportState.message}:
     reportState.state!=="ready"?{status:"loading"}:
     {status:"ready",summary:cockpitSummary(linesReport,{...salesLineRange(cockpitRange.start,cockpitRange.end),currency:code})};
+  // Stok yeterliliği (#53): son 30 günün salt okunur sipariş geçmişi; Genel Bakış ve Ürünler ve stok açıkken okunur.
+  const coverageNeeded=signedIn&&!demo&&(page==="ozet"||page==="urunler");
+  const coverageRange=coverageNeeded?{start:since(now,30),end:since(now,1)+86_400_000}:null;
+  const coverageHistory=useHistory(client,coverageRange,stocked,direct);
+  const coverage:CoverageSource=demo?{status:"unavailable",message:"Stok yeterliliği mağaza veya fiziki ürün kaydı eklendikten sonra satış geçmişiyle hesaplanır."}:
+    !signedIn?{status:"unavailable",message:"Stok yeterliliği için oturum açın."}:
+    coverageHistory.status==="error"?{status:"error",message:coverageHistory.message}:
+    coverageHistory.status!=="ready"?{status:"loading"}:
+    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now,partial:coverageHistory.partial})};
+  const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
+  // Bugün yapılacaklar kuralları (#72) ve Panel kurulumu (#73): Genel bakışta vade ve giderler salt okunur okunur; nakit
+  // tahmini için geçmiş vade kadar geriden ayrıca okunur. Okunamayan kaynak null'dur: kuralı gösterilmez, kurulum adımı "Okunamadı".
+  const rulesNeeded=signedIn&&!demo&&page==="ozet";
+  const [ruleInputs,setRuleInputs]=useState<{terms:PayoutTerm[]|null;expenses:BusinessExpense[]|null}|null>(null);
+  useEffect(()=>{
+    if(!rulesNeeded)return;
+    let live=true;
+    Promise.all([
+      client.payoutTerms().then(r=>r.ok&&Array.isArray(r.body.terms)?r.body.terms:null,()=>null),
+      client.expenses().then(r=>r.ok&&Array.isArray(r.body.expenses)?r.body.expenses:null,()=>null),
+    ]).then(([terms,expenses])=>{if(live)setRuleInputs({terms,expenses});});
+    return()=>{live=false;};
+  },[rulesNeeded,client]);
+  const terms=ruleInputs?.terms??null,expenses=ruleInputs?.expenses??null;
+  const cashHistory=useHistory(client,rulesNeeded&&terms?cashLookback(terms,now):null,stocked,direct);
+  const rules=rulesNeeded?todoRules({
+    cash:terms&&expenses&&cashHistory.status==="ready"?cashForecast({rows:cashHistory.report.rows,terms,expenses,
+      stores:stocked.map(c=>({channel:c.channel,account:c.label})),currency:code,now}):null,
+    coverage:coverage.status==="ready"?coverage.coverage:null,
+    returns:coverageHistory.status==="ready"?returnAnalysis(coverageHistory.report.rows,presetPeriods("last-30",now).a,code):null,
+  }):undefined;
+  const setup=rulesNeeded&&ruleInputs&&coverage.status!=="loading"?setupChecklist({stores:connected,terms,expenses,
+    cards:coverage.status==="ready"?coverage.coverage.items:null,month:istanbulDate(now).slice(0,7)}):null;
+  function openSetup(id:SetupStepId){
+    if(id==="store")navGo("kanallar");
+    else if(id==="terms"){setReportTarget(null);go("yonetim","nakit");}
+    else if(id==="expenses"){setReportTarget(null);go("yonetim","isletme");}
+    else openCoverage();
+  }
+  // Stok yeterliliği süzgeci kokpitten taşınır (Sipariş ver, Atıl); her açılış bileşeni yeniden kurar.
+  // #86: Stok planı sekmesinde açılır; süzgeç verilmezse bileşen varsayılanı seçer (öneri varsa Sipariş ver).
+  const [coverageOpen,setCoverageOpen]=useState<{filter:CoverageFilter|undefined;nonce:number}>({filter:undefined,nonce:0});
+  function openCoverage(filter?:CoverageFilter){
+    setCoverageOpen({filter,nonce:Date.now()});go("urunler","stok-plani");
+  }
   // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
   const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
   const openRows=rows.filter(o=>["new","preparing"].includes(o.status));
   function openCockpit(target:CockpitTarget){
     if(target.kind==="orders")goOrders("open");
     else if(target.kind==="stock"){setStockFilter("diff");go("urunler");}
-    else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim");}
+    else if(target.kind==="coverage")openCoverage(target.filter);
+    // Kural maddeleri (#72): Nakit ve İadeler (Yüksek iade) ortak seçimin varsayılan dönemiyle, kokpitin para birimiyle açılır.
+    else if(target.kind==="cash"){setReportTarget(null);go("yonetim","nakit"+(target.currency!=="TRY"?"?para="+target.currency:""));}
+    else if(target.kind==="returns"){setReportTarget(null);go("yonetim","iadeler?kapsam=yuksek"+(target.currency!=="TRY"?"&para="+target.currency:""));}
+    else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim","satirlar");}
   }
   const activeIds=[...new Set(demo?data.orders.map(o=>o.channel):[...connected.map(r=>r.channel),...direct.orders.map(o=>o.channel)])];
   async function change(change:ConnectionAction) {
@@ -186,6 +255,15 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     return ()=>window.clearInterval(timer);
   },[signedIn,page,reloadStock]);
   async function saveDirect(command:DirectCommand) {
+    const {panel,saleId}=await saveDirectPanel(command);
+    return panel.orders.find(order=>order.id===saleId);
+  }
+  /**
+   * Tedarik bilgisi (#86): tek komut; revizyonu pencere verir (açılış veya önceki adımın yanıtı), en yeni kart revizyonu
+   * kullanılmaz (#86 inceleme 7579081739). Sıralama ve yeniden deneme `writeSupply` içinde.
+   */
+  const saveSupply:SaveSupply=async command=>writtenRevision(await saveDirectPanel(command));
+  async function saveDirectPanel(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");
     lock.current=true;
     try{
@@ -197,7 +275,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
       setDirect(reply.panel);setDirectProblem("");setNow(Math.max(Date.now(),order?.at??0));
-      return order;
+      return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision};
     }finally{lock.current=false;}
   }
   const dated=page==="siparisler"||page==="ozet";
@@ -207,6 +285,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   return <PanelClientProvider value={client}><div className={sandbox?"shell demo-shell":"shell"}><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label={siteName+" ana sayfa"}><Brand/></a>
     <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{nav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
     <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{page==="karlilik"?"Çalışma alanım":demo||sandbox?"Örnek mağaza":"Mağazalarım"}</strong><small>{page==="karlilik"?"Ürün analizleri":demo||sandbox?"Demo çalışma alanı":connected.length?connected.length+" bağlı mağaza":"İşletme stoğu"}</small></div></div></div></aside>
+    <nav className="phone-nav" aria-label="Telefon menüsü" onKeyDown={e=>{if(e.key==="Escape"&&moreOpen){setMoreOpen(false);moreButton.current?.focus();}}}>
+      {phoneTabs.map(n=><a key={n.id} className={page===n.id?"phone-link active":"phone-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>{setMoreOpen(false);navGo(n.id);}}><n.icon size={20} aria-hidden="true"/><span>{phoneMain[n.id]}</span></a>)}
+      <button ref={moreButton} type="button" className={phoneMore.some(n=>n.id===page)?"phone-link active":"phone-link"} aria-expanded={moreOpen} aria-controls="phone-more" onClick={()=>setMoreOpen(!moreOpen)}><Menu size={20} aria-hidden="true"/><span>Diğer</span></button>
+      <div id="phone-more" className="phone-more" hidden={!moreOpen}>{phoneMore.map(n=><a key={n.id} className={page===n.id?"active":undefined} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>{setMoreOpen(false);navGo(n.id);}}><n.icon size={18} aria-hidden="true"/>{n.label}</a>)}</div>
+    </nav>
     <div className="workspace"><header className="topbar"><div className="crumb"><PanelLeft size={18}/><span>Çalışma alanı</span><ChevronRight size={13}/><strong>{nav.find(n=>n.id===page)?.label}</strong></div>
       {sandbox?<div className="mode demo demo-badge" role="note"><FlaskConical size={15}/> {sandbox.badge}</div>:<div className={"mode "+(page==="karlilik"?"analysis-mode":demo&&page!=="dogrudan-satis"?"demo":"live")}>{page==="karlilik"?<Calculator size={15}/>:demo&&page!=="dogrudan-satis"?<FlaskConical size={15}/>:<Store size={15}/>} {page==="karlilik"?"Ürün analizi":page==="dogrudan-satis"?"İşletme kayıtları":demo?"Örnek veriler":loadFailed?"Veri bekleniyor":"Mağaza verileri"}</div>}</header>
     <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
@@ -224,23 +307,29 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
-    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}
-      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} onOpen={openCockpit}
-        period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}>
+    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={goOrders} onCurrency={currencies.length>1?setCode:undefined}
+      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
+        period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}
+      setup={rulesNeeded?<SetupCard checklist={setup} onOpen={openSetup}/>:undefined}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
-      signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
+      signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
+    {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}
+    {page==="urunler"&&signedIn&&!directProblem&&<ProductTabs tab={productTab}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="stok-plani"&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onSupply={saveSupply}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
-    {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
+    {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
       onMarket={p=>{setMarketRequest(p);go("piyasa");}} scenario={scenario} now={now}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
     {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl} client={client.market}
       catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
-      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
+      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}
+      saveReplacement={signedIn&&!demo?async(card,cost)=>{await saveDirect({action:"set-replacement",id:card.id,revision:card.revision,replacementCost:cost});}:undefined}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} signInUrl={profitSignInUrl} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab key={reportTarget?"kokpit-"+reportTarget.nonce:"menu"} connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
       readiness={reportState} refresh={refreshReport}/>}

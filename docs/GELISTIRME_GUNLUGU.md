@@ -538,3 +538,347 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Doğrudan çalıştırma denetimi `pathToFileURL(realpathSync(argv[1]))` ile yapılır. Ham `file://` karşılaştırması boşluklu veya Türkçe karakterli klon yolunda denetimi atlayıp 0 dönüyordu. Boşluklu, `ü` içeren ve sembolik bağlı yol için test eklendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Her klonda bir kez `npm run claude:plugins` kabulü Orhan'ın kararıdır; kabul ölçütü değiştirilmedi.
+
+## 2026-12-05 · #52 Kalıcı sipariş geçmişi ve Dönemler · PR #60 · Yazan: Claude
+- Not: ChatGPT'nin limiti dolu olduğu için Orhan'ın onayıyla mimari ve issue'lar (#52–#59) Claude tarafından yazıldı; ChatGPT'ye yalnız birleştirme ve yayın kalıyor.
+- Ne değişti:
+  - `order_history` ve `order_history_windows` tabloları (`drizzle/0008_order_history.sql`). Bağlantı/yenileme batch'inde arşivleme (revizyon denetimli), kaldırmada silme (`lib/commerce/history-store.ts`).
+  - `GET /api/management?view=history` salt okunur geçmiş okuması (400 gün, 5.000 paket, `pin:false` komisyon).
+  - `lib/commerce/insights.ts`: dönem hesabı (`periodSummary`, `comparePeriods`), hazır dönemler, geçmiş kapsamı (`periodCoverage`).
+  - Yönetim Raporu → Dönemler (`app/management/periods.tsx`, `history-data.ts`, `insights.css`); statik demoda 120 günlük örnek geçmiş.
+  - Testler: `tests/insights.test.ts` (5), `tests/panel-api.mjs` geçmiş bloğu (arşiv, çoğaltmama, düşen paket, eski revizyon, kaldırma, kullanıcı sınırı, pin yok), demo E2E Dönemler (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kalıcı sipariş geçmişi ve Dönemler (#52)". Karar analizleri `lib/commerce/insights.ts` içinde, Satış Satırları satırlarından.
+- Şema: `0008_order_history` (yeni tablolar).
+- Dikkat / açık kalan: Geçmiş bu sürümden sonraki yenilemelerle dolar; mağaza en az 14 günde bir yenilenmezse boşluk kalır (ekranda gösterilir). Canlı D1'de migration 0008 yayından önce uygulanmalı.
+
+## 2026-12-05 · #53 Stok yeterliliği ve atıl stok · PR #61 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage` (`lib/commerce/insights.ts`): son 30 günde (geçmiş daha kısaysa mevcut gün, en az 7) bütün kanalların net satış hızı, kaç gün yeteceği, durum ve atıl stok sermayesi; ürün kodu olmayan satırlar ayrıca sayılır.
+  - Ürünler ve stok → Stok yeterliliği bölümü (`app/stock-coverage.tsx`), Genel Bakış kokpitinde "Tükenmek üzere" sayısı ve geçiş.
+  - Statik demoda Shopify için de haftalık aktarım pencereleri (geçmişte örnek satış yok), böylece demo 30 günlük pencereyi gösterir.
+  - Testler: `tests/insights.test.ts` 2 yeni test (EV-207 18 adet → 0,6/gün, 9 adet → 15 gün Yeterli, 4 adet → Kritik; MT-132 7 × ₺250 → ₺1.750 Atıl; 5 günlük geçmiş → Veri yetersiz; ürün kodu olmayan satır), demo E2E Stok yeterliliği ve kokpit geçişi (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok yeterliliği ve atıl stok (#53)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #60 (#52) üzerine kuruludur; önce #60 birleştirilmeli. Gerçek veride hız, geçmiş biriktikçe 30 güne ulaşır.
+
+## 2026-12-05 · #54 İşletme giderleri ve reklam · PR #62 · Yazan: Claude
+- Ne değişti:
+  - `business_expenses` tablosu (`drizzle/0009_business_expenses.sql`), `lib/commerce/expenses.ts` (kategoriler), `lib/commerce/expense-store.ts` ve `app/api/expenses/route.ts` (revizyonlu ekleme/düzenleme/silme, kullanıcı sınırı, mağaza denetimi).
+  - `businessMonth` (`lib/commerce/insights.ts`): ürün kârı − giderler = işletme net kârı, kategori dökümü, mağaza ve SKU bazında ACoS ve reklam sonrası kâr.
+  - Yönetim Raporu → İşletme görünümü (`app/management/business.tsx`); statik demoda bu ay ve geçen ay örnek giderler.
+  - Testler: `tests/insights.test.ts` 3 yeni test (₺12.000 − ₺4.000 − ₺1.500 − ₺500 = ₺6.000; ACoS %5,00; USD ayrı; aynı SKU'nun iki kanalına ayrı reklam; kârı hesaplanamayan ay; komut doğrulaması), `tests/panel-api.mjs` gider bloğu (401/403/400/409/404/422, yeniden gönderim, kullanıcı sınırı), demo E2E İşletme akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "İşletme giderleri ve işletme net kârı (#54)".
+- Şema: `0009_business_expenses` (yeni tablo).
+- Dikkat / açık kalan: #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0009 yayından önce uygulanmalı.
+
+## 2026-12-05 · #55 Kanal karşılaştırması · PR #63 · Yazan: Claude
+- Ne değişti:
+  - `channelComparison` ve `returnStats` (`lib/commerce/insights.ts`): ürün bazında mağaza net adet, satış, kâr, birim net kâr, marj, iade oranı, hız; en yüksek birim kâr işareti yalnız karşılaştırılabilir durumda.
+  - Yönetim Raporu → Kanallar görünümü (`app/management/channels.tsx`).
+  - Testler: `tests/insights.test.ts` 1 yeni test (EV-207 Trendyol 3 adet ₺900 / kâr ₺210 / birim ₺70; Hepsiburada 2 adet ₺640 / kâr ₺180 / birim ₺90 → Hepsiburada; tek kanallı ürün, eşit birim kâr ve kârı hesaplanamayan mağaza işaretsiz; USD ayrı; iade oranı), demo E2E Kanallar (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kanal karşılaştırması (#55)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #62 (#54), #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #56 Yerine koyma maliyeti · PR #64 · Yazan: Claude
+- Ne değişti:
+  - `direct_products` yeni sütunlar (`drizzle/0010_replacement_cost.sql`), `set-replacement` komutu ve `setReplacementCost` (revizyonlu, kullanıcıya sınırlı).
+  - `replacementProfit` ve `replacementTotals` (`lib/commerce/profit.ts`): iki esasla stok değeri ve mağaza ilanlarında birim kâr; eksik kayıtta gerekçe.
+  - Ürünler ve stok → Yerine koyma maliyeti bölümü (`app/replacement.tsx`), fiziki kartta Tedarik fiyatı penceresi, Piyasa yeniden alım kartında onaylı "Tedarik fiyatı olarak kaydet"; statik demoda üç kartta örnek tedarik fiyatı.
+  - Testler: yeni `tests/replacement.test.ts` (4 test: EV-405 ₺250 → ₺320 +%28, ₺156,65 → ₺86,65, 34 adet ₺2.380; ₺480 → −₺73,35 zarar; USD, okunamayan fiyat, varyant, bağlı olmayan ilan, girilmemiş maliyetler; komut doğrulaması), `tests/panel-api.mjs` set-replacement (401/403/409/400, eski revizyon, temizleme), demo E2E Yerine koyma ve Piyasa kaydı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Yerine koyma maliyeti (#56)".
+- Şema: `0010_replacement_cost` (iki yeni sütun).
+- Dikkat / açık kalan: #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0010 yayından önce uygulanmalı.
+
+## 2026-12-05 · #57 İade analizi · PR #65 · Yazan: Claude
+- Ne değişti:
+  - `lineReturn`, `returnAnalysis` ve `highReturn` (`lib/commerce/insights.ts`): mağaza ve SKU × mağaza bazında sipariş edilen adet, tam/kısmi iade, oran, iade edilen satış, tam iade paketlerinin kargo zararı, "Sonuç bekliyor" ve Yüksek iade işareti. `returnStats` (Kanallar) aynı satır kuralını kullanır.
+  - Yönetim Raporu → İadeler görünümü (`app/management/returns.tsx`); görünüm düğmeleri dar orta genişlikte satıra sarılır.
+  - Testler: `tests/insights.test.ts` 2 yeni test (TS-310 Trendyol 10 adet, 3 iade %30,00, ₺45 + ₺45 = ₺90 kargo zararı, Trendyol ortalaması %12,00 → Yüksek iade; Hepsiburada 5 adet 0 iade ve net adedi bilinmeyen paket "Sonuç bekliyor"; USD ayrı; kural sınırları; adet taşıyan tam iade satırı), demo E2E İadeler akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "İade analizi (#57)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. İade nedeni kapsam dışı.
+
+## 2026-12-05 · #58 Nakit akışı takvimi · PR #66 · Yazan: Claude
+- Ne değişti:
+  - `payout_terms` tablosu (`drizzle/0011_payout_terms.sql`), `lib/commerce/payout.ts`, `lib/commerce/payout-store.ts` ve `app/api/payout-terms/route.ts` (revizyonlu kaydet/kaldır, kullanıcı sınırı, bağlı mağaza denetimi).
+  - `cashWindow`, `cashLookback` ve `cashForecast` (`lib/commerce/insights.ts`): 8 haftalık tahmini tahsilat, işletme gideri, net ve kümülatif nakit; vadesiz mağaza ve hesaplanamayan satırlar ayrı.
+  - Yönetim Raporu → Nakit görünümü (`app/management/cash.tsx`); statik demoda Trendyol 28 gün, Shopify 7 gün vade, Hepsiburada vadesiz ve gelecek ayın planlanan giderleri.
+  - Testler: `tests/insights.test.ts` 2 yeni test (hafta sınırları; Trendyol 28 gün 1 Kasım ₺1.000 − ₺150 − ₺45 → 29 Kasım haftasında ₺805; Aralık kirası 1 Aralık haftasında; aynı SKU'nun 1 ve 3 adetlik satışı; vadesiz Hepsiburada, eksik komisyon, iade, bekleyen, geçmiş ödeme, doğrudan satış, USD; komut sınırları), `tests/panel-api.mjs` vade bloğu (401/403/400/422/409/404, yeniden gönderim, kullanıcı sınırı), demo E2E Nakit akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit akışı takvimi (#58)".
+- Şema: `0011_payout_terms` (yeni tablo).
+- Dikkat / açık kalan: #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0011 yayından önce uygulanmalı.
+
+## 2026-12-05 · #59 Fiyat simülasyonu · PR #67 · Yazan: Claude
+- Ne değişti:
+  - `parseSigned`, `simulate`, `simulateSku` ve `simulationSkus` (`lib/commerce/profit.ts`): mevcut `measure` ve `requiredSale` ile yeni birim kâr, marj, başabaş, toplam kâr ve aynı toplam kâr için gereken adet; geçersiz sonuçta gerekçe.
+  - Ürün kârlılığı → Simülasyon bölümü (`app/profit/simulation.tsx`, `app/profit/tab.tsx`, `app/profit/profit.css`).
+  - Testler: yeni `tests/simulation.test.ts` (3 test: ₺1.000 / ₺600 / ₺60 / ₺40 / %10 × 10 adet → ₺200; %5 indirim → ₺950, komisyon ₺95, ₺155, 13 adet, başabaş ₺777,78; kargo +₺10 → ₺190; Kârla korunamaz; geçersiz sonuçlar; girdi ayrıştırma; aynı SKU'nun Trendyol 10, Hepsiburada 4, doğrudan satış 34 adetlik kayıtları ve USD ayrı), demo E2E Simülasyon (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Fiyat simülasyonu (#59)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #66, #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #68 Yönetim raporu gezinmesi · PR #76 · Yazan: Claude
+- Ne değişti:
+  - `app/management/views.ts` (görünüm grupları, `viewFromHash`, `viewHash`); Yönetim Raporu görünümleri Kâr / Ürün ve kanal / Para başlıklarında, 640 px altında gruplu açılır liste.
+  - Seçili görünüm adreste (`#yonetim/<görünüm>`); geri/ileri, bağlantı ve yenileme aynı görünümü açar. `viewFromLocation` alt yolu yok sayar; kokpit Satış satırları açılışı `#yonetim/satirlar`.
+  - Kanallar'da İadeler görünümüne bağlantı.
+  - Testler: yeni `tests/views.test.ts` (2 test), demo E2E (gruplar, açılır liste, Kanallar → İadeler bağlantısı, adres, geri düğmesi, doğrudan bağlantı, yenileme, bilinmeyen görünüm; 1280 ve 360 px), demo ve panel E2E görünüm geçişleri ortak yardımcıyla.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Yönetim raporu gezinmesi (#68)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #67 ve öncesi (#60–#66) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #69 Ortak dönem ve para birimi · PR #77 · Yazan: Claude
+- Ne değişti:
+  - `ReportScope`, `scopeFromHash`, `scopeQuery`, `scopePeriod`, `scopeMonth`, `monthScope`, `presetPatch` (`app/management/views.ts`); `ManagementTab` ortak seçimi tutar ve adrese yazar.
+  - Dönemler, Kanallar, İadeler, İşletme ve Nakit yerel dönem/para birimi durumu yerine ortak seçimi kullanır; İşletme ayı ↔ ortak dönem eşlemesi.
+  - Testler: `tests/views.test.ts` 3 yeni test (adres ayrıştırma/yazma, geçersiz değerler, 400 gün sınırı, ay ↔ dönem ve yıl sınırı), demo E2E ortak seçim akışı (Kanallar USD → İadeler, İadeler Geçen ay → Kanallar/Dönemler/İşletme, İşletme Sonraki ay → Bu ay, iki ay önce → Özel tarih, yenileme, varsayılanda sorgusuz adres; 1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Ortak dönem ve para birimi (#69)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #76 (#68) ve öncesi (#60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #70 Tekrar eden giderler · PR #78 · Yazan: Claude
+- Ne değişti:
+  - `business_expenses.recurring` (`drizzle/0012_recurring_expenses.sql`), komut alanı (`recurring`, varsayılan false) ve depo okuması.
+  - `expenseKey`, `plannedExpenses`, `monthExpenses` (`lib/commerce/insights.ts`); `businessMonth` ve `cashForecast` planlı giderleri katar.
+  - İşletme: "Her ay tekrarla", "Planlı" ve "Her ay" rozetleri, "Gerçekleşti olarak kaydet"; Nakit'te "planlı". Statik demoda kira ve yazılım tekrar eder (gelecek ayın elle girilmiş kira/yazılım örnekleri planla değişti; Nakit tutarları aynı).
+  - Testler: `tests/insights.test.ts` 3 yeni test (zincirleme yerine geçme, aynı ayda kayıt, durdurma, yıl sınırı, anahtarlar, aynı ayda birden çok kayıt, USD, işletme ayı ve nakit haftaları), `tests/panel-api.mjs` tekrar alanı (400, kayıt/okuma, varsayılan false, yeniden gönderim, 409, kullanıcı sınırı, durdurma), demo E2E planlı gider akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Tekrar eden işletme giderleri (#70)".
+- Şema: `0012_recurring_expenses` (yeni sütun).
+- Dikkat / açık kalan: #77 (#69), #76 (#68) ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0012 yayından önce uygulanmalı.
+
+## 2026-12-05 · #71 Sipariş önerisi · PR #79 · Yazan: Claude
+- Ne değişti:
+  - `direct_products.lead_days` (`drizzle/0013_lead_time.sql`), `set-lead-time` komutu ve `setLeadTime` (revizyonlu, kullanıcıya sınırlı).
+  - `stockCoverage` sipariş önerisi (`Reorder`, `reorderSafetyDays` = 7): önerilen adet, Hemen/en geç tarih, tedarik fiyatı veya alış maliyetiyle tutar; özet (`reorder`).
+  - Stok yeterliliği: "Sipariş önerisi" sütunu, "Sipariş ver" süzgeci, tedarik süresi penceresi; statik demoda EV-207 14 gün, MT-132 45 gün.
+  - Testler: `tests/insights.test.ts` 2 yeni test (2/gün × 17 gün = 34 → 14 adet Hemen ₺4.480; stok 40 ve 34'te öneri yok; 33'te 1 adet 6 gün; tükenmiş ürün; alış maliyeti; maliyet yok; kesirli hız; tedarik süresi eksik; atıl; kısa pencere; komut sınırları), `tests/panel-api.mjs` set-lead-time (401/403/409/400, eski revizyon, temizleme), demo E2E sipariş önerisi akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Sipariş önerisi (#71)".
+- Şema: `0013_lead_time` (yeni sütun).
+- Dikkat / açık kalan: #78 (#70), #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0013 yayından önce uygulanmalı.
+
+## 2026-12-05 · #72 Bugün yapılacaklar kuralları · PR #80 · Yazan: Claude
+- Ne değişti:
+  - `todoRules`, `todoLimit`, `TodoRule` (`lib/commerce/insights.ts`): nakit eksiye düşüyor, sipariş verilecek ürün, yüksek iadeli ürün, atıl stok; öncelik sırasıyla en çok üç madde.
+  - Kokpit kural maddeleri (`RuleItem`, `app/cockpit.tsx`) ve hedefleri: Nakit, İadeler (Yüksek iade), Stok yeterliliği (Sipariş ver / Atıl). Genel bakış vade, gider ve nakit geçmişini salt okunur okur (`app/dashboard.tsx`).
+  - `returnKindFromHash` (`app/management/views.ts`): İadeler kapsamı adresten; prototip özelliği (`toString`) kapsam sayılmaz.
+  - Testler: `tests/insights.test.ts` 1 yeni test (öncelik sırası, üç madde sınırı, kümülatif 0 ve −1 kuruş, sıfır sayılar, okunamayan kaynak, USD), `tests/views.test.ts` 1 yeni test (kapsam adresi), demo E2E kural maddeleri ve geçişleri (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Bugün yapılacaklar kuralları (#72)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #79 (#71), #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Örnek veride nakit tahmini eksiye düşmediği için nakit maddesi yalnız birim testinde doğrulandı.
+
+## 2026-12-05 · #73 Panel kurulumu kontrol listesi · PR #81 · Yazan: Claude
+- Ne değişti:
+  - `setupChecklist`, `SetupStep`, `SetupChecklist` (`lib/commerce/insights.ts`): yedi adım, durum (tamam / eksik / bekliyor / okunamadı) ve yüzde.
+  - `SetupCard` (`app/setup.tsx`, `app/cockpit.css`): Genel bakışta kokpitin altında; her adımdan ilgili yere bağlantı; %100'de "Kurulum tamam". Vade ve gider okuması hata durumunu da taşır (`app/dashboard.tsx`).
+  - Testler: `tests/insights.test.ts` 1 yeni test (mağaza yok → yalnız 1. adım, vadesi eksik mağaza sayısı, eksik gider satırları, planlı gider ve yıl sınırı, stoksuz kart, okunamayan kaynak, aşağı yuvarlama), demo E2E kart, yüzde, kokpitle aynı eksik sayıları ve dört bağlantı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Panel kurulumu (#73)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #80 (#72), #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #74 Katlanır açıklamalar ve veri tamlığı rozeti · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `HowCalculated` ve `Completeness` (`app/management/insight-ui.tsx`, `insights.css`); `completeness` (`lib/commerce/insights.ts`).
+  - Hesap açıklamaları yedi yerde "Nasıl hesaplanır?" arkasında; Kanallar, Dönemler, İşletme ve Nakit'te tek tip rozet. İşletme'deki eksik satır uyarısı ve Nakit'teki hesaplanamayan satır notu rozete dönüştü.
+  - "Tamamla": `ManagementTab.openLines` Satış satırlarını görünümün dönemi, para birimi ve eksik gider süzgeciyle açar.
+  - Testler: `tests/insights.test.ts` 1 yeni test (999/1000 → %99, %99,6 → %99, 0/0 → yok), demo E2E açıklamanın kapalı başlaması, tıklama/klavye, dört rozetin tablo notlarıyla tutarlılığı ve Kanallar → Tamamla (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Katlanır açıklamalar ve veri tamlığı rozeti (#74)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #81 (#73), #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Satış satırları son 14 günün aktarımını gösterdiği için rozetin daha eski eksik satırları orada görünmez.
+
+## 2026-12-05 · #75 Görünümler arası tutarlılık testi · PR #83 · Yazan: Claude
+- Ne değişti:
+  - `tests/consistency.test.ts` (yeni, `npm test` içinde): 4 test — Kasım TRY senaryosu açık beklentilerle (net satış ₺4.520, kâr ₺1.755 / 6 satır, iade 2 / 12 adet, EV-207 kanal adetleri), dönem sınırı ve Aralık, USD ayrı, statik demo verisi (TRY ve USD × Son 30 gün, Bu ay, Geçen ay).
+  - Fark bulunmadı; uygulama kodu değişmedi. Test, Kanallar'dan kârı bilinmeyen satırları düşüren deneme değişikliğinde kırıldı (değişiklik geri alındı).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Görünümler arası tutarlılık (#75)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #82 (#74), #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #84 Kâr ve stok tutarlılığı · PR #90 · Yazan: Claude
+- Ne değişti:
+  - Kârlılık (özet, sıralama, sipariş listesi, ayrıntı) kârı satış satırı kuralından alır; aynı dönemde Genel bakış ve Kârlılık aynı Net kârı gösterir (demo: ₺652,40, önceden Kârlılık ₺707,40). Özette tek Net kâr, tamlık rozeti ve hesap dökümü; "Bilinen" etiketleri kalktı.
+  - Stok yeterliliğinde "Sipariş zamanı" durumu; Birleşik envanter "İlan stoğu düşük / İlanı tükenen"; kurulumun tedarik adımı yalnız satan ürünleri sayar (demo: 10 → 3); kanal dağılımında ₺0 kanal yerine para birimi notu.
+  - Testler: `tests/consistency.test.ts` 1 yeni test (Kârlılık = kokpit = Dönemler, TRY ve USD, tam iade kargo zararı, döküm), `tests/insights.test.ts` 1 yeni test ve kurulum testi güncellendi; demo E2E Kârlılık = kokpit, rozet, döküm, Sipariş zamanı, ilan süzgeçleri, kanal dağılımı para birimi (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kâr ve stok tutarlılığı (#84)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #83 (#75), #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #85 Genel bakış sadeleştirme · PR #91 · Yazan: Claude
+- Ne değişti:
+  - Panel kurulumu dört kalıcı adım (Mağaza, Ödeme vadeleri, İşletme giderleri, Tedarik bilgileri); varsayılan tek satır "Kurulum %N · Sıradaki: …", adımlar "Adımları göster" ile açılır. Alış/kargo/komisyon eksikleri yalnız "Eksik giderler" kartında.
+  - Bugün yapılacaklar'da sayısı 0 olan madde gizli (demoda "Tükenmek üzere 0" artık yok); okunuyor/okunamayan madde görünür; hiç madde yoksa "Bugün acil iş yok".
+  - Genel bakış metrikleri yalnız Sipariş tutarı ve Sipariş sayısı.
+  - Testler: `tests/insights.test.ts` kurulum testi dört adıma ve `next`'e göre yeniden yazıldı; `tests/cockpit.test.ts` 1 yeni render testi; demo E2E kapalı satır, Sıradaki → Nakit, adımların açılması, metrikler, 0 madde yok (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Genel bakış sadeleştirme (#85)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #90 (#84), #83, #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #86 Stok ve tedarik · PR #92 · Yazan: Claude
+- Ne değişti:
+  - Ürünler ve stok üç sekmeye ayrıldı (Envanter · Stok planı · Tedarik maliyeti), sekme adreste; Tedarik maliyeti sekmesinin başında "N ilan tedarik fiyatıyla zarar ediyor · Gör".
+  - Stok planı: çipler Sipariş ver · Azalıyor · Atıl · Tümü (0 olan gizli), varsayılan Sipariş ver; sıra acil iş önce; atılda tedarik düğmesi yok.
+  - Tedarik fiyatı ve süresi tek "Tedarik bilgisi" penceresinde; fiziki kartta seyrek işler "Diğer" menüsünde. Doğrudan satış'tan fiziki envanter listesi kalktı.
+  - Testler: `tests/insights.test.ts` 2 yeni test (sıra, süzgeç sayıları ve varsayılan, aynı SKU'nun iki kanaldaki satışı; tedarik bilgisi doğrulaması), `tests/views.test.ts` 1 yeni test (sekme adresi); demo E2E sekmeler, birlikte fiyat + süre kaydı, Doğrudan satış bağlantısı, Tedarik maliyeti özeti (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok ve tedarik (#86)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #91 (#85), #90 (#84), #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Fiyat ve süre aynı anda değişince iki ayrı kayıt yapılır; ikincisi başarısızsa ilki kalır (pencere bunu yazar).
+
+## 2026-12-06 · #87 Dönemler, Kanallar, İadeler sadeleştirme · PR #93 · Yazan: Claude
+- Ne değişti:
+  - Dönemler "Bu dönem / Önceki dönem"; özet 4 ölçü (Net satış, Net kâr, Marj, Net adet), sipariş ve maliyet kalemleri "Maliyet dökümü" açılırında; iki rozet yerine tek rozet.
+  - Kanallar ve İadeler'de hücre altı kapsam notları kalktı; "Tam geçmiş" yalnız eksikse görünür. Telefonda Kanallar kanal kartı 5, ürün kartı 2, İadeler kartı 3 alan.
+  - Testler: demo E2E ölçü ve döküm, başlıklar, tek rozet, hücre notu yok, telefon/masaüstü görünen alanlar (1280 ve 360 px). Hesap kodu değişmediği için yeni birim testi yok.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Dönemler, Kanallar ve İadeler sadeleştirme (#87)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #92 (#86), #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #88 Nakit, İşletme, Satış satırları sadeleştirme · PR #94 · Yazan: Claude
+- Ne değişti:
+  - Nakit: haftalık tahmin vadelerden önce; eksik vade tek satır uyarı + "Vade gir"; vade tablosu kapalı açılırda; tek mağazalı haftada kırılım yok; boş haftalar gruplu (demo: 4 Oca – 24 Oca).
+  - İşletme: kâr satırı notu kalktı, "Reklam / satış", gider satırı Tür · Hedef · Tutar, satıra dokunmak düzenler, Sil pencerede onaylı.
+  - Satış satırları: tek kapsam uyarısı ve "Mağaza verilerini yenile", açıklama "Nasıl hesaplanır?" içinde, telefon kartında kapalıyken "… eksik · Tamamla".
+  - Testler: `tests/insights.test.ts` 1 yeni test (boş hafta gruplama: baş, orta, son, tek boş, hiç boş yok); demo E2E Nakit sırası/kırılım/gruplar, vade girme ve açılırdan düzenleme, İşletme gider satırı ve onaylı silme, Satış satırları kartından Tamamla (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit, İşletme ve Satış satırları sadeleştirme (#88)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #93 (#87), #92, #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #89 Adlar ve telefon gezinmesi · PR #95 · Yazan: Claude
+- Ne değişti:
+  - Adlar: "Ürün kârlılığı" → Fiyat ve maliyet planı (toplam: Planlanan kâr); Yönetim raporu "Kârlılık" → Gerçekleşen kâr. Adresler (`#karlilik`, `#yonetim/karlilik`) aynı.
+  - Simülasyon: yer tutucular kalktı; hazır düğmeler %5 indirim · Kargo +₺10,00 · Komisyon +1 puan · Sıfırla.
+  - Telefon (640 px altı): sabit alt çubuk Özet · Siparişler · Ürünler · Rapor · Diğer; yan menü sekmeleri ve sayfa açıklaması gizli; Gerçekleşen kâr sipariş listesi kapalı kartlar (sipariş no · tutar · net kâr), dokununca açılır.
+  - Testler: `tests/views.test.ts` görünüm adları güncellendi; demo E2E alt çubuk, Diğer menüsü, Escape, Rapor/Bağlantılar gezinmesi, kapalı sipariş kartı, simülasyon hazır düğmeleri (1280 ve 360 px); panel E2E 360 px alt çubuk gezinmesi ve 1280 px'te alt çubuk yokluğu.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Adlar ve telefon gezinmesi (#89)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #94 (#88), #93, #92, #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Gerçek telefonda (iOS güvenli alan, ekran klavyesi açıkken alt çubuk) elle denenmedi.
+## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
+  - Her bağlı mağazanın son aktarımı yanıtta bir kapsam penceresi olarak döner; migration sonrası ilk yenilemeden önce son 14 gün "Geçmiş yok" sayılmaz. Kısmi aktarım kapsamı "sınırlı" işaretler.
+  - Testler: `tests/history.test.ts` (yeni, 4 test); `tests/panel-api.mjs` pencere sayısı 2 kayıtlı + 2 son aktarım.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Yanıt sözleşmesine yeni alan eklenmedi; `windows` dizisi son aktarım pencerelerini de içerir. Üst dallar (#61, #62, #66, #82) bu kapsamı kullanır.
+
+## 2026-12-10 · #53 PR #61 inceleme düzeltmesi: doğrulanamayan satış yokluğu Atıl sayılmaz · PR #61 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage` geçmiş okumasının `partial` bilgisini alır ve `limited` (yalnız kısmi aktarımla kapsanan gün), `partial` (5.000 paket sınırı) döndürür. Gün boşluğu, kısmi aktarım veya kesik okumada satışsız ürün "Veri yetersiz" olur; Atıl sayısına ve bağlı sermayeye girmez. Stok ekranı nedeni yazar.
+  - Kokpit aynı `stockCoverage` sonucunu kullandığı için sayıları da aynı kurala uyar.
+  - Testler: `tests/insights.test.ts` 1 yeni test (tam kapsam, kesik okuma, kısmi aktarım, gün boşluğu; aynı SKU iki kanalda).
+## 2026-12-10 · #52 PR #60 ikinci inceleme: sipariş kapsamı bayrağı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `ordersPartial` (`lib/commerce/history-store.ts`): aktarımın sipariş kapsamı genel `partial` veya `stockOrdersPartial` ise kısmidir (ör. n11'de tarihi olmayan paket atlandı). Arşive yazılan pencere ve yanıta eklenen son aktarım penceresi bu tek kuralı kullanır; bayrağı olmayan eski anlık görüntülerde yalnız `partial`.
+  - Testler: `tests/history.test.ts` — `partial:false, stockOrdersPartial:true` için arşiv penceresi SQL'i (partial=1), son aktarım penceresi ve kapsam sınırlı; eski anlık görüntü uyumu. 5.000 sınırı ve tekilleştirme testleri korunur.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #54 PR #62 inceleme düzeltmesi: geçmişi olmayan ay satışsız ay sayılmaz · PR #62 · Yazan: Claude
+- Ne değişti:
+  - `businessMonth` ayın mağaza-gün kapsamını (`periodCoverage`) ve okuma sınırını alır. Hiç kapsamı olmayan ayda net kâr bilinmiyor (giderler listelenir); kısmi kapsam ve 5.000 paket sınırı İşletme ekranında yazılır.
+  - Testler: `tests/insights.test.ts` 1 yeni test (geçmişi olmayan ay, tam kapsamlı satışsız ay, yarı kapsamlı ay + okuma sınırı).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #58 PR #66 inceleme düzeltmesi: nakit tahmininde eksik sipariş geçmişi · PR #66 · Yazan: Claude
+- Ne değişti:
+  - `cashForecast` aktarım pencerelerini alır; vadesi girilmiş her mağaza için haftaya ödemesi düşecek sipariş günlerini (bugüne kadar) geçmişle karşılaştırır. Eksik veya kısmi kapsamlı hafta `missing` taşır, toplam `incomplete`.
+  - Nakit ekranı: üstte "N haftanın tahsilatı eksik olabilir" uyarısı; hafta satırında "Eksik olabilir" rozeti ve mağaza bazında okunamayan sipariş günü. Kapsamsız hafta kesin sıfır gibi sunulmaz.
+  - Testler: `tests/insights.test.ts` 1 yeni test (60 gün vade + 14 günlük aktarım, 7 gün vade tam kapsam, 90 günlük geçmiş, pencere yok, kısmi aktarım).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #69 PR #77 inceleme düzeltmesi: seçili para birimi korunur · PR #77 · Yazan: Claude
+- Ne değişti:
+  - `scopeCurrencies` (`app/management/views.ts`): seçili birim veride olmasa da korunur ve seçeneklere eklenir; Dönemler, Kanallar, İadeler, İşletme ve Nakit bunu kullanır. O birimde satır yoksa boş sonuç ve "Seçili dönemde USD satırı yok" notu; TRY'ye veya ilk birime düşülmez.
+  - Testler: `tests/views.test.ts` 1 yeni test; demo E2E İadeler Geçen ay + `?para=USD` (1280 ve 360 px).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #70 PR #78 inceleme düzeltmesi: planlı gider tek kez gerçekleşir · PR #78 · Yazan: Claude
+- Ne değişti:
+  - "Gerçekleşti olarak kaydet" her tıklamada rastgele UUID yerine `realizedExpenseId(kaynak, ay)` ile kaynak ve aydan türetilen sabit UUID kullanır; kullanıcı ayrımı sunucuda `(owner, id)` anahtarıyla korunur.
+  - `saveExpense`: revizyonsuz eklemede kayıt çakışırsa yeniden okunur; alanlar aynıysa ikinci istek de başarılıdır (eşzamanlı veya yeniden gönderim), farklıysa 409.
+  - Testler: `tests/insights.test.ts` kimlik testi (aynı kaynak+ay aynı, başka ay/kaynak farklı, komut şeması kabul eder); `tests/panel-api.mjs` iki eşzamanlı gerçekleşme + yeniden gönderim tek gider bırakır, başka kullanıcıya yazılmaz.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #71 PR #79 inceleme düzeltmesi: belirsiz hızlı ürüne öneri yok, tutar kuruşta · PR #79 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage`: penceresinde net adedi belirsiz satır olan SKU'ya (bilinen adet pozitif olsa da) kesin sipariş önerisi üretilmez; özet `unknownRate` ile sayılır ve Stok yeterliliğinde "net adedi belirsiz satış var, öneri hesaplanmadı" yazılır.
+  - Öneri tutarı ve toplamı `bigint` kuruş; ekranda atıl stokla aynı `minorText` biçimi. Güvenli tamsayı sınırını aşan tutar kaybolmaz.
+  - Testler: `tests/insights.test.ts` karma (iki kanal bilinen + belirsiz satır) ve büyük tutar regresyonu; mevcut #71 testi bigint'e uyarlandı.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #72 PR #80 inceleme düzeltmesi: atıl stok uyarısı kesin kuruş · PR #80 · Yazan: Claude
+- Ne değişti:
+  - `todoRules`: atıl stok ve sipariş önerisi maddeleri Stok yeterliliğindeki `bigint` kuruşu olduğu gibi taşır (`Number` dönüşümü kaldırıldı).
+  - Kokpit notları stok ekranıyla aynı `minorText` biçimleyicisini kullanır; iki görünüm büyük tutarda da aynı metni yazar.
+  - Testler: `tests/insights.test.ts` 999.999.999 adet × 999.999.999 kuruş regresyonu (999.999.998.000.000.001 kuruş, iki görünümde aynı metin); #72 testi bigint'e uyarlandı.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #74 PR #82 inceleme düzeltmesi: "Tamamla" yalnız ulaşabildiği satırlara · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `lineReach` (`lib/commerce/insights.ts`): görünüm kapsamındaki eksik gider satırlarını Satış satırlarında açılabilen (son mağaza aktarımı + doğrudan satış) ve arşivde kalan eski satırlar olarak ayırır. Yönetim raporu Satış satırlarındaki eksik satır anahtarlarını görünümlere verir.
+  - Veri tamlığı rozeti: ulaşılabilir satır yoksa "Tamamla" gösterilmez; karma dönemde "Tamamla (N satır)"; eski satırlar için "N satır son mağaza aktarımından (14 gün) eski; Satış satırlarında listelenmediği için buradan tamamlanamaz". Görünüm kapsamı (dönem, para birimi) korunur. Dönemler, Kanallar, İşletme ve Nakit.
+  - Testler: yeni `tests/completeness.test.ts` (eksikleri yalnız arşivde olan dönem, karma dönem, yalnız son aktarım, başka para birimi; rozet HTML'i).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #84 PR #90 inceleme düzeltmesi: Sipariş ver = Sipariş zamanı, aciliyet korunur · PR #90 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage`: sipariş önerisi olan her ürünün durumu "Sipariş zamanı" (`order`); "Sipariş ver" süzgeciyle aynı kural (`reorder !== null`). Yeni `level` alanı aciliyeti (Tükendi / Kritik / Az / Yeterli) korur; Tükendi, Kritik ve Az sayıları ve süzgeçleri aciliyete göre bu ürünleri de içerir; sıra aciliyete göredir.
+  - Stok yeterliliği: Durum sütununda "Sipariş zamanı" yanında aciliyet rozeti (ör. "Kritik").
+  - Testler: `tests/insights.test.ts` yorumdaki Kritik örnek (60 adet / 30 gün, iki kanal, stok 10, tedarik 10 → öneri 24), Tükendi öneri, önerisiz tükenen, önerisi olan Yeterli; Sipariş ver = Sipariş zamanı; Az öneri `level` ile.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #86 PR #92 inceleme düzeltmesi: tedarik penceresi açılış revizyonuyla yazar · PR #92 · Yazan: Claude
+- Ne değişti:
+  - Tedarik bilgisi penceresi açılış revizyonunu ve değerlerini taşır (`SupplyBase`). `writeSupply` ilk yazmada açılış revizyonunu, ikinci yazmada ilk yanıtın yeni revizyonunu kullanır; panelin en yeni kart revizyonu kullanılmaz. Araya başka oturumun değişikliği girerse sunucu 409 verir, değişiklik ezilmez.
+  - İkinci adım başarısızsa pencere ilk adımın sonucunu (yeni revizyon, kaydedilen fiyat) tutar; yeniden denemede yalnız kalan adım gönderilir.
+  - `saveSupply` (pano) tek komut kaydedip yeni revizyonu döndürür.
+  - Testler: `tests/insights.test.ts` dış güncelleme (açılış revizyonu → 409, dış değer korunur), ikinci adım kesilip yeniden denenmesi, iki adım arasında dış güncelleme.
+- Şema: Değişiklik yok
+- Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
+
+## 2026-12-10 · #74 PR #82 ikinci inceleme: Nakit rozeti ve Tamamla aynı satırlar · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `cashForecast` tahsilatı hesaplanamayan, ödeme günü pencereye düşen satırların kimliklerini taşır (`unknown.keys`). Nakit rozeti ve "Tamamla" bu kümeyi kullanır; ödemesi geçmiş veya yalnız alış maliyeti eksik satır sırf geriye bakış aralığında olduğu için sayılmaz.
+  - `keyReach`: kümeden Satış satırlarında eksik gider süzgecine giren (düzeltilebilir) satırlar ve tabloda olmayan (arşiv) satırlar. "Tamamla" Satış satırlarını yalnız bu kimliklerle açar (`SalesLinesInitial.keys`); listede "… N satır gösteriliyor · Süzgeci kaldır" notu.
+  - Testler: `tests/insights.test.ts` 5 ve 30 gün vadeli iki mağaza regresyonu; #58 testi `keys` alanına uyarlandı; `tests/completeness.test.ts` Satış satırlarının yalnız verilen kimlikleri gösterdiği render testi. Yalnız arşivdeki satırların açıklaması korunur.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #86 PR #92 ikinci inceleme: ilk yazmanın gerçek revizyonu · PR #92 · Yazan: Claude
+- Ne değişti:
+  - `setReplacementCost` ve `setLeadTime` kendi `UPDATE … RETURNING` revizyonunu döner; `/api/direct-sales` bu değeri yanıtta ayrı `revision` alanıyla verir (panel ve diğer komutların yanıtı değişmez). Statik demo arka ucu aynı alanı döner.
+  - İstemci (`writtenRevision`) revizyonu yanıttaki panelden değil bu alandan alır; alan yoksa hata verir.
+  - Testler: `tests/insights.test.ts` ilk yazma r1, panel okumasından önce dış süre 15 gün (r2): ikinci yazma r1 ile 409, 15 gün korunur; tekrar denemede fiyat yeniden yazılmaz. `tests/panel-api.mjs` iki yazmada dönen revizyon kaydın revizyonudur.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #87 PR #93 inceleme: Dönemler rozeti birleşimin benzersiz satırları · PR #93 · Yazan: Claude
+- Ne değişti:
+  - `unionCompleteness`: iki dönemin birleşimindeki benzersiz satırlardan rozetin bilinen/toplam sayısı ve eksik gider kimlikleri; ayrık dönemlerde aradaki günler alınmaz, örtüşen dönemde satır bir kez sayılır. İki sütunlu karşılaştırma ve tek rozet korunur.
+  - "Tamamla" Satış satırlarını bu kimliklerle açar (`keys`); `sumReach` kaldırıldı. `keyReach` (#82) ile düzeltilebilir ve arşivdeki eski satırlar ayrılır.
+  - Testler: `tests/completeness.test.ts` ayrık (1–4 Kasım / 1–4 Aralık) ve örtüşen (10–30 Kasım / 20 Kasım–4 Aralık) özel tarih senaryoları.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · 2. inceleme turu: yığın taşıma ve squash ön denemesi · PR #60–#95 · Yazan: Claude
+- Ne değişti:
+  - #60, #82, #92, #93 düzeltmeleri kendi dallarında yapıldı (girdileri yukarıda). Yığın sırasıyla `git merge` ile #95'e kadar taşındı; zorla push ve rebase yok.
+  - #94'e taşırken korunanlar: İşletme geçmiş uyarısı (`uncovered`), Nakit'te eksik haftaların boş haftalarla gruplanmaması (`groupCashWeeks`), Nakit "Tamamla" satır kimlikleri.
+- Squash ön denemesi (yalnız yerel; GitHub'da birleştirme, taban değişikliği yok):
+  - Bütün PR'ların tabanı `main`. #60 squash edildikten sonra #61 olduğu gibi squash edilirse 5 dosyada çakışıyor: `app/management/history-data.ts`, `app/management/insights.css`, `demo/demo-backend.ts`, `lib/commerce/insights.ts`, `tests/insights.test.ts`. Sonrakiler de aynı biçimde (#62'de 11 … #95'te 11 dosya) çakışıyor.
+  - Neden: squash commit'i dalın atası değildir; 3 yollu birleşmede taban eski `main` olur. Sonraki dalın aynı satırları yeniden değiştirmesi çakışma sayılır.
+  - Çözüm denendi ve 22 PR'ın tamamında temiz çıktı:
+    - Önceki PR'ın gerçek squash SHA'sı `S` oluşunca sıradaki dalda `git merge -s ours S` yapılır.
+    - Bu güvenlidir, çünkü dal önceki PR'ın başını zaten içerir (atalık 22/22 doğrulandı).
+    - Normal push ile push'lanır, ardından squash edilir.
+    - Her adımda `main` ağacı PR başının ağacıyla birebir aynı çıktı.
+  - **Güvenlik koşulu:** `-s ours S` yalnız `S`'nin ağacı önceki PR başının ağacına eşitse doğrudur. Yani `S`'den önce `main`'e başka değişiklik girmemiş olmalı. Aksi hâlde o değişiklikler sessizce düşer ve sonradan yapılan `git merge origin/main` onları geri getirmez, çünkü `S` artık atadır.
+  - Her adımdan önce şunu çalıştırın: `git diff --quiet S <önceki PR head SHA> && echo uygun`. Çıktı yoksa `-s ours` kullanılmaz; normal `git merge origin/main` yapılır ve çakışmalar dalın kendi değişiklikleri korunarak elle çözülür.
+  - `S`'den **sonra** `main`'e giren commit'ler için `-s ours S` ardından normal `git merge origin/main` doğrudur.
+  - **Birleştirme sırası:** önce yığın (#60 → … → #95), en son #97.
+    - #97 `main`'e tek başına temiz.
+    - Yığından sonra yalnız `package.json` `"test"` satırında çakışır: yığının listesi korunur, sonuna `tests/claude-plugins.test.ts` eklenir.
+    - #97 yığından önce birleştirilmemeli. Yoksa her adımda yukarıdaki koşul bozulur. Bu sıra yerelde denenmedi.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #96 PR #97 main ile güncelleme ve güncel kabul ölçütü · PR #97 · Yazan: Claude
+- Ne değişti:
+  - Uygulama yığını main'e squash edildikten sonra (`12ada84`) dal `git merge origin/main` ile güncellendi; zorla push yok.
+  - `package.json`: main'in test listesi korundu, sonuna `tests/claude-plugins.test.ts` eklendi; `claude:plugins` komutu korundu.
+  - `MIMARI.md` ve bu günlük: iki taraftaki bütün girdiler korundu (satır kaybı yok, denetlendi).
+  - Kabul ölçütü Orhan kararıyla güncellendi: temiz klonda bir kez `npm run claude:plugins` → beş eklenti proje kapsamında etkin. `MIMARI.md`'ye işlendi.
+- Şema: Değişiklik yok

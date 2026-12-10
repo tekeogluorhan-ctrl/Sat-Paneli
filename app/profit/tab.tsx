@@ -6,6 +6,7 @@ import { exampleAnalyses } from "@/lib/commerce/profit-demo";
 import { sameListing, type ProfitInputs, type ProfitRecord } from "@/lib/commerce/profit";
 import { ProfitEditor, type Editing } from "./editor";
 import { ProfitReport } from "./report";
+import { ProfitSimulation } from "./simulation";
 import { commissionRequest, usePanelClient } from "../panel-client";
 import { type CategoryMapping, type CommissionRule } from "@/lib/commerce/commission";
 
@@ -87,10 +88,12 @@ export default function ProfitTab({connections,liveCatalog,sampleCatalog,signedI
     <button className="btn primary" disabled={loading||!!loadError} onClick={add}><Plus size={17}/>{showingExamples?"Kendi ürünümü ekle":"Ürün analizi ekle"}</button></div>
     {message&&<div className="notice success" role="status"><CircleCheck size={16}/>{message}<button className="notice-close" onClick={()=>setMessage("")} aria-label="Bildirimi kapat"><X size={15}/></button></div>}
     {loadError&&<div className="notice warning" role="alert"><CircleAlert size={17}/>{loadError}<button className="text-btn" onClick={()=>void reload()}>Raporu yenile</button></div>}
-    {loading&&!picked?<p className="muted" role="status">Kârlılık kayıtları yükleniyor…</p>:(!loadError||showingExamples)&&
+    {loading&&!picked?<p className="muted" role="status">Kârlılık kayıtları yükleniyor…</p>:(!loadError||showingExamples)&&<>
       <ProfitReport key={mode} records={list} currency={currency} onCurrency={setCurrency} example={showingExamples}
-        onEdit={r=>open({id:r.id,original:r,example:showingExamples})} onAdd={add}/>}
-    <div className="profit-note"><Info size={16}/><p>{showingExamples?"Örnek raporda temsili fiyat ve giderler kullanılır. ":""}Toplam kâr, girilen analiz adedi üzerinden hesaplanır. Komisyon birim satış fiyatına uygulanır.</p></div>
+        onEdit={r=>open({id:r.id,original:r,example:showingExamples})} onAdd={add}/>
+      {/* Simülasyon (#59): kaydetmeden fiyat/gider değişikliğinin kanallardaki etkisi. */}
+      <ProfitSimulation key={"simulation-"+mode} records={list} currency={currency}/></>}
+    <div className="profit-note"><Info size={16}/><p>{showingExamples?"Örnek raporda temsili fiyat ve giderler kullanılır. ":""}Planlanan kâr, girilen analiz adedi üzerinden hesaplanır; gerçekleşen kâr Yönetim raporu → Gerçekleşen kâr görünümündedir. Komisyon birim satış fiyatına uygulanır.</p></div>
     {edit&&<ProfitEditor key={edit.id} edit={edit} connections={connections} commissionSettings={commissionSettings} catalog={edit.example?sampleCatalog:liveCatalog} known={edit.example?examples:records}
       signedIn={signedIn} signInUrl={signInUrl} busy={busy} error={editError} onSave={v=>void mutate(v)} onDelete={()=>void mutate(null)} onSwitch={open} onClose={close}/>}
   </div>;

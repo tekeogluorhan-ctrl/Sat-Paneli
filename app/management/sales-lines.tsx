@@ -3,7 +3,8 @@
 // satırlar `lib/commerce/sales-lines.ts` ile bir kez, filtrelemeden önce hesaplanır; satır tıklaması mevcut sipariş
 // detayını `onOpen` ile açar. Masaüstünde tablo, dar ekranda açılır satır gösterilir.
 import { useMemo, useState, type ReactNode } from "react";
-import { ListOrdered, SlidersHorizontal, Wrench } from "lucide-react";
+import { CircleAlert, ListOrdered, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { HowCalculated } from "./insight-ui";
 import { ChannelName, Select } from "../panel-ui";
 import { Pagination, SearchBox } from "../list-controls";
 import { countText, dateTime, salesChannelIds, salesNames, since, states, storeKey, type SalesChannel, type Status } from "@/lib/commerce/model";
@@ -71,7 +72,9 @@ const columns = ["Fatura no", "Sipariş no", "Satış tarihi", "Kargo takip no",
 const numeric = new Set(["Net adet", "Birim satış", "Net satış tutarı", "Birim alış", "Toplam alış maliyeti", "Komisyon", "Satıcı kargo gideri", "Net kâr/zarar"]);
 
 /** Kokpitten (#46) açılışta taşınan filtre: aynı dönem (Türkiye saati), para birimi, varsa mağaza ve satır kapsamı. */
-export type SalesLinesInitial = {start: string; end: string; currency: string; store?: string; focus: SalesLineFocus};
+export type SalesLinesInitial = {start: string; end: string; currency: string; store?: string; focus: SalesLineFocus;
+  /** Yalnız bu satır kimlikleri (#74 inceleme): rozetten açılan liste rozetin saydığı satırlarla aynıdır; kaldırılabilir. */
+  keys?: string[]; keysLabel?: string};
 
 export function SalesLines({input, now, warnings, onOpen, onEdit, initial, blocked, demo = false}: {
   input: SalesLineInput; now: number; warnings: string[]; onOpen: (shipment: Shipment) => void;
@@ -88,6 +91,7 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
   const [chosen, setCurrency] = useState(initial?.currency ?? "TRY"), [status, setStatus] = useState<Status | "all">("all");
   const [focus, setFocus] = useState<SalesLineFocus>(initial?.focus ?? "all");
   const [query, setQuery] = useState(""), [page, setPage] = useState(1);
+  const [only, setOnly] = useState<ReadonlySet<string> | null>(initial?.keys ? new Set(initial.keys) : null);
   const shipments = input.shipments;
   // Kokpitten taşınan para birimi, o birimde satır olmasa da seçenekte kalır (boş sonuç gösterilir).
   const codes = [...new Set([...shipments.map(s => s.currency), ...(initial ? [initial.currency] : [])])].sort();
@@ -99,7 +103,8 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
   const range = salesLineRange(start, end);
   const validDates = Number.isFinite(range.start) && Number.isFinite(range.end) && range.start < range.end;
   // Kokpitle aynı sıra: kargo payı hesaplanmış satırlar → dönem/para birimi/mağaza filtresi → satır kapsamı. Toplam sayfalamadan önce.
-  const filtered = validDates ? focusSalesLines(filterSalesLines(report.rows, {...range, channel, store: account, currency, status, query}), focus) : [];
+  const filtered = validDates ? focusSalesLines(filterSalesLines(report.rows, {...range, channel, store: account, currency, status, query}), focus)
+    .filter(r => !only || only.has(r.key)) : [];
   const totals = salesLineTotals(filtered);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize)), current = Math.min(page, pages);
   const visible = filtered.slice((current - 1) * pageSize, current * pageSize);
@@ -117,7 +122,7 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
     "Net kâr/zarar": <span className="sales-line-stack"><strong className={totals.profit.known ? signClass(totals.profit.amount) : ""}>{known(totals.profit)}</strong>
       <small>{countText(totals.profit.known)} / {countText(totals.count)} satırda kâr hesaplandı{totals.estimated ? " · " + countText(totals.estimated) + " tahmini" : ""}</small></span>,
   };
-  const notes = [...warnings, ...(missing ? [countText(missing) + " kayıtta ürün satırı yok; bu kayıtlar tabloda gösterilmez. Mağaza verilerini yenileyin."] : [])];
+  const notes = [...warnings, ...(missing ? [countText(missing) + " kayıtta ürün satırı yok; bu kayıtlar tabloda gösterilmez."] : [])];
 
   return <section className="panel record-panel sales-lines" aria-label="Satış satırları">
     <div className="section-heading">
@@ -152,8 +157,13 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
       <SearchBox q={query} setQ={v => { setQuery(v); reset(); }} placeholder="Ürün adı, SKU veya sipariş no ara"/>
     </div>
     {!validDates && <p className="notice warning" role="alert">Başlangıç ve bitiş tarihlerini kontrol edin.</p>}
-    {notes.map(n => <p className="notice warning sales-lines-coverage" key={n}>{n}</p>)}
-    <p className="sales-lines-legend">Kargo payı ve kâr paket genelinde bir kez hesaplanır; filtre ve sayfa değiştirmez. <span className="sales-line-badge">Tahmini</span> komisyon orandan hesaplandı. Bilinmeyen tutar “—”.</p>
+    {/* #88: kapsam uyarıları tek uyarıda; mağaza verilerini yenileme yolu Bağlantılar'dadır. */}
+    {notes.length > 0 && <div className="notice warning sales-lines-coverage" role="status"><CircleAlert size={17} aria-hidden="true"/>
+      <div>{notes.length === 1 ? <p>{notes[0]}</p> : <ul>{notes.map(n => <li key={n}>{n}</li>)}</ul>}</div>
+      <a className="btn subtle" href="#kanallar"><RefreshCw size={15} aria-hidden="true"/> Mağaza verilerini yenile</a></div>}
+    {only && <p className="notice info sales-lines-keys" data-keys={only.size}>{initial?.keysLabel ?? "Seçili satırlar"}: {countText(only.size)} satır gösteriliyor.
+      {" "}<button type="button" className="text-btn" onClick={() => { setOnly(null); reset(); }}>Süzgeci kaldır</button></p>}
+    <HowCalculated><p className="sales-lines-legend">Kargo payı ve kâr paket genelinde bir kez hesaplanır; filtre ve sayfa değiştirmez. <span className="sales-line-badge">Tahmini</span> komisyon orandan hesaplandı. Bilinmeyen tutar “—”.</p></HowCalculated>
     {blocked ? <div className="sales-lines-blocked">{blocked}</div> : filtered.length ? <>
       <div className="sales-lines-scroll"><table className="sales-lines-table" aria-label="Satış satırları tablosu">
         <thead><tr>{columns.map(c => <th scope="col" key={c} className={numeric.has(c) ? "num" : undefined}>{c}</th>)}</tr></thead>
@@ -175,9 +185,12 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
             <span className="sales-line-card-money"><span><small>Net satış</small>{amount(r.sales, c)}</span><span><small>Net kâr/zarar</small><Profit row={r}/></span></span></summary>
           <dl>{fields(r).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
           <button type="button" className="btn subtle" aria-haspopup="dialog" onClick={() => onOpen(r.shipment)}>Sipariş detayını aç</button>
-          {onEdit && missingExpenses(r).length > 0 && <button type="button" className="btn subtle" aria-haspopup="dialog" onClick={() => onEdit(r)}>
-            <Wrench size={15} aria-hidden="true"/> Gideri tamamla</button>}
-        </details></li>;
+        </details>
+        {/* #88: kart kapalıyken eksik gider adı ve Tamamla görünür. */}
+        {onEdit && missingExpenses(r).length > 0 && <p className="sales-line-card-missing">
+          <span>{missingExpenses(r).map(k => expenseNames[k]).join(", ")} eksik</span> · <button type="button" className="text-btn" aria-haspopup="dialog"
+            aria-label={(r.line.name || r.line.sku || "Satır") + " · " + r.shipment.number + " için gideri tamamla"} onClick={() => onEdit(r)}>Tamamla</button></p>}
+        </li>;
       })}</ul>
       <div className="sales-line-card-total" aria-label="Filtre toplamı">
         <span>Filtre toplamı · {countText(totals.count)} satır{focus !== "all" ? " · " + salesLineFocuses[focus] : ""}</span>

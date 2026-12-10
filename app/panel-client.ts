@@ -6,7 +6,10 @@
 import { createContext, useContext } from "react";
 import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
 import type { DirectCommand, DirectPanel } from "@/lib/commerce/direct-sale";
-import type { ReportEntry } from "@/lib/commerce/management";
+import type { BusinessExpense } from "@/lib/commerce/expenses";
+import type { PayoutTerm } from "@/lib/commerce/payout";
+import type { ReportEntry, Shipment } from "@/lib/commerce/management";
+import type { CoverageWindow } from "@/lib/commerce/insights";
 import type { Channel, Connected, Credentials, Order } from "@/lib/commerce/model";
 import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import type { OrderProfitReport } from "@/lib/commerce/order-profit";
@@ -20,13 +23,20 @@ export type Reply<T> = {ok: boolean; status: number; body: T};
 export type ChannelReply = {channels?: Connected[]; panel?: DirectPanel; signedIn?: boolean; error?: string};
 export type ChannelCommand = {action: "connect"; channel: Channel; values: Credentials} |
   {action: "sync" | "disconnect"; channel: Channel; account: string; revision: string};
-export type DirectReply = {panel?: DirectPanel; saleId?: string; error?: string};
+/** `revision`: tedarik yazmasının (set-replacement, set-lead-time) kendi ürettiği ürün revizyonu (#86 inceleme). */
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; error?: string};
 export type ManagementReply = {entries?: ReportEntry[]; entry?: ReportEntry; amount?: number; commissions?: CommissionResult[];
   revisions?: Record<string, string>; error?: string} & Partial<OrderProfitReport>;
+/** Dönemler (#52): kalıcı geçmiş + son aktarım, salt okunur. */
+export type HistoryReply = {orders?: Shipment[]; windows?: CoverageWindow[]; partial?: boolean; entries?: ReportEntry[];
+  commissions?: CommissionResult[]; revisions?: Record<string, string>; error?: string};
 export type CommissionReply = {rules?: CommissionRule[]; mappings?: CategoryMapping[]; results?: CommissionResult[];
   revisions?: Record<string, string>; saved?: boolean; error?: string};
 export type ProfitReply = {records?: ProfitRecord[]; record?: ProfitRecord; removed?: string; error?: string};
 export type StockSyncReply = StockSyncStatus & {error?: string};
+/** İşletme giderleri (#54): her yanıt güncel listeyi taşır. */
+export type ExpenseReply = {expenses?: BusinessExpense[]; error?: string};
+export type PayoutReply = {terms?: PayoutTerm[]; error?: string};
 
 export type PanelClient = {
   channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
@@ -34,8 +44,13 @@ export type PanelClient = {
   stockSync: {read: (signal: AbortSignal) => Promise<Reply<StockSyncReply>>; run: () => Promise<Reply<StockSyncReply>>};
   /** `view: "cockpit"` salt okunur kokpit okuması; gövde varsa POST (kayıt, fatura, sipariş kârı). */
   management: (request: {view?: "cockpit"; body?: unknown; signal?: AbortSignal}) => Promise<Reply<ManagementReply>>;
+  /** Dönemler (#52): `start`/`end` `YYYY-MM-DD`, bitiş dahil. Yazma yapmaz. */
+  history: (range: {start: string; end: string}, signal?: AbortSignal) => Promise<Reply<HistoryReply>>;
   commissions: (body?: unknown) => Promise<Reply<CommissionReply>>;
   profits: (body?: unknown) => Promise<Reply<ProfitReply>>;
+  /** İşletme giderleri (#54): gövdesiz liste, gövdeyle `save`/`remove`. */
+  expenses: (body?: unknown) => Promise<Reply<ExpenseReply>>;
+  payoutTerms: (body?: unknown) => Promise<Reply<PayoutReply>>;
   /** Kanaldan canlı sipariş ayrıntısı. Verilmezse ayrıntı penceresi paneldeki kayıtla açılır (statik demo). */
   orderDetail?: (order: Pick<Order, "channel" | "account" | "id">, signal: AbortSignal) => Promise<Reply<{detail?: OrderDetailData; error?: string}>>;
   market: MarketClient;

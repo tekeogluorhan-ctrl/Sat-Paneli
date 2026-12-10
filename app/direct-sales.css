@@ -1,6 +1,6 @@
 .direct-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(270px, 1fr);
+  grid-template-columns: minmax(0, 1fr); /* #86: fiziki envanter listesi Ürünler ve stok'ta */
   gap: 16px;
   align-items: start;
 }
@@ -77,3 +77,11 @@
   .direct-top-fields { grid-template-columns: 1fr; gap: 0; }
   .direct-total .btn { width: 100%; }
 }
+/* #86: seyrek kart işleri "Diğer" menüsünde; Doğrudan satış'tan Ürünler ve stok'a bağlantı. */
+.direct-more { position: relative; }
+.direct-more > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; font-size: .82rem; font-weight: 600; color: var(--muted); padding: 4px 6px; border-radius: 8px; }
+.direct-more > summary::-webkit-details-marker { display: none; }
+.direct-more > summary:hover, .direct-more[open] > summary { background: var(--soft, #f3f2f8); color: var(--ink); }
+.direct-more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: grid; gap: 2px; min-width: 160px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(20, 16, 40, .12); }
+.direct-more-menu .text-btn { justify-content: flex-start; text-align: left; padding: 6px 8px; }
+.direct-inventory-link { display: flex; align-items: center; gap: 6px; }
