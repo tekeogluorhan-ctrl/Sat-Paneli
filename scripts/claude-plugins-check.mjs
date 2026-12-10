@@ -1,6 +1,9 @@
 // Claude Code eklenti doğrulaması (#96 inceleme 7580734582): `claude plugin list --json` çıktısında her eklentinin aynı
 // kayıtta proje kapsamında, bu proje için ve etkin olduğu denetlenir. Ad listede geçse de kullanıcı kapsamında veya devre
 // dışıysa başarı verilmez.
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
 export const plugins = ["pr-review-toolkit", "typescript-lsp", "frontend-design", "security-guidance", "cloudflare"]
   .map(name => name + "@anthropic-plugin-directory");
 
@@ -17,7 +20,9 @@ export function pluginProblems(list, project) {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Doğrudan çalıştırma: yol boşluk, Türkçe karakter veya sembolik bağ içerse de tanınır (ham `file://` karşılaştırması
+// böyle yollarda denetimi atlayıp 0 ile çıkıyordu).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   let list;
   try { list = JSON.parse(await new Response(process.stdin).text()); } catch { list = null; }
   const problems = pluginProblems(list, process.argv[2]);

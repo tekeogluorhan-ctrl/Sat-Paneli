@@ -1,7 +1,7 @@
 // #96 inceleme 7580734582: kurulum betiği proje kapsamını ve etkin durumu aynı kayıtta doğrular.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -49,4 +49,19 @@ test("betik: beşi etkin → 0; kullanıcı kapsamında ve devre dışı → 1 v
   const missing = runScript(all().slice(1));
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /kurulu değil/);
+});
+
+test("denetim boşluklu, Türkçe karakterli ve sembolik bağlı yolda da çalışır (boş liste → 1)", () => {
+  const dir = path.join(mkdtempSync(path.join(tmpdir(), "claude-check-")), "a ü klasör");
+  mkdirSync(dir);
+  const script = path.join(dir, "check.mjs");
+  copyFileSync(path.join(root, "scripts/claude-plugins-check.mjs"), script);
+  symlinkSync(script, path.join(dir, "bag.mjs"));
+  for (const file of [script, path.join(dir, "bag.mjs")]) {
+    const empty = spawnSync("node", [file, root], {input: "[]", encoding: "utf8"});
+    assert.equal(empty.status, 1, file);
+    assert.match(empty.stderr, /kurulu değil/);
+    const ok = spawnSync("node", [file, root], {input: JSON.stringify(all()), encoding: "utf8"});
+    assert.equal(ok.status, 0, ok.stderr);
+  }
 });

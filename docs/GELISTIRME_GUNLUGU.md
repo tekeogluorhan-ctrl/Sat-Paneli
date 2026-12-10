@@ -535,5 +535,6 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `scripts/claude-plugins-check.mjs` (yeni): `claude plugin list --json` çıktısında her eklenti için aynı kayıtta proje kapsamı + etkin + (varsa) bu depo yolu aranır; değilse betik 1 ile çıkar ve sorunu yazar.
   - `tests/claude-plugins.test.ts`: eksik, devre dışı, kullanıcı kapsamı, başka proje, beşi etkin ve JSON olmayan çıktı; betiğin tamamı sahte CLI ile (0/1 çıkış kodu).
   - Gerçek CLI ile temiz profilde: kurulum sonrası başarı; proje kapsamında devre dışı bırakılan `cloudflare` için hata ve çıkış kodu 1.
+  - Doğrudan çalıştırma denetimi `pathToFileURL(realpathSync(argv[1]))` ile yapılır. Ham `file://` karşılaştırması boşluklu veya Türkçe karakterli klon yolunda denetimi atlayıp 0 dönüyordu. Boşluklu, `ü` içeren ve sembolik bağlı yol için test eklendi.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Her klonda bir kez `npm run claude:plugins` kabulü Orhan'ın kararıdır; kabul ölçütü değiştirilmedi.
