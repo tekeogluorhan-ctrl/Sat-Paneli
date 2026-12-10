@@ -139,7 +139,8 @@ export default function Cash({connections, direct, now, demo, scope, onScope}: {
               {w.missing.length > 0 && <span className="insight-badge" data-tone="warn">Eksik olabilir</span>}
               {w.stores.map(s => <small key={s.key}>{names[s.channel]} · {s.account}: {money(s.amount, currency)}</small>)}
               {w.missing.map(m => <small key={"m" + m.key}>{names[m.channel]} · {m.account}: {m.days ? countText(m.days) + " sipariş günü okunamadı" : "kısmi aktarım"}</small>)}</td>
-            <td data-label="İşletme gideri">{minus(w.expenses)}{w.items.map(x => <small key={x.category + x.month}>{expenseCategoryNames[x.category]}: {money(x.amount, currency)}</small>)}</td>
+            <td data-label="İşletme gideri">{minus(w.expenses)}{w.items.map(x => <small key={x.category + x.month}>{expenseCategoryNames[x.category]}: {money(x.amount, currency)}
+              {x.planned > 0 && <> · {x.planned === x.amount ? "planlı" : money(x.planned, currency) + " planlı"}</>}</small>)}</td>
             <td data-label="Net" className={w.net < 0 ? "loss" : undefined}>{w.net ? signed(w.net) : "—"}</td>
             <td data-label="Kümülatif" className={w.cumulative < 0 ? "loss" : undefined}>{signed(w.cumulative)}</td></tr>)}
             <tr className="insight-total"><th scope="row">8 hafta</th><td data-label="Tahmini tahsilat">{money(result.collections, currency)}</td>
@@ -151,7 +152,7 @@ export default function Cash({connections, direct, now, demo, scope, onScope}: {
         {result.pastExpenses > 0 && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Bu ayın {minus(result.pastExpenses)} gideri ay başında gerçekleşmiş sayıldı ve tahmine girmedi.
           Gelecek ayların giderlerini İşletme görünümünden ekleyebilirsiniz.</p>}
         <p className="insight-hint">Kümülatif nakit sıfırdan başlar; banka bakiyesi dahil değildir. İptal, iade ve onay bekleyen satırlar tahsilata girmez; ödeme günü bugünden önce olan
-          satış ödenmiş sayılır. İşletme giderleri ayın ilk gününün haftasına yazılır. Pazaryerinin gerçek ödeme takvimi ve kesintileri farklı olabilir.</p>
+          satış ödenmiş sayılır. İşletme giderleri ayın ilk gününün haftasına yazılır; “Her ay tekrarla” işaretli giderler sonraki aylarda planlı olarak eklenir. Pazaryerinin gerçek ödeme takvimi ve kesintileri farklı olabilir.</p>
       </section>
     </>}
     {editing && <TermDialog shop={editing} term={termOf(editing)} busy={busy} problem={problem} onClose={() => { setEditing(null); setProblem(""); }}

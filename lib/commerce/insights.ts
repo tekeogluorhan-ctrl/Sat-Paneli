@@ -1,7 +1,7 @@
 // Karar analizleri. Bütün hesaplar Satış Satırları (#44) satırlarından yapılır; yeni para veya kâr kuralı eklenmez.
 // Tutarlar siparişin para biriminde, KDV hariç, kuruş ölçeğinde tam sayıdır. Para birimleri birleştirilmez; bilinmeyen
 // tutar sıfır sayılmaz, kapsam (bilinen satır sayısı) ayrıca verilir.
-import { expenseCategoryIds, type BusinessExpense, type ExpenseCategory } from "./expenses";
+import { expenseCategoryIds, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "./expenses";
 import type { PayoutTerm } from "./payout";
 import { dateFloor, istanbulDate } from "./management";
 import { day, startOfDay, storeKey, type Channel, type SalesChannel } from "./model";
@@ -265,7 +265,8 @@ export type BusinessMonth = {
   /** Komisyon sonrası ürün kârı ve satış toplamları (Satış Satırları kuralları). */
   summary: PeriodSummary;
   categories: {category: ExpenseCategory; amount: number; count: number}[];
-  ads: number; other: number; expenses: number;
+  /** `expenses` planlı giderleri (#70) içerir; `planned` bunların toplamıdır. */
+  ads: number; other: number; expenses: number; planned: number;
   /**
    * Ürün kârı − işletme giderleri. Satırlar var ama hiçbirinin kârı hesaplanamıyorsa yok (tahmin üretilmez). Ayın hiçbir
    * mağaza-günü kapsanmıyorsa da yok: satışsız ay ile geçmişi olmayan ay ayrıdır (#54 inceleme).
@@ -280,12 +281,52 @@ export type BusinessMonth = {
 };
 
 /** Seçili ay ve para biriminde işletme net kârı, kategori dökümü ve reklam/satış oranları. Para birimleri birleştirilmez. */
+// ── Tekrar eden giderler (#70) ──────────────────────────────────────────────────────────────────────────────────
+/** Tekrarın anahtarı: kategori, kanal, mağaza, SKU, para birimi ve açıklama (boşluk ve büyük/küçük harf yok sayılır). */
+export const expenseKey = (e: ExpenseEntry) =>
+  JSON.stringify([e.category, e.channel, e.account, e.sku, e.currency, e.note.trim().replace(/\s+/g, " ").toLocaleLowerCase("tr-TR")]);
+export type PlannedExpense = BusinessExpense & {planned: true; source: string};
+/**
+ * Ayın planlı giderleri. Her anahtar için o aydan önceki en son kayda bakılır: tekrar ediyorsa ve ayda aynı anahtarda kayıt
+ * yoksa aynı tutarla planlanır. İşaretin kaldırılması tekrarı durdurur; yeni tutarla girilen kayıt eskisinin yerine geçer.
+ * D1'e yazılmaz; kimlik `plan:<kaynak>:<ay>`.
+ */
+export function plannedExpenses(expenses: BusinessExpense[], month: string): PlannedExpense[] {
+  const groups = new Map<string, BusinessExpense[]>();
+  for (const e of expenses) groups.set(expenseKey(e), [...(groups.get(expenseKey(e)) ?? []), e]);
+  const out: PlannedExpense[] = [];
+  for (const list of groups.values()) {
+    if (list.some(e => e.month === month)) continue;
+    const before = list.filter(e => e.month < month);
+    const latest = before.reduce((m, e) => e.month > m ? e.month : m, "");
+    for (const e of before.filter(x => x.month === latest && x.recurring))
+      out.push({...e, id: "plan:" + e.id + ":" + month, month, planned: true, source: e.id});
+  }
+  return out.sort((a, b) => expenseCategoryIds.indexOf(a.category) - expenseCategoryIds.indexOf(b.category) ||
+    a.note.localeCompare(b.note, "tr") || a.source.localeCompare(b.source));
+}
+/**
+ * Planlı giderin gerçek kaydının kimliği (#70): kaynak ve ay için her zaman aynı UUID. Kullanıcı ayrımı sunucuda
+ * (owner, id) anahtarıyla yapılır; iki sekmeden veya yeniden gönderimle gelen gerçekleşme aynı kayda düşer.
+ */
+export async function realizedExpenseId(source: string, month: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("realized:" + source + ":" + month))).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50; bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+/** Ayın gerçek ve planlı giderleri. */
+export const monthExpenses = (expenses: BusinessExpense[], month: string): (BusinessExpense | PlannedExpense)[] =>
+  [...expenses.filter(e => e.month === month), ...plannedExpenses(expenses, month)];
+const isPlanned = (e: BusinessExpense | PlannedExpense): e is PlannedExpense => "planned" in e;
+
 export function businessMonth({rows, expenses, month, currency, coverage = null, partial = false}: {
   rows: SalesLineRow[]; expenses: BusinessExpense[]; month: string; currency: string; coverage?: PeriodCoverage | null; partial?: boolean;
 }): BusinessMonth {
   const period = monthPeriod(month);
   const summary = periodSummary(rows, period, currency);
-  const own = expenses.filter(e => e.month === month && e.currency === currency);
+  const own = monthExpenses(expenses, month).filter(e => e.currency === currency);
+  const planned = own.filter(isPlanned).reduce((n, e) => n + e.amount, 0);
   const categories = expenseCategoryIds.map(category => {
     const items = own.filter(e => e.category === category);
     return {category, amount: items.reduce((n, e) => n + e.amount, 0), count: items.length};
@@ -315,7 +356,7 @@ export function businessMonth({rows, expenses, month, currency, coverage = null,
   const order = (x: AdTarget, y: AdTarget) => y.ads - x.ads || x.key.localeCompare(y.key);
   const all = [...targets.values()];
   return {
-    month, currency, period, summary, categories, ads, other: total - ads, expenses: total,
+    month, currency, period, summary, categories, ads, other: total - ads, expenses: total, planned,
     net: coverage?.status === "none" || (summary.lines > 0 && !summary.profit.known) ? null : summary.profit.amount - total,
     coverage, partial,
     stores: all.filter(t => t.sku === null).sort(order), skus: all.filter(t => t.sku !== null).sort(order), general,
@@ -509,7 +550,8 @@ export type CashWeek = {
   start: number; end: number;
   collections: number; expenses: number; net: number; cumulative: number;
   stores: {key: string; channel: Channel; account: string; amount: number}[];
-  items: {category: ExpenseCategory; month: string; amount: number}[];
+  /** `planned`: kalemin tekrar eden giderden planlanan kısmı (#70). */
+  items: {category: ExpenseCategory; month: string; amount: number; planned: number}[];
   /**
    * Vadesi girilmiş mağazalardan, bu haftaya ödemesi düşecek sipariş günlerinin (bugüne kadar) geçmişi eksik olanlar
    * (#58 inceleme): `days` kapsanmayan sipariş günü, `limited` yalnız kısmi aktarımla kapsanan gün. Boşsa hafta tam kapsamlıdır.
@@ -581,14 +623,18 @@ export function cashForecast({rows, terms, expenses, stores, currency, now, wind
     else week.stores.push({key: store.key, channel: store.channel, account: store.account, amount});
   }
   let pastExpenses = 0;
-  const current = monthOf(now);
-  for (const e of expenses) {
+  const current = monthOf(now), last = istanbulDate(end - day).slice(0, 7);
+  // Planlı giderler (#70): penceredeki her ayın tekrar eden giderleri ayın ilk gününe yerleşir.
+  const months: string[] = [];
+  for (let m = current; m <= last; m = shiftMonth(m, 1)) months.push(m);
+  const planned = months.flatMap(m => plannedExpenses(expenses, m));
+  for (const e of [...expenses, ...planned]) {
     if (e.currency !== currency) continue;
     const first = monthPeriod(e.month).start, week = first >= start ? weekOf(first) : undefined;
     if (week) {
       week.expenses += e.amount;
-      const item = week.items.find(x => x.category === e.category && x.month === e.month);
-      if (item) item.amount += e.amount; else week.items.push({category: e.category, month: e.month, amount: e.amount});
+      const item = week.items.find(x => x.category === e.category && x.month === e.month), plan = isPlanned(e) ? e.amount : 0;
+      if (item) { item.amount += e.amount; item.planned += plan; } else week.items.push({category: e.category, month: e.month, amount: e.amount, planned: plan});
     } else if (e.month === current && first < start) pastExpenses += e.amount;
   }
   // Kapsam (#58 inceleme): haftaya ödemesi düşecek sipariş günleri [hafta − vade), bugüne kadar, aktarım pencereleriyle karşılaştırılır.

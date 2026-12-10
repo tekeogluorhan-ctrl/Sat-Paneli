@@ -3,14 +3,14 @@
 // Satış Satırları kuralları) işletme giderleri düşülür. Reklam mağaza ve SKU bazında net satışla oranlanır (ACoS).
 // Para birimleri birleştirilmez; kârı hesaplanamayan satır tahminle doldurulmaz, kapsam yazılır.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Building2, CircleAlert, Info, Megaphone, Pencil, Plus, Trash2 } from "lucide-react";
+import { Building2, CircleAlert, CircleCheck, Info, Megaphone, Pencil, Plus, Trash2 } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
 import { monthScope, scopeMonth, type ReportScope, scopeCurrencies } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryIds, expenseCategoryNames, monthPattern, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "@/lib/commerce/expenses";
-import { businessMonth, monthOf, monthPeriod, periodCoverage, shiftMonth, type AdTarget } from "@/lib/commerce/insights";
+import { businessMonth, monthExpenses, monthOf, monthPeriod, periodCoverage, realizedExpenseId, shiftMonth, type AdTarget, type PlannedExpense } from "@/lib/commerce/insights";
 import { countText, dateTime, names, storeKey, type Channel, type Connected } from "@/lib/commerce/model";
 import { inputMinor, money, parseMinor, percent } from "@/lib/commerce/profit";
 
@@ -53,7 +53,8 @@ export default function Business({connections, direct, now, demo, scope, onScope
   </section>;
 
   const list = expenses.status === "ready" ? expenses.list : [];
-  const own = list.filter(e => e.month === month);
+  // Ayın gerçek ve tekrar eden giderlerden planlı giderleri (#70).
+  const own = monthExpenses(list, month);
   const rows = history.status === "ready" ? history.report.rows : null;
   const {codes, currency, empty: noCurrency} = scopeCurrencies([...(rows ?? []).map(r => r.shipment.currency), ...own.map(e => e.currency)], chosen);
   // Ayın mağaza-gün kapsamı (#54 inceleme): geçmişi hiç olmayan ayda net kâr bilinmiyor; kısmi kapsam ve okuma sınırı yazılır.
@@ -75,6 +76,12 @@ export default function Business({connections, direct, now, demo, scope, onScope
     } catch (e) { setProblem(e instanceof Error ? e.message : "Gider kaydedilemedi."); return false; }
     finally { lock.current = false; setBusy(false); }
   }
+  /**
+   * Planlı gideri ayın gerçek kaydı yapar (#70): aynı alanlar ve tekrar işaretiyle yeni kayıt; plan kendiliğinden kalkar.
+   * Kimlik kaynak ve aydan türetilir; iki sekmeden gelen gerçekleşme tek kayıt bırakır.
+   */
+  const realize = async (e: PlannedExpense) => mutate({action: "save", id: await realizedExpenseId(e.source, e.month), revision: null, entry: {month: e.month, category: e.category,
+    channel: e.channel, account: e.account, sku: e.sku, currency: e.currency, amount: e.amount, note: e.note, recurring: true}});
   const target = (t: Pick<AdTarget, "channel" | "account" | "sku">) => <><ChannelName channel={t.channel}/>
     <small className="store-identity">{t.account}{t.sku ? <> · <span className="mono">{t.sku}</span></> : null}</small></>;
 
@@ -113,7 +120,8 @@ export default function Business({connections, direct, now, demo, scope, onScope
             {result.categories.map(c => <tr key={c.category}><th scope="row">{expenseCategoryNames[c.category]}</th>
               <td data-label="Tutar" className="loss">{minus(c.amount)}<small>{countText(c.count)} kayıt</small></td></tr>)}
             <tr className="insight-total"><th scope="row">İşletme net kârı</th>
-              <td data-label="Tutar" className={result.net !== null && result.net < 0 ? "loss" : "positive"}><b>{value(result.net)}</b></td></tr>
+              <td data-label="Tutar" className={result.net !== null && result.net < 0 ? "loss" : "positive"}><b>{value(result.net)}</b>
+                {result.planned > 0 && <small>{money(result.planned, currency)} planlı gider dahil</small>}</td></tr>
           </tbody>
         </table></div>
         {uncovered && <p className="notice warning" data-coverage="none">Bu ay için bağlı mağazaların sipariş geçmişi yok; satış ve ürün kârı bilinmediği için işletme net kârı hesaplanmadı. Giderler aşağıda listelenir.</p>}
@@ -143,17 +151,23 @@ export default function Business({connections, direct, now, demo, scope, onScope
       <h3 id="isletme-giderler">Giderler · {monthName(month)}</h3>
       {own.length ? <div className="insight-scroll"><table className="insight-table">
         <thead><tr><th scope="col">Kategori</th><th scope="col">Hedef</th><th scope="col">Tutar</th><th scope="col">Not</th><th scope="col"><span className="sr-only">İşlemler</span></th></tr></thead>
-        <tbody>{own.map(e => <tr key={e.id}><th scope="row">{expenseCategoryNames[e.category]}</th>
+        <tbody>{own.map(e => <tr key={e.id} data-planned={"planned" in e || undefined}><th scope="row">{expenseCategoryNames[e.category]}
+          {"planned" in e ? <span className="insight-badge" data-tone="warn">Planlı</span> : e.recurring && <span className="insight-badge">Her ay</span>}</th>
           <td data-label="Hedef">{e.channel && e.account ? target({channel: e.channel, account: e.account, sku: e.sku}) : "Genel"}</td>
           <td data-label="Tutar">{money(e.amount, e.currency)}</td>
           <td data-label="Not">{e.note || "—"}</td>
-          <td data-label=""><div className="insight-actions">
+          <td data-label="">{"planned" in e ? <div className="insight-actions">
+            <button type="button" className="btn subtle" disabled={busy} aria-label={"Gerçekleşti olarak kaydet: " + expenseCategoryNames[e.category] + " " + money(e.amount, e.currency)}
+              onClick={() => void realize(e)}><CircleCheck size={15} aria-hidden="true"/> Gerçekleşti olarak kaydet</button>
+          </div> : <div className="insight-actions">
             <button type="button" className="btn subtle" disabled={busy} aria-label={"Düzenle: " + expenseCategoryNames[e.category] + " " + money(e.amount, e.currency)}
               onClick={() => { setProblem(""); setEditing({expense: e}); }}><Pencil size={15} aria-hidden="true"/> Düzenle</button>
             <button type="button" className="btn subtle" disabled={busy} aria-label={"Sil: " + expenseCategoryNames[e.category] + " " + money(e.amount, e.currency)}
               onClick={() => void mutate({action: "remove", id: e.id, revision: e.revision})}><Trash2 size={15} aria-hidden="true"/> Sil</button>
-          </div></td></tr>)}</tbody>
+          </div>}</td></tr>)}</tbody>
       </table></div> : <p className="insight-muted">Bu ay için gider kaydı yok.</p>}
+      {own.some(e => "planned" in e) && <p className="insight-hint">Planlı giderler “Her ay tekrarla” işaretli son kayıttan gelir ve net kâra dahildir. Gerçek tutar farklıysa
+        “Gerçekleşti olarak kaydet” sonrası düzenleyin; tekrarı durdurmak için son kaydın işaretini kaldırın.</p>}
     </section>}
     {editing && <ExpenseDialog expense={editing.expense} month={month} connections={connections} busy={busy} problem={problem}
       onClose={() => { setEditing(null); setProblem(""); }}
@@ -170,6 +184,7 @@ function ExpenseDialog({expense, month, connections, busy, problem, onClose, sav
     month: expense?.month ?? month, category: expense?.category ?? "rent" as ExpenseCategory,
     store: expense?.channel && expense.account ? storeKey(expense.channel, expense.account) : "",
     sku: expense?.sku ?? "", amount: expense ? inputMinor(expense.amount) : "", currency: expense?.currency ?? "TRY", note: expense?.note ?? "",
+    recurring: expense?.recurring ?? false,
   });
   const [invalid, setInvalid] = useState("");
   const stores = connections.map(c => ({key: storeKey(c.channel, c.label), channel: c.channel as Channel, account: c.label}));
@@ -185,7 +200,7 @@ function ExpenseDialog({expense, month, connections, busy, problem, onClose, sav
       setInvalid("Geçerli ay, KDV hariç tutar ve üç harfli para birimi girin."); return;
     }
     void save(id, expense?.revision ?? null, {month: form.month, category: form.category, channel: shop?.channel ?? null, account: shop?.account ?? null,
-      sku: sku || null, currency, amount, note: form.note.trim()});
+      sku: sku || null, currency, amount, note: form.note.trim(), recurring: form.recurring});
   }
   return <Dialog title={expense ? "Gideri düzenle" : "İşletme gideri ekle"} onClose={onClose} freeze={busy}><form onSubmit={submit}>
     <label className="field">Ay<input type="month" required value={form.month} onChange={e => set({month: e.target.value})}/></label>
@@ -201,6 +216,8 @@ function ExpenseDialog({expense, month, connections, busy, problem, onClose, sav
       <p className="dialog-help">Mağaza seçilirse reklam o mağazanın net satışıyla oranlanır; ürün kodu da girilirse yalnız o ürünün satırlarıyla.</p>
     </>}
     <label className="field">Not<input maxLength={240} value={form.note} onChange={e => set({note: e.target.value})}/></label>
+    <label className="field-check"><input type="checkbox" checked={form.recurring} onChange={e => set({recurring: e.target.checked})}/>
+      <span>Her ay tekrarla<small>Sonraki aylarda aynı gider yeniden girilene kadar planlı olarak görünür.</small></span></label>
     {(invalid || problem) && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>{invalid || problem}</p>}
     <div className="dialog-actions"><button className="btn subtle" type="button" disabled={busy} onClick={onClose}>Vazgeç</button>
       <button className="btn primary" type="submit" disabled={busy}>{busy ? "Kaydediliyor…" : "Kaydet"}</button></div>

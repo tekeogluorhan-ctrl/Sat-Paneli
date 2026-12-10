@@ -82,6 +82,8 @@ const expenseEntry=z.object({
   month:z.string().regex(monthPattern),category:z.enum(expenseCategoryIds),
   channel:z.enum(channelIds).nullable(),account:z.string().min(1).max(255).nullable(),sku:z.string().trim().min(1).max(150).nullable(),
   currency:z.string().regex(/^[A-Z]{3}$/),amount:z.number().int().min(1).max(maxMoney),note:z.string().trim().max(240),
+  // Her ay tekrarla (#70); eski istemci alanı göndermezse false.
+  recurring:z.boolean().default(false),
 }).strict()
   // Kanal ve mağaza birlikte verilir; kanal, mağaza ve SKU yalnız reklamda; SKU'lu reklam bir mağazaya bağlıdır.
   .refine(e=>(e.channel===null)===(e.account===null))

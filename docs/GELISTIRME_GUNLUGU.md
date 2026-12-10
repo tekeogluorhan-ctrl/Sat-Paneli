@@ -611,6 +611,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Ortak dönem ve para birimi (#69)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #76 (#68) ve öncesi (#60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #70 Tekrar eden giderler · PR #78 · Yazan: Claude
+- Ne değişti:
+  - `business_expenses.recurring` (`drizzle/0012_recurring_expenses.sql`), komut alanı (`recurring`, varsayılan false) ve depo okuması.
+  - `expenseKey`, `plannedExpenses`, `monthExpenses` (`lib/commerce/insights.ts`); `businessMonth` ve `cashForecast` planlı giderleri katar.
+  - İşletme: "Her ay tekrarla", "Planlı" ve "Her ay" rozetleri, "Gerçekleşti olarak kaydet"; Nakit'te "planlı". Statik demoda kira ve yazılım tekrar eder (gelecek ayın elle girilmiş kira/yazılım örnekleri planla değişti; Nakit tutarları aynı).
+  - Testler: `tests/insights.test.ts` 3 yeni test (zincirleme yerine geçme, aynı ayda kayıt, durdurma, yıl sınırı, anahtarlar, aynı ayda birden çok kayıt, USD, işletme ayı ve nakit haftaları), `tests/panel-api.mjs` tekrar alanı (400, kayıt/okuma, varsayılan false, yeniden gönderim, 409, kullanıcı sınırı, durdurma), demo E2E planlı gider akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Tekrar eden işletme giderleri (#70)".
+- Şema: `0012_recurring_expenses` (yeni sütun).
+- Dikkat / açık kalan: #77 (#69), #76 (#68) ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0012 yayından önce uygulanmalı.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -647,4 +657,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Ne değişti:
   - `scopeCurrencies` (`app/management/views.ts`): seçili birim veride olmasa da korunur ve seçeneklere eklenir; Dönemler, Kanallar, İadeler, İşletme ve Nakit bunu kullanır. O birimde satır yoksa boş sonuç ve "Seçili dönemde USD satırı yok" notu; TRY'ye veya ilk birime düşülmez.
   - Testler: `tests/views.test.ts` 1 yeni test; demo E2E İadeler Geçen ay + `?para=USD` (1280 ve 360 px).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #70 PR #78 inceleme düzeltmesi: planlı gider tek kez gerçekleşir · PR #78 · Yazan: Claude
+- Ne değişti:
+  - "Gerçekleşti olarak kaydet" her tıklamada rastgele UUID yerine `realizedExpenseId(kaynak, ay)` ile kaynak ve aydan türetilen sabit UUID kullanır; kullanıcı ayrımı sunucuda `(owner, id)` anahtarıyla korunur.
+  - `saveExpense`: revizyonsuz eklemede kayıt çakışırsa yeniden okunur; alanlar aynıysa ikinci istek de başarılıdır (eşzamanlı veya yeniden gönderim), farklıysa 409.
+  - Testler: `tests/insights.test.ts` kimlik testi (aynı kaynak+ay aynı, başka ay/kaynak farklı, komut şeması kabul eder); `tests/panel-api.mjs` iki eşzamanlı gerçekleşme + yeniden gönderim tek gider bırakır, başka kullanıcıya yazılmaz.
 - Şema: Değişiklik yok

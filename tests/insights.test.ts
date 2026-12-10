@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
 import { addMonths, businessMonth, cashForecast, cashLookback, cashWindow, change, channelComparison, comparePeriods, highReturn, lineReturn, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
-  monthOf, monthPeriod, returnAnalysis, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
+  monthOf, realizedExpenseId, monthPeriod, returnAnalysis, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
 import type { BusinessExpense } from "../lib/commerce/expenses";
 import { expenseCommand, payoutCommand } from "../lib/commerce/panel-commands";
 import type { PayoutTerm } from "../lib/commerce/payout";
@@ -228,7 +228,7 @@ test("#54 işletme net kârı: ürün kârı − giderler, ACoS, para birimi ayr
   const rows = salesLineReport({shipments: all, products: [], entries,
     commission: (s, l) => ({key: commissionKey(s, l), amount: fee.get(s.id)!, source: "verified", snapshot: ""}) as CommissionResult}).rows;
   const expense = (category: BusinessExpense["category"], amount: number, extra: Partial<BusinessExpense> = {}): BusinessExpense =>
-    ({id: "e" + ++seq, revision: "r", month: "2026-11", category, channel: null, account: null, sku: null, currency: "TRY", amount, note: "", ...extra});
+    ({id: "e" + ++seq, revision: "r", month: "2026-11", category, channel: null, account: null, sku: null, currency: "TRY", amount, note: "", recurring: false, ...extra});
   const expenses = [
     expense("rent", 400_000), expense("packaging", 50_000),
     expense("ads", 150_000, {channel: "trendyol", account: accounts.trendyol}),
@@ -269,7 +269,7 @@ test("#54 işletme net kârı: ürün kârı − giderler, ACoS, para birimi ayr
 test("#54 kârı hesaplanamayan ayda işletme net kârı tahmin edilmez; satışsız ayda yalnız gider", () => {
   const s = pkg("trendyol", "2026-11-03", line("MT-132", 1, 40_000));
   const rows = salesLineReport({shipments: [s], products: [], entries: [], commission: () => undefined}).rows;
-  const rent: BusinessExpense = {id: "x", revision: "r", month: "2026-11", category: "rent", channel: null, account: null, sku: null, currency: "TRY", amount: 100_000, note: ""};
+  const rent: BusinessExpense = {id: "x", revision: "r", month: "2026-11", category: "rent", channel: null, account: null, sku: null, currency: "TRY", amount: 100_000, note: "", recurring: false};
   assert.equal(businessMonth({rows, expenses: [rent], month: "2026-11", currency: "TRY"}).net, null);
   assert.equal(businessMonth({rows, expenses: [{...rent, month: "2026-10"}], month: "2026-10", currency: "TRY"}).net, -100_000);
   assert.deepEqual([monthPeriod("2026-12").start, monthPeriod("2026-12").end].map(n => periodText({start: n, end: n + day}).start), ["2026-12-01", "2027-01-01"]);
@@ -279,7 +279,7 @@ test("#54 kârı hesaplanamayan ayda işletme net kârı tahmin edilmez; satış
 
 test("#54 inceleme 7579080860: geçmişi olmayan ay ≠ tam kapsamlı satışsız ay; kısmi kapsam ve okuma sınırı taşınır", () => {
   const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}];
-  const rent: BusinessExpense = {id: "y", revision: "r", month: "2026-09", category: "rent", channel: null, account: null, sku: null, currency: "TRY", amount: 100_000, note: ""};
+  const rent: BusinessExpense = {id: "y", revision: "r", month: "2026-09", category: "rent", channel: null, account: null, sku: null, currency: "TRY", amount: 100_000, note: "", recurring: false};
   const win = (from: string, to: string): CoverageWindow =>
     ({channel: "trendyol", account: "TY Mağaza", syncedAt: Date.parse(to + "T12:00:00+03:00"), from: Date.parse(from + "T00:00:00+03:00"), partial: false});
   // Mağaza Ekim'de bağlandı: Eylül'ün hiç kapsamı yok → net kâr bilinmiyor, gider yine listelenir.
@@ -456,7 +456,7 @@ test("#58 nakit tahmini: Trendyol 28 gün vadeyle ₺805, Aralık kirası ilk ha
   const terms: PayoutTerm[] = [{channel: "trendyol", account: accounts.trendyol, days: 28, revision: "r1", updatedAt: 0},
     {channel: "shopify", account: accounts.shopify, days: 7, revision: "r2", updatedAt: 0}];
   const exp = (id: string, month: string, amount: number, currency = "TRY"): BusinessExpense =>
-    ({id, revision: "r", month, category: "rent", channel: null, account: null, sku: null, currency, amount, note: ""});
+    ({id, revision: "r", month, category: "rent", channel: null, account: null, sku: null, currency, amount, note: "", recurring: false});
   const expenses = [exp("dec", "2026-12", 400_000), exp("nov", "2026-11", 400_000), exp("jan", "2027-01", 400_000), exp("oct", "2026-10", 400_000),
     exp("mar", "2027-03", 400_000), exp("usd", "2026-12", 2_000, "USD")];
   const stores = [{channel: "trendyol" as const, account: accounts.trendyol}, {channel: "hepsiburada" as const, account: accounts.hepsiburada},
@@ -491,6 +491,78 @@ test("#58 nakit tahmini: Trendyol 28 gün vadeyle ₺805, Aralık kirası ilk ha
   assert.equal(payoutCommand.safeParse({action: "save", channel: "manual", account: "TY", revision: null, days: 0}).success, false);
 });
 
+// ── #70 tekrar eden giderler ──
+import { expenseKey, monthExpenses, plannedExpenses } from "../lib/commerce/insights";
+
+const repeat = (id: string, month: string, amount: number, extra: Partial<BusinessExpense> = {}): BusinessExpense =>
+  ({id, revision: "r", month, category: "rent", channel: null, account: null, sku: null, currency: "TRY", amount, note: "Depo kirası", recurring: true, ...extra});
+const plan = (list: BusinessExpense[], month: string) => plannedExpenses(list, month).map(e => [e.source, e.amount]);
+
+test("#70 tekrar eden kira: zincirleme yerine geçme, aynı ayda kayıt, durdurma, yıl sınırı", () => {
+  const oct = repeat("oct", "2026-10", 400_000);
+  assert.deepEqual(plan([oct], "2026-10"), [], "kaydın kendi ayında plan yok");
+  assert.deepEqual(plan([oct], "2026-09"), [], "önceki aylarda plan yok");
+  assert.deepEqual(plan([oct], "2026-11"), [["oct", 400_000]]);
+  assert.deepEqual(plan([oct], "2026-12"), [["oct", 400_000]]);
+  const p = plannedExpenses([oct], "2026-11")[0];
+  assert.equal(p.id, "plan:oct:2026-11");
+  assert.equal(p.month, "2026-11");
+  assert.equal(p.planned, true);
+  // Kasım'da elle girilen ₺4.500 (tekrar eden) Kasım planını kaldırır; Aralık ₺4.500 planlanır.
+  const nov = repeat("nov", "2026-11", 450_000, {note: "  depo   KİRASI "});
+  assert.equal(expenseKey(nov), expenseKey(oct), "açıklamada boşluk ve büyük/küçük harf yok sayılır");
+  assert.deepEqual(plan([oct, nov], "2026-11"), []);
+  assert.deepEqual(plan([oct, nov], "2026-12"), [["nov", 450_000]]);
+  // Kasım kaydı tekrar etmiyorsa Aralık'ta plan yok (durdurma).
+  assert.deepEqual(plan([oct, {...nov, recurring: false}], "2026-12"), []);
+  assert.deepEqual(plan([{...oct, recurring: false}], "2026-11"), [], "işaretsiz kayıt tekrar etmez");
+  // Yıl sınırı.
+  assert.deepEqual(plan([repeat("dec", "2026-12", 400_000)], "2027-01"), [["dec", 400_000]]);
+  const months = monthExpenses([oct, nov, repeat("ads", "2026-12", 1, {category: "ads", note: ""})], "2026-12");
+  assert.deepEqual(months.map(e => e.id), ["ads", "plan:nov:2026-12"], "ayın gerçek ve planlı giderleri");
+});
+
+test("#70 anahtar: farklı açıklama, SKU, mağaza ve para birimi ayrı tekrar eder; aynı ayda birden çok kayıt", () => {
+  const list = [
+    repeat("depo", "2026-10", 400_000),
+    repeat("ofis", "2026-10", 150_000, {note: "Ofis kirası"}),
+    repeat("ad1", "2026-10", 50_000, {category: "ads", channel: "trendyol", account: "4101", sku: "EV-405", note: ""}),
+    repeat("ad2", "2026-10", 30_000, {category: "ads", channel: "trendyol", account: "4101", sku: "TS-310", note: ""}),
+    repeat("usd", "2026-10", 2_000, {currency: "USD"}),
+    repeat("pk1", "2026-10", 10_000, {category: "packaging", note: ""}), repeat("pk2", "2026-10", 5_000, {category: "packaging", note: ""}),
+  ];
+  // Ofis kirası Kasım'da girildi: yalnız onun planı kalkar.
+  const nov = repeat("ofis-nov", "2026-11", 160_000, {note: "Ofis kirası", recurring: false});
+  assert.deepEqual(plannedExpenses([...list, nov], "2026-11").map(e => e.source),
+    ["depo", "usd", "pk1", "pk2", "ad1", "ad2"], "kategori sırası (kira, paketleme, reklam), sonra açıklama");
+  assert.deepEqual(plan([...list, nov], "2026-12").map(([id]) => id).includes("ofis"), false, "işaretsiz Kasım kaydı Ofis kirasını durdurur");
+});
+
+test("#70 işletme ayı ve nakit: planlı gider net kâra ve ayın ilk haftasına girer; para birimleri ayrı", () => {
+  const list = [repeat("oct", "2026-10", 400_000), repeat("usd", "2026-10", 2_000, {currency: "USD"})];
+  const nov = businessMonth({rows: [], expenses: list, month: "2026-11", currency: "TRY"});
+  assert.equal(nov.expenses, 400_000);
+  assert.equal(nov.planned, 400_000);
+  assert.deepEqual(nov.categories, [{category: "rent", amount: 400_000, count: 1}]);
+  assert.equal(nov.net, -400_000, "satır yokken ürün kârı 0; planlı kira düşülür");
+  const usd = businessMonth({rows: [], expenses: list, month: "2026-11", currency: "USD"});
+  assert.equal(usd.planned, 2_000);
+  const oct = businessMonth({rows: [], expenses: list, month: "2026-10", currency: "TRY"});
+  assert.equal(oct.planned, 0, "kaynak ayında plan yok");
+  // 25 Kasım'dan 8 hafta: Aralık ve Ocak kirası planlı olarak ayın ilk gününün haftasında; Kasım kirası geçmiş.
+  const now = Date.parse("2026-11-25T15:00:00+03:00");
+  const f = cashForecast({rows: [], terms: [], expenses: list, stores: [], currency: "TRY", now});
+  const items = f.weeks.flatMap(w => w.items.map(x => [istanbulMonth(w.start), x.month, x.amount, x.planned]));
+  assert.deepEqual(items, [["2026-11", "2026-12", 400_000, 400_000], ["2026-12", "2027-01", 400_000, 400_000]]);
+  assert.equal(f.pastExpenses, 400_000, "Kasım'ın planlı kirası ay başında gerçekleşmiş sayılır");
+  assert.equal(f.expenses, 800_000);
+  // Aralık kirası elle girildiyse (₺4.200) plan yerine gerçek tutar; Ocak ₺4.200 planlı.
+  const g = cashForecast({rows: [], terms: [], expenses: [...list, repeat("dec", "2026-12", 420_000)], stores: [], currency: "TRY", now});
+  assert.deepEqual(g.weeks.flatMap(w => w.items.map(x => [x.month, x.amount, x.planned])), [["2026-12", 420_000, 0], ["2027-01", 420_000, 420_000]]);
+});
+
+function istanbulMonth(time: number) { return new Date(time + 3 * 3_600_000).toISOString().slice(0, 7); }
+
 test("#58 inceleme 7579081453: 60 gün vadeli mağazada yalnız 14 günlük aktarım → kapsamsız haftalar eksik işaretli, kesin sıfır değil", () => {
   const today = Date.parse("2026-12-05T15:00:00+03:00");
   const stores = [{channel: "trendyol" as const, account: accounts.trendyol}, {channel: "hepsiburada" as const, account: accounts.hepsiburada}];
@@ -514,4 +586,14 @@ test("#58 inceleme 7579081453: 60 gün vadeli mağazada yalnız 14 günlük akta
   // Kısmi aktarım kapsamı da eksik sayılır.
   const partialHb = cashForecast({rows: [], terms, expenses: [], stores, currency: "TRY", now: today, windows: [long, {...recent("hepsiburada"), partial: true}]});
   assert.ok(partialHb.weeks.some(w => w.missing.some(m => m.channel === "hepsiburada" && m.limited)));
+});
+
+test("#70 inceleme 7579083574: gerçekleşme kimliği kaynak ve aydan türetilir", async () => {
+  const a = await realizedExpenseId("kira-1", "2026-08");
+  assert.equal(a, await realizedExpenseId("kira-1", "2026-08"), "iki sekme aynı kimliği üretir");
+  assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.ok(expenseCommand.safeParse({action: "save", id: a, revision: null, entry: {month: "2026-08", category: "rent", channel: null, account: null, sku: null,
+    currency: "TRY", amount: 100, note: "", recurring: true}}).success, "komut şeması kimliği kabul eder");
+  assert.notEqual(a, await realizedExpenseId("kira-1", "2026-09"), "başka ay ayrı kayıt");
+  assert.notEqual(a, await realizedExpenseId("kira-2", "2026-08"), "başka kaynak ayrı kayıt");
 });

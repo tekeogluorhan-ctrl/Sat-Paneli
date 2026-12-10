@@ -794,6 +794,34 @@ async function run(label, options) {
   log(businessRequests.length === 0, tag + "İşletme akışında veri isteği yok " + JSON.stringify(businessRequests.slice(0, 3)));
   log(errors.length === 0, tag + "İşletme sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // Tekrar eden giderler (#70): kira ve yazılım "Her ay tekrarla" işaretli; gelecek ay Planlı görünür, net kâra girer;
+  // "Gerçekleşti olarak kaydet" gerçek kayıt üretir, net değişmez; gider penceresinde işaret.
+  const beforeRecurring = requests.length;
+  const expenseList = page.locator("section[aria-labelledby='isletme-giderler']");
+  const expenseRow = (name) => expenseList.locator("tbody tr").filter({has: page.locator("th", {hasText: name})});
+  await page.getByRole("button", {name: "Sonraki ay"}).click();
+  await page.getByRole("button", {name: "Sonraki ay"}).click();
+  await expenseList.locator("tr[data-planned]").first().waitFor();
+  const planned = (await expenseList.locator("tr[data-planned]").allTextContents()).map(squash);
+  log(planned.some(r => /^KiraPlanlı.*₺4\.000,00.*Depo kirası/.test(r)) && planned.some(r => /^YazılımPlanlı.*₺350,00/.test(r)) && planned.length === 2,
+    tag + "Tekrar eden giderler: gelecek ay Kira ₺4.000 ve Yazılım ₺350 Planlı " + JSON.stringify(planned));
+  log((await businessRows()).some(r => /^Kira−₺4\.000,00/.test(r)) && /₺4\.350,00 planlı gider dahil/.test(await text(business.locator("tr.insight-total td"))),
+    tag + "Planlı giderler net kâra dahil (₺4.350,00 planlı)");
+  log(await expenseRow("Paketleme").locator(".insight-badge").count() === 0, tag + "girilmiş, tekrar etmeyen Paketleme işaretsiz");
+  const netPlanned = await netNow();
+  await expenseRow("Yazılım").getByRole("button", {name: /Gerçekleşti olarak kaydet/}).click();
+  await expenseRow("Yazılım").locator(".insight-badge", {hasText: "Her ay"}).waitFor();
+  log(await expenseList.locator("tr[data-planned]").count() === 1 && await netNow() === netPlanned && /₺4\.000,00 planlı gider dahil/.test(await text(business.locator("tr.insight-total td"))),
+    tag + "Gerçekleşti olarak kaydet: Yazılım gerçek kayıt (Her ay), net değişmedi, yalnız Kira planlı");
+  await expenseRow("Yazılım").getByRole("button", {name: /^Düzenle/}).click();
+  const recurringBox = page.getByRole("dialog").getByRole("checkbox", {name: /Her ay tekrarla/});
+  log(await recurringBox.isChecked(), tag + "gider penceresinde Her ay tekrarla işaretli");
+  await page.getByRole("dialog").getByRole("button", {name: "Vazgeç"}).click();
+  log(await overflow() <= 0 && errors.length === 0, tag + "Tekrar eden giderler yatay taşma ve hata yok " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-tekrar-eden-gider.png"), fullPage: true});
+  const recurringRequests = requests.slice(beforeRecurring).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(recurringRequests.length === 0, tag + "Tekrar eden gider akışında ağ isteği yok " + JSON.stringify(recurringRequests.slice(0, 3)));
+
   // Nakit (#58): 8 haftalık tahmini tahsilat ve gider; kümülatif tutarlı; vadesiz Hepsiburada uyarısı; vade gir/kaldır; USD ayrı.
   const beforeCash = requests.length;
   await pickView("Nakit");
@@ -824,7 +852,7 @@ async function run(label, options) {
   log(await cumulativeOk() && total0 > 0 && /Bu hafta/.test(await text(weekRows.first())), tag + "Nakit: 8 hafta, net = tahsilat − gider, kümülatif tutarlı; tahmini tahsilat " + total0);
   log(/Vade girilmedi: Hepsiburada · Örnek HB mağazası/.test(await text(cashTerms)) && /28 gün/.test(await text(termRow("Trendyol")))
     && /Vade girilmedi/.test(await text(termRow("Hepsiburada"))), tag + "Nakit: Trendyol 28 gün; vadesiz Hepsiburada uyarısı ve tahmine girmez");
-  log(/Kira: ₺4\.000,00/.test(await text(cashWeeks)), tag + "Nakit: gelecek ayın kirası ayın ilk haftasında");
+  log(/Kira: ₺4\.000,00 · planlı/.test(await text(cashWeeks)), tag + "Nakit: gelecek ayın kirası ayın ilk haftasında, tekrar eden giderden planlı (#70)");
   await page.getByRole("button", {name: "Hepsiburada · Örnek HB mağazası ödeme vadesini gir"}).click();
   const termDialog = page.getByRole("dialog", {name: "Ödeme vadesi"});
   await termDialog.getByLabel("Ödeme vadesi (gün)").fill("121");

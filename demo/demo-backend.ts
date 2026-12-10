@@ -194,16 +194,17 @@ export function demoSeed(start: number) {
   // İşletme giderleri (#54): bu ay ve geçen ay örnek giderler; reklamın biri mağazaya, biri mağazadaki SKU'ya bağlı, biri USD.
   const month = monthOf(start), prior = shiftMonth(month, -1), next = shiftMonth(month, 1);
   const expense = (n: number, month: string, category: BusinessExpense["category"], amount: number, extra: Partial<BusinessExpense> = {}): BusinessExpense =>
-    ({id: seedId(6000 + n), revision: seedId(6100 + n), month, category, channel: null, account: null, sku: null, currency: "TRY", amount, note: "", ...extra});
+    ({id: seedId(6000 + n), revision: seedId(6100 + n), month, category, channel: null, account: null, sku: null, currency: "TRY", amount, note: "", recurring: false, ...extra});
   const expenses: BusinessExpense[] = [
-    expense(1, month, "rent", 400_000, {note: "Depo kirası"}), expense(2, month, "packaging", 50_000),
+    // Tekrar eden giderler (#70): kira ve yazılım her ay; gelecek ay İşletme'de ve Nakit'te "Planlı" görünür.
+    expense(1, month, "rent", 400_000, {note: "Depo kirası", recurring: true}), expense(2, month, "packaging", 50_000),
     expense(3, month, "ads", 150_000, {channel: "trendyol", account: demoAccounts.trendyol, note: "Mağaza reklamı"}),
     expense(4, month, "ads", 60_000, {channel: "hepsiburada", account: demoAccounts.hepsiburada, sku: "EV-405"}),
-    expense(5, month, "software", 35_000), expense(6, month, "ads", 2_000, {currency: "USD", channel: "shopify", account: demoAccounts.shopify}),
-    expense(7, prior, "rent", 400_000, {note: "Depo kirası"}), expense(8, prior, "packaging", 45_000),
+    expense(5, month, "software", 35_000, {recurring: true}), expense(6, month, "ads", 2_000, {currency: "USD", channel: "shopify", account: demoAccounts.shopify}),
+    expense(7, prior, "rent", 400_000, {note: "Depo kirası", recurring: true}), expense(8, prior, "packaging", 45_000),
     expense(9, prior, "ads", 120_000, {channel: "trendyol", account: demoAccounts.trendyol}), expense(10, prior, "accounting", 75_000),
-    // Gelecek ayın planlanan giderleri (#58): nakit akışı takviminde ayın ilk haftasına düşer.
-    expense(11, next, "rent", 400_000, {note: "Depo kirası"}), expense(12, next, "packaging", 50_000), expense(13, next, "software", 35_000),
+    // Gelecek ayın girilmiş gideri (#58): nakit akışı takviminde ayın ilk haftasına düşer; kira ve yazılım tekrardan planlanır (#70).
+    expense(12, next, "packaging", 50_000),
   ];
   // Ödeme vadeleri (#58): Trendyol 28 gün, Shopify 7 gün; Hepsiburada'da vade girilmemiş (tahmine girmez, uyarı).
   const payoutTerms: PayoutTerm[] = [
