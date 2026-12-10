@@ -820,6 +820,17 @@ export function keyReach(keys: Iterable<string>, table: ReadonlySet<string>, fix
   const reachable = unique.filter(k => fixable.has(k));
   return {keys: reachable, reachable: reachable.length, older: unique.filter(k => !table.has(k)).length};
 }
+/**
+ * Birden çok dönemin birleşimindeki benzersiz satırların kâr tamlığı (#87 inceleme 7580736172). Dönemler ayrıksa aradaki
+ * günlerin satırı alınmaz; örtüşüyorsa aynı satır bir kez sayılır. `missing`: eksik gider süzgecine giren satır kimlikleri.
+ */
+export function unionCompleteness(rows: SalesLineRow[], periods: Period[], currency: string) {
+  const inAny = (at: number) => periods.some(p => at >= p.start && at < p.end);
+  const byKey = new Map(focusSalesLines(rows.filter(r => r.shipment.currency === currency && inAny(r.shipment.at)), "coverage").map(r => [r.key, r]));
+  const unique = [...byKey.values()];
+  return {total: unique.length, known: unique.filter(r => r.profit !== null).length,
+    missing: focusSalesLines(unique, "missing").map(r => r.key)};
+}
 export function completeness(known: number, total: number): {percent: number; missing: number} | null {
   if (total <= 0) return null;
   return {percent: Math.floor(100 * known / total), missing: total - known};

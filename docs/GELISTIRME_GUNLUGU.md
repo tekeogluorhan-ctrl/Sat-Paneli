@@ -801,3 +801,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - İstemci (`writtenRevision`) revizyonu yanıttaki panelden değil bu alandan alır; alan yoksa hata verir.
   - Testler: `tests/insights.test.ts` ilk yazma r1, panel okumasından önce dış süre 15 gün (r2): ikinci yazma r1 ile 409, 15 gün korunur; tekrar denemede fiyat yeniden yazılmaz. `tests/panel-api.mjs` iki yazmada dönen revizyon kaydın revizyonudur.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #87 PR #93 inceleme: Dönemler rozeti birleşimin benzersiz satırları · PR #93 · Yazan: Claude
+- Ne değişti:
+  - `unionCompleteness`: iki dönemin birleşimindeki benzersiz satırlardan rozetin bilinen/toplam sayısı ve eksik gider kimlikleri; ayrık dönemlerde aradaki günler alınmaz, örtüşen dönemde satır bir kez sayılır. İki sütunlu karşılaştırma ve tek rozet korunur.
+  - "Tamamla" Satış satırlarını bu kimliklerle açar (`keys`); `sumReach` kaldırıldı. `keyReach` (#82) ile düzeltilebilir ve arşivdeki eski satırlar ayrılır.
+  - Testler: `tests/completeness.test.ts` ayrık (1–4 Kasım / 1–4 Aralık) ve örtüşen (10–30 Kasım / 20 Kasım–4 Aralık) özel tarih senaryoları.
+- Şema: Değişiklik yok

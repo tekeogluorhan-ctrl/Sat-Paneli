@@ -385,7 +385,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   // Dönemler (#52): kalıcı geçmişin salt okunur okuması; rapor yüklemesi ve kural sabitlemesi başlatmaz.
   if(view==="donemler")return <div className="view-stack management-view">
     {tabs}
-    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys}/>
+    <Periods connections={connections} direct={direct} now={now} demo={demo||!signedIn} scope={scope} onScope={setScope} onLines={openLines} lineKeys={lineKeys} fixableKeys={fixableKeys}/>
   </div>;
   // Kanallar (#55): ürün bazında mağaza karşılaştırması; geçmişin salt okunur okuması.
   if(view==="kanallar")return <div className="view-stack management-view">
