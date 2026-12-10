@@ -234,7 +234,6 @@ export const marketChecks = sqliteTable("market_checks", {
   status:text("status",{enum:["found","none"]}).notNull(),
   startedAt:integer("started_at").notNull(),
   checkedAt:integer("checked_at").notNull(),
-  query:text("query").notNull(),
   totalMinor:integer("total_minor"),
   priceMinor:integer("price_minor"),
   shippingMinor:integer("shipping_minor"),

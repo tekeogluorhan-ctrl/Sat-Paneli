@@ -1,12 +1,13 @@
 // Satış fiyatları (#98): kullanıcıya ait piyasa özeti deposu. Her sorgu doğrulanmış oturum sahibine göre sınırlanır.
-// Ham sağlayıcı yanıtı, anahtar veya kişisel veri yazılmaz; yalnız `marketCheckOf` özeti saklanır.
+// Ham sağlayıcı yanıtı, arama metni, anahtar veya kişisel veri yazılmaz; yalnız `marketCheckOf` özeti (arındırılmış satıcı
+// adı ve ürün bağlantısıyla) saklanır.
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { directProducts, marketChecks } from "@/db/schema";
 import type { MarketCheck } from "./profit";
 
 type Row = typeof marketChecks.$inferSelect;
-const toCheck = (r: Row): MarketCheck => ({productId: r.productId, status: r.status, checkedAt: r.checkedAt, query: r.query,
+const toCheck = (r: Row): MarketCheck => ({productId: r.productId, status: r.status, checkedAt: r.checkedAt,
   total: r.totalMinor, price: r.priceMinor, shipping: r.shippingMinor, seller: r.seller, link: r.link, note: r.note});
 
 /** Oturum sahibinin hâlâ var olan fiziki kartlarına ait bütün özetler (toplu okuma; sağlayıcıya istek yok). */
@@ -34,11 +35,11 @@ export async function readCard(owner: string, id: string) {
  */
 export async function saveMarketCheck(owner: string, startedAt: number, c: MarketCheck): Promise<MarketCheck | null> {
   await getDb().run(sql`
-    INSERT INTO market_checks (owner,physical_product_id,status,started_at,checked_at,query,total_minor,price_minor,shipping_minor,seller,link,note)
-    SELECT ${owner},${c.productId},${c.status},${startedAt},${c.checkedAt},${c.query},${c.total},${c.price},${c.shipping},${c.seller},${c.link},${c.note}
+    INSERT INTO market_checks (owner,physical_product_id,status,started_at,checked_at,total_minor,price_minor,shipping_minor,seller,link,note)
+    SELECT ${owner},${c.productId},${c.status},${startedAt},${c.checkedAt},${c.total},${c.price},${c.shipping},${c.seller},${c.link},${c.note}
     WHERE EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${c.productId})
     ON CONFLICT(owner,physical_product_id) DO UPDATE SET status=excluded.status,started_at=excluded.started_at,
-      checked_at=excluded.checked_at,query=excluded.query,total_minor=excluded.total_minor,price_minor=excluded.price_minor,
+      checked_at=excluded.checked_at,total_minor=excluded.total_minor,price_minor=excluded.price_minor,
       shipping_minor=excluded.shipping_minor,seller=excluded.seller,link=excluded.link,note=excluded.note
     WHERE excluded.started_at>market_checks.started_at
   `);

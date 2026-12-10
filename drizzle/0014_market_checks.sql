@@ -4,7 +4,6 @@ CREATE TABLE `market_checks` (
 	`status` text NOT NULL,
 	`started_at` integer NOT NULL,
 	`checked_at` integer NOT NULL,
-	`query` text NOT NULL,
 	`total_minor` integer,
 	`price_minor` integer,
 	`shipping_minor` integer,

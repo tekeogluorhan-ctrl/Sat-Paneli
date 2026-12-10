@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "207bc89c-ac36-43e0-b5f4-048ae4a74d62",
+  "id": "e91b0d19-eb56-4aad-a469-ce1d8f28d3a9",
   "prevId": "1a575079-4a57-4c67-b6f2-0fb97dffdca0",
   "tables": {
     "business_expenses": {
@@ -809,13 +809,6 @@
         "checked_at": {
           "name": "checked_at",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "query": {
-          "name": "query",
-          "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false

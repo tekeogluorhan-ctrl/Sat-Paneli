@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compareOffers, serpOffers, type MarketResult } from "../lib/commerce/market";
-import { cardMarketQuery, marketCheckOf, ownCardQuery } from "../lib/commerce/profit";
+import { cardMarketQuery, marketCheckOf, ownCardQuery, safeOfferLink, safeSeller, sameCardVariant } from "../lib/commerce/profit";
 import { matchesSearch, priceChange, unlinkedSkus } from "../app/sale-prices";
 import { linkedCard } from "../app/market-analysis";
 import { createDemoBackend } from "../demo/demo-backend";
@@ -49,6 +49,68 @@ test("model, barkod veya varyant doğrulanmazsa sayısal toplam kaydedilmez", ()
   // Güvenli olmayan bağlantı yazılmaz.
   const http = marketCheckOf(card, run(code, "barcode", [row(1, "Mağaza A", "₺719,00", 719, "+₺30,00 kargo", card.name, {link: "http://magaza1.example/x"})]));
   assert.equal(http.total, 74900); assert.equal(http.link, null);
+});
+
+// İnceleme 4873690762: aynı barkod farklı paket adedinde (altılı set) de geçer; tekli kartın özeti yalnız tekli tekliften gelir.
+test("tekli kart: yalnız aynı barkodlu altılı set gelirse doğrulanmış teklif yok", () => {
+  const six = row(4, "Mağaza D", "₺599,00", 599, "Ücretsiz kargo", card.name + " 6'lı set");
+  const result = run(code, "barcode", [six]);
+  // Karşılaştırma tek paket türünü referans alıp seti "exact" sayar; özet kartın paketini ayrıca denetler.
+  assert.equal(result.reference.pack, 6); assert.equal(result.offers[0].match, "exact");
+  const check = marketCheckOf(card, result);
+  assert.deepEqual([check.status, check.total, check.price, check.seller, check.link, check.note], ["none", null, null, null, null, null]);
+});
+test("tekli kart: daha ucuz altılı set ile geçerli tekli teklif birlikteyse tekli teklifin fiyatı, satıcısı ve bağlantısı", () => {
+  const six = row(1, "Mağaza D", "₺599,00", 599, "Ücretsiz kargo", card.name + " 6'lı set", {link: "https://setci.example/ev-207-6li"});
+  const single = row(2, "Mağaza A", "₺719,00", 719, "+₺30,00 kargo");
+  for (const rows of [[six, single], [single, six]]) {
+    const check = marketCheckOf(card, run(code, "barcode", rows));
+    assert.deepEqual([check.status, check.total, check.price, check.shipping, check.seller, check.link],
+      ["found", 74900, 71900, 3000, "Mağaza A", "https://magaza2.example/ev-207"]);
+  }
+  // Altılı kart için tersi: yalnız altılı teklif sayılır.
+  const sixCard = {...card, name: card.name + " 6'lı set"};
+  const multi = marketCheckOf(sixCard, run(code, "barcode", [single, six]));
+  assert.equal(multi.status, "none"); // referans tekli; altılı teklif "Farklı paket adedi" (benzer) kalır.
+  assert.equal(sameCardVariant(sixCard, {title: six.title as string, pack: 6, storage: null, condition: "new"}), true);
+  assert.equal(sameCardVariant(card, {title: six.title as string, pack: 6, storage: null, condition: "new"}), false);
+  // Kapasite, durum ve ölçü de kartın adına göre denetlenir.
+  const phone = {name: "Telefon X1 128GB 6,1 inç"};
+  assert.equal(sameCardVariant(phone, {title: "Telefon X1 128GB", pack: 1, storage: "128GB", condition: "new"}), true);
+  assert.equal(sameCardVariant(phone, {title: "Telefon X1 256GB", pack: 1, storage: "256GB", condition: "new"}), false);
+  assert.equal(sameCardVariant(phone, {title: "Telefon X1 128GB yenilenmiş", pack: 1, storage: "128GB", condition: "refurbished"}), false);
+  assert.equal(sameCardVariant({name: "Televizyon T5 55 inç"}, {title: "Televizyon T5 65 inç", pack: 1, storage: null, condition: "new"}), false);
+});
+
+// İnceleme 4873690780: özet ham sorgu taşımaz; satıcı adı ve bağlantı kişisel veri ve kimlik bilgisinden arındırılır.
+test("piyasa özetinde kişisel veri ve kimlik bilgisi saklanmaz", () => {
+  const leaky = row(1, "Ayşe Yılmaz ayse.yilmaz@example.test 0532 123 45 67 www.ornek.example", "₺719,00", 719, "+₺30,00 kargo", card.name,
+    {link: "https://magaza.example/urun/ev-207-p-123?email=ayse.yilmaz%40example.test&token=gizli-oturum&sid=abc#tel=05321234567"});
+  const check = marketCheckOf(card, run(code, "barcode", [leaky]));
+  assert.equal("query" in check, false);
+  assert.equal(check.seller, "Ayşe Yılmaz");
+  assert.equal(check.link, "https://magaza.example/urun/ev-207-p-123");
+  const text = JSON.stringify(check);
+  for (const secret of ["@", "example.test", "0532", "123 45 67", "token", "gizli", "sid=", "www.", code]) assert.equal(text.includes(secret), false, secret);
+  // Satıcı adı: e-posta, telefon ve adres atılır; ad bölümleri ve kısa sayılar kalır; yalnız kişisel veriyse null.
+  assert.equal(safeSeller("Mağaza 2024 · Çarşı"), "Mağaza 2024 · Çarşı");
+  assert.equal(safeSeller("+90 (532) 123-45-67"), null);
+  assert.equal(safeSeller("kisi@example.test"), null);
+  assert.equal(safeSeller("Satıcı https://x.example/u?id=1"), "Satıcı");
+  // Bağlantı: yalnız kök ve ürün yolu; ürünü tanımlamayan, yönlendiren veya e-posta taşıyan yol saklanmaz.
+  assert.equal(safeOfferLink("https://www.google.com/shopping/product/123456?q=Ay%C5%9Fe&gl=tr"), "https://www.google.com/shopping/product/123456");
+  assert.equal(safeOfferLink("https://www.google.com/search?q=Taş+seramik+kupa&ibp=oshop"), null);
+  assert.equal(safeOfferLink("https://www.google.com/url?url=https://magaza.example/x"), null);
+  assert.equal(safeOfferLink("https://magaza.example/?ref=1"), null);
+  assert.equal(safeOfferLink("https://magaza.example/u/ayse%40example.test/ev-207"), null);
+  assert.equal(safeOfferLink("https://magaza.example/ev-207;jsessionid=ABC"), null);
+  assert.equal(safeOfferLink("https://kullanici:sifre@magaza.example/ev-207"), null);
+  assert.equal(safeOfferLink("http://magaza.example/ev-207"), null);
+  // Satıcı bağlantısı temizlenemezse Google ürün sayfası kullanılır.
+  const redirect = marketCheckOf(card, run(code, "barcode", [row(1, "Mağaza A", "₺719,00", 719, "+₺30,00 kargo", card.name,
+    {link: "https://www.google.com/url?q=https://magaza.example/x&usg=abc", product_link: "https://www.google.com/shopping/product/77?prds=x"})]));
+  assert.equal(redirect.total, 74900);
+  assert.equal(redirect.link, "https://www.google.com/shopping/product/77");
 });
 
 test("kartın kendi sorgusu: barkod öncelikli; bağımsız sorgu karta yazılmaz", () => {

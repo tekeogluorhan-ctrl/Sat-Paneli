@@ -222,7 +222,7 @@ export function demoSeed(start: number) {
     marketStarted.set(card.id, result.checkedAt);
   }
   const quiet = physical.find(p => p.sku === "MT-411")!;
-  marketChecks.set(quiet.id, {productId: quiet.id, status: "none", checkedAt: start - 26 * 3600000, query: quiet.barcode, total: null, price: null,
+  marketChecks.set(quiet.id, {productId: quiet.id, status: "none", checkedAt: start - 26 * 3600000, total: null, price: null,
     shipping: null, seller: null, link: null, note: null});
   marketStarted.set(quiet.id, start - 26 * 3600000);
   return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified, expenses, payoutTerms, marketChecks, marketStarted,

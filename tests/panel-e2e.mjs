@@ -60,8 +60,8 @@ try {
   const cardId = crypto.randomUUID();
   await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
     .bind("qa-owner", cardId, crypto.randomUUID(), "EV-207", "Taş seramik kupa EV-207", "8690000000207", 24, now, 79990, 21000).run();
-  await db.prepare("INSERT INTO market_checks (owner,physical_product_id,status,started_at,checked_at,query,total_minor,price_minor,shipping_minor,seller,link,note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-    .bind("qa-owner", cardId, "found", now - 3_600_000, now - 3_600_000, "8690000000207", 74900, 71900, 3000, "Mağaza A", "https://magaza.example/ev-207", null).run();
+  await db.prepare("INSERT INTO market_checks (owner,physical_product_id,status,started_at,checked_at,total_minor,price_minor,shipping_minor,seller,link,note) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    .bind("qa-owner", cardId, "found", now - 3_600_000, now - 3_600_000, 74900, 71900, 3000, "Mağaza A", "https://magaza.example/ev-207", null).run();
   const browser = await chromium.launch();
   for (const width of [1280, 360]) {
     const tag = `[${width}] `;

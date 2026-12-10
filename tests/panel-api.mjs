@@ -840,6 +840,37 @@ try {
     assert.equal(late.result.check.seller,"Yeni Mağaza","geç gelen eski yanıt yeni kontrolü ezmez");
     assert.equal((await market(seller)).result.checks.find(c=>c.productId===card.id).seller,"Yeni Mağaza");
     assert.equal((await market(seller)).result.checks.find(c=>c.productId===plain.id).total,74900,"diğer kart değişmez");
+
+    // İnceleme 4873690762: tekli kartta yalnız aynı barkodlu altılı set → doğrulanmış teklif yok; daha ucuz set + tekli → tekli.
+    const six={source:"Setçi",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Taş seramik kupa EV-207 6'lı set"};
+    ev207.rows=[six];
+    const onlySix=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([onlySix.status,onlySix.total,onlySix.price,onlySix.seller,onlySix.link],["none",null,null,null,null],JSON.stringify(onlySix));
+    ev207.rows=[six,{source:"Mağaza A",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo"}];
+    const single=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([single.status,single.total,single.price,single.shipping,single.seller,single.link],
+      ["found",74900,71900,3000,"Mağaza A","https://magaza2.example/ev-207"],JSON.stringify(single));
+
+    // İnceleme 4873690780: sentetik kişisel veri ve kimlik bilgisi D1 kaydına ve toplu okuma yanıtına geçmez; ham sorgu saklanmaz.
+    ev207.rows=[{source:"Ayşe Yılmaz ayse.yilmaz@example.test 0532 123 45 67",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo",
+      link:"https://magaza.example/urun/ev-207-p-123?email=ayse.yilmaz%40example.test&token=gizli-oturum#tel=05321234567"}];
+    const clean=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([clean.status,clean.total,clean.seller,clean.link],["found",74900,"Ayşe Yılmaz","https://magaza.example/urun/ev-207-p-123"]);
+    const stored=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,card.id).first();
+    assert.equal("query" in stored,false,"ham sorgu sütunu yok");
+    const listed=(await market(seller)).result;
+    assert.equal(Object.hasOwn(listed.checks[0],"query"),false);
+    const dirty=["@","example.test","0532","123 45 67","token","gizli","tel=",serpApiKey];
+    for(const [where,text] of [["D1",JSON.stringify(stored)],["GET /api/market",JSON.stringify(listed)]])
+      for(const bad of dirty)assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
+    // Barkodsuz kartın adı (kişisel veri içerebilir) özet kaydına yazılmaz.
+    const named={action:"add-product",id:crypto.randomUUID(),sku:"EV-209",name:"Ayşe Hanım için hediye kupa",barcode:"",quantity:1,price:10000,unitCost:null};
+    assert.equal((await direct(seller,named)).status,200,"barkodsuz kart");
+    const namedCheck=await market(seller,{productId:named.id});
+    assert.equal(namedCheck.status,200,JSON.stringify(namedCheck.result));
+    const namedRow=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,named.id).first();
+    assert.ok(namedRow,"barkodsuz kartın özeti yazıldı");
+    assert.equal(JSON.stringify(namedRow).includes("Ayşe"),false,"kart adı özette yok");
   }
 
   console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98)");

@@ -2,7 +2,7 @@ import { amountText, recordKey, salesNames, storeKey, type Product, type SalesCh
 import { basisNames, categoryFor, commissionAmount, type CategoryMapping, type CommissionBasis, type CommissionRule } from "./commission";
 import { netDirectSale } from "./direct-sale";
 import { linkedPhysical, physicalCurrency, physicalValue } from "./inventory";
-import { listingLink, marketQuery, safeLink, type MarketResult } from "./market";
+import { conditionOf, listingLink, marketQuery, measuresOf, packOf, safeLink, storageOf, type MarketOffer, type MarketResult } from "./market";
 
 export type AnalysisChannel = SalesChannel;
 export const analysisNames = salesNames;
@@ -262,7 +262,7 @@ export function marketStats(result: MarketInput): MarketStats {
  * TRY toplamı; `none`: uygun teklif yok (`note` varsa neden sayısal toplam kaydedilmediği). Tutarlar kuruş.
  */
 export type MarketCheck = {
-  productId: string; status: "found" | "none"; checkedAt: number; query: string;
+  productId: string; status: "found" | "none"; checkedAt: number;
   total: number | null; price: number | null; shipping: number | null; seller: string | null; link: string | null; note: string | null;
 };
 export type MarketCard = {name: string; barcode: string};
@@ -280,19 +280,64 @@ export function ownCardQuery(card: MarketCard, query: string): boolean {
 }
 
 /**
+ * Teklif fiziki kartla aynı paket adedi, depolama kapasitesi, durum ve ölçüde mi (#98 inceleme 4873690762)? Kartın
+ * değerleri adından gelir: adda yoksa tek adet, kapasitesiz ve yeni. Barkod veya model doğrulaması paketi kanıtlamaz
+ * (aynı barkod altılı sette de geçebilir); teklifin ölçüsü kartta aynı boyutta farklı değerdeyse teklif ayrılır.
+ */
+export function sameCardVariant(card: Pick<MarketCard, "name">, offer: Pick<MarketOffer, "title" | "pack" | "storage" | "condition">): boolean {
+  if (offer.pack !== packOf(card.name) || offer.storage !== storageOf(card.name) || offer.condition !== conditionOf(card.name)) return false;
+  const own = new Map<string, Set<string>>();
+  for (const m of measuresOf(card.name)) own.set(m.dim, (own.get(m.dim) ?? new Set()).add(m.key));
+  return measuresOf(offer.title).every(m => !own.has(m.dim) || own.get(m.dim)!.has(m.key));
+}
+
+/**
+ * Satıcı adı (#98 inceleme 4873690780): sağlayıcı metnindeki e-posta, telefon numarası ve adresler atılır; boş kalırsa null.
+ * Telefon: en az 10 haneli, boşluk/nokta/tire/parantezle yazılmış sayı dizisi.
+ */
+export function safeSeller(raw: string | null): string | null {
+  if (!raw) return null;
+  const text = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\S*@\S*/g, " ")
+    .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S*/gi, " ")
+    .replace(/\+?\d[\d\s().-]{6,}\d/g, m => m.replace(/\D/g, "").length >= 10 ? " " : m)
+    .replace(/\s+/g, " ").trim().replace(/^[\s·|,;:()-]+|[\s·|,;:()-]+$/g, "");
+  return text ? text.slice(0, 120) : null;
+}
+
+/**
+ * Teklif bağlantısı (#98 inceleme 4873690780): yalnız güvenli HTTPS kökü ve ürün yolu saklanır. Sorgu parametreleri,
+ * parça (#) ve `;` yol parametreleri atılır (oturum, kimlik doğrulama, arama metni veya kişisel bilgi taşıyabilirler).
+ * Yol ürünü tanımlamıyorsa (kök, arama veya yönlendirme yolu, Google'da ürün sayfası dışı) ya da e-posta benzeri metin
+ * içeriyorsa bağlantı saklanmaz (null).
+ */
+export function safeOfferLink(raw: string | null): string | null {
+  const href = safeLink(raw);
+  if (!href) return null;
+  const url = new URL(href), path = url.pathname;
+  if (path === "/" || /[@;]|%40|%3b/i.test(path)) return null;
+  if (/^\/(?:search|url|aclk|redirect|redir|r|out|go|click|track|login|signin|account)(?:\/|$)/i.test(path)) return null;
+  if (/(?:^|\.)google\.[a-z.]+$/i.test(url.hostname) && !/^\/shopping\/product\/[\w-]+\/?$/.test(path)) return null;
+  return url.origin + path;
+}
+
+/**
  * Arama sonucundan kartın piyasa özeti. Sayısal toplam yalnız model/barkod doğrulanmış (`modelCheck: "verified"`), arama
- * kartın barkodu veya adıyla yapılmış ve varyantı karta bağlanmışsa (`listingLink`) `marketStats(...).reference`'tan
- * gelir: kesin eşleşen, kargosu bilinen TRY teklifi. Bağlantı yalnız güvenli HTTPS adresidir.
+ * kartın barkodu veya adıyla yapılmış ve varyantı karta bağlanmışsa (`listingLink`) gelir: kesin eşleşen, fiziki kartla
+ * aynı paket ve varyantta (`sameCardVariant`), kargosu bilinen TRY teklifleri arasından en düşük toplam. Ham sorgu
+ * saklanmaz; satıcı adı ve bağlantı kişisel veri ve kimlik bilgisinden arındırılır (`safeSeller`, `safeOfferLink`).
  */
 export function marketCheckOf(card: MarketCard & {id: string}, result: MarketResult): MarketCheck {
-  const base = {productId: card.id, checkedAt: result.checkedAt, query: result.query, total: null, price: null, shipping: null, seller: null, link: null};
+  const base = {productId: card.id, checkedAt: result.checkedAt, total: null, price: null, shipping: null, seller: null, link: null};
   const linkReason = listingLink(card, result);
   if (linkReason) return {...base, status: "none", note: linkReason};
   if (result.modelCheck !== "verified") return {...base, status: "none", note: "Ürün eşleşmesi belirsiz: model kodu veya barkod tekliflerde doğrulanamadı."};
-  const best = marketStats(result).reference;
+  const offers = result.offers.filter(o => sameCardVariant(card, o));
+  const best = marketStats({...result, offers}).reference;
   if (!best) return {...base, status: "none", note: null};
-  return {...base, status: "found", total: best.total, price: best.price, shipping: best.shipping, seller: best.store.slice(0, 180),
-    link: safeLink(best.link), note: null};
+  const offer = offers.find(o => o.id === best.id)!;
+  return {...base, status: "found", total: best.total, price: best.price, shipping: best.shipping, seller: safeSeller(best.store),
+    link: safeOfferLink(offer.links.merchant) ?? safeOfferLink(offer.links.google), note: null};
 }
 
 /**

@@ -46,7 +46,7 @@ function MarketCell({check, loaded, refresh, onRefresh, name}: {check: MarketChe
     {!check ? loaded === "ready" ? <span className="insight-muted" data-market="unchecked">Henüz kontrol edilmedi</span>
       : <span className="insight-muted" data-market={loaded}>{loaded === "loading" ? "Kayıtlı sonuç okunuyor…" : "Kayıtlı sonuç okunamadı"}</span>
       : check.status === "found" ? <span data-market="found"><strong>{money(check.total!, "TRY")}</strong>
-        <small>{check.seller}{check.shipping ? " · " + money(check.price!, "TRY") + " + " + money(check.shipping, "TRY") + " kargo" : " · kargo dahil"}</small>
+        <small>{check.seller ?? "Satıcı adı yok"}{check.shipping ? " · " + money(check.price!, "TRY") + " + " + money(check.shipping, "TRY") + " kargo" : " · kargo dahil"}</small>
         <small>Son kontrol {when(check.checkedAt)}</small>
         {check.link && <a href={check.link} target="_blank" rel="noopener noreferrer">Teklif<ExternalLink size={12} aria-hidden="true"/>
           <span className="sr-only"> (yeni sekmede açılır)</span></a>}</span>
