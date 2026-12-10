@@ -11,6 +11,7 @@ const stockWrites=[], stockBatches=new Map();
 const orderDetailRequests=[];
 const marketRequests=[];
 const serpApiKey="serpapi-test-key";
+const ev207={code:"8690000000207",mode:"ok",holds:[],rows:[]};
 const mf = new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root,
@@ -24,6 +25,16 @@ const mf = new Miniflare({
       if(q==="kota")return Response.json({error:"Your account has run out of searches."},{status:429});
       if(q==="kesinti")return new Response("Internal Server Error",{status:500});
       if(q==="bos sonuc")return Response.json({search_metadata:{status:"Success"},error:"Google hasn't returned any results for this query."});
+      // #98 Satış fiyatları: kartın barkoduyla ürün yenilemesi; mod ve bekletme testten değiştirilir.
+      if(q===ev207.code){
+        if(ev207.mode==="quota")return Response.json({error:"Your account has run out of searches."},{status:429});
+        // Satırlar istek geldiği anda alınır; bekletilen yanıt sonradan değişen satırları görmez.
+        const rows=ev207.rows.map((r,i)=>({position:i+1,title:"Taş seramik kupa EV-207",product_id:"k"+i,extensions:["Barkod "+ev207.code],
+          link:"https://magaza"+(i+1)+".example/ev-207",...r}));
+        const hold=ev207.holds.shift();
+        if(hold)await hold;
+        return Response.json({search_metadata:{status:"Success"},shopping_results:rows});
+      }
       if(q?.startsWith("Arçelik TKM 3341")){
         const row=(position,source,price,shown,title,delivery)=>({position,title,product_id:"t"+position,source,price:shown,extracted_price:price,delivery});
         return Response.json({search_metadata:{status:"Success",processed_at:"2026-12-02 04:30:00 UTC"},shopping_results:[
@@ -730,7 +741,91 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  // #98 Satış fiyatları: satış fiyatı komutu, piyasa özeti, ürün yenilemesi, kullanıcı ayrımı ve geciken yanıtlar.
+  {
+    const seller="price-qa-seller", rival="price-qa-rival";
+    const card={action:"add-product",id:crypto.randomUUID(),sku:"EV-207",name:"Taş seramik kupa EV-207",barcode:ev207.code,quantity:24,price:79990,unitCost:21000};
+    assert.equal((await direct(seller,card)).status,200);
+    const read=async user=>(await direct(user)).result.panel.products.find(p=>p.id===card.id);
+    const first=await read(seller);
+    assert.deepEqual([first.price,first.quantity],[799.9,24]);
+    // Fiyat düzenleme: yeni revizyon yanıtta; stok değişmez; eski revizyon 409; başka kullanıcı yazamaz.
+    const priced=await direct(seller,{action:"set-price",id:card.id,revision:first.revision,price:77990});
+    assert.equal(priced.status,200,JSON.stringify(priced.result));
+    const second=await read(seller);
+    assert.deepEqual([second.price,second.quantity,priced.result.revision],[779.9,24,second.revision]);
+    assert.equal((await direct(seller,{action:"set-price",id:card.id,revision:first.revision,price:70000})).status,409);
+    assert.equal((await direct(rival,{action:"set-price",id:card.id,revision:second.revision,price:1})).status,409);
+    assert.equal((await read(seller)).price,779.9);
+    // Fiziki doğrudan satış 1 adet düşer; satır fiyatı satışta kalır, kart fiyatı değişmez.
+    const sale={action:"sell",id:crypto.randomUUID(),source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",date:new Date().toISOString().slice(0,10),
+      lines:[{productId:card.id,units:1,price:77990,vatBp:2000,unitCost:null}]};
+    const sold=await direct(seller,sale);
+    assert.equal(sold.status,200,JSON.stringify(sold.result));
+    assert.deepEqual([(await read(seller)).quantity,(await read(seller)).price],[23,779.9]);
+    const third=await read(seller);
+    await direct(seller,{action:"set-price",id:card.id,revision:third.revision,price:76990});
+    const order=(await direct(seller)).result.panel.orders.find(o=>o.id===sale.id);
+    assert.equal(order.lines[0].shippedValue,77990,"geçmiş satış yeniden fiyatlanmaz");
+
+    // Liste okuması sağlayıcıya gitmez; ilk kontrolden önce özet yok.
+    const calls=marketRequests.length;
+    assert.deepEqual((await market(seller)).result,{checks:[]});
+    assert.equal((await market(null)).status,401);
+    assert.equal(marketRequests.length,calls,"liste açılışı canlı arama yapmaz");
+    // Senaryo 3: 719 + 30 = 749, 760 + 0, kargosu bilinmeyen 690, farklı varyant 599, USD → ₺749.
+    ev207.rows=[{source:"Mağaza A",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo"},{source:"Mağaza B",price:"₺760,00",extracted_price:760,delivery:"Ücretsiz kargo"},
+      {source:"Mağaza C",price:"₺690,00",extracted_price:690},{source:"Mağaza D",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Taş seramik kupa EV-207 6'lı set"},
+      {source:"Shop E",price:"$20.00",extracted_price:20,delivery:"Free shipping"}];
+    const refreshed=await market(seller,{productId:card.id});
+    assert.equal(refreshed.status,200,JSON.stringify(refreshed.result));
+    assert.equal(marketRequests.at(-1).q,ev207.code,"yenileme kartın barkoduyla");
+    const c1=refreshed.result.check;
+    assert.deepEqual([c1.status,c1.total,c1.price,c1.shipping,c1.seller,c1.link],["found",74900,71900,3000,"Mağaza A","https://magaza1.example/ev-207"]);
+    assert.deepEqual((await market(seller)).result.checks,[c1],"yenilemeden sonra da aynı değer");
+    assert.ok(!JSON.stringify((await market(seller)).result).includes(serpApiKey));
+    // Başka kullanıcı kartı yenileyemez ve özeti okuyamaz.
+    const before=marketRequests.length;
+    assert.equal((await market(rival,{productId:card.id})).status,404);
+    assert.deepEqual((await market(rival)).result,{checks:[]});
+    assert.equal(marketRequests.length,before,"başka kullanıcının kartı sağlayıcıya gitmez");
+    // Kota: önceki sonuç korunur ve yanıtta döner.
+    ev207.mode="quota";
+    const quota=await market(seller,{productId:card.id});
+    assert.deepEqual([quota.status,quota.result.code,quota.result.check],[429,"quota",c1]);
+    assert.deepEqual((await market(seller)).result.checks,[c1]);
+    ev207.mode="ok";
+    // Bağımsız sorgu kartın özetine yazılmaz; Kendi ürünüm (kartın barkodu) yazılır.
+    ev207.rows=[{source:"Mağaza B",price:"₺760,00",extracted_price:760,delivery:"Ücretsiz kargo"}];
+    const free=await market(seller,{query:"iphone 15 128gb",productId:card.id});
+    assert.equal(free.status,200); assert.equal(free.result.check,undefined);
+    assert.deepEqual((await market(seller)).result.checks,[c1]);
+    const own=await market(seller,{query:ev207.code,productId:card.id});
+    assert.deepEqual([own.result.check.total,own.result.check.seller],[76000,"Mağaza B"]);
+    // Doğrulanmış teklif kalmadı → "none" ve kontrol zamanı.
+    ev207.rows=[{source:"Mağaza C",price:"₺690,00",extracted_price:690}];
+    const none=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([none.status,none.total,none.seller],["none",null,null]);
+    assert.ok(none.checkedAt>=c1.checkedAt);
+    // Geciken iki yanıt: önce başlayan A bekletilir, sonra başlayan B önce biter; A geç gelince B'nin üzerine yazmaz.
+    let release;
+    ev207.holds.push(new Promise(r=>{release=r;}));
+    ev207.rows=[{source:"Eski Mağaza",price:"₺700,00",extracted_price:700,delivery:"Ücretsiz kargo"}];
+    const slow=market(seller,{productId:card.id});
+    while(!marketRequests.length||marketRequests.at(-1).q!==ev207.code||ev207.holds.length)await new Promise(r=>setTimeout(r,10));
+    await new Promise(r=>setTimeout(r,20));
+    const rowsForB=[{source:"Yeni Mağaza",price:"₺720,00",extracted_price:720,delivery:"Ücretsiz kargo"}];
+    ev207.rows=rowsForB;
+    const fast=await market(seller,{productId:card.id});
+    assert.equal(fast.result.check.seller,"Yeni Mağaza");
+    release();
+    const late=await slow;
+    assert.equal(late.status,200);
+    assert.equal(late.result.check.seller,"Yeni Mağaza","geç gelen eski yanıt yeni kontrolü ezmez");
+    assert.equal((await market(seller)).result.checks[0].seller,"Yeni Mağaza");
+  }
+
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98)");
 } finally {
   await mf.dispose();
 }

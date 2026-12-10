@@ -91,6 +91,7 @@ test("#86 Ürünler ve stok sekmeleri adresten okunur; bilinmeyen alt yol Envant
   assert.equal(productTabFromHash("#urunler"), "envanter");
   assert.equal(productTabFromHash("#urunler/stok-plani"), "stok-plani");
   assert.equal(productTabFromHash("#urunler/tedarik?x=1"), "tedarik");
+  assert.equal(productTabFromHash("#urunler/satis-fiyatlari"), "satis-fiyatlari");
   assert.equal(productTabFromHash("#urunler/yok"), "envanter");
   assert.equal(productTabFromHash("#yonetim/tedarik"), "envanter");
 });
