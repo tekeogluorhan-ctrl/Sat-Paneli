@@ -317,13 +317,23 @@ async function run(label, options) {
   log(await chipCount("Sipariş ver") === 2, tag + "tedarik süresi kaldırılınca öneri kalkar");
   await coverage.screenshot({path: path.join(shotDir, label + "-stok-yeterliligi.png")});
   await open("ozet");
+  // #85: Bugün yapılacaklar'da sayısı 0 olan madde gizli; tekrar eden metrik kartları ("Hazırlanacak sipariş", "Stok farkı") yok.
   const lowItem = page.locator(".cockpit-item").filter({hasText: "Tükenmek üzere"});
-  await lowItem.locator(".cockpit-item-value").filter({hasText: /^\d+$/}).waitFor();
-  log(Number(await text(lowItem.locator(".cockpit-item-value"))) === lowCount, tag + "Genel bakış: Tükenmek üzere = Tükendi + Kritik (" + lowCount + ")");
-  await lowItem.click();
-  await h1("urunler").waitFor();
-  await coverage.waitFor();
-  log(await coverage.isVisible(), tag + "Tükenmek üzere → Ürünler ve stok · Stok yeterliliği");
+  await page.locator(".cockpit-todo .cockpit-item").first().waitFor();
+  const metricTitles = (await page.locator(".metrics .metric-top > span:first-child").allTextContents()).map(squash);
+  log(JSON.stringify(metricTitles) === JSON.stringify(["Sipariş tutarı", "Sipariş sayısı"]), tag + "Genel bakış metrikleri: " + JSON.stringify(metricTitles));
+  const todoValues = await page.locator(".cockpit-todo .cockpit-item-value").allTextContents();
+  log(todoValues.every(v => squash(v) !== "0"), tag + "Bugün yapılacaklar: 0 olan madde yok " + JSON.stringify(todoValues.map(squash)));
+  if (lowCount === 0) {
+    log(await lowItem.count() === 0, tag + "Genel bakış: Tükenmek üzere 0 iken gizli");
+  } else {
+    await lowItem.locator(".cockpit-item-value").filter({hasText: /^\d+$/}).waitFor();
+    log(Number(await text(lowItem.locator(".cockpit-item-value"))) === lowCount, tag + "Genel bakış: Tükenmek üzere = Tükendi + Kritik (" + lowCount + ")");
+    await lowItem.click();
+    await h1("urunler").waitFor();
+    await coverage.waitFor();
+    log(await coverage.isVisible(), tag + "Tükenmek üzere → Ürünler ve stok · Stok yeterliliği");
+  }
   // Bugün yapılacaklar kuralları (#72): Stok yeterliliği ve İadeler sonuçları, öncelik sırasıyla en çok üç madde. Örnek nakit
   // tahmini eksiye düşmediği için nakit maddesi yoktur; her madde ilgili süzgeçle açılır.
   await open("ozet");
@@ -362,41 +372,45 @@ async function run(label, options) {
   await open("urunler");
   await coverage.locator("tbody tr").first().waitFor();
   const sellingCount = await chipCount("Tümü") - await chipCount("Atıl") - await chipCount("Tükendi");
-  // Panel kurulumu (#73): yedi adım, yüzde = tamam / hesaplanabilen; eksik gider sayıları kokpitle aynı; Hepsiburada'nın vadesi
-  // yok; vade adımı Nakit'i açar.
+  // Panel kurulumu (#73, #85): dört kalıcı adım; varsayılan tek satır "Kurulum %N · Sıradaki: …"; yüzde = tamam / hesaplanabilen.
+  // Hepsiburada'nın vadesi yok: sıradaki adım "Ödeme vadesi gir" ve Nakit'i açar. Alış/kargo/komisyon eksikleri kokpitte kalır.
   await open("ozet");
   const setup = page.locator("section.setup");
-  await setup.locator(".setup-item").first().waitFor();
+  await setup.locator(".setup-line").waitFor();
+  const setupNext = setup.locator(".setup-next");
+  log(await setup.locator(".setup-item").count() === 0 && squash(await text(setupNext)) === "Sıradaki: Ödeme vadesi gir (1 mağazada vade yok)",
+    tag + "Panel kurulumu kapalı satır: " + squash(await text(setup.locator(".setup-line"))));
+  await setupNext.click();
+  await h1("yonetim").waitFor();
+  await page.locator("#nakit-vadeler").waitFor();
+  log(await page.evaluate(() => location.hash) === "#yonetim/nakit", tag + "Kurulum · Sıradaki → Nakit · Mağaza ödeme vadeleri");
+  await open("ozet");
+  const setupToggle = setup.getByRole("button", {name: "Adımları göster"});
+  const showSteps = async () => { await setup.locator(".setup-line").waitFor(); if (await setupToggle.count()) await setupToggle.click(); await setup.locator(".setup-item").first().waitFor(); };
+  await showSteps();
   const setupSteps = await setup.locator(".setup-item").evaluateAll(items => items.map(i => [i.querySelector("b").textContent, i.querySelector(".setup-item-status").textContent]));
   const setupStatus = Object.fromEntries(setupSteps);
   const doneSteps = setupSteps.filter(([, st]) => st === "Tamam").length;
-  const missingCount = async (name) => squash(await text(page.locator(".cockpit-missing .cockpit-item").filter({hasText: name}).locator(".cockpit-item-value")));
-  const lineStatus = (n) => n === "0" ? "Tamam" : n + " satırda eksik";
-  log(JSON.stringify(setupSteps.map(([n]) => n)) === JSON.stringify(["Mağaza bağlandı", "Alış maliyetleri tam", "Kargo giderleri tam", "Komisyonlar tam", "Ödeme vadeleri", "İşletme giderleri", "Tedarik bilgileri"])
-    && squash(await text(setup.locator("h2"))) === "Panel kurulumu %" + Math.floor(100 * doneSteps / 7)
-    && (await text(setup.locator(".cockpit-head p"))).startsWith(doneSteps + " / 7 adım tamam")
+  log(JSON.stringify(setupSteps.map(([n]) => n)) === JSON.stringify(["Mağaza bağlandı", "Ödeme vadeleri", "İşletme giderleri", "Tedarik bilgileri"])
+    && squash(await text(setup.locator("h2"))) === "Kurulum %" + Math.floor(100 * doneSteps / 4)
+    && (await text(setup.locator(".setup-summary"))).startsWith(doneSteps + " / 4 adım tamam")
+    && await setup.getByRole("button", {name: "Adımları gizle"}).getAttribute("aria-expanded") === "true"
     && setupStatus["Mağaza bağlandı"] === "Tamam" && setupStatus["Ödeme vadeleri"] === "1 mağazada vade yok" && setupStatus["İşletme giderleri"] === "Tamam"
-    && setupStatus["Alış maliyetleri tam"] === lineStatus(await missingCount("Alış maliyeti")) && setupStatus["Kargo giderleri tam"] === lineStatus(await missingCount("Satıcı kargosu"))
-    && setupStatus["Komisyonlar tam"] === lineStatus(await missingCount("Komisyon")) && Number(setupStatus["Tedarik bilgileri"].match(/^(\d+) üründe eksik$/)?.[1]) <= sellingCount,
+    && Number(setupStatus["Tedarik bilgileri"].match(/^(\d+) üründe eksik$/)?.[1]) <= sellingCount,
     tag + "Panel kurulumu: " + await text(setup.locator("h2")) + " " + JSON.stringify(setupStatus));
   log(await overflow() <= 0, tag + "Panel kurulumu yatay taşma " + await overflow());
   await setup.screenshot({path: path.join(shotDir, label + "-kurulum.png")});
-  await setup.getByRole("button", {name: /^Alış maliyetleri tam/}).click();
-  await h1("yonetim").waitFor();
-  const lineScope = page.getByRole("combobox", {name: "Satır kapsamı"});
-  await lineScope.waitFor();
-  log(await page.evaluate(() => location.hash) === "#yonetim/satirlar" && await lineScope.inputValue() === "missing-cost",
-    tag + "Alış maliyetleri → Satış satırları · Eksik alış maliyeti");
-  await open("ozet");
   await setup.getByRole("button", {name: /^Ödeme vadeleri/}).click();
   await h1("yonetim").waitFor();
   await page.locator("#nakit-vadeler").waitFor();
   log(await page.evaluate(() => location.hash) === "#yonetim/nakit", tag + "Ödeme vadeleri → Nakit · Mağaza ödeme vadeleri");
   await open("ozet");
+  await showSteps();
   await setup.getByRole("button", {name: /^İşletme giderleri/}).click();
   await page.locator("#isletme-title").waitFor();
   log(await page.evaluate(() => location.hash) === "#yonetim/isletme", tag + "İşletme giderleri → İşletme");
   await open("ozet");
+  await showSteps();
   await setup.getByRole("button", {name: /^Tedarik bilgileri/}).click();
   await h1("urunler").waitFor();
   await coverage.waitFor();

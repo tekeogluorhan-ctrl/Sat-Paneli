@@ -162,12 +162,10 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     coverage:coverage.status==="ready"?coverage.coverage:null,
     returns:coverageHistory.status==="ready"?returnAnalysis(coverageHistory.report.rows,presetPeriods("last-30",now).a,code):null,
   }):undefined;
-  const setup=rulesNeeded&&ruleInputs&&finance.status!=="loading"&&coverage.status!=="loading"?setupChecklist({stores:connected,
-    missing:finance.status==="ready"?finance.summary.missing:null,terms,expenses,
+  const setup=rulesNeeded&&ruleInputs&&coverage.status!=="loading"?setupChecklist({stores:connected,terms,expenses,
     cards:coverage.status==="ready"?coverage.coverage.items:null,month:istanbulDate(now).slice(0,7)}):null;
   function openSetup(id:SetupStepId){
     if(id==="store")navGo("kanallar");
-    else if(id==="cost"||id==="shipping"||id==="commission")openCockpit({kind:"lines",focus:id==="cost"?"missing-cost":id==="shipping"?"missing-shipping":"missing-commission"});
     else if(id==="terms"){setReportTarget(null);go("yonetim","nakit");}
     else if(id==="expenses"){setReportTarget(null);go("yonetim","isletme");}
     else openCoverage();
@@ -284,7 +282,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
-    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}} onCurrency={currencies.length>1?setCode:undefined}
+    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={goOrders} onCurrency={currencies.length>1?setCode:undefined}
       cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
         period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}
       setup={rulesNeeded?<SetupCard checklist={setup} onOpen={openSetup}/>:undefined}>
