@@ -554,6 +554,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kanal karşılaştırması (#55)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #62 (#54), #61 (#53) ve #60 (#52) üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #56 Yerine koyma maliyeti · PR #64 · Yazan: Claude
+- Ne değişti:
+  - `direct_products` yeni sütunlar (`drizzle/0010_replacement_cost.sql`), `set-replacement` komutu ve `setReplacementCost` (revizyonlu, kullanıcıya sınırlı).
+  - `replacementProfit` ve `replacementTotals` (`lib/commerce/profit.ts`): iki esasla stok değeri ve mağaza ilanlarında birim kâr; eksik kayıtta gerekçe.
+  - Ürünler ve stok → Yerine koyma maliyeti bölümü (`app/replacement.tsx`), fiziki kartta Tedarik fiyatı penceresi, Piyasa yeniden alım kartında onaylı "Tedarik fiyatı olarak kaydet"; statik demoda üç kartta örnek tedarik fiyatı.
+  - Testler: yeni `tests/replacement.test.ts` (4 test: EV-405 ₺250 → ₺320 +%28, ₺156,65 → ₺86,65, 34 adet ₺2.380; ₺480 → −₺73,35 zarar; USD, okunamayan fiyat, varyant, bağlı olmayan ilan, girilmemiş maliyetler; komut doğrulaması), `tests/panel-api.mjs` set-replacement (401/403/409/400, eski revizyon, temizleme), demo E2E Yerine koyma ve Piyasa kaydı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Yerine koyma maliyeti (#56)".
+- Şema: `0010_replacement_cost` (iki yeni sütun).
+- Dikkat / açık kalan: #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0010 yayından önce uygulanmalı.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).

@@ -20,6 +20,7 @@ export const directCommand=z.discriminatedUnion("action",[
     quantity:z.number().int().nonnegative().max(maxDirectStock),price:directAmount,unitCost:directAmount.nullable()}).strict(),
   z.object({action:z.literal("add-stock"),id:uuid,revision:uuid,units:directUnits}).strict(),
   z.object({action:z.literal("set-cost"),id:uuid,revision:uuid,unitCost:directAmount.nullable()}).strict(),
+  z.object({action:z.literal("set-replacement"),id:uuid,revision:uuid,replacementCost:directAmount.nullable()}).strict(),
   z.object({action:z.literal("count-stock"),id:uuid,revision:uuid,balance:z.number().int().safe(),
     quantity:z.number().int().nonnegative().max(maxDirectStock)}).strict(),
   z.object({action:z.literal("sell"),id:uuid,

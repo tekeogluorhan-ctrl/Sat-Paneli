@@ -24,6 +24,7 @@ import MarketAnalysis from "./market-analysis";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
 import { useHistory } from "./management/history-data";
 import StockCoverageSection, { type CoverageSource } from "./stock-coverage";
+import ReplacementSection from "./replacement";
 import { stockCoverage } from "@/lib/commerce/insights";
 
 const nav=[
@@ -248,6 +249,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection source={coverage}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
@@ -256,7 +258,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
     {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl} client={client.market}
       catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
-      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}/>}
+      request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}
+      saveReplacement={signedIn&&!demo?async(card,cost)=>{await saveDirect({action:"set-replacement",id:card.id,revision:card.revision,replacementCost:cost});}:undefined}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} signInUrl={profitSignInUrl} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}
     {page==="yonetim"&&!loadFailed&&<ManagementTab key={reportTarget?"kokpit-"+reportTarget.nonce:"menu"} connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
       readiness={reportState} refresh={refreshReport}/>}

@@ -104,6 +104,9 @@ export const directProducts = sqliteTable("direct_products", {
   countedAt:integer("counted_at"),
   price:integer("sale_minor").notNull(),
   unitCost:integer("cost_minor"),
+  /** Güncel tedarik fiyatı (#56): yerine koyma maliyeti, KDV hariç TRY; girildiği an `replacement_at`. */
+  replacementCost:integer("replacement_cost_minor"),
+  replacementAt:integer("replacement_at"),
 }, t=>[
   primaryKey({columns:[t.owner,t.id]}),
   uniqueIndex("direct_products_sku").on(t.owner,t.sku),
