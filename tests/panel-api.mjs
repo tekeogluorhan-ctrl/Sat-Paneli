@@ -385,6 +385,21 @@ try {
   assert.equal((await direct(costUser,setReplacement)).status,409,"eski revizyon");
   assert.equal((await direct(costUser,{...setReplacement,revision:withReplacement.revision,replacementCost:null})).status,200);
   assert.deepEqual([(await fizProduct()).replacementCost,(await fizProduct()).replacementAt],[null,null],"temizleme");
+  // #71: tedarik süresi revizyonlu (1–180 gün); adet, maliyet ve tedarik fiyatı değişmez; başka kullanıcı yazamaz.
+  const beforeLead=await fizProduct();
+  assert.equal(beforeLead.leadDays,null);
+  const setLead={action:"set-lead-time",id:fiz.id,revision:beforeLead.revision,leadDays:10};
+  assert.equal((await direct(null,setLead)).status,401);
+  assert.equal((await direct(costUser,setLead,"http://wrong.example")).status,403);
+  assert.equal((await direct("beta",setLead)).status,409,"başka kullanıcının kaydı");
+  for(const leadDays of [0,181,2.5])assert.equal((await direct(costUser,{...setLead,leadDays})).status,400,"tedarik süresi "+leadDays);
+  assert.equal((await fizProduct()).leadDays,null,"reddedilen istekler değer yazmaz");
+  assert.equal((await direct(costUser,setLead)).status,200);
+  const withLead=await fizProduct();
+  assert.deepEqual([withLead.leadDays,withLead.unitCost,withLead.quantity,withLead.replacementCost],[10,0,9,null]);
+  assert.equal((await direct(costUser,setLead)).status,409,"eski revizyon");
+  assert.equal((await direct(costUser,{...setLead,revision:withLead.revision,leadDays:null})).status,200);
+  assert.equal((await fizProduct()).leadDays,null,"temizleme");
 
   const stockUser="inventory-qa";
   async function connectShop(account){
@@ -710,7 +725,7 @@ try {
     ["Hepsiburada",199900,"similar","Farklı paket adedi"],["n11.com",null,"similar","Tam ürün; aranan yedek parça değil"]]);
   assert.equal(part.offers.find(o=>o.id===part.winnerId)?.store,"Trendyol");
 
-  console.log("PASS Worker and D1 checks for order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details and market search");
 } finally {
   await mf.dispose();
 }

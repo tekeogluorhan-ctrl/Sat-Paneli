@@ -621,6 +621,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Tekrar eden işletme giderleri (#70)".
 - Şema: `0012_recurring_expenses` (yeni sütun).
 - Dikkat / açık kalan: #77 (#69), #76 (#68) ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0012 yayından önce uygulanmalı.
+
+## 2026-12-05 · #71 Sipariş önerisi · PR #79 · Yazan: Claude
+- Ne değişti:
+  - `direct_products.lead_days` (`drizzle/0013_lead_time.sql`), `set-lead-time` komutu ve `setLeadTime` (revizyonlu, kullanıcıya sınırlı).
+  - `stockCoverage` sipariş önerisi (`Reorder`, `reorderSafetyDays` = 7): önerilen adet, Hemen/en geç tarih, tedarik fiyatı veya alış maliyetiyle tutar; özet (`reorder`).
+  - Stok yeterliliği: "Sipariş önerisi" sütunu, "Sipariş ver" süzgeci, tedarik süresi penceresi; statik demoda EV-207 14 gün, MT-132 45 gün.
+  - Testler: `tests/insights.test.ts` 2 yeni test (2/gün × 17 gün = 34 → 14 adet Hemen ₺4.480; stok 40 ve 34'te öneri yok; 33'te 1 adet 6 gün; tükenmiş ürün; alış maliyeti; maliyet yok; kesirli hız; tedarik süresi eksik; atıl; kısa pencere; komut sınırları), `tests/panel-api.mjs` set-lead-time (401/403/409/400, eski revizyon, temizleme), demo E2E sipariş önerisi akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Sipariş önerisi (#71)".
+- Şema: `0013_lead_time` (yeni sütun).
+- Dikkat / açık kalan: #78 (#70), #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0013 yayından önce uygulanmalı.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -664,4 +674,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - "Gerçekleşti olarak kaydet" her tıklamada rastgele UUID yerine `realizedExpenseId(kaynak, ay)` ile kaynak ve aydan türetilen sabit UUID kullanır; kullanıcı ayrımı sunucuda `(owner, id)` anahtarıyla korunur.
   - `saveExpense`: revizyonsuz eklemede kayıt çakışırsa yeniden okunur; alanlar aynıysa ikinci istek de başarılıdır (eşzamanlı veya yeniden gönderim), farklıysa 409.
   - Testler: `tests/insights.test.ts` kimlik testi (aynı kaynak+ay aynı, başka ay/kaynak farklı, komut şeması kabul eder); `tests/panel-api.mjs` iki eşzamanlı gerçekleşme + yeniden gönderim tek gider bırakır, başka kullanıcıya yazılmaz.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #71 PR #79 inceleme düzeltmesi: belirsiz hızlı ürüne öneri yok, tutar kuruşta · PR #79 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage`: penceresinde net adedi belirsiz satır olan SKU'ya (bilinen adet pozitif olsa da) kesin sipariş önerisi üretilmez; özet `unknownRate` ile sayılır ve Stok yeterliliğinde "net adedi belirsiz satış var, öneri hesaplanmadı" yazılır.
+  - Öneri tutarı ve toplamı `bigint` kuruş; ekranda atıl stokla aynı `minorText` biçimi. Güvenli tamsayı sınırını aşan tutar kaybolmaz.
+  - Testler: `tests/insights.test.ts` karma (iki kanal bilinen + belirsiz satır) ve büyük tutar regresyonu; mevcut #71 testi bigint'e uyarlandı.
 - Şema: Değişiklik yok

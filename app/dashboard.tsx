@@ -250,7 +250,12 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection source={coverage}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection source={coverage} onLead={async(id,leadDays)=>{
+      // Tedarik süresi (#71): kartın güncel revizyonuyla; çakışmada (409) kayıtlar yenilenir ve hata pencerede gösterilir.
+      const card=direct.products.find(p=>p.id===id);
+      if(!card)throw new Error("Ürün kaydı bulunamadı. Sayfayı yenileyin.");
+      await saveDirect({action:"set-lead-time",id,revision:card.revision,leadDays});
+    }}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}

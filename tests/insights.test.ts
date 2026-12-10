@@ -4,7 +4,7 @@ import { commissionKey, type CommissionResult } from "../lib/commerce/commission
 import { addMonths, businessMonth, cashForecast, cashLookback, cashWindow, change, channelComparison, comparePeriods, highReturn, lineReturn, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
   monthOf, realizedExpenseId, monthPeriod, returnAnalysis, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
 import type { BusinessExpense } from "../lib/commerce/expenses";
-import { expenseCommand, payoutCommand } from "../lib/commerce/panel-commands";
+import { directCommand, expenseCommand, payoutCommand } from "../lib/commerce/panel-commands";
 import type { PayoutTerm } from "../lib/commerce/payout";
 import type { ReportEntry, SalesLine, Shipment } from "../lib/commerce/management";
 import { day, type Product, type SalesChannel } from "../lib/commerce/model";
@@ -563,6 +563,63 @@ test("#70 işletme ayı ve nakit: planlı gider net kâra ve ayın ilk haftasın
 
 function istanbulMonth(time: number) { return new Date(time + 3 * 3_600_000).toISOString().slice(0, 7); }
 
+// ── #71 sipariş önerisi ──
+import { reorderSafetyDays } from "../lib/commerce/insights";
+
+test("#71 sipariş önerisi: hedef, öneri, Hemen ve en geç tarih; tedarik fiyatı / alış maliyeti / maliyet yok", () => {
+  assert.equal(reorderSafetyDays, 7);
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}, {channel: "hepsiburada" as const, label: "HB Mağaza"}];
+  const windows: CoverageWindow[] = stores.map(s => ({channel: s.channel, account: accounts[s.channel], syncedAt: now - 3_600_000,
+    from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false}));
+  // EV-207: 30 günde Trendyol 40 + Hepsiburada 20 = 60 adet → 2/gün (aynı SKU, farklı kanal ve adetler).
+  const sales = [pkg("trendyol", "2026-11-10", line("EV-207", 25, 1)), pkg("trendyol", "2026-11-20", line("EV-207", 15, 1)),
+    pkg("hepsiburada", "2026-12-01", line("EV-207", 20, 1)), pkg("trendyol", "2026-11-15", line("MT-1", 1, 1))];
+  const rows = salesLineReport({shipments: sales, products: [], entries: [], commission: () => undefined}).rows;
+  const card = {id: "1", sku: "EV-207", name: "Kupa", quantity: 20, unitCost: 22_000, leadDays: 10, replacementCost: 32_000};
+  const run = (patch: {quantity?: number; unitCost?: number | null; leadDays?: number | null; replacementCost?: number | null}) =>
+    stockCoverage({rows, cards: [{...card, ...patch}], stores, windows, now});
+  const today = Date.parse("2026-12-05T00:00:00+03:00");
+  // Stok 20, tedarik 10: hedef ⌈2 × 17⌉ = 34 → 14 adet; kalan 10 gün ≤ 10 → Hemen; ₺320 × 14 = ₺4.480.
+  const a = run({});
+  assert.deepEqual(a.items[0].reorder, {quantity: 14, by: null, cost: BigInt(448_000), basis: "replacement"});
+  assert.deepEqual(a.reorder, {count: 1, cost: BigInt(448_000), missingCost: 0, missingLead: 0, unknownRate: 0});
+  // Stok 40 → kalan 20 gün; 34 − 40 < 0 → öneri yok. Stok 34 → öneri 0 → yok; stok 33 → 1 adet, en geç bugün + ⌊16,5⌋ − 10 = 6 gün.
+  assert.equal(run({quantity: 40}).items[0].reorder, null);
+  assert.equal(run({quantity: 34}).items[0].reorder, null, "hedef stokla eşit");
+  assert.deepEqual(run({quantity: 33}).items[0].reorder, {quantity: 1, by: today + 6 * day, cost: BigInt(32_000), basis: "replacement"});
+  // Kalan gün tedarikten bir gün fazla: stok 22 → kalan 11 > 10 → en geç yarın.
+  assert.equal(run({quantity: 22}).items[0].reorder!.by, today + day);
+  // Tükenmiş ürün (satışı var): hedefin tamamı, Hemen.
+  assert.deepEqual(run({quantity: 0}).items[0].reorder, {quantity: 34, by: null, cost: BigInt(34 * 32_000), basis: "replacement"});
+  // Tedarik fiyatı yok → alış maliyetiyle; ikisi de yok → tutar yok.
+  assert.deepEqual(run({replacementCost: null}).items[0].reorder, {quantity: 14, by: null, cost: BigInt(14 * 22_000), basis: "purchase"});
+  const none = run({replacementCost: null, unitCost: null});
+  assert.deepEqual(none.items[0].reorder, {quantity: 14, by: null, cost: null, basis: null});
+  assert.deepEqual(none.reorder, {count: 1, cost: BigInt(0), missingCost: 1, missingLead: 0, unknownRate: 0});
+  // Kesirli hız: tedarik 4 gün → ⌈2 × 11⌉ = 22; 1 adetlik MT-1 (1/30 gün) 30 gün tedarikle ⌈37/30⌉ = 2 − stok 1 = 1 adet.
+  assert.equal(run({leadDays: 4}).items[0].reorder!.quantity, 2);
+  const slow = stockCoverage({rows, cards: [{id: "2", sku: "MT-1", name: "Tahta", quantity: 1, unitCost: 100, leadDays: 30}], stores, windows, now});
+  assert.deepEqual(slow.items[0].reorder, {quantity: 1, by: null, cost: BigInt(100), basis: "purchase"});
+  // Tedarik süresi girilmemiş satan ürün sayılır; atıl ve hızı bilinmeyen ürüne öneri yok.
+  const noLead = run({leadDays: null});
+  assert.equal(noLead.items[0].reorder, null);
+  assert.equal(noLead.reorder.missingLead, 1);
+  const idle = stockCoverage({rows, cards: [{id: "3", sku: "YOK-1", name: "Atıl", quantity: 5, unitCost: 100, leadDays: 10}], stores, windows, now});
+  assert.equal(idle.items[0].state, "idle");
+  assert.equal(idle.items[0].reorder, null);
+  assert.equal(idle.reorder.missingLead, 0);
+  const short = stockCoverage({rows, cards: [card], stores, windows: windows.map(w => ({...w, from: now - 3 * day})), now});
+  assert.equal(short.items[0].state, "unknown");
+  assert.equal(short.items[0].reorder, null, "pencere 7 günden kısa: hız bilinmiyor");
+});
+
+test("#71 tedarik süresi komutu: 1–180 gün tam sayı veya temizleme", () => {
+  const base = {action: "set-lead-time", id: crypto.randomUUID(), revision: crypto.randomUUID()};
+  for (const leadDays of [1, 180, null]) assert.equal(directCommand.safeParse({...base, leadDays}).success, true, String(leadDays));
+  for (const leadDays of [0, 181, 2.5, "10", undefined]) assert.equal(directCommand.safeParse({...base, leadDays}).success, false, String(leadDays));
+  assert.equal(directCommand.safeParse({...base, leadDays: 10, extra: 1}).success, false, "fazla alan");
+});
+
 test("#58 inceleme 7579081453: 60 gün vadeli mağazada yalnız 14 günlük aktarım → kapsamsız haftalar eksik işaretli, kesin sıfır değil", () => {
   const today = Date.parse("2026-12-05T15:00:00+03:00");
   const stores = [{channel: "trendyol" as const, account: accounts.trendyol}, {channel: "hepsiburada" as const, account: accounts.hepsiburada}];
@@ -596,4 +653,28 @@ test("#70 inceleme 7579083574: gerçekleşme kimliği kaynak ve aydan türetilir
     currency: "TRY", amount: 100, note: "", recurring: true}}).success, "komut şeması kimliği kabul eder");
   assert.notEqual(a, await realizedExpenseId("kira-1", "2026-09"), "başka ay ayrı kayıt");
   assert.notEqual(a, await realizedExpenseId("kira-2", "2026-08"), "başka kaynak ayrı kayıt");
+});
+
+test("#71 inceleme 7579082038: net adedi belirsiz karma satışa öneri yok; büyük tutar kuruş hassasiyetinde", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}, {channel: "hepsiburada" as const, label: "HB Mağaza"}];
+  const windows: CoverageWindow[] = stores.map(s => ({channel: s.channel, account: accounts[s.channel], syncedAt: now - 3_600_000,
+    from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false}));
+  const known = [pkg("trendyol", "2026-11-10", line("EV-207", 40, 1)), pkg("hepsiburada", "2026-12-01", line("EV-207", 20, 1))];
+  const card = {id: "1", sku: "EV-207", name: "Kupa", quantity: 10, unitCost: 22_000, leadDays: 10, replacementCost: 32_000};
+  const report = (shipments: Shipment[]) => salesLineReport({shipments, products: [], entries: [], commission: () => undefined}).rows;
+  // Yalnız bilinen 60 adet: 30 günde 2/gün, stok 10, tedarik 10 → hedef 34, öneri 24.
+  const clean = stockCoverage({rows: report(known), cards: [card], stores, windows, now});
+  assert.equal(clean.items[0].reorder!.quantity, 24);
+  // Aynı SKU'ya net adedi belirsiz bir satır eklenince (farklı kanal) kesin öneri yok; ayrıca sayılır.
+  const rows = report(known).concat({...report([pkg("trendyol", "2026-11-25", line("EV-207", 3, 1))])[0], units: null});
+  const mixed = stockCoverage({rows, cards: [card], stores, windows, now});
+  assert.ok(mixed.items[0].unknown > 0, "belirsiz satır sayıldı");
+  assert.equal(mixed.items[0].reorder, null);
+  assert.deepEqual(mixed.reorder, {count: 0, cost: BigInt(0), missingCost: 0, missingLead: 0, unknownRate: 1});
+  // Büyük tutar: adet × fiyat ve toplam güvenli tamsayı sınırını aşar, kuruşu kaybolmaz.
+  const big = Number.MAX_SAFE_INTEGER - 2, cards = [{...card, replacementCost: big}, {...card, id: "2", sku: "MT-1", replacementCost: big}];
+  const many = stockCoverage({rows: report([...known, pkg("hepsiburada", "2026-11-20", line("MT-1", 60, 1))]), cards, stores, windows, now});
+  assert.equal(many.items.find(i => i.sku === "EV-207")!.reorder!.cost, BigInt(24) * BigInt(big));
+  assert.equal(many.reorder.cost, BigInt(48) * BigInt(big));
+  assert.equal(many.reorder.cost.toString(), "432345564227567472");
 });
