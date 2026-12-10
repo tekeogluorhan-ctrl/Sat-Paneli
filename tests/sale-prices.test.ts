@@ -148,6 +148,26 @@ test("ölçüsüz kart: çelişen 55/43 inç tekliflerden fiyat seçilmez; 43 in
   assert.deepEqual([oneMixed.status, oneMixed.total], ["none", null]);
 });
 
+test("ölçüsüz kart: farklı paketteki ölçü geçerli tekli teklifi elemez", () => {
+  const termos = {...card, name: "Termos X123"};
+  const single = row(1, "Tekli Mağaza", "₺749,00", 749, "Ücretsiz kargo", "Termos X123 500 ml",
+    {link: "https://magaza.example/termos-x123-500"});
+  const set = row(2, "Set Mağazası", "₺599,00", 599, "Ücretsiz kargo", "Termos X123 350 ml 6'lı set");
+  const result = marketCheckOf(termos, run(code, "barcode", [set, single]));
+  assert.deepEqual([result.status, result.total, result.seller, result.link],
+    ["found", 74900, "Tekli Mağaza", "https://magaza.example/termos-x123-500"]);
+});
+
+test("ekran boyutu karşılaştırılıyorsa ölçüsüz ucuz teklif doğrulanmış teklifin önüne geçmez", () => {
+  const tv = {...card, name: "Televizyon T500"};
+  const sized = row(1, "Ölçülü Mağaza", "₺800,00", 800, "Ücretsiz kargo", "Televizyon T500 55 inç",
+    {link: "https://magaza.example/t500-55"});
+  const bare = row(2, "Ölçüsüz Mağaza", "₺599,00", 599, "Ücretsiz kargo", "Televizyon T500");
+  const result = marketCheckOf(tv, run(code, "barcode", [bare, sized]));
+  assert.deepEqual([result.status, result.total, result.seller, result.link],
+    ["found", 80000, "Ölçülü Mağaza", "https://magaza.example/t500-55"]);
+});
+
 // İnceleme 4873690780: özet ham sorgu taşımaz; satıcı adı ve bağlantı kişisel veri ve kimlik bilgisinden arındırılır.
 test("piyasa özetinde kişisel veri ve kimlik bilgisi saklanmaz", () => {
   const leaky = row(1, "Ayşe Yılmaz ayse.yilmaz@example.test 0532 123 45 67 www.ornek.example", "₺719,00", 719, "+₺30,00 kargo", card.name,

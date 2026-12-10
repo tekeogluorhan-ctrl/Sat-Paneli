@@ -569,6 +569,18 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
       for (const d of drafts) if (reasons.get(d) === null) { suggest(partQuery(types.get(d)!.head!)); reasons.set(d, "Parça türü seçilmedi"); }
     }
   }
+  const cardMeasures = card ? byDimension(measuresOf(card.name)) : null;
+  const productId = kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null;
+  const cardReference: MarketReference | null = card && cardMeasures ? {
+    storage: storageOf(card.name), measures: [...cardMeasures.values()].flat().map(m => m.text), pack: packOf(card.name),
+    condition: conditionOf(card.name), productId,
+  } : null;
+  // Kartın bilinen varyantıyla uyuşmayan teklif, kartta eksik olan ölçüyü belirlemek için kullanılamaz.
+  if (cardReference && cardMeasures) {
+    for (const d of drafts) {
+      if (reasons.get(d) === null) reasons.set(d, variantReason(d, cardReference) ?? cardMeasureReason(d, cardMeasures));
+    }
+  }
   // Sorguda olmayan ölçüler: aynı modelin teklifleri bir ölçüde çelişiyorsa (43/55/65 inç) ya da ekran 10 inç ve
   // üzeriyse (TV, monitör, dizüstü, tablet aynı adla farklı boyutta satılır) bu ölçüler varyanttır. Varyant ölçülerinin
   // hepsi tek değerle yazılmış teklifler aynı imzada toplanır; kaynakta gerçekten bulunan en kalabalık imza (eşitlikte
@@ -577,23 +589,21 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
   const matched = drafts.filter(d => reasons.get(d) === null);
   const measured = new Map(matched.map(d => [d, byDimension(measuresOf(d.title))]));
   const referenceMeasures = [...queryMeasures.values()].map(list => list[0].text);
-  const variantDims = [...new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))].filter(dim => !queryMeasures.has(dim) && dim !== "mm" &&
+  const variantDims = [...new Set(matched.flatMap(d => [...measured.get(d)!.keys()]))].filter(dim => !queryMeasures.has(dim) && !cardMeasures?.has(dim) && dim !== "mm" &&
     (new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key))).size > 1 ||
       (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(largeScreen)))))
     .sort((a, b) => Number(b === "inç") - Number(a === "inç") || a.localeCompare(b));
-  // Kart referansında varyant tekliflerin çoğunluğundan seçilmez; ölçüler aşağıda karta göre denetlenir.
-  const cardMeasures = card ? byDimension(measuresOf(card.name)) : null;
-  // Kart referansında, kartın adında yazmayan bir varyant ölçüsü tekliflerde çelişiyorsa (55 ve 43 inç) hangisinin
-  // kartın ürünü olduğu doğrulanamaz: o ölçüyü taşıyan hiçbir teklif kesin eşleşme sayılmaz. Tekliflerin hepsi aynı
-  // ölçüdeyse kabul edilir. Tek teklifte birden çok değer ("55 inç / 43 inç") de çelişki sayılır. Kartta yazan ölçü ayrıca
-  // denetlenir.
-  if (variantDims.length && cardMeasures) {
-    for (const dim of variantDims.filter(dim => !cardMeasures.has(dim))) {
+  if (cardReference) {
+    // Kartta yazmayan varyant ölçüsü uygun tekliflerde tek değerde birleşmeli. Ölçüsüz teklif o değeri doğrulamaz.
+    for (const dim of variantDims) {
       const keys = new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key)));
-      if (keys.size > 1) for (const d of matched) reasons.set(d, "Ölçü ürün kaydında yok; teklifler farklı ölçüde");
+      for (const d of matched) {
+        if (reasons.get(d)) continue;
+        if (keys.size > 1) reasons.set(d, "Ölçü ürün kaydında yok; teklifler farklı ölçüde");
+        else if (!measured.get(d)!.has(dim)) reasons.set(d, "Ölçü doğrulanamadı");
+      }
     }
-  }
-  if (variantDims.length && !card) {
+  } else if (variantDims.length) {
     const groups = new Map<string, { offers: Draft[]; measures: Measure[] }>();
     for (const d of matched) {
       const picked = variantDims.map(dim => measured.get(d)!.get(dim) ?? []);
@@ -612,21 +622,18 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     if (chosen) referenceMeasures.push(...chosen.measures.map(m => m.text));
   }
   const candidates = drafts.filter(d => reasons.get(d) === null);
-  const reference: MarketReference = card && cardMeasures ? {
-    storage: storageOf(card.name), measures: [...cardMeasures!.values()].flat().map(m => m.text), pack: packOf(card.name),
-    condition: conditionOf(card.name), productId: kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null,
-  } : {
+  const reference: MarketReference = cardReference ?? {
     storage: storageOf(query) ?? mostCommon(candidates.map(d => d.storage)) ?? null,
     measures: referenceMeasures,
     // Sorguda paket adedi yoksa tek adet karşılaştırılır; tek adet teklif yoksa en sık paket adedi.
     pack: /\d\s*['’]?\s*(li|lı|lu|lü|adet|paket)(?![\p{L}\p{N}])/iu.test(query) ? packOf(query)
       : candidates.some(d => d.pack === 1) ? 1 : mostCommon(candidates.map(d => d.pack)) ?? 1,
     condition: conditionOf(query),
-    productId: kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null,
+    productId,
   };
   const offers = drafts.map((d): MarketOffer => {
     // Önce model/barkod/ölçü gerekçesi; yoksa varyant (kapasite, paket, durum) denetlenir.
-    const reason = reasons.get(d) ?? (cardMeasures && cardMeasureReason(d, cardMeasures)) ?? variantReason(d, reference);
+    const reason = reasons.get(d) ?? variantReason(d, reference);
     const match: OfferMatch = reason ? "similar" : "exact";
     const group: OfferGroup = d.price === null ? "no-price" : match === "similar" ? "similar" : d.currency === null ? "unknown-currency"
       : d.currency !== marketCurrency ? "other-currency" : d.total === null ? "missing-shipping" : "verified";

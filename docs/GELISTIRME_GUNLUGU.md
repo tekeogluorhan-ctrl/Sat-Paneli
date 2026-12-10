@@ -929,3 +929,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Türkçe harf (4874559305): adres, iletişim ve yol sözcükleri `plainText` ile karşılaştırılır. "ATATÜRK MAHALLESİ, İSMET İNÖNÜ CADDESİ, DAİRE 4" atılır, "Örnek Mağaza" kalır. URL kodlu `/İLETİŞİM` yolu saklanmaz.
 - Şema: Değişiklik yok.
 - Dikkat / açık kalan: Ölçüsüz kartta teklifler tek ölçüde birleşiyorsa (ör. hepsi 55 inç) o ölçü kabul edilir.
+
+## 2026-12-10 · #98 ölçü karşılaştırması düzeltmesi · PR #99 · Yazan: ChatGPT
+- Kartın bilinen paket adedi, kapasitesi, ürün durumu ve ölçüleri doğrulanmadan teklif, kartta eksik olan varyant ölçüsünü belirlemek için kullanılmaz. Ölçüsü yazılmamış tekli termos kartında farklı boydaki altılı set, ₺749'luk tekli teklifi elemez.
+- Ekran boyutu varyant ölçüsü olduğunda, boyutu yazılmamış teklif en düşük özet fiyatına alınmaz. Uygun teklifler farklı ekran boyutlarına işaret ediyorsa ölçüsüz kartta doğrulanmış fiyat oluşmaz. Genel Piyasa Analizi aynı referans kuralını kullanır.
+- Şema değişikliği yok.
