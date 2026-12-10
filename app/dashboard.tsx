@@ -138,7 +138,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     !signedIn?{status:"unavailable",message:"Stok yeterliliği için oturum açın."}:
     coverageHistory.status==="error"?{status:"error",message:coverageHistory.message}:
     coverageHistory.status!=="ready"?{status:"loading"}:
-    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now})};
+    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now,partial:coverageHistory.partial})};
   const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
   // Bugün yapılacaklar kuralları (#72): Genel bakışta vade ve giderler salt okunur okunur; nakit tahmini için geçmiş vade
   // kadar geriden ayrıca okunur. Okunamayan kaynağın maddesi gösterilmez.

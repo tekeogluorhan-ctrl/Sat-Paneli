@@ -976,6 +976,10 @@ async function run(label, options) {
     tag + "Kanallar'da seçilen USD İadeler'de korunur");
   await periodSelect.selectOption("last-month");
   log(await hashNow() === "#yonetim/iadeler?donem=gecen-ay&para=USD", tag + "İadeler'de Geçen ay → adres donem=gecen-ay&para=USD");
+  // #69 inceleme 7579082598: dönemde USD satırı olmasa da ekran USD kalır (TRY'ye düşmez); boşsa bunu yazar.
+  const usdEmpty = await page.locator("[data-currency-empty]").count();
+  log(await currencySelect.inputValue() === "USD" && (await page.locator("[data-currency-empty]").first().textContent().then(t => t ?? "", () => "")).includes("USD") === (usdEmpty > 0),
+    tag + "#69 İadeler Geçen ay: para birimi USD kalır" + (usdEmpty ? " (USD satırı yok uyarısı)" : ""));
   await pickView("Kanallar");
   log(await periodSelect.inputValue() === "last-month", tag + "Kanallar aynı dönemi (Geçen ay) gösterir");
   await pickView("Dönemler");
