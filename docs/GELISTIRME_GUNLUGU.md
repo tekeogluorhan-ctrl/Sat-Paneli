@@ -521,3 +521,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Claude Code eklentileri (#96)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Uygulama koduna dokunmaz; #60–#95 yığınından bağımsızdır, main'den açıldı. `typescript-lsp` için dil sunucusu ayrıca kurulmalı; Cloudflare girişi kullanıcıya ait.
+
+## 2026-12-10 · #96 PR #97 inceleme düzeltmesi: temiz profil için kurulum komutu · PR #97 · Yazan: Claude
+- Ne değişti:
+  - Bulgu doğrulandı: temiz profilde (`HOME` boş dizin, Claude Code 2.1.341) `claude plugin list` beş eklentinin hiçbirini göstermiyor; `enabledPlugins` indirme yapmıyor.
+  - `scripts/claude-plugins.sh` + `npm run claude:plugins`: beş eklentiyi `--scope project` ile kurar ve listeyi denetler. Yeni temiz profilde çalıştırıldı: beşi "Scope: project · enabled".
+  - `MIMARI.md`: her klonda bir defalık kurulum, beklenen liste çıktısı, otomatik kurulum olmadığı ve bulutta Cloudflare MCP'nin ağ izni olmadan bağlanamadığı.
+- Şema: Değişiklik yok

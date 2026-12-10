@@ -7,6 +7,7 @@
   },
   "scripts": {
     "install:ci": "node scripts/install-ci.mjs",
+    "claude:plugins": "bash scripts/claude-plugins.sh",
     "dev": "node scripts/run-framework.mjs dev",
     "build": "node scripts/run-framework.mjs build",
     "build:demo": "vite build --config vite.demo.config.ts",

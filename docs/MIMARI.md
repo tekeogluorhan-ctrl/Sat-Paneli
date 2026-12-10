@@ -237,3 +237,18 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - `.claude/settings.json` projede açılan her Claude Code oturumu için beş eklentiyi etkinleştirir (yerleşik `anthropic-plugin-directory` pazarı): `pr-review-toolkit` (PR öncesi inceleme), `typescript-lsp` (kod zekâsı), `frontend-design` (arayüz/UX), `security-guidance` (düzenlemede güvenlik ve gömülü anahtar uyarısı), `cloudflare` (Worker, D1, wrangler rehberliği).
 - Dosya yalnız `enabledPlugins` içerir: sır, ortam değişkeni, izin kuralı veya kanca yazılmaz. Kişisel ayarlar `.claude/settings.local.json`'da kalır (depoya girmez).
 - `typescript-lsp`, PATH'te `typescript-language-server` ister (`npm install -g typescript-language-server typescript`). Cloudflare bağlantısı her kullanıcının kendi hesabıyla girişini ister; anahtar depoya yazılmaz.
+- **Ayar indirme yapmaz (#96 inceleme 7579080493):** `enabledPlugins` yalnız etkinleştirir. Temiz profilde (`claude plugin list`) beş eklentinin hiçbiri görünmez. Her klonda bir defa kurulum gerekir:
+  ```
+  npm run claude:plugins        # = bash scripts/claude-plugins.sh
+  ```
+  Betik beşini `claude plugin install <ad>@anthropic-plugin-directory --scope project` ile kurar (pazar yerleşik; `marketplace add` gerekmez), tekrar çalıştırmak zararsızdır ve sonunda listeyi denetler. Beklenen `claude plugin list` çıktısı (sürümler değişebilir):
+  ```
+  Installed plugins:
+    > cloudflare@anthropic-plugin-directory          Scope: project   Status: √ enabled
+    > frontend-design@anthropic-plugin-directory     Scope: project   Status: √ enabled
+    > pr-review-toolkit@anthropic-plugin-directory   Scope: project   Status: √ enabled
+    > security-guidance@anthropic-plugin-directory   Scope: project   Status: √ enabled
+    > typescript-lsp@anthropic-plugin-directory      Scope: project   Status: √ enabled
+  ```
+- Otomatik kurulum yoktur: depoya kanca (hook) veya kurulum betiğini kendiliğinden çalıştıran ayar eklenmez; kurulum her geliştiricinin bilinçli tek komutudur.
+- Bulut oturumu: eklentiler kurulur, ancak `cloudflare` eklentisinin MCP sunucusu ortamın ağ izin listesinde olmadığı için bağlanamaz (vekil 403). Rehber becerileri çalışır; MCP araçları için ortamın ağ ayarına Cloudflare MCP alanı eklenmelidir (operatör adımı).
