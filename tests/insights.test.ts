@@ -478,7 +478,7 @@ test("#58 nakit tahmini: Trendyol 28 gün vadeyle ₺805, Aralık kirası ilk ha
   const hb = f.stores.find(s => s.channel === "hepsiburada")!, ty = f.stores.find(s => s.channel === "trendyol")!;
   assert.deepEqual([hb.days, hb.amount, hb.lines], [null, 0, 0]);
   assert.deepEqual([ty.days, ty.amount, ty.lines, ty.unknown], [28, 305_500, 2, {lines: 1, sales: 90_000}]);
-  assert.deepEqual(f.unknown, {lines: 1, sales: 90_000});
+  assert.deepEqual({lines: f.unknown.lines, sales: f.unknown.sales, keys: f.unknown.keys.length}, {lines: 1, sales: 90_000, keys: 1});
   assert.equal(f.lookback, 28);
   // USD ayrı: 24 Kasım + 7 = 1 Aralık haftası $50 − $5; Aralık USD gideri aynı haftada.
   const u = cashForecast({rows, terms, expenses, stores, currency: "USD", now: today});
@@ -834,4 +834,40 @@ test("#74 veri tamlığı: aşağı yuvarlama, %100 yalnız eksik yokken, satır
   assert.deepEqual(completeness(0, 5), {percent: 0, missing: 5});
   assert.deepEqual(completeness(14, 15), {percent: 93, missing: 1});
   assert.equal(completeness(0, 0), null);
+});
+
+import { keyReach } from "../lib/commerce/insights";
+
+test("#74 inceleme 7580735314: Nakit rozeti ve Tamamla aynı satırlar; farklı vadeli iki mağaza", () => {
+  const today = Date.parse("2026-12-05T15:00:00+03:00");
+  const stores = [{channel: "trendyol" as const, account: accounts.trendyol}, {channel: "hepsiburada" as const, account: accounts.hepsiburada}];
+  const terms: PayoutTerm[] = [{channel: "trendyol", account: accounts.trendyol, days: 5, revision: "r", updatedAt: 0},
+    {channel: "hepsiburada", account: accounts.hepsiburada, days: 30, revision: "r", updatedAt: 0}];
+  const report = (shipments: Shipment[]) => salesLineReport({shipments, products: [], entries: [], commission: () => undefined}).rows;
+  // Satırları istenen eksiklerle kur: tam satır (alış maliyeti dahil hepsi bilinir), yalnız alış maliyeti eksik, komisyon eksik.
+  const known = {cost: 1_000, commission: 1_000, shipping: 500};
+  const make = (s: Shipment, missing: Partial<Record<"cost" | "commission" | "shipping", null>>) => {
+    const r = report([s])[0], v = {...known, ...missing};
+    return {...r, cost: v.cost, unitCost: v.cost, commission: v.commission, shipping: v.shipping,
+      profit: v.cost === null || v.commission === null || v.shipping === null ? null : r.sales! - v.cost - v.commission - v.shipping};
+  };
+  // Trendyol 5 gün: 20 gün önceki sipariş yalnız alış maliyeti eksik → ödemesi geçti, geriye bakışta kalsa da tahsilat eksiği değil.
+  const tyOld = make(pkg("trendyol", "2026-11-15", line("A", 1, 10_000)), {cost: null});
+  // Trendyol 5 gün: dünkü siparişin komisyonu eksik → ödemesi bu hafta, tahsilatı hesaplanamaz.
+  const tyNew = make(pkg("trendyol", "2026-12-04", line("B", 1, 10_000)), {commission: null});
+  // Hepsiburada 30 gün: 20 gün önceki siparişin kargosu eksik → ödemesi pencerede, tahsilatı hesaplanamaz; tabloda yok (arşiv).
+  const hbOld = make(pkg("hepsiburada", "2026-11-15", line("C", 1, 10_000)), {shipping: null});
+  // Hepsiburada 30 gün: tam satır.
+  const hbOk = make(pkg("hepsiburada", "2026-11-20", line("D", 1, 10_000)), {});
+  const f = cashForecast({rows: [tyOld, tyNew, hbOld, hbOk], terms, expenses: [], stores, currency: "TRY", now: today});
+  assert.equal(f.lookback, 30, "geriye bakış en uzun vadeye göre: Trendyol'un eski satırı da bu aralıkta");
+  assert.deepEqual(new Set(f.unknown.keys), new Set([tyNew.key, hbOld.key]), "rozet kümesi: tahsilatı hesaplanamayanlar");
+  assert.equal(f.unknown.lines, f.unknown.keys.length);
+  assert.ok(!f.unknown.keys.includes(tyOld.key), "yalnız alış maliyeti eksik ve ödemesi geçmiş satır sayılmaz");
+  // Satış satırları son 14 günü içerir: tyNew (eksik gider süzgecinde), tyOld yok, hbOld yok (arşiv).
+  const table = new Set([tyNew.key, hbOk.key]), fixable = new Set([tyNew.key]);
+  const reach = keyReach(f.unknown.keys, table, fixable);
+  assert.deepEqual(reach, {keys: [tyNew.key], reachable: 1, older: 1});
+  // Eski hesap (lineReach) geriye bakışın bütün kâr eksiklerini sayardı; yeni küme tyOld'u içermez.
+  assert.equal(reach.keys.includes(tyOld.key), false);
 });
