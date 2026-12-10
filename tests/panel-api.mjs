@@ -838,7 +838,8 @@ try {
     const late=await slow;
     assert.equal(late.status,200);
     assert.equal(late.result.check.seller,"Yeni Mağaza","geç gelen eski yanıt yeni kontrolü ezmez");
-    assert.equal((await market(seller)).result.checks[0].seller,"Yeni Mağaza");
+    assert.equal((await market(seller)).result.checks.find(c=>c.productId===card.id).seller,"Yeni Mağaza");
+    assert.equal((await market(seller)).result.checks.find(c=>c.productId===plain.id).total,74900,"diğer kart değişmez");
   }
 
   console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98)");
