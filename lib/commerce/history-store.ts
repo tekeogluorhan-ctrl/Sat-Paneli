@@ -15,6 +15,13 @@ export const historyLimit = 5000;
 export const historyMaxDays = 400;
 export type HistoryWindow = {channel: Channel; account: string; syncedAt: number; from: number; partial: boolean};
 
+/**
+ * Aktarımın sipariş kapsamı eksik mi (#52 inceleme 7580734923)? Genel `partial` veya sipariş bayrağı `stockOrdersPartial`
+ * (ör. n11'de tarihi olmayan paket atlandı) kapsamı kısmi yapar. Bayrağı olmayan eski anlık görüntülerde yalnız `partial`.
+ * Arşiv penceresi ve son aktarım penceresi bu tek kuralı kullanır.
+ */
+export const ordersPartial = (s: {partial: boolean; stockOrdersPartial?: boolean}) => s.partial || s.stockOrdersPartial === true;
+
 const current = (owner: string, channel: Channel, account: string, revision: string) => sql`EXISTS (
   SELECT 1 FROM channels WHERE owner=${owner} AND channel=${channel} AND label=${account} AND revision=${revision})`;
 
@@ -23,7 +30,7 @@ const current = (owner: string, channel: Channel, account: string, revision: str
  * Yeni aktarım aynı paketin önceki kaydının yerine geçer; aktarımda olmayan eski paket son bilinen hâliyle kalır.
  */
 export function archiveOrders(db: Db, owner: string, channel: Channel, account: string, revision: string,
-  snapshot: {orders: Order[]; partial: boolean}, syncedAt: number) {
+  snapshot: {orders: Order[]; partial: boolean; stockOrdersPartial?: boolean}, syncedAt: number) {
   const orders = snapshot.orders.map(order => { const copy = {...order}; delete copy.account; return copy; });
   const statements = [];
   // `db.insert(...).select(sql)` D1 batch'ine eklenebilir (ham `db.run` eklenemez). Sütun sırası tablo tanımıyla aynıdır.
@@ -39,7 +46,7 @@ export function archiveOrders(db: Db, owner: string, channel: Channel, account: 
     }));
   }
   statements.push(db.insert(orderHistoryWindows).select(sql`
-    SELECT ${owner},${channel},${account},${syncedAt},${since(syncedAt, 14)},${snapshot.partial ? 1 : 0}
+    SELECT ${owner},${channel},${account},${syncedAt},${since(syncedAt, 14)},${ordersPartial(snapshot) ? 1 : 0}
     WHERE ${current(owner, channel, account, revision)}`).onConflictDoNothing());
   return statements;
 }
@@ -81,7 +88,7 @@ export function mergeHistory(rows: HistoryRow[], windows: HistoryWindow[], store
   }
   const merged = [...byKey.values()].sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const snapshotWindows: HistoryWindow[] = stores.filter(s => s.syncedAt > 0)
-    .map(s => ({channel: s.channel, account: s.label, syncedAt: s.syncedAt, from: since(s.syncedAt, 14), partial: s.partial}));
+    .map(s => ({channel: s.channel, account: s.label, syncedAt: s.syncedAt, from: since(s.syncedAt, 14), partial: ordersPartial(s)}));
   return {
     orders: merged.slice(0, historyLimit),
     windows: [...windows.filter(w => connected.has(JSON.stringify([w.channel, w.account]))), ...snapshotWindows],

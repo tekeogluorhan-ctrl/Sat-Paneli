@@ -7,7 +7,7 @@ import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/co
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { productTabFromHash, siteName, viewFromLocation, type ProductTab } from "@/lib/site-name";
 import { ProductTabs } from "./product-tabs";
-import type { SaveSupply } from "./supply-dialog";
+import { writtenRevision, type SaveSupply } from "./supply-dialog";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
 import { Cockpit, type CockpitFinance, type CockpitTarget } from "./cockpit";
@@ -262,12 +262,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
    * Tedarik bilgisi (#86): tek komut; revizyonu pencere verir (açılış veya önceki adımın yanıtı), en yeni kart revizyonu
    * kullanılmaz (#86 inceleme 7579081739). Sıralama ve yeniden deneme `writeSupply` içinde.
    */
-  const saveSupply:SaveSupply=async command=>{
-    const {panel}=await saveDirectPanel(command);
-    const card=panel.products.find(p=>p.id===command.id);
-    if(!card)throw new Error("Ürün kaydı bulunamadı. Sayfayı yenileyin.");
-    return card.revision;
-  };
+  const saveSupply:SaveSupply=async command=>writtenRevision(await saveDirectPanel(command));
   async function saveDirectPanel(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");
     lock.current=true;
@@ -280,7 +275,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
       setDirect(reply.panel);setDirectProblem("");setNow(Math.max(Date.now(),order?.at??0));
-      return {panel:reply.panel,saleId:reply.saleId};
+      return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision};
     }finally{lock.current=false;}
   }
   const dated=page==="siparisler"||page==="ozet";

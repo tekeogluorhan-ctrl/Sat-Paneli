@@ -51,3 +51,40 @@ test("#74 inceleme: eksik satırları yalnız arşivde olan dönem → Tamamla y
   // Başka para birimi kapsam dışı.
   assert.deepEqual(lineReach(history, autumn, "USD", keys), {reachable: 0, older: 0});
 });
+
+import { SalesLines } from "../app/management/sales-lines";
+
+test("#74 inceleme 7580735314: Tamamla'nın açtığı Satış satırları yalnız rozetteki kimlikleri gösterir", () => {
+  const shipments = [pkg("k1", "2026-12-01", [line("1", "EV-1")]), pkg("k2", "2026-12-02", [line("2", "EV-2")]), pkg("k3", "2026-12-03", [line("3", "EV-3")])];
+  const input = {shipments, products: [], entries: [], commission: () => undefined};
+  const keys = report(shipments).map(r => r.key);
+  const html = (only?: string[]) => renderToStaticMarkup(createElement(SalesLines, {input, now: Date.parse("2026-12-05T12:00:00+03:00"), warnings: [],
+    onOpen: () => {}, initial: {start: "2026-11-01", end: "2026-12-05", currency: "TRY", focus: "all", keys: only, keysLabel: "Nakit tahmininde tahsilatı hesaplanamayan satırlar"}}));
+  const shown = (h: string) => ["EV-1", "EV-2", "EV-3"].filter(s => h.includes(">" + s + "<"));
+  const some = html([keys[1]]);
+  assert.match(some, /Nakit tahmininde tahsilatı hesaplanamayan satırlar: 1 satır gösteriliyor/);
+  assert.deepEqual(shown(some), ["EV-2"]);
+  assert.deepEqual(shown(html()), ["EV-1", "EV-2", "EV-3"], "kimlik verilmezse süzgeç yok");
+});
+
+import { keyReach, unionCompleteness } from "../lib/commerce/insights";
+
+test("#87 inceleme 7580736172: Dönemler rozeti ve Tamamla iki dönemin birleşimindeki benzersiz satırlar", () => {
+  const rows = report([pkg("n02", "2026-11-02", [line("1", "EV-1")]), pkg("n15", "2026-11-15", [line("2", "EV-2")]),
+    pkg("n25", "2026-11-25", [line("3", "EV-3")]), pkg("d02", "2026-12-02", [line("4", "EV-4")])]);
+  const key = (sku: string) => rows.find(r => r.line.sku === sku)!.key;
+  const table = new Set(rows.map(r => r.key)), fixable = new Set(rows.map(r => r.key));
+  // Ayrık özel tarihler: Bu dönem 1–4 Aralık, önceki dönem 1–4 Kasım. Aradaki 15 ve 25 Kasım satırları alınmaz.
+  const apart = unionCompleteness(rows, [periodOf("2026-12-01", "2026-12-04"), periodOf("2026-11-01", "2026-11-04")], "TRY");
+  assert.deepEqual([apart.total, apart.known], [2, 0]);
+  assert.deepEqual(new Set(apart.missing), new Set([key("EV-4"), key("EV-1")]));
+  assert.deepEqual(keyReach(apart.missing, table, fixable).reachable, 2);
+  // Örtüşen özel tarihler: Bu dönem 20 Kasım – 4 Aralık, önceki dönem 10–30 Kasım. 25 Kasım iki dönemde; bir kez sayılır.
+  const overlap = unionCompleteness(rows, [periodOf("2026-11-20", "2026-12-04"), periodOf("2026-11-10", "2026-11-30")], "TRY");
+  assert.deepEqual([overlap.total, overlap.missing.length], [3, 3]);
+  assert.deepEqual(new Set(overlap.missing), new Set([key("EV-2"), key("EV-3"), key("EV-4")]));
+  assert.equal(keyReach([...overlap.missing, key("EV-3")], table, fixable).reachable, 3, "tekrar eden kimlik bir kez");
+  // Rozet metni birleşimden: "3 satır eksik · Tamamla (…)" yerine eski satır yoksa sade Tamamla, 3 satır.
+  const html = render({known: overlap.known, total: overlap.total, onComplete: () => {}, reach: keyReach(overlap.missing, table, fixable)});
+  assert.match(html, /3 satır eksik/);
+});

@@ -86,20 +86,26 @@ export async function setDirectProductCost(owner:string,id:string,revision:strin
 }
 
 /** Tedarik süresi (#71): revizyonlu; adet, maliyet ve satışlar değişmez, stok senkronu tetiklenmez. */
-export async function setLeadTime(owner:string,id:string,revision:string,leadDays:number|null) {
+/** Tedarik süresi (#71): revizyonlu. Bu güncellemenin ürettiği revizyonu döner (UPDATE … RETURNING; #86 inceleme 7580735789). */
+export async function setLeadTime(owner:string,id:string,revision:string,leadDays:number|null):Promise<string> {
   const changed=await getDb().update(directProducts).set({leadDays,revision:crypto.randomUUID()})
     .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
-    .returning({id:directProducts.id}).get();
+    .returning({revision:directProducts.revision}).get();
   if(!changed)throw new PanelError("Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin.",409);
+  return changed.revision;
 }
 
-/** Güncel tedarik fiyatı (#56): revizyonlu; adet, kayıtlı maliyet ve satışlar değişmez. */
-export async function setReplacementCost(owner:string,id:string,revision:string,replacementCost:number|null) {
+/**
+ * Güncel tedarik fiyatı (#56): revizyonlu; adet, kayıtlı maliyet ve satışlar değişmez. Bu güncellemenin ürettiği revizyonu
+ * döner (UPDATE … RETURNING): sonraki panel okumasına başka oturumun yazması girse de istemci kendi yazmasının revizyonunu alır.
+ */
+export async function setReplacementCost(owner:string,id:string,revision:string,replacementCost:number|null):Promise<string> {
   const changed=await getDb().update(directProducts)
     .set({replacementCost,replacementAt:replacementCost===null?null:Date.now(),revision:crypto.randomUUID()})
     .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
-    .returning({id:directProducts.id}).get();
+    .returning({revision:directProducts.revision}).get();
   if(!changed)throw new PanelError("Ürün kaydı değişti veya bulunamadı. Güncel tedarik fiyatını kontrol edip yeniden kaydedin.",409);
+  return changed.revision;
 }
 
 export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {

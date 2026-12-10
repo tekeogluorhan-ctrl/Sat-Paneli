@@ -72,7 +72,9 @@ const columns = ["Fatura no", "Sipariş no", "Satış tarihi", "Kargo takip no",
 const numeric = new Set(["Net adet", "Birim satış", "Net satış tutarı", "Birim alış", "Toplam alış maliyeti", "Komisyon", "Satıcı kargo gideri", "Net kâr/zarar"]);
 
 /** Kokpitten (#46) açılışta taşınan filtre: aynı dönem (Türkiye saati), para birimi, varsa mağaza ve satır kapsamı. */
-export type SalesLinesInitial = {start: string; end: string; currency: string; store?: string; focus: SalesLineFocus};
+export type SalesLinesInitial = {start: string; end: string; currency: string; store?: string; focus: SalesLineFocus;
+  /** Yalnız bu satır kimlikleri (#74 inceleme): rozetten açılan liste rozetin saydığı satırlarla aynıdır; kaldırılabilir. */
+  keys?: string[]; keysLabel?: string};
 
 export function SalesLines({input, now, warnings, onOpen, onEdit, initial, blocked, demo = false}: {
   input: SalesLineInput; now: number; warnings: string[]; onOpen: (shipment: Shipment) => void;
@@ -89,6 +91,7 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
   const [chosen, setCurrency] = useState(initial?.currency ?? "TRY"), [status, setStatus] = useState<Status | "all">("all");
   const [focus, setFocus] = useState<SalesLineFocus>(initial?.focus ?? "all");
   const [query, setQuery] = useState(""), [page, setPage] = useState(1);
+  const [only, setOnly] = useState<ReadonlySet<string> | null>(initial?.keys ? new Set(initial.keys) : null);
   const shipments = input.shipments;
   // Kokpitten taşınan para birimi, o birimde satır olmasa da seçenekte kalır (boş sonuç gösterilir).
   const codes = [...new Set([...shipments.map(s => s.currency), ...(initial ? [initial.currency] : [])])].sort();
@@ -100,7 +103,8 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
   const range = salesLineRange(start, end);
   const validDates = Number.isFinite(range.start) && Number.isFinite(range.end) && range.start < range.end;
   // Kokpitle aynı sıra: kargo payı hesaplanmış satırlar → dönem/para birimi/mağaza filtresi → satır kapsamı. Toplam sayfalamadan önce.
-  const filtered = validDates ? focusSalesLines(filterSalesLines(report.rows, {...range, channel, store: account, currency, status, query}), focus) : [];
+  const filtered = validDates ? focusSalesLines(filterSalesLines(report.rows, {...range, channel, store: account, currency, status, query}), focus)
+    .filter(r => !only || only.has(r.key)) : [];
   const totals = salesLineTotals(filtered);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize)), current = Math.min(page, pages);
   const visible = filtered.slice((current - 1) * pageSize, current * pageSize);
@@ -157,6 +161,8 @@ export function SalesLines({input, now, warnings, onOpen, onEdit, initial, block
     {notes.length > 0 && <div className="notice warning sales-lines-coverage" role="status"><CircleAlert size={17} aria-hidden="true"/>
       <div>{notes.length === 1 ? <p>{notes[0]}</p> : <ul>{notes.map(n => <li key={n}>{n}</li>)}</ul>}</div>
       <a className="btn subtle" href="#kanallar"><RefreshCw size={15} aria-hidden="true"/> Mağaza verilerini yenile</a></div>}
+    {only && <p className="notice info sales-lines-keys" data-keys={only.size}>{initial?.keysLabel ?? "Seçili satırlar"}: {countText(only.size)} satır gösteriliyor.
+      {" "}<button type="button" className="text-btn" onClick={() => { setOnly(null); reset(); }}>Süzgeci kaldır</button></p>}
     <HowCalculated><p className="sales-lines-legend">Kargo payı ve kâr paket genelinde bir kez hesaplanır; filtre ve sayfa değiştirmez. <span className="sales-line-badge">Tahmini</span> komisyon orandan hesaplandı. Bilinmeyen tutar “—”.</p></HowCalculated>
     {blocked ? <div className="sales-lines-blocked">{blocked}</div> : filtered.length ? <>
       <div className="sales-lines-scroll"><table className="sales-lines-table" aria-label="Satış satırları tablosu">

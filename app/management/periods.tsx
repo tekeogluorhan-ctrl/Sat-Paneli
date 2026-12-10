@@ -11,7 +11,7 @@ import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import {
-  comparePeriods, lineReach, periodCoverage, periodPresets, periodText, presetPeriods,
+  comparePeriods, keyReach, periodCoverage, unionCompleteness, periodPresets, periodText, presetPeriods,
   type Change, type Period, type PeriodCoverage, type PeriodSummary,
 } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
@@ -23,9 +23,8 @@ const coverageText = (c: PeriodCoverage) => c.status === "full" ? "Tam geçmiş"
   "Kısmi geçmiş · " + countText(c.missingDays) + " mağaza-gün eksik";
 
 /** İki dönemin rozeti tek (#87); ulaşılabilir ve eski satırlar iki dönemden toplanır (#74 inceleme). */
-const sumReach = (a: {reachable: number; older: number}, b: {reachable: number; older: number}) => ({reachable: a.reachable + b.reachable, older: a.older + b.older});
 
-export default function Periods({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
+export default function Periods({connections, direct, now, demo, scope, onScope, onLines, lineKeys, fixableKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
@@ -33,6 +32,8 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
   onLines?: (initial: SalesLinesInitial) => void;
   /** Satış satırları tablosundaki satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
   lineKeys?: ReadonlySet<string>;
+  /** Satış satırlarında eksik gider süzgecine giren satır anahtarları. */
+  fixableKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   // Bu dönem (a) ortak seçimdir (#69); özel tarihte önceki dönem (b) varsayılan olarak hemen önceki eş uzunlukta dönemdir ve burada değiştirilebilir.
@@ -55,6 +56,8 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
   const rows = ready?.report.rows ?? null;
   // React Compiler bileşeni kendisi önbelleğe alır; elle useMemo kullanılmaz.
   const comparison = rows && periods ? comparePeriods(rows, periods.a, periods.b, currency) : null;
+  const union = rows && periods ? unionCompleteness(rows, [periods.a, periods.b], currency) : null;
+  const unionReach = union && lineKeys && fixableKeys ? keyReach(union.missing, lineKeys, fixableKeys) : null;
   const coverage = ready && periods ? {a: periodCoverage(periods.a, connections, ready.windows, now), b: periodCoverage(periods.b, connections, ready.windows, now)} : null;
   const first = ready && ready.windows.length ? Math.min(...ready.windows.map(w => w.from)) : null;
   const value = (n: number | null) => n === null ? "—" : (n < 0 ? "−" : "") + money(Math.abs(n), currency);
@@ -136,9 +139,11 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
         {(coverage.a.status !== "full" || coverage.b.status !== "full") && <p className="insight-coverage">
           {coverage.a.status !== "full" && <span><b>Bu dönem:</b> {coverageText(coverage.a)}</span>}
           {coverage.b.status !== "full" && <span><b>Önceki dönem:</b> {coverageText(coverage.b)}</span>}</p>}
-        {periods && <Completeness known={comparison.a.profit.known + comparison.b.profit.known} total={comparison.a.lines + comparison.b.lines}
-          onComplete={onLines ? () => onLines({...periodText({start: Math.min(periods.a.start, periods.b.start), end: Math.max(periods.a.end, periods.b.end)}), currency, focus: "missing"}) : undefined}
-          reach={rows && lineKeys ? sumReach(lineReach(rows, periods.a, currency, lineKeys), lineReach(rows, periods.b, currency, lineKeys)) : null}/>}
+        {/* Tek rozet (#87); sayı ve "Tamamla" iki dönemin birleşimindeki benzersiz satırlardan (#87 inceleme 7580736172). */}
+        {periods && union && <Completeness known={union.known} total={union.total}
+          onComplete={onLines && span && (!unionReach || unionReach.reachable) ? () => onLines({...periodText(span), currency, focus: "all",
+            keys: unionReach?.keys ?? union.missing, keysLabel: "Seçili iki dönemin eksik gideri olan satırları"}) : undefined}
+          reach={unionReach}/>}
         {table(metrics)}
         <details className="insight-breakdown"><summary>Maliyet dökümü</summary>{table(breakdown, "Maliyet dökümü")}</details>
         <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Kâr yalnız maliyeti, kargosu ve komisyonu bilinen satırlardan hesaplanır; bilinmeyen tutar sıfır sayılmaz.</p></HowCalculated>

@@ -631,7 +631,11 @@ export type CashForecast = {
   /** Vadesi girilmiş en uzun süre: geçmiş bu kadar gün geriden okunmalıdır. */
   lookback: number;
   weeks: CashWeek[]; stores: CashStore[];
-  unknown: {lines: number; sales: number};
+  /**
+   * Ödeme günü pencereye düşen ve tahsilatı hesaplanamayan satırlar; `keys` bu satırların kimlikleri (#74 inceleme 7580735314).
+   * Rozet ve "Tamamla" bu kümeyi esas alır; yalnız alış maliyeti eksik veya ödemesi geçmiş satır bu kümede değildir.
+   */
+  unknown: {lines: number; sales: number; keys: string[]};
   /** Başlangıcı bugünden önce olan bu ayın giderleri: gerçekleşmiş sayılır, tahmine girmez. */
   pastExpenses: number;
   collections: number; expenses: number; net: number;
@@ -695,7 +699,7 @@ export function cashForecast({rows, terms, expenses, stores, currency, now, wind
     days: termOf.get(storeKey(s.channel, s.account)) ?? null, amount: 0, lines: 0, unknown: {lines: 0, sales: 0}}))
     .sort((a, b) => a.channel.localeCompare(b.channel) || a.account.localeCompare(b.account, "tr"));
   const byKey = new Map(cash.map(s => [s.key, s]));
-  const unknown = {lines: 0, sales: 0};
+  const unknown = {lines: 0, sales: 0, keys: [] as string[]};
   for (const r of focusSalesLines(rows.filter(x => x.shipment.currency === currency), "coverage")) {
     if (r.state === "returned" || r.shipment.channel === "manual") continue;
     const store = byKey.get(storeKey(r.shipment.channel, r.shipment.account));
@@ -703,7 +707,7 @@ export function cashForecast({rows, terms, expenses, stores, currency, now, wind
     const week = weekOf(startOfDay(r.shipment.at) + store.days * day);
     if (!week) continue;
     if (r.sales === null || r.commission === null || r.shipping === null) {
-      store.unknown.lines++; unknown.lines++;
+      store.unknown.lines++; unknown.lines++; unknown.keys.push(r.key);
       if (r.sales !== null) { store.unknown.sales += r.sales; unknown.sales += r.sales; }
       continue;
     }
@@ -829,6 +833,26 @@ export function lineReach(rows: SalesLineRow[], period: Period, currency: string
   const missing = focusSalesLines(rows.filter(r => r.shipment.currency === currency && r.shipment.at >= period.start && r.shipment.at < period.end), "missing");
   const reachable = missing.filter(r => keys.has(r.key)).length;
   return {reachable, older: missing.length - reachable};
+}
+/**
+ * Belirli satır kimliklerinden Satış satırlarında düzeltilebilenler ve tabloda olmayanlar (#74 inceleme 7580735314, #87 inceleme).
+ * `table`: tablodaki bütün satır anahtarları; `fixable`: tabloda eksik gider süzgecine giren satırlar. Kimlikler tekilleştirilir.
+ */
+export function keyReach(keys: Iterable<string>, table: ReadonlySet<string>, fixable: ReadonlySet<string>) {
+  const unique = [...new Set(keys)];
+  const reachable = unique.filter(k => fixable.has(k));
+  return {keys: reachable, reachable: reachable.length, older: unique.filter(k => !table.has(k)).length};
+}
+/**
+ * Birden çok dönemin birleşimindeki benzersiz satırların kâr tamlığı (#87 inceleme 7580736172). Dönemler ayrıksa aradaki
+ * günlerin satırı alınmaz; örtüşüyorsa aynı satır bir kez sayılır. `missing`: eksik gider süzgecine giren satır kimlikleri.
+ */
+export function unionCompleteness(rows: SalesLineRow[], periods: Period[], currency: string) {
+  const inAny = (at: number) => periods.some(p => at >= p.start && at < p.end);
+  const byKey = new Map(focusSalesLines(rows.filter(r => r.shipment.currency === currency && inAny(r.shipment.at)), "coverage").map(r => [r.key, r]));
+  const unique = [...byKey.values()];
+  return {total: unique.length, known: unique.filter(r => r.profit !== null).length,
+    missing: focusSalesLines(unique, "missing").map(r => r.key)};
 }
 export function completeness(known: number, total: number): {percent: number; missing: number} | null {
   if (total <= 0) return null;
