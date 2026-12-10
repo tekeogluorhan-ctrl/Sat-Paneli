@@ -319,6 +319,41 @@ async function run(label, options) {
   await h1("urunler").waitFor();
   await coverage.waitFor();
   log(await coverage.isVisible(), tag + "Tükenmek üzere → Ürünler ve stok · Stok yeterliliği");
+  // Bugün yapılacaklar kuralları (#72): Stok yeterliliği ve İadeler sonuçları, öncelik sırasıyla en çok üç madde. Örnek nakit
+  // tahmini eksiye düşmediği için nakit maddesi yoktur; her madde ilgili süzgeçle açılır.
+  await open("ozet");
+  const todo = page.locator(".cockpit-todo");
+  const ruleItem = (name) => todo.locator(".cockpit-item").filter({has: page.locator("b", {hasText: new RegExp("^" + name + "$")})});
+  await ruleItem("Atıl stok").waitFor();
+  const ruleNames = ["Nakit eksiye düşüyor", "Sipariş verilecek ürün", "Yüksek iadeli ürün", "Atıl stok"];
+  const shownRules = (await todo.locator(".cockpit-item b").allTextContents()).map(squash).filter(n => ruleNames.includes(n));
+  const idleCapital = coverageLine.match(/Atıl stok sermayesi: (₺[\d.,]+,\d\d)/)?.[1];
+  log(JSON.stringify(shownRules) === JSON.stringify(ruleNames.slice(1)) && Number(await text(ruleItem("Sipariş verilecek ürün").locator(".cockpit-item-value"))) === 2
+    && (await text(ruleItem("Sipariş verilecek ürün"))).includes("Önerilen alım " + tl(reorderTotal))
+    && Number(await text(ruleItem("Atıl stok").locator(".cockpit-item-value"))) === idleCount && (await text(ruleItem("Atıl stok"))).includes(idleCapital + " sermaye bağlı"),
+    tag + "Bugün yapılacaklar: " + JSON.stringify(shownRules) + "; sipariş 2 ürün " + tl(reorderTotal) + ", atıl " + idleCount + " ürün " + idleCapital);
+  await ruleItem("Sipariş verilecek ürün").click();
+  await h1("urunler").waitFor();
+  await coverage.locator("tbody tr").first().waitFor();
+  log(await coverageChips.getByRole("button", {name: /^Sipariş ver/}).getAttribute("aria-pressed") === "true" && await coverage.locator("tbody tr").count() === 2,
+    tag + "Sipariş verilecek ürün → Stok yeterliliği · Sipariş ver süzgeci (2 ürün)");
+  await open("ozet");
+  await ruleItem("Atıl stok").click();
+  await h1("urunler").waitFor();
+  await coverage.locator("tbody tr").first().waitFor();
+  log(await coverageChips.getByRole("button", {name: /^Atıl/}).getAttribute("aria-pressed") === "true" && await coverage.locator("tbody tr").count() === idleCount,
+    tag + "Atıl stok → Stok yeterliliği · Atıl süzgeci (" + idleCount + " ürün)");
+  await open("ozet");
+  const highRule = Number(await text(ruleItem("Yüksek iadeli ürün").locator(".cockpit-item-value")));
+  await ruleItem("Yüksek iadeli ürün").click();
+  await h1("yonetim").waitFor();
+  const highRows = page.locator("section[aria-labelledby='iadeler-urun'] tbody tr");
+  await highRows.first().waitFor();
+  const highChip = page.getByRole("group", {name: "İade kapsamı"}).getByRole("button", {name: /^Yüksek iade/});
+  log(await page.evaluate(() => location.hash) === "#yonetim/iadeler?kapsam=yuksek" && await highChip.getAttribute("aria-pressed") === "true"
+    && Number((await text(highChip)).match(/(\d+)$/)?.[1]) === highRule && await highRows.count() === highRule && highRule > 0,
+    tag + "Yüksek iadeli ürün (" + highRule + ") → İadeler · Yüksek iade süzgeci, son 30 gün");
+  await open("urunler");
   // Yerine koyma maliyeti (#56): kayıtlı maliyet ve tedarik fiyatıyla stok değeri; tedarik fiyatı girişi ilanı zarara çevirir.
   const replacement = page.locator("#yerine-koyma");
   await replacement.locator("tbody tr").first().waitFor();

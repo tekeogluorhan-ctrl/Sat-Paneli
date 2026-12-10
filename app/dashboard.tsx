@@ -23,9 +23,11 @@ import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
 import { useHistory } from "./management/history-data";
-import StockCoverageSection, { type CoverageSource } from "./stock-coverage";
+import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
 import ReplacementSection from "./replacement";
-import { stockCoverage } from "@/lib/commerce/insights";
+import { cashForecast, cashLookback, presetPeriods, returnAnalysis, stockCoverage, todoRules } from "@/lib/commerce/insights";
+import type { BusinessExpense } from "@/lib/commerce/expenses";
+import type { PayoutTerm } from "@/lib/commerce/payout";
 
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
@@ -78,7 +80,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     setPage(v);setDetail(null);
   }
   function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
-  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler")setStockFilter("all");go(v);}}
+  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setCoverageOpen({filter:"all",nonce:0});}go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
@@ -138,14 +140,41 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     coverageHistory.status!=="ready"?{status:"loading"}:
     {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now,partial:coverageHistory.partial})};
   const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
-  function openCoverage(){go("urunler");window.setTimeout(()=>document.getElementById("stok-yeterliligi")?.scrollIntoView({block:"start"}),50);}
+  // Bugün yapılacaklar kuralları (#72): Genel bakışta vade ve giderler salt okunur okunur; nakit tahmini için geçmiş vade
+  // kadar geriden ayrıca okunur. Okunamayan kaynağın maddesi gösterilmez.
+  const rulesNeeded=signedIn&&!demo&&page==="ozet";
+  const [ruleInputs,setRuleInputs]=useState<{terms:PayoutTerm[];expenses:BusinessExpense[]}|null>(null);
+  useEffect(()=>{
+    if(!rulesNeeded)return;
+    let live=true;
+    Promise.all([client.payoutTerms(),client.expenses()]).then(([t,e])=>{
+      if(live&&t.ok&&Array.isArray(t.body.terms)&&e.ok&&Array.isArray(e.body.expenses))setRuleInputs({terms:t.body.terms,expenses:e.body.expenses});
+    }).catch(()=>{});
+    return()=>{live=false;};
+  },[rulesNeeded,client]);
+  const cashHistory=useHistory(client,rulesNeeded&&ruleInputs?cashLookback(ruleInputs.terms,now):null,stocked,direct);
+  const rules=rulesNeeded?todoRules({
+    cash:ruleInputs&&cashHistory.status==="ready"?cashForecast({rows:cashHistory.report.rows,terms:ruleInputs.terms,expenses:ruleInputs.expenses,
+      stores:stocked.map(c=>({channel:c.channel,account:c.label})),currency:code,now}):null,
+    coverage:coverage.status==="ready"?coverage.coverage:null,
+    returns:coverageHistory.status==="ready"?returnAnalysis(coverageHistory.report.rows,presetPeriods("last-30",now).a,code):null,
+  }):undefined;
+  // Stok yeterliliği süzgeci kokpitten taşınır (Sipariş ver, Atıl); her açılış bileşeni yeniden kurar.
+  const [coverageOpen,setCoverageOpen]=useState<{filter:CoverageFilter;nonce:number}>({filter:"all",nonce:0});
+  function openCoverage(filter:CoverageFilter="all"){
+    setCoverageOpen({filter,nonce:Date.now()});go("urunler");
+    window.setTimeout(()=>document.getElementById("stok-yeterliligi")?.scrollIntoView({block:"start"}),50);
+  }
   // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
   const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
   const openRows=rows.filter(o=>["new","preparing"].includes(o.status));
   function openCockpit(target:CockpitTarget){
     if(target.kind==="orders")goOrders("open");
     else if(target.kind==="stock"){setStockFilter("diff");go("urunler");}
-    else if(target.kind==="coverage")openCoverage();
+    else if(target.kind==="coverage")openCoverage(target.filter);
+    // Kural maddeleri (#72): Nakit ve İadeler (Yüksek iade) ortak seçimin varsayılan dönemiyle, kokpitin para birimiyle açılır.
+    else if(target.kind==="cash"){setReportTarget(null);go("yonetim","nakit"+(target.currency!=="TRY"?"?para="+target.currency:""));}
+    else if(target.kind==="returns"){setReportTarget(null);go("yonetim","iadeler?kapsam=yuksek"+(target.currency!=="TRY"?"&para="+target.currency:""));}
     else {setReportTarget({...cockpitRange,currency:code,focus:target.focus,nonce:Date.now()});go("yonetim","satirlar");}
   }
   const activeIds=[...new Set(demo?data.orders.map(o=>o.channel):[...connected.map(r=>r.channel),...direct.orders.map(o=>o.channel)])];
@@ -243,14 +272,14 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} stockDiff={stockDiff} channels={activeIds} openOrders={goOrders} openDiff={()=>{setStockFilter("diff");go("urunler");}}
-      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} onOpen={openCockpit}
+      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
         period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail}/>}
     {page==="urunler"&&signedIn&&!directProblem&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection source={coverage} onLead={async(id,leadDays)=>{
+    {page==="urunler"&&signedIn&&!directProblem&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onLead={async(id,leadDays)=>{
       // Tedarik süresi (#71): kartın güncel revizyonuyla; çakışmada (409) kayıtlar yenilenir ve hata pencerede gösterilir.
       const card=direct.products.find(p=>p.id===id);
       if(!card)throw new Error("Ürün kaydı bulunamadı. Sayfayı yenileyin.");

@@ -75,6 +75,16 @@ test("İşletme ayı ↔ ortak dönem; yıl sınırı (#69)", () => {
   assert.equal(scopeMonth({...defaultScope(january), preset: "last-month"}, january), "2026-12");
 });
 
+import { returnKindFromHash } from "../app/management/views";
+
+test("Bugün yapılacaklar → İadeler kapsamı adresten (#72)", () => {
+  assert.equal(returnKindFromHash("#yonetim/iadeler?kapsam=yuksek"), "high");
+  assert.equal(returnKindFromHash("#yonetim/iadeler?donem=bu-ay&kapsam=tum&para=USD"), "all");
+  assert.equal(returnKindFromHash("#yonetim/iadeler?kapsam=iade-alanlar"), "returned");
+  assert.equal(returnKindFromHash("#yonetim/iadeler?kapsam=toString"), null, "nesne özelliği kapsam değildir");
+  assert.equal(returnKindFromHash("#yonetim/iadeler"), null);
+});
+
 test("#69 inceleme 7579082598: seçili para birimi veride olmasa da korunur, seçeneklere eklenir ve boş sonuç işaretlenir", () => {
   // Yalnız TRY verisi olan dönem, ?para=USD adresinde USD kalır; TRY tutarı gösterilmez.
   const usd = scopeFromHash("#yonetim/iadeler?para=USD", Date.parse("2026-12-05T15:00:00+03:00"));

@@ -4,13 +4,16 @@
 // satır kümesi, dönem ve para birimi. Sipariş ve stok sayıları kendi kapsamlarından gelir. Veri okunamadığında
 // finansal alan arızayı gösterir ve tutar üretmez. Her sayı `onOpen` ile ilgili filtreli listeyi açar.
 import type { ReactNode } from "react";
-import { CircleAlert, ClipboardCheck, Gauge, GitCompareArrows, PackageOpen, ReceiptText, TrendingDown, Truck, Package, Wallet, ChevronRight } from "lucide-react";
-import { countText } from "@/lib/commerce/model";
+import { Archive, Banknote, CircleAlert, ClipboardCheck, Gauge, GitCompareArrows, PackageOpen, ReceiptText, ShoppingCart, TrendingDown, Truck, Package, Undo2, Wallet, ChevronRight } from "lucide-react";
+import type { TodoRule } from "@/lib/commerce/insights";
+import { minorText } from "@/lib/commerce/inventory";
+import { countText, dateTime } from "@/lib/commerce/model";
 import { money, signClass } from "@/lib/commerce/profit";
 import { expenseNames, type CockpitSummary, type ExpenseKind, type SalesLineFocus } from "@/lib/commerce/sales-lines";
 
 export type CockpitFinance = {status: "loading"} | {status: "error"; message: string} | {status: "ready"; summary: CockpitSummary};
-export type CockpitTarget = {kind: "orders"} | {kind: "stock"} | {kind: "coverage"} | {kind: "lines"; focus: SalesLineFocus};
+export type CockpitTarget = {kind: "orders"} | {kind: "stock"} | {kind: "coverage"; filter?: "reorder" | "idle"} | {kind: "lines"; focus: SalesLineFocus}
+  | {kind: "cash"; currency: string} | {kind: "returns"; currency: string};
 
 const expenseIcons: Record<ExpenseKind, typeof Package> = {cost: Package, shipping: Truck, commission: ReceiptText};
 const expenseFocus: Record<ExpenseKind, SalesLineFocus> = {cost: "missing-cost", shipping: "missing-shipping", commission: "missing-commission"};
@@ -33,10 +36,29 @@ function Problem({finance, onRetry}: {finance: CockpitFinance; onRetry?: () => v
   return null;
 }
 
-export function Cockpit({finance, onRetry, currency, period, openOrders, stockDiff, lowStock, onOpen, demo = false}: {
+/** Kural maddesi (#72): hesaplandığı görünümün sonucu ve o görünüme giden bağlantı. */
+function RuleItem({rule, onOpen}: {rule: TodoRule; onOpen: (target: CockpitTarget) => void}) {
+  const signed = (n: number, code: string) => (n < 0 ? "−" : "") + money(Math.abs(n), code);
+  switch (rule.kind) {
+    case "cash": return <Item icon={Banknote} label="Nakit eksiye düşüyor" value={signed(rule.amount, rule.currency)}
+      note={"8 haftalık tahminde en düşük kümülatif · " + dateTime(rule.week, {day: "numeric", month: "short"}) + " haftası"} onClick={() => onOpen({kind: "cash", currency: rule.currency})}/>;
+    case "reorder": return <Item icon={ShoppingCart} label="Sipariş verilecek ürün" value={countText(rule.count)}
+      note={rule.amount ? "Önerilen alım " + minorText(rule.amount) + (rule.missingCost ? " · " + countText(rule.missingCost) + " üründe maliyet yok" : "") : "Tedarik süresine göre önerilen alım"}
+      onClick={() => onOpen({kind: "coverage", filter: "reorder"})}/>;
+    case "returns": return <Item icon={Undo2} label="Yüksek iadeli ürün" value={countText(rule.count)} note={"Son 30 gün · " + rule.currency + " · mağaza ortalamasının 1,5 katı"}
+      onClick={() => onOpen({kind: "returns", currency: rule.currency})}/>;
+    case "idle": return <Item icon={Archive} label="Atıl stok" value={countText(rule.count)}
+      note={minorText(rule.amount) + " sermaye bağlı · 30 günde satış yok" + (rule.missingCost ? " · " + countText(rule.missingCost) + " üründe maliyet yok" : "")}
+      onClick={() => onOpen({kind: "coverage", filter: "idle"})}/>;
+  }
+}
+
+export function Cockpit({finance, onRetry, currency, period, openOrders, stockDiff, lowStock, rules, onOpen, demo = false}: {
   finance: CockpitFinance; onRetry?: () => void; currency: string; period: string; openOrders: number; stockDiff: number;
   /** Stok yeterliliği (#53): Tükendi + Kritik fiziki ürün sayısı; null okunuyor, undefined gösterilmez. */
   lowStock?: number | null;
+  /** Bugün yapılacaklar kuralları (#72): öncelik sırasıyla en çok üç madde; undefined gösterilmez. */
+  rules?: TodoRule[];
   onOpen: (target: CockpitTarget) => void; demo?: boolean;
 }) {
   const s = finance.status === "ready" ? finance.summary : null;
@@ -66,6 +88,7 @@ export function Cockpit({finance, onRetry, currency, period, openOrders, stockDi
         {s ? <Item icon={TrendingDown} label="Zarar eden satış satırı" onClick={lines("loss")} value={countText(s.loss.rows)}
           note={<>{s.loss.rows ? money(s.loss.amount, currency) : "Zarar eden satır yok"}{s.loss.estimated ? <> · <span className="sales-line-badge">{countText(s.loss.estimated)} tahmini</span></> : null}</>}/>
           : <li><Problem finance={finance}/></li>}
+        {rules?.map(r => <RuleItem key={r.kind} rule={r} onOpen={onOpen}/>)}
       </ul>
     </article>
     <article className="panel cockpit-area cockpit-missing" aria-labelledby="cockpit-missing-title">

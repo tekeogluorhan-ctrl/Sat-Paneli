@@ -631,6 +631,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Sipariş önerisi (#71)".
 - Şema: `0013_lead_time` (yeni sütun).
 - Dikkat / açık kalan: #78 (#70), #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0013 yayından önce uygulanmalı.
+
+## 2026-12-05 · #72 Bugün yapılacaklar kuralları · PR #80 · Yazan: Claude
+- Ne değişti:
+  - `todoRules`, `todoLimit`, `TodoRule` (`lib/commerce/insights.ts`): nakit eksiye düşüyor, sipariş verilecek ürün, yüksek iadeli ürün, atıl stok; öncelik sırasıyla en çok üç madde.
+  - Kokpit kural maddeleri (`RuleItem`, `app/cockpit.tsx`) ve hedefleri: Nakit, İadeler (Yüksek iade), Stok yeterliliği (Sipariş ver / Atıl). Genel bakış vade, gider ve nakit geçmişini salt okunur okur (`app/dashboard.tsx`).
+  - `returnKindFromHash` (`app/management/views.ts`): İadeler kapsamı adresten; prototip özelliği (`toString`) kapsam sayılmaz.
+  - Testler: `tests/insights.test.ts` 1 yeni test (öncelik sırası, üç madde sınırı, kümülatif 0 ve −1 kuruş, sıfır sayılar, okunamayan kaynak, USD), `tests/views.test.ts` 1 yeni test (kapsam adresi), demo E2E kural maddeleri ve geçişleri (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Bugün yapılacaklar kuralları (#72)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #79 (#71), #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Örnek veride nakit tahmini eksiye düşmediği için nakit maddesi yalnız birim testinde doğrulandı.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -681,4 +691,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `stockCoverage`: penceresinde net adedi belirsiz satır olan SKU'ya (bilinen adet pozitif olsa da) kesin sipariş önerisi üretilmez; özet `unknownRate` ile sayılır ve Stok yeterliliğinde "net adedi belirsiz satış var, öneri hesaplanmadı" yazılır.
   - Öneri tutarı ve toplamı `bigint` kuruş; ekranda atıl stokla aynı `minorText` biçimi. Güvenli tamsayı sınırını aşan tutar kaybolmaz.
   - Testler: `tests/insights.test.ts` karma (iki kanal bilinen + belirsiz satır) ve büyük tutar regresyonu; mevcut #71 testi bigint'e uyarlandı.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #72 PR #80 inceleme düzeltmesi: atıl stok uyarısı kesin kuruş · PR #80 · Yazan: Claude
+- Ne değişti:
+  - `todoRules`: atıl stok ve sipariş önerisi maddeleri Stok yeterliliğindeki `bigint` kuruşu olduğu gibi taşır (`Number` dönüşümü kaldırıldı).
+  - Kokpit notları stok ekranıyla aynı `minorText` biçimleyicisini kullanır; iki görünüm büyük tutarda da aynı metni yazar.
+  - Testler: `tests/insights.test.ts` 999.999.999 adet × 999.999.999 kuruş regresyonu (999.999.998.000.000.001 kuruş, iki görünümde aynı metin); #72 testi bigint'e uyarlandı.
 - Şema: Değişiklik yok

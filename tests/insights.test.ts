@@ -620,6 +620,37 @@ test("#71 tedarik süresi komutu: 1–180 gün tam sayı veya temizleme", () => 
   assert.equal(directCommand.safeParse({...base, leadDays: 10, extra: 1}).success, false, "fazla alan");
 });
 
+import { minorText } from "../lib/commerce/inventory";
+import { todoLimit, todoRules, type CashForecast, type ReturnAnalysis, type StockCoverage } from "../lib/commerce/insights";
+
+test("#72 bugün yapılacaklar: öncelik sırası, en çok üç madde, sıfır ve okunamayan kaynak yok", () => {
+  // Kurallar yalnız görünümlerin sonuç alanlarını okur; fikstür bu alanlarla sınırlıdır.
+  const cash = (cumulative: number[], currency = "TRY") =>
+    ({currency, weeks: cumulative.map((c, i) => ({start: i * 7 * day, cumulative: c}))}) as unknown as CashForecast;
+  const coverage = (reorder: number, idle: number) => ({
+    reorder: {count: reorder, cost: BigInt(reorder * 10_000), missingCost: reorder ? 1 : 0, missingLead: 2},
+    counts: {idle}, idle: {amount: BigInt(idle * 5_000), missingCost: 0},
+  }) as unknown as StockCoverage;
+  const returns = (high: number, currency = "TRY") =>
+    ({currency, skus: [...Array.from({length: high}, () => ({high: true})), {high: false}]}) as unknown as ReturnAnalysis;
+
+  const all = todoRules({cash: cash([500, -1, -300, 200]), coverage: coverage(2, 4), returns: returns(1)});
+  assert.equal(todoLimit, 3);
+  assert.deepEqual(all.map(r => r.kind), ["cash", "reorder", "returns"], "atıl stok dördüncü: sınırın dışında");
+  assert.deepEqual(all[0], {kind: "cash", amount: -300, week: 14 * day, currency: "TRY"}, "en düşük kümülatif hafta");
+  assert.deepEqual(all[1], {kind: "reorder", count: 2, amount: BigInt(20_000), missingCost: 1});
+  assert.deepEqual(all[2], {kind: "returns", count: 1, currency: "TRY"});
+
+  // Kümülatif tam sıfır eksiye düşmek değildir; −1 kuruş maddedir.
+  assert.deepEqual(todoRules({cash: cash([100, 0]), coverage: null, returns: null}), []);
+  assert.equal(todoRules({cash: cash([100, -1, 50]), coverage: null, returns: null})[0].kind, "cash");
+  // Sayısı sıfır olan madde yok; boş tahmin madde üretmez.
+  assert.deepEqual(todoRules({cash: cash([]), coverage: coverage(0, 0), returns: returns(0)}), []);
+  // Okunamayan kaynak (null) atlanır; kalanlar sırasını korur.
+  assert.deepEqual(todoRules({cash: null, coverage: coverage(0, 3), returns: returns(2, "USD")}),
+    [{kind: "returns", count: 2, currency: "USD"}, {kind: "idle", count: 3, amount: BigInt(15_000), missingCost: 0}]);
+});
+
 test("#58 inceleme 7579081453: 60 gün vadeli mağazada yalnız 14 günlük aktarım → kapsamsız haftalar eksik işaretli, kesin sıfır değil", () => {
   const today = Date.parse("2026-12-05T15:00:00+03:00");
   const stores = [{channel: "trendyol" as const, account: accounts.trendyol}, {channel: "hepsiburada" as const, account: accounts.hepsiburada}];
@@ -677,4 +708,22 @@ test("#71 inceleme 7579082038: net adedi belirsiz karma satışa öneri yok; bü
   assert.equal(many.items.find(i => i.sku === "EV-207")!.reorder!.cost, BigInt(24) * BigInt(big));
   assert.equal(many.reorder.cost, BigInt(48) * BigInt(big));
   assert.equal(many.reorder.cost.toString(), "432345564227567472");
+});
+
+test("#72 inceleme 7579083286: atıl stok uyarısı stok ekranıyla aynı kesin kuruşu ve metni gösterir", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}, {channel: "hepsiburada" as const, label: "HB Mağaza"}];
+  const windows: CoverageWindow[] = stores.map(s => ({channel: s.channel, account: accounts[s.channel], syncedAt: now - 3_600_000,
+    from: Date.parse("2026-10-01T00:00:00+03:00"), partial: false}));
+  // 999.999.999 adet × 999.999.999 kuruş: Number'a çevrilince son kuruş kaybolur.
+  const coverage = stockCoverage({rows: [], cards: [{id: "1", sku: "ATIL-1", name: "Atıl", quantity: 999_999_999, unitCost: 999_999_999}], stores, windows, now});
+  assert.equal(coverage.items[0].state, "idle");
+  assert.equal(coverage.idle.amount, BigInt("999999998000000001"));
+  assert.notEqual(BigInt(Number(coverage.idle.amount)), coverage.idle.amount, "Number dönüşümü kuruş kaybettirirdi");
+  const [rule] = todoRules({cash: null, coverage, returns: null});
+  assert.equal(rule.kind, "idle");
+  if (rule.kind !== "idle") return;
+  assert.equal(rule.amount, coverage.idle.amount, "uyarı tutarı stok ekranındaki bigint");
+  // Kokpit notu ve Stok yeterliliği özeti aynı biçimleyiciyi (`minorText`) kullanır: aynı metin.
+  assert.equal(minorText(rule.amount), minorText(coverage.idle.amount));
+  assert.match(minorText(rule.amount), /9\.999\.999\.980\.000\.000,01/);
 });
