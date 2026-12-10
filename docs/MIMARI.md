@@ -233,6 +233,28 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Sipariş eşleşmesi:** Yalnızca seçili mağazanın TRY Trendyol siparişleri adaydır. Önce Paket kimliği (`Order.id`, shipmentPackageId), yoksa tekil Sipariş no (`Order.number`); paket ve sipariş no çelişirse veya sipariş no birden çok pakete karşılık gelirse atama yapılmaz. Bulunamayan sipariş "Panelde bulunamadı"dır; işlem tarihi aktarımın son 14 günlük kapsamından eskiyse "son 14 gün dışında" uyarısı eklenir. Sipariş durumu ve ödeme durumu ayrı gösterilir; eşleşen satırdan mevcut sipariş ayrıntısı penceresi (`OrderDetail remote={false}`) açılır, sağlayıcı sorgusu yapılmaz.
 - **Testler:** `tests/settlement.test.ts` (ayrıştırma, ₺800/₺800/₺790 farkı, tekrar ve çelişki, net esaslı komisyon, kapsam dışı, eşleşme ve 14 gün uyarısı); `tests/demo-e2e.mjs` 1280 ve 360 px'te şablon, örnek dosya, banka girişi akışı, hata dosyası, UTF-8 reddi, yenilemede silinme, taşma ve ağ isteği yokluğu. `tests/panel-e2e.mjs` (`npm run test:panel-e2e`, önce `npm run build`): derlenmiş Worker ve istemci Miniflare ile, sentetik iki Trendyol mağazası ve boş D1 üzerinde; Playwright 1280 ve 360 px'te Hakediş yan etkisizliği (istek, komisyon kaydı, mağaza revizyonu), satıcı kimliği, mağaza değişimi ve Hakediş açıkken dönen mağaza yenilemesinin rapor/pin isteği başlatmadığı denenir. Dış adreslere istek gitmez.
 
+## Claude Code eklentileri (#96)
+- `.claude/settings.json` projede açılan her Claude Code oturumu için beş eklentiyi etkinleştirir (yerleşik `anthropic-plugin-directory` pazarı): `pr-review-toolkit` (PR öncesi inceleme), `typescript-lsp` (kod zekâsı), `frontend-design` (arayüz/UX), `security-guidance` (düzenlemede güvenlik ve gömülü anahtar uyarısı), `cloudflare` (Worker, D1, wrangler rehberliği).
+- Dosya yalnız `enabledPlugins` içerir: sır, ortam değişkeni, izin kuralı veya kanca yazılmaz. Kişisel ayarlar `.claude/settings.local.json`'da kalır (depoya girmez).
+- `typescript-lsp`, PATH'te `typescript-language-server` ister (`npm install -g typescript-language-server typescript`). Cloudflare bağlantısı her kullanıcının kendi hesabıyla girişini ister; anahtar depoya yazılmaz.
+- **Ayar indirme yapmaz (#96 inceleme 7579080493):** `enabledPlugins` yalnız etkinleştirir. Temiz profilde (`claude plugin list`) beş eklentinin hiçbiri görünmez. Her klonda bir defa kurulum gerekir:
+  ```
+  npm run claude:plugins        # = bash scripts/claude-plugins.sh
+  ```
+  Betik beşini `claude plugin install <ad>@anthropic-plugin-directory --scope project` ile kurar (pazar yerleşik; `marketplace add` gerekmez), tekrar çalıştırmak zararsızdır.
+- **Doğrulama (#96 inceleme 7580734582):** Betik sonunda yapılandırılmış listeyi (`claude plugin list --json`) `scripts/claude-plugins-check.mjs`'e verir. Her eklenti için aynı kayıtta `scope: "project"`, `enabled: true` ve (varsa) `projectPath` = depo kökü aranır; ad listede geçse de yalnız kullanıcı kapsamında, devre dışı veya başka projeye aitse betik hata koduyla çıkar ve eksik/yanlış eklentiyi yazar. Başarı satırı: "Beş eklenti proje kapsamında kurulu ve etkin." Testler: `tests/claude-plugins.test.ts` (eksik, devre dışı, kullanıcı kapsamı, başka proje, beşi etkin; betiğin tamamı sahte CLI ile, `CLAUDE_BIN` yalnız testler içindir).
+- **Kabul ölçütü (Orhan kararı, #96 güncellendi):** Temiz bir klonda proje klasöründe `npm run claude:plugins` bir kez çalıştırıldığında beş eklenti `claude plugin list --json` çıktısında proje kapsamında etkin görünür. İnsan okuması için beklenen `claude plugin list` çıktısı (sürümler değişebilir):
+  ```
+  Installed plugins:
+    > cloudflare@anthropic-plugin-directory          Scope: project   Status: √ enabled
+    > frontend-design@anthropic-plugin-directory     Scope: project   Status: √ enabled
+    > pr-review-toolkit@anthropic-plugin-directory   Scope: project   Status: √ enabled
+    > security-guidance@anthropic-plugin-directory   Scope: project   Status: √ enabled
+    > typescript-lsp@anthropic-plugin-directory      Scope: project   Status: √ enabled
+  ```
+- Otomatik kurulum yoktur: depoya kanca (hook) veya kurulum betiğini kendiliğinden çalıştıran ayar eklenmez; kurulum her geliştiricinin bilinçli tek komutudur.
+- Bulut oturumu: eklentiler kurulur, ancak `cloudflare` eklentisinin MCP sunucusu ortamın ağ izin listesinde olmadığı için bağlanamaz (vekil 403). Rehber becerileri çalışır; MCP araçları için ortamın ağ ayarına Cloudflare MCP alanı eklenmelidir (operatör adımı).
+
 ## Kalıcı sipariş geçmişi ve Dönemler (#52)
 
 - **Yazma:** `order_history` her başarılı bağlantı ve yenilemede, `connect`/`updateChannel` D1 batch'inde son aktarımdaki paketlerle güncellenir (`archiveOrders`, `lib/commerce/history-store.ts`). Anahtar kullanıcı + kanal + mağaza + paket kimliğidir; yeni aktarım aynı paketin önceki kaydının yerine geçer (durum, satırlar). Aktarımda artık görünmeyen eski paket son bilinen hâliyle kalır. `payload` hesap alanı olmadan aktarımdaki `Order` JSON'udur. İfadeler `channels` satırının yeni revizyonu taşıdığını `EXISTS` ile denetler; eşzamanlı değişiklikte hiçbir geçmiş satırı yazılmaz. Paketler 100'lük JSON parçalarıyla (`json_each`) yazılır.

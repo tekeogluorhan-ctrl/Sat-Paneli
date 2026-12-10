@@ -514,6 +514,31 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Trendyol ekstresiyle şablon eşlemesi denenmedi.
 
+## 2026-12-06 · #96 Claude Code eklentileri proje ayarına eklendi · PR #97 · Yazan: Claude
+- Ne değişti:
+  - `.claude/settings.json` (yeni): `pr-review-toolkit`, `typescript-lsp`, `frontend-design`, `security-guidance`, `cloudflare` (Anthropic Directory) etkin.
+  - Doğrulama: geçici boş `HOME` ile `claude plugin install … --scope project` aynı dosyayı üretiyor (fark yok) ve eklenti proje kapsamında etkin listeleniyor.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Claude Code eklentileri (#96)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Uygulama koduna dokunmaz; #60–#95 yığınından bağımsızdır, main'den açıldı. `typescript-lsp` için dil sunucusu ayrıca kurulmalı; Cloudflare girişi kullanıcıya ait.
+
+## 2026-12-10 · #96 PR #97 inceleme düzeltmesi: temiz profil için kurulum komutu · PR #97 · Yazan: Claude
+- Ne değişti:
+  - Bulgu doğrulandı: temiz profilde (`HOME` boş dizin, Claude Code 2.1.341) `claude plugin list` beş eklentinin hiçbirini göstermiyor; `enabledPlugins` indirme yapmıyor.
+  - `scripts/claude-plugins.sh` + `npm run claude:plugins`: beş eklentiyi `--scope project` ile kurar ve listeyi denetler. Yeni temiz profilde çalıştırıldı: beşi "Scope: project · enabled".
+  - `MIMARI.md`: her klonda bir defalık kurulum, beklenen liste çıktısı, otomatik kurulum olmadığı ve bulutta Cloudflare MCP'nin ağ izni olmadan bağlanamadığı.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #96 PR #97 2. inceleme düzeltmesi: kapsam ve etkinlik doğrulaması · PR #97 · Yazan: Claude
+- Ne değişti:
+  - Bulgu (7580734582) doğrulandı: betik yalnız eklenti adını metin listesinde arıyordu; kullanıcı kapsamında veya devre dışı eklenti de başarı veriyordu.
+  - `scripts/claude-plugins-check.mjs` (yeni): `claude plugin list --json` çıktısında her eklenti için aynı kayıtta proje kapsamı + etkin + (varsa) bu depo yolu aranır; değilse betik 1 ile çıkar ve sorunu yazar.
+  - `tests/claude-plugins.test.ts`: eksik, devre dışı, kullanıcı kapsamı, başka proje, beşi etkin ve JSON olmayan çıktı; betiğin tamamı sahte CLI ile (0/1 çıkış kodu).
+  - Gerçek CLI ile temiz profilde: kurulum sonrası başarı; proje kapsamında devre dışı bırakılan `cloudflare` için hata ve çıkış kodu 1.
+  - Doğrudan çalıştırma denetimi `pathToFileURL(realpathSync(argv[1]))` ile yapılır. Ham `file://` karşılaştırması boşluklu veya Türkçe karakterli klon yolunda denetimi atlayıp 0 dönüyordu. Boşluklu, `ü` içeren ve sembolik bağlı yol için test eklendi.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Her klonda bir kez `npm run claude:plugins` kabulü Orhan'ın kararıdır; kabul ölçütü değiştirilmedi.
+
 ## 2026-12-05 · #52 Kalıcı sipariş geçmişi ve Dönemler · PR #60 · Yazan: Claude
 - Not: ChatGPT'nin limiti dolu olduğu için Orhan'ın onayıyla mimari ve issue'lar (#52–#59) Claude tarafından yazıldı; ChatGPT'ye yalnız birleştirme ve yayın kalıyor.
 - Ne değişti:
@@ -848,4 +873,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
     - #97 `main`'e tek başına temiz.
     - Yığından sonra yalnız `package.json` `"test"` satırında çakışır: yığının listesi korunur, sonuna `tests/claude-plugins.test.ts` eklenir.
     - #97 yığından önce birleştirilmemeli. Yoksa her adımda yukarıdaki koşul bozulur. Bu sıra yerelde denenmedi.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #96 PR #97 main ile güncelleme ve güncel kabul ölçütü · PR #97 · Yazan: Claude
+- Ne değişti:
+  - Uygulama yığını main'e squash edildikten sonra (`12ada84`) dal `git merge origin/main` ile güncellendi; zorla push yok.
+  - `package.json`: main'in test listesi korundu, sonuna `tests/claude-plugins.test.ts` eklendi; `claude:plugins` komutu korundu.
+  - `MIMARI.md` ve bu günlük: iki taraftaki bütün girdiler korundu (satır kaybı yok, denetlendi).
+  - Kabul ölçütü Orhan kararıyla güncellendi: temiz klonda bir kez `npm run claude:plugins` → beş eklenti proje kapsamında etkin. `MIMARI.md`'ye işlendi.
 - Şema: Değişiklik yok

@@ -1,0 +1,9 @@
+{
+  "enabledPlugins": {
+    "pr-review-toolkit@anthropic-plugin-directory": true,
+    "typescript-lsp@anthropic-plugin-directory": true,
+    "frontend-design@anthropic-plugin-directory": true,
+    "security-guidance@anthropic-plugin-directory": true,
+    "cloudflare@anthropic-plugin-directory": true
+  }
+}
