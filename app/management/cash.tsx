@@ -59,7 +59,7 @@ export default function Cash({connections, direct, now, demo}: {
   const codes = [...new Set([...(rows ?? []).filter(r => r.shipment.channel !== "manual").map(r => r.shipment.currency), ...expenseList.map(e => e.currency)])].sort();
   const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
   const ready = rows && terms.status === "ready" && expenses.status === "ready";
-  const result = ready ? cashForecast({rows, terms: termList, expenses: expenseList, stores, currency, now}) : null;
+  const result = ready ? cashForecast({rows, terms: termList, expenses: expenseList, stores, currency, now, windows: history.status === "ready" ? history.windows : null}) : null;
   const signed = (n: number) => (n < 0 ? "−" : "") + money(Math.abs(n), currency);
   const minus = (n: number) => n ? "−" + money(n, currency) : "—";
   const missing = result ? result.stores.filter(s => s.days === null) : [];
@@ -101,6 +101,9 @@ export default function Cash({connections, direct, now, demo}: {
       <button type="button" className="btn subtle" onClick={() => { setTerms({status: "loading"}); setExpenses({status: "loading"}); setAttempt(n => n + 1); }}>Tekrar dene</button></p>}
     {result && low && <>
       {history.status === "ready" && history.partial && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Geçmiş okuma sınırına ulaşıldı (5.000 paket); tahsilat eksik olabilir.</p>}
+      {result.incomplete > 0 && <p className="notice warning" data-cash="coverage"><CircleAlert size={17} aria-hidden="true"/>
+        {countText(result.incomplete)} haftanın tahsilatı eksik olabilir: ödemesi bu haftalara düşecek siparişlerin bir kısmının geçmişi okunamadı
+        (mağaza ilk bağlandığında yalnız son 14 gün aktarılır veya veriler düzenli yenilenmedi). Bu haftalardaki tutar kesin sıfır değildir.</p>}
       <section className="panel insight-table-panel" aria-labelledby="nakit-vadeler">
         <h3 id="nakit-vadeler">Mağaza ödeme vadeleri</h3>
         {missing.length > 0 && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>
@@ -127,8 +130,10 @@ export default function Cash({connections, direct, now, demo}: {
           <thead><tr><th scope="col">Hafta</th><th scope="col">Tahmini tahsilat</th><th scope="col">İşletme gideri</th><th scope="col">Net</th><th scope="col">Kümülatif</th></tr></thead>
           <tbody>{result.weeks.map((w, i) => <tr key={w.start}>
             <th scope="row">{i === 0 ? "Bu hafta" : short(w.start) + " haftası"}<small>{short(w.start)} – {short(w.end - day)}</small></th>
-            <td data-label="Tahmini tahsilat">{w.collections ? money(w.collections, currency) : "—"}
-              {w.stores.map(s => <small key={s.key}>{names[s.channel]} · {s.account}: {money(s.amount, currency)}</small>)}</td>
+            <td data-label="Tahmini tahsilat" data-missing={w.missing.length || undefined}>{w.collections ? money(w.collections, currency) : "—"}
+              {w.missing.length > 0 && <span className="insight-badge" data-tone="warn">Eksik olabilir</span>}
+              {w.stores.map(s => <small key={s.key}>{names[s.channel]} · {s.account}: {money(s.amount, currency)}</small>)}
+              {w.missing.map(m => <small key={"m" + m.key}>{names[m.channel]} · {m.account}: {m.days ? countText(m.days) + " sipariş günü okunamadı" : "kısmi aktarım"}</small>)}</td>
             <td data-label="İşletme gideri">{minus(w.expenses)}{w.items.map(x => <small key={x.category + x.month}>{expenseCategoryNames[x.category]}: {money(x.amount, currency)}</small>)}</td>
             <td data-label="Net" className={w.net < 0 ? "loss" : undefined}>{w.net ? signed(w.net) : "—"}</td>
             <td data-label="Kümülatif" className={w.cumulative < 0 ? "loss" : undefined}>{signed(w.cumulative)}</td></tr>)}
