@@ -367,7 +367,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         if (!input.success) return reply({error: "Ürün kodu, satış tutarı, tarih veya adet geçersiz."}, 400);
         try {
           const c = input.data;
-          let saleId: string | undefined;
+          let saleId: string | undefined, revision: string | undefined;
           const own = (id: string, revision: string, message: string) => {
             const p = s.physical.find(x => x.id === id && x.revision === revision);
             if (!p) throw new DemoError(409, message);
@@ -386,9 +386,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel maliyeti kontrol edip yeniden kaydedin."), {unitCost: c.unitCost, revision: newId()});
           } else if (c.action === "set-replacement") {
             Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik fiyatını kontrol edip yeniden kaydedin."),
-              {replacementCost: c.replacementCost, replacementAt: c.replacementCost === null ? null : clock(), revision: newId()});
+              {replacementCost: c.replacementCost, replacementAt: c.replacementCost === null ? null : clock(), revision: revision = newId()});
           } else if (c.action === "set-lead-time") {
-            Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin."), {leadDays: c.leadDays, revision: newId()});
+            Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin."), {leadDays: c.leadDays, revision: revision = newId()});
           } else {
             const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
             if (prior) {
@@ -397,7 +397,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             } else s.physical.push({id: c.id, sku: c.sku, name: c.name, barcode: c.barcode, price: c.price, unitCost: c.unitCost,
               received: c.quantity, countedAt: clock(), revision: newId()});
           }
-          return reply({panel: panel(), saleId});
+          return reply({panel: panel(), saleId, revision});
         } catch (e) { return failure(e, {status: 503, error: "Kayıt doğrulanamadı. Aynı formu tekrar gönderin."}); }
       },
     },

@@ -17,6 +17,14 @@ export type SupplyCommand =
   | {action: "set-lead-time"; id: string; revision: string; leadDays: number | null};
 /** Tek komutu kaydeder ve kartın yeni revizyonunu döndürür; eşzamanlı değişiklikte (409) hata atar. */
 export type SaveSupply = (command: SupplyCommand) => Promise<string>;
+/**
+ * Tedarik yazması yanıtından bu yazmanın revizyonu (#86 inceleme 7580735789). Yanıttaki panel yazmadan sonra ayrıca okunur
+ * ve araya başka oturumun yazması girmiş olabilir; panelden revizyon alınmaz. Alan yoksa güvenli tarafta kalınır (hata).
+ */
+export function writtenRevision(reply: {revision?: string}) {
+  if (!reply.revision) throw new Error("Kayıt doğrulanamadı. Pencereyi kapatıp güncel bilgiyle yeniden açın.");
+  return reply.revision;
+}
 /** Formun karşılaştırıldığı kayıt: açılış değerleri ve revizyonu; her başarılı adımdan sonra o adımın sonucuyla ilerler. */
 export type SupplyBase = {revision: string; replacementCost: number | null; leadDays: number | null};
 
