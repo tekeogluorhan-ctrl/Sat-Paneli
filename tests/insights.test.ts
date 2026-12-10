@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
-import { addMonths, businessMonth, change, comparePeriods, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
+import { addMonths, businessMonth, change, channelComparison, comparePeriods, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
   monthOf, monthPeriod, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
 import type { BusinessExpense } from "../lib/commerce/expenses";
 import { expenseCommand } from "../lib/commerce/panel-commands";
@@ -310,4 +310,51 @@ test("#54 gider komutu: kanal/mağaza birlikte, yalnız reklamda; SKU mağazaya 
   assert.ok(!ok({amount: 12.5}));
   assert.ok(!ok({currency: "try"}));
   assert.ok(!expenseCommand.safeParse({...base, owner: "başka"}).success, "fazla alan reddedilir");
+});
+
+// ── #55 Kanal karşılaştırması ──
+test("#55 kanal karşılaştırması: aynı SKU'nun kanal ve adetleri, birim kâr, en iyi kanal yalnız karşılaştırılabilirse", () => {
+  const nov = periodOf("2026-11-01", "2026-11-30");
+  // EV-207: Trendyol 3 adet ₺900 net, kâr ₺210 (birim ₺70); Hepsiburada 2 adet ₺640, kâr ₺180 (birim ₺90).
+  const ty1 = pkg("trendyol", "2026-11-03", line("EV-207", 2, 60_000)), ty2 = pkg("trendyol", "2026-11-04", line("EV-207", 1, 30_000));
+  const hb1 = pkg("hepsiburada", "2026-11-05", line("EV-207", 2, 64_000));
+  // Hepsiburada'da 1 adedi iade edilen satır: sipariş 2, net 1 → iade oranı.
+  const hbReturn = pkg("hepsiburada", "2026-11-06", {...line("EV-207", 0, 0), ordered: 1}, {status: "returned"});
+  // Tek kanallı SKU ve USD satırı.
+  const solo = pkg("trendyol", "2026-11-07", line("MT-132", 1, 40_000));
+  const usdLine = pkg("shopify", "2026-11-08", line("EV-207", 1, 5_000), {currency: "USD"});
+  const shipmentsAll = [ty1, ty2, hb1, hbReturn, solo, usdLine];
+  // Maliyet birim ₺200 (TY) ve ₺200 (HB); kargo ve komisyon paket bazında: TY 2 paket toplam ₺90 → ₺900 − ₺600 − ₺90 = ₺210.
+  const fees: Record<string, [number, number]> = {[ty1.id]: [3000, 3000], [ty2.id]: [1500, 1500], [hb1.id]: [3000, 3000], [hbReturn.id]: [0, 0], [solo.id]: [1000, 1000], [usdLine.id]: [0, 100]};
+  const entriesAll = shipmentsAll.flatMap(s => [entry(s, "cost", s.sku, 20_000), entry(s, "freight", s.id, fees[s.id][0])]);
+  const rows = salesLineReport({shipments: shipmentsAll, products: [], entries: entriesAll,
+    commission: (s, l) => ({key: commissionKey(s, l), amount: fees[s.id][1], source: "verified", snapshot: ""}) as CommissionResult}).rows;
+  const c = channelComparison(rows, nov, "TRY", now);
+  assert.equal(c.days, 30);
+  const ev = c.skus.find(s => s.sku === "EV-207")!;
+  assert.ok(ev.comparable);
+  const [hb, ty] = [ev.stores.find(s => s.channel === "hepsiburada")!, ev.stores.find(s => s.channel === "trendyol")!];
+  assert.deepEqual([ty.units.amount, ty.sales.amount, ty.profit.amount, ty.unitProfit], [3, 90_000, 21_000, 7_000]);
+  assert.deepEqual([hb.units.amount, hb.sales.amount, hb.profit.amount, hb.unitProfit], [2, 64_000, 18_000, 9_000]);
+  assert.ok(hb.best && !ty.best, "en iyi Hepsiburada");
+  assert.equal(hb.returns.rate!.toFixed(2), "33.33");
+  assert.equal(ty.returns.rate, 0);
+  assert.equal(ty.daily, 0.1);
+  assert.equal(ty.margin!.toFixed(2), (100 * 21_000 / 90_000).toFixed(2));
+  const soloSku = c.skus.find(s => s.sku === "MT-132")!;
+  assert.ok(!soloSku.comparable && !soloSku.stores[0].best, "tek kanallı SKU işaretlenmez");
+  assert.ok(!c.skus.some(s => s.stores.some(x => x.channel === "shopify")), "USD satırı TRY tablosuna girmez");
+  assert.deepEqual(c.totals.map(t => [t.channel, t.sales.amount]), [["trendyol", 130_000], ["hepsiburada", 64_000]]);
+  assert.deepEqual(channelComparison(rows, nov, "USD", now).totals.map(t => t.channel), ["shopify"]);
+  // Eşit birim kârda işaret yok; kârı hesaplanamayan mağaza karşılaştırmaya girmez.
+  const tyTie = pkg("trendyol", "2026-11-10", line("KP-1", 1, 50_000)), hbTie = pkg("hepsiburada", "2026-11-11", line("KP-1", 1, 50_000));
+  const tieRows = salesLineReport({shipments: [tyTie, hbTie], products: [], entries: [tyTie, hbTie].flatMap(s => [entry(s, "cost", s.sku, 20_000), entry(s, "freight", s.id, 5_000)]),
+    commission: (s, l) => ({key: commissionKey(s, l), amount: 5_000, source: "verified", snapshot: ""}) as CommissionResult}).rows;
+  const tie = channelComparison(tieRows, nov, "TRY", now).skus[0];
+  assert.ok(tie.comparable && tie.stores.every(s => s.unitProfit === 20_000 && !s.best), "eşit birim kârda işaret yok");
+  const unpriced = salesLineReport({shipments: [ty1, hb1], products: [], entries: entriesAll, commission: (s, l) => s === ty1
+    ? {key: commissionKey(s, l), amount: 3000, source: "verified", snapshot: ""} as CommissionResult : undefined}).rows;
+  const one = channelComparison(unpriced, nov, "TRY", now).skus[0];
+  assert.ok(!one.comparable && one.stores.every(s => !s.best), "yalnız bir mağazada birim kâr hesaplanabiliyorsa işaret yok");
+  assert.equal(one.stores.find(s => s.channel === "hepsiburada")!.unitProfit, null);
 });

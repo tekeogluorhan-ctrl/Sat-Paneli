@@ -22,7 +22,7 @@ export type ReportStore = ReportData & {
   saved: (entry: ReportEntry) => void;
 };
 /** Yönetim Raporu görünümleri. Rapor verisini (kural sabitleme dahil) yalnız Kârlılık ve Satış satırları yükler. */
-export type ManagementView = "karlilik" | "satirlar" | "hakedis" | "donemler" | "isletme";
+export type ManagementView = "karlilik" | "satirlar" | "hakedis" | "donemler" | "kanallar" | "isletme";
 /** Yönetim Raporu'nun son başlattığı yüklemenin girdileri. */
 export type ReportLoadKey = {attempt: number; connections: unknown; mode: ReportMode};
 /**

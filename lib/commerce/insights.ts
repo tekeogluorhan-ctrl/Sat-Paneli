@@ -321,3 +321,79 @@ export function businessMonth({rows, expenses, month, currency, coverage = null,
     acos: summary.sales.known && summary.sales.amount > 0 ? 100 * ads / summary.sales.amount : null,
   };
 }
+
+// ── Kanal karşılaştırması (#55) ────────────────────────────────────────────────────────────────────────────────
+
+/** Net adedi bilinen satırların sipariş edilen ve iade/iptal sonrası düşen adedi; oran = düşen ÷ sipariş × 100. */
+export function returnStats(lines: SalesLineRow[]) {
+  let ordered = 0, returned = 0, unknown = 0;
+  for (const r of lines) {
+    if (r.units === null) { unknown++; continue; }
+    ordered += r.line.ordered;
+    returned += Math.max(0, r.line.ordered - r.units);
+  }
+  return {ordered, returned, unknown, rate: ordered > 0 ? 100 * returned / ordered : null};
+}
+
+export type ChannelStats = {
+  key: string; channel: SalesChannel; account: string;
+  lines: number; orders: number; units: Amount; sales: Amount; profit: Amount; estimated: number;
+  /** Kârı ve net adedi bilinen satırların kârı ÷ adedi. */
+  unitProfit: number | null;
+  /** Kâr ÷ kârı bilinen satırların net satışı × 100. */
+  margin: number | null;
+  returns: ReturnType<typeof returnStats>;
+  /** Net adet ÷ dönemin bugüne kadarki gün sayısı. */
+  daily: number | null;
+  best: boolean;
+};
+export type SkuChannels = {key: string; sku: string; name: string; stores: ChannelStats[]; comparable: boolean};
+export type ChannelComparison = {period: Period; days: number; totals: ChannelStats[]; skus: SkuChannels[]};
+
+function channelStats(lines: SalesLineRow[], days: number): ChannelStats {
+  const s = lines[0].shipment, t = salesLineTotals(lines);
+  const priced = lines.filter(r => r.profit !== null && r.units !== null);
+  const profitUnits = priced.reduce((n, r) => n + r.units!, 0), profitAmount = priced.reduce((n, r) => n + r.profit!, 0);
+  const profitSales = lines.reduce((n, r) => r.profit !== null && r.sales !== null ? n + r.sales : n, 0);
+  return {
+    key: storeKey(s.channel, s.account), channel: s.channel, account: s.account,
+    lines: t.count, orders: uniqueOrders(lines), units: t.units, sales: t.sales, profit: t.profit, estimated: t.estimated,
+    unitProfit: profitUnits > 0 ? profitAmount / profitUnits : null,
+    margin: t.profit.known && profitSales > 0 ? 100 * t.profit.amount / profitSales : null,
+    returns: returnStats(lines), daily: days > 0 && t.units.known ? t.units.amount / days : null, best: false,
+  };
+}
+const byStore = (rows: SalesLineRow[]) => {
+  const groups = new Map<string, SalesLineRow[]>();
+  for (const r of rows) {
+    const key = storeKey(r.shipment.channel, r.shipment.account);
+    groups.set(key, [...groups.get(key) ?? [], r]);
+  }
+  return [...groups.values()];
+};
+
+/**
+ * Seçili dönem ve para biriminde SKU başına kanal/mağaza karşılaştırması (bekleyen ve iptal hariç). En yüksek birim net
+ * kârlı mağaza yalnız en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse işaretlenir.
+ */
+export function channelComparison(rows: SalesLineRow[], period: Period, currency: string, now: number): ChannelComparison {
+  const scoped = focusSalesLines(rows.filter(r => r.shipment.currency === currency && r.shipment.at >= period.start && r.shipment.at < period.end), "coverage");
+  const days = Math.max(0, Math.round((Math.min(period.end, startOfDay(now) + day) - period.start) / day));
+  const order = (a: ChannelStats, b: ChannelStats) => (b.sales.amount - a.sales.amount) || a.key.localeCompare(b.key);
+  const totals = byStore(scoped).map(lines => channelStats(lines, days)).sort(order);
+  const skuGroups = new Map<string, SalesLineRow[]>();
+  for (const r of scoped) {
+    const key = r.line.sku ? "sku:" + r.line.sku : "name:" + r.line.name;
+    skuGroups.set(key, [...skuGroups.get(key) ?? [], r]);
+  }
+  const skus = [...skuGroups].map(([key, lines]): SkuChannels => {
+    const stores = byStore(lines).map(l => channelStats(l, days)).sort(order);
+    const priced = stores.filter(s => s.unitProfit !== null);
+    const top = Math.max(...priced.map(s => s.unitProfit!));
+    const comparable = priced.length >= 2;
+    if (comparable && priced.filter(s => s.unitProfit === top).length === 1) priced.find(s => s.unitProfit === top)!.best = true;
+    return {key, sku: lines[0].line.sku, name: lines.find(r => r.line.name)?.line.name ?? lines[0].line.sku, stores, comparable};
+  }).sort((a, b) => b.stores.length - a.stores.length || b.stores.reduce((n, s) => n + s.sales.amount, 0) - a.stores.reduce((n, s) => n + s.sales.amount, 0)
+    || a.name.localeCompare(b.name, "tr"));
+  return {period, days, totals, skus};
+}

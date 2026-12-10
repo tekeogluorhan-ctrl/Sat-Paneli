@@ -54,3 +54,10 @@
 .insight-table tr.insight-total th, .insight-table tr.insight-total td {border-top:2px solid var(--line, #d9dde3)}
 .insight-actions {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .insight-actions .btn {min-height:32px;padding:0 10px}
+
+/* Kanallar (#55) */
+.insight-sku {border-top:1px solid var(--line, #d9dde3);padding-top:12px;margin-top:12px}
+.insight-sku h4 {margin:0 0 8px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+.insight-sku h4 small {color:var(--muted, #667085);font-weight:500}
+.insight-table tr[data-best] th, .insight-table tr[data-best] td {background:color-mix(in srgb, #1f9d6b 7%, transparent)}
+.insight-table th .insight-badge {margin-left:6px}
