@@ -7,6 +7,7 @@ import { CircleAlert, Info, Pencil, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import { scopeCurrencies } from "./views";
 import type { ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryNames, type BusinessExpense } from "@/lib/commerce/expenses";
@@ -60,8 +61,7 @@ export default function Cash({connections, direct, now, demo, scope, onScope}: {
   const expenseList = expenses.status === "ready" ? expenses.list : [];
   const rows = history.status === "ready" ? history.report.rows : null;
   const stores: Shop[] = connections.map(c => ({channel: c.channel, account: c.label}));
-  const codes = [...new Set([...(rows ?? []).filter(r => r.shipment.channel !== "manual").map(r => r.shipment.currency), ...expenseList.map(e => e.currency)])].sort();
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies([...(rows ?? []).filter(r => r.shipment.channel !== "manual").map(r => r.shipment.currency), ...expenseList.map(e => e.currency)], chosen);
   const ready = rows && terms.status === "ready" && expenses.status === "ready";
   const result = ready ? cashForecast({rows, terms: termList, expenses: expenseList, stores, currency, now, windows: history.status === "ready" ? history.windows : null}) : null;
   const signed = (n: number) => (n < 0 ? "−" : "") + money(Math.abs(n), currency);
@@ -94,6 +94,7 @@ export default function Cash({connections, direct, now, demo, scope, onScope}: {
         <p>Önümüzdeki 8 haftada pazaryerlerinden gelecek tahmini ödemeler ve işletme giderleri. Tahsilat = net satış − komisyon − satıcı kargosu; sipariş günü + mağaza vadesine yazılır. Tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       {codes.length > 1 && <div className="insight-filters"><Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select></div>}
+      {noCurrency && (history.status === "ready") && <p className="notice info" data-currency-empty>{currency} satırı ve gideri yok; tutarlar boş.</p>}
       {result && <p className="insight-periods">{dateTime(result.start, {day: "numeric", month: "short", year: "numeric"})} – {dateTime(result.end - day, {day: "numeric", month: "short", year: "numeric"})}
         {result.lookback > 0 && <> · Geçmiş {countText(result.lookback)} gün geriden okundu</>}</p>}
     </section>

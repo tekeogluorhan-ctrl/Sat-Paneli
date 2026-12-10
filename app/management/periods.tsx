@@ -6,7 +6,7 @@ import { CalendarRange, CircleAlert, Info } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
-import { customPeriod, presetPatch, type ReportScope } from "./views";
+import { customPeriod, presetPatch, type ReportScope, scopeCurrencies } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import {
   comparePeriods, periodCoverage, periodPresets, periodText, presetPeriods,
@@ -42,8 +42,7 @@ export default function Periods({connections, direct, now, demo, scope, onScope}
   const tooLong = !!span && span.end - span.start > 400 * day;
   const history = useHistory(client, demo || tooLong ? null : span, connections, direct);
   const ready = history.status === "ready" ? history : null;
-  const codes = ready ? [...new Set(ready.report.rows.map(r => r.shipment.currency))].sort() : [];
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies(ready ? ready.report.rows.map(r => r.shipment.currency) : [], chosen);
   const rows = ready?.report.rows ?? null;
   // React Compiler bileşeni kendisi önbelleğe alır; elle useMemo kullanılmaz.
   const comparison = rows && periods ? comparePeriods(rows, periods.a, periods.b, currency) : null;
@@ -88,6 +87,7 @@ export default function Periods({connections, direct, now, demo, scope, onScope}
           <option value="custom">Özel tarih</option>
         </Select>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
+        {ready && noCurrency && <p className="notice info" data-currency-empty>Seçili dönemde {currency} satırı yok; para birimleri birleştirilmez.</p>}
       </div>
       {preset === "custom" && <div className="insight-dates">
         <fieldset><legend>Dönem A</legend>

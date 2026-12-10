@@ -7,7 +7,7 @@ import { Building2, CircleAlert, Info, Megaphone, Pencil, Plus, Trash2 } from "l
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
-import { monthScope, scopeMonth, type ReportScope } from "./views";
+import { monthScope, scopeMonth, type ReportScope, scopeCurrencies } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryIds, expenseCategoryNames, monthPattern, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "@/lib/commerce/expenses";
 import { businessMonth, monthOf, monthPeriod, periodCoverage, shiftMonth, type AdTarget } from "@/lib/commerce/insights";
@@ -55,8 +55,7 @@ export default function Business({connections, direct, now, demo, scope, onScope
   const list = expenses.status === "ready" ? expenses.list : [];
   const own = list.filter(e => e.month === month);
   const rows = history.status === "ready" ? history.report.rows : null;
-  const codes = [...new Set([...(rows ?? []).map(r => r.shipment.currency), ...own.map(e => e.currency)])].sort();
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies([...(rows ?? []).map(r => r.shipment.currency), ...own.map(e => e.currency)], chosen);
   // Ayın mağaza-gün kapsamı (#54 inceleme): geçmişi hiç olmayan ayda net kâr bilinmiyor; kısmi kapsam ve okuma sınırı yazılır.
   const coverage = history.status === "ready" && valid ? periodCoverage(monthPeriod(month), connections, history.windows, now) : null;
   const result = rows && expenses.status === "ready" && valid
@@ -90,6 +89,7 @@ export default function Business({connections, direct, now, demo, scope, onScope
         <label className="insight-month"><span className="sr-only">Ay</span><input type="month" value={month} onChange={e => setMonth(e.target.value)} aria-label="Ay"/></label>
         <button type="button" className="btn subtle" onClick={() => valid && setMonth(shiftMonth(month, 1))} aria-label="Sonraki ay">›</button>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
+        {rows && noCurrency && <p className="notice info" data-currency-empty>Seçili dönemde {currency} satırı yok; para birimleri birleştirilmez.</p>}
         <button type="button" className="btn primary" disabled={expenses.status !== "ready" || busy} onClick={() => { setProblem(""); setEditing({expense: null}); }}>
           <Plus size={16} aria-hidden="true"/> Gider ekle</button>
       </div>
