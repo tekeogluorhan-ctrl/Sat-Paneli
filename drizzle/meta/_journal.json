@@ -78,6 +78,13 @@
       "when": 1796457729707,
       "tag": "0010_replacement_cost",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796458983229,
+      "tag": "0011_payout_terms",
+      "breakpoints": true
     }
   ]
 }

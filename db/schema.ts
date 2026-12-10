@@ -206,3 +206,15 @@ export const businessExpenses = sqliteTable("business_expenses", {
   primaryKey({columns:[t.owner,t.id]}),
   index("business_expenses_month").on(t.owner,t.month),
 ]);
+
+// Mağaza ödeme vadesi (#58): sipariş tarihinden sonra gün (0–120); revizyonlu, kullanıcıya sınırlı.
+export const payoutTerms = sqliteTable("payout_terms", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  days:integer("days").notNull(),
+  revision:text("revision").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.channel,t.account]}),
+]);

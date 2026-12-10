@@ -573,6 +573,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "İade analizi (#57)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. İade nedeni kapsam dışı.
+
+## 2026-12-05 · #58 Nakit akışı takvimi · PR #66 · Yazan: Claude
+- Ne değişti:
+  - `payout_terms` tablosu (`drizzle/0011_payout_terms.sql`), `lib/commerce/payout.ts`, `lib/commerce/payout-store.ts` ve `app/api/payout-terms/route.ts` (revizyonlu kaydet/kaldır, kullanıcı sınırı, bağlı mağaza denetimi).
+  - `cashWindow`, `cashLookback` ve `cashForecast` (`lib/commerce/insights.ts`): 8 haftalık tahmini tahsilat, işletme gideri, net ve kümülatif nakit; vadesiz mağaza ve hesaplanamayan satırlar ayrı.
+  - Yönetim Raporu → Nakit görünümü (`app/management/cash.tsx`); statik demoda Trendyol 28 gün, Shopify 7 gün vade, Hepsiburada vadesiz ve gelecek ayın planlanan giderleri.
+  - Testler: `tests/insights.test.ts` 2 yeni test (hafta sınırları; Trendyol 28 gün 1 Kasım ₺1.000 − ₺150 − ₺45 → 29 Kasım haftasında ₺805; Aralık kirası 1 Aralık haftasında; aynı SKU'nun 1 ve 3 adetlik satışı; vadesiz Hepsiburada, eksik komisyon, iade, bekleyen, geçmiş ödeme, doğrudan satış, USD; komut sınırları), `tests/panel-api.mjs` vade bloğu (401/403/400/422/409/404, yeniden gönderim, kullanıcı sınırı), demo E2E Nakit akışı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit akışı takvimi (#58)".
+- Şema: `0011_payout_terms` (yeni tablo).
+- Dikkat / açık kalan: #65, #64, #63, #62, #61 ve #60 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0011 yayından önce uygulanmalı.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -596,4 +606,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Ne değişti:
   - `businessMonth` ayın mağaza-gün kapsamını (`periodCoverage`) ve okuma sınırını alır. Hiç kapsamı olmayan ayda net kâr bilinmiyor (giderler listelenir); kısmi kapsam ve 5.000 paket sınırı İşletme ekranında yazılır.
   - Testler: `tests/insights.test.ts` 1 yeni test (geçmişi olmayan ay, tam kapsamlı satışsız ay, yarı kapsamlı ay + okuma sınırı).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #58 PR #66 inceleme düzeltmesi: nakit tahmininde eksik sipariş geçmişi · PR #66 · Yazan: Claude
+- Ne değişti:
+  - `cashForecast` aktarım pencerelerini alır; vadesi girilmiş her mağaza için haftaya ödemesi düşecek sipariş günlerini (bugüne kadar) geçmişle karşılaştırır. Eksik veya kısmi kapsamlı hafta `missing` taşır, toplam `incomplete`.
+  - Nakit ekranı: üstte "N haftanın tahsilatı eksik olabilir" uyarısı; hafta satırında "Eksik olabilir" rozeti ve mağaza bazında okunamayan sipariş günü. Kapsamsız hafta kesin sıfır gibi sunulmaz.
+  - Testler: `tests/insights.test.ts` 1 yeni test (60 gün vade + 14 günlük aktarım, 7 gün vade tam kapsam, 90 günlük geçmiş, pencere yok, kısmi aktarım).
 - Şema: Değişiklik yok

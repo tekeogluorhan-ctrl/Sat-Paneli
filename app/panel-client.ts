@@ -7,6 +7,7 @@ import { createContext, useContext } from "react";
 import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
 import type { DirectCommand, DirectPanel } from "@/lib/commerce/direct-sale";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
+import type { PayoutTerm } from "@/lib/commerce/payout";
 import type { ReportEntry, Shipment } from "@/lib/commerce/management";
 import type { CoverageWindow } from "@/lib/commerce/insights";
 import type { Channel, Connected, Credentials, Order } from "@/lib/commerce/model";
@@ -34,6 +35,7 @@ export type ProfitReply = {records?: ProfitRecord[]; record?: ProfitRecord; remo
 export type StockSyncReply = StockSyncStatus & {error?: string};
 /** İşletme giderleri (#54): her yanıt güncel listeyi taşır. */
 export type ExpenseReply = {expenses?: BusinessExpense[]; error?: string};
+export type PayoutReply = {terms?: PayoutTerm[]; error?: string};
 
 export type PanelClient = {
   channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
@@ -47,6 +49,7 @@ export type PanelClient = {
   profits: (body?: unknown) => Promise<Reply<ProfitReply>>;
   /** İşletme giderleri (#54): gövdesiz liste, gövdeyle `save`/`remove`. */
   expenses: (body?: unknown) => Promise<Reply<ExpenseReply>>;
+  payoutTerms: (body?: unknown) => Promise<Reply<PayoutReply>>;
   /** Kanaldan canlı sipariş ayrıntısı. Verilmezse ayrıntı penceresi paneldeki kayıtla açılır (statik demo). */
   orderDetail?: (order: Pick<Order, "channel" | "account" | "id">, signal: AbortSignal) => Promise<Reply<{detail?: OrderDetailData; error?: string}>>;
   market: MarketClient;

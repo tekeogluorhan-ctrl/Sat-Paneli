@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { maxDirectLines, maxDirectStock } from "./direct-sale";
 import { expenseCategoryIds, monthPattern } from "./expenses";
+import { maxPayoutDays } from "./payout";
 import { channelIds, salesChannelIds, startOfDay } from "./model";
 import { maxMoney, maxUnits } from "./profit";
 
@@ -89,4 +90,11 @@ const expenseEntry=z.object({
 export const expenseCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("save"),id:uuid,revision:uuid.nullable(),entry:expenseEntry}).strict(),
   z.object({action:z.literal("remove"),id:uuid,revision:uuid}).strict(),
+]);
+
+// ── Mağaza ödeme vadesi (`/api/payout-terms`, #58) ─────────────────────────────────────────────────────────────
+const payoutStore={channel:z.enum(channelIds),account:z.string().min(1).max(255)};
+export const payoutCommand=z.discriminatedUnion("action",[
+  z.object({action:z.literal("save"),...payoutStore,revision:uuid.nullable(),days:z.number().int().min(0).max(maxPayoutDays)}).strict(),
+  z.object({action:z.literal("remove"),...payoutStore,revision:uuid}).strict(),
 ]);
