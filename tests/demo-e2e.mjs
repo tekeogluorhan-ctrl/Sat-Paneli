@@ -429,8 +429,8 @@ async function run(label, options) {
   await h1("piyasa").waitFor();
   await open("yonetim");
   const hkViews = page.getByRole("group", {name: "Yönetim raporu görünümü"});
-  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Hakediş"]),
-    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Hakediş");
+  log(JSON.stringify((await hkViews.getByRole("button").allTextContents()).map(squash)) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Hakediş"]),
+    tag + "Yönetim raporu görünümleri: Kârlılık, Satış satırları, Dönemler, Hakediş");
   const beforeHakedis = requests.length;
   await hkViews.getByRole("button", {name: "Hakediş"}).click();
   await page.getByRole("heading", {name: "Hakediş mutabakatı"}).waitFor();
@@ -560,6 +560,36 @@ async function run(label, options) {
   const hakedisRequests = requests.slice(beforeHakedis).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:"));
   log(hakedisRequests.length === 0, tag + "Hakediş akışında veri isteği yok " + JSON.stringify(hakedisRequests.slice(0, 3)));
   log(errors.length === 0, tag + "Hakediş sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // Dönemler (#52): bellekteki 120 günlük örnek geçmiş; hazır ve özel dönem, kapsam, kanal ve ürün tabloları.
+  const beforePeriods = requests.length;
+  await hkViews.getByRole("button", {name: "Dönemler"}).click();
+  await page.getByRole("heading", {name: "Dönem karşılaştırması"}).waitFor();
+  const periodSummary = page.locator("section[aria-labelledby='donemler-ozet']");
+  await periodSummary.waitFor();
+  const summaryRows = await periodSummary.locator("tbody tr").allTextContents();
+  log(summaryRows.length === 8 && /^Net satış₺/.test(squash(summaryRows[2])) && /Komisyon sonrası kâr₺[\d.,]+\d+ \/ \d+ satır/.test(squash(summaryRows[6])),
+    tag + "Dönemler: Son 30 gün özeti, net satış ve kâr kapsamı " + squash(summaryRows[2]).slice(0, 60));
+  log(/Geçmiş başlangıcı:/.test(await text(".insight-controls")), tag + "Dönemler: geçmiş başlangıcı ve 14 gün notu");
+  log(await page.locator("section[aria-labelledby='donemler-magaza'] tbody tr").count() >= 2, tag + "Dönemler: kanal ve mağaza kırılımı");
+  await page.getByRole("combobox", {name: "Dönem seçimi"}).selectOption("last-month");
+  await periodSummary.locator(".insight-coverage").getByText(/Tam geçmiş|Kısmi geçmiş/).first().waitFor();
+  log(await page.locator("section[aria-labelledby='donemler-urun'] tbody tr").count() >= 1, tag + "Dönemler: Geçen ay / Önceki ay, kârı değişen ürünler");
+  await page.getByRole("combobox", {name: "Dönem seçimi"}).selectOption("custom");
+  const dateInputs = page.locator(".insight-dates input[type=date]");
+  await dateInputs.nth(2).fill("2025-01-01");
+  await dateInputs.nth(3).fill("2025-01-31");
+  await dateInputs.nth(0).fill("2025-02-01");
+  await dateInputs.nth(1).fill("2025-02-28");
+  await periodSummary.locator(".insight-coverage").getByText("Geçmiş yok").first().waitFor();
+  log(/Kanal ve ürün karşılaştırması için iki dönemde de sipariş geçmişi gerekir/.test(await text(".insight")), tag + "Dönemler: geçmiş başlangıcından önceki dönem Geçmiş yok");
+  await page.getByRole("combobox", {name: "Dönem seçimi"}).selectOption("last-30");
+  await periodSummary.locator("tbody tr").first().waitFor();
+  log(await overflow() <= 0, tag + "Dönemler yatay taşma " + await overflow());
+  await page.screenshot({path: path.join(shotDir, label + "-donemler.png"), fullPage: true});
+  const periodRequests = requests.slice(beforePeriods).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
+  log(periodRequests.length === 0, tag + "Dönemler akışında veri isteği yok " + JSON.stringify(periodRequests.slice(0, 3)));
+  log(errors.length === 0, tag + "Dönemler sonrası konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];

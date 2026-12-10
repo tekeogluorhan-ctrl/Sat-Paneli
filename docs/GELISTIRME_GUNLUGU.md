@@ -513,3 +513,29 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Hakediş mutabakatı (#50)" güncellendi (açık esas zorunluluğu, kimlik alanlarıyla komisyon bağı, bozuk tırnak, rapor yüklemesi erteleme).
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: Gerçek Trendyol ekstresiyle şablon eşlemesi denenmedi.
+
+## 2026-12-05 · #52 Kalıcı sipariş geçmişi ve Dönemler · PR #60 · Yazan: Claude
+- Not: ChatGPT'nin limiti dolu olduğu için Orhan'ın onayıyla mimari ve issue'lar (#52–#59) Claude tarafından yazıldı; ChatGPT'ye yalnız birleştirme ve yayın kalıyor.
+- Ne değişti:
+  - `order_history` ve `order_history_windows` tabloları (`drizzle/0008_order_history.sql`). Bağlantı/yenileme batch'inde arşivleme (revizyon denetimli), kaldırmada silme (`lib/commerce/history-store.ts`).
+  - `GET /api/management?view=history` salt okunur geçmiş okuması (400 gün, 5.000 paket, `pin:false` komisyon).
+  - `lib/commerce/insights.ts`: dönem hesabı (`periodSummary`, `comparePeriods`), hazır dönemler, geçmiş kapsamı (`periodCoverage`).
+  - Yönetim Raporu → Dönemler (`app/management/periods.tsx`, `history-data.ts`, `insights.css`); statik demoda 120 günlük örnek geçmiş.
+  - Testler: `tests/insights.test.ts` (5), `tests/panel-api.mjs` geçmiş bloğu (arşiv, çoğaltmama, düşen paket, eski revizyon, kaldırma, kullanıcı sınırı, pin yok), demo E2E Dönemler (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kalıcı sipariş geçmişi ve Dönemler (#52)". Karar analizleri `lib/commerce/insights.ts` içinde, Satış Satırları satırlarından.
+- Şema: `0008_order_history` (yeni tablolar).
+- Dikkat / açık kalan: Geçmiş bu sürümden sonraki yenilemelerle dolar; mağaza en az 14 günde bir yenilenmezse boşluk kalır (ekranda gösterilir). Canlı D1'de migration 0008 yayından önce uygulanmalı.
+
+## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
+  - Her bağlı mağazanın son aktarımı yanıtta bir kapsam penceresi olarak döner; migration sonrası ilk yenilemeden önce son 14 gün "Geçmiş yok" sayılmaz. Kısmi aktarım kapsamı "sınırlı" işaretler.
+  - Testler: `tests/history.test.ts` (yeni, 4 test); `tests/panel-api.mjs` pencere sayısı 2 kayıtlı + 2 son aktarım.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Yanıt sözleşmesine yeni alan eklenmedi; `windows` dizisi son aktarım pencerelerini de içerir. Üst dallar (#61, #62, #66, #82) bu kapsamı kullanır.
+
+## 2026-12-10 · #52 PR #60 ikinci inceleme: sipariş kapsamı bayrağı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `ordersPartial` (`lib/commerce/history-store.ts`): aktarımın sipariş kapsamı genel `partial` veya `stockOrdersPartial` ise kısmidir (ör. n11'de tarihi olmayan paket atlandı). Arşive yazılan pencere ve yanıta eklenen son aktarım penceresi bu tek kuralı kullanır; bayrağı olmayan eski anlık görüntülerde yalnız `partial`.
+  - Testler: `tests/history.test.ts` — `partial:false, stockOrdersPartial:true` için arşiv penceresi SQL'i (partial=1), son aktarım penceresi ve kapsam sınırlı; eski anlık görüntü uyumu. 5.000 sınırı ve tekilleştirme testleri korunur.
+- Şema: Değişiklik yok
