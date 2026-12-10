@@ -874,3 +874,54 @@ test("#86 tedarik bilgisi penceresi: fiyat ve süre birlikte doğrulanır, yaln�
   assert.match((supplyChange(item, "265,00", "181") as {error: string}).error, /1 ile 180 gün/);
   assert.match((supplyChange(item, "abc", "10") as {error: string}).error, /320,00/);
 });
+
+import { writeSupply, type SupplyBase, type SupplyCommand } from "../app/supply-dialog";
+
+test("#86 inceleme 7579081739: tedarik penceresi açılış revizyonuyla yazar; dış güncelleme ezilmez, ikinci adım yeniden denenir", async () => {
+  // Sunucu benzeri kart: her yazma revizyonu kontrol eder ve yeni revizyon verir; eski revizyon 409.
+  const server = (initial: {revision: string; replacementCost: number | null; leadDays: number | null}) => {
+    const card = {...initial}, sent: SupplyCommand[] = [];
+    let n = 0, failLead = 0;
+    const save = async (c: SupplyCommand) => {
+      sent.push(c);
+      if (c.revision !== card.revision) throw new Error("Kayıt başka bir oturumda değişti (409).");
+      if (c.action === "set-lead-time" && failLead > 0) { failLead--; throw new Error("Bağlantı kesildi."); }
+      if (c.action === "set-replacement") card.replacementCost = c.replacementCost; else card.leadDays = c.leadDays;
+      card.revision = "r" + ++n;
+      return card.revision;
+    };
+    return {card, sent, save, external: (patch: Partial<typeof card>) => { Object.assign(card, patch, {revision: "dis" + ++n}); },
+      failLeadOnce: () => { failLead = 1; }};
+  };
+  const opening: SupplyBase = {revision: "r0", replacementCost: 26_500, leadDays: 14};
+
+  // 1) Pencere açıkken başka oturum tedarik fiyatını değiştirir; eski form açılış revizyonuyla gider → 409, dış değer korunur.
+  const a = server(opening);
+  a.external({replacementCost: 30_000});
+  const steps: SupplyBase[] = [];
+  await assert.rejects(writeSupply("1", opening, {replacementCost: 28_050, leadDays: 21}, a.save, s => steps.push(s)), /409/);
+  assert.deepEqual(a.sent.map(c => [c.action, c.revision]), [["set-replacement", "r0"]], "en yeni revizyon kullanılmadı");
+  assert.deepEqual([a.card.replacementCost, a.card.leadDays], [30_000, 14], "eşzamanlı değişiklik ezilmedi");
+  assert.equal(steps.length, 0);
+
+  // 2) İlk adım başarılı, ikinci adım kesilir; yeniden denemede yalnız ikinci adım ilk yanıtın revizyonuyla gider.
+  const b = server(opening);
+  b.failLeadOnce();
+  let base = opening;
+  await assert.rejects(writeSupply("1", base, {replacementCost: 28_050, leadDays: 21}, b.save, s => { base = s; }),
+    /Tedarik fiyatı kaydedildi; tedarik süresi kaydedilemedi/);
+  assert.deepEqual(base, {revision: "r1", replacementCost: 28_050, leadDays: 14}, "ilk adımın sonucu forma işlendi");
+  const retry = supplyChange(base, "280,50", "21");
+  assert.ok("change" in retry);
+  assert.deepEqual(retry.change, {leadDays: 21}, "yeniden denemede fiyat tekrar gönderilmez");
+  const done = await writeSupply("1", base, retry.change, b.save, s => { base = s; });
+  assert.deepEqual(b.sent.map(c => [c.action, c.revision]), [["set-replacement", "r0"], ["set-lead-time", "r1"], ["set-lead-time", "r1"]]);
+  assert.deepEqual([b.card.replacementCost, b.card.leadDays, done.revision], [28_050, 21, "r2"]);
+
+  // 3) İki adım arasında dış güncelleme: ikinci adım ilk yanıtın revizyonuyla gider ve 409 alır; dış süre korunur.
+  const c = server(opening);
+  const save = async (cmd: SupplyCommand) => { const r = await c.save(cmd); if (cmd.action === "set-replacement") c.external({leadDays: 30}); return r; };
+  await assert.rejects(writeSupply("1", opening, {replacementCost: 28_050, leadDays: 21}, save, () => {}), /tedarik süresi kaydedilemedi.*409/);
+  assert.deepEqual(c.sent.map(x => [x.action, x.revision]), [["set-replacement", "r0"], ["set-lead-time", "r1"]]);
+  assert.equal(c.card.leadDays, 30);
+});

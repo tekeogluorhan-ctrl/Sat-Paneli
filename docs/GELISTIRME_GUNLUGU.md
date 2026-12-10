@@ -765,3 +765,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Stok yeterliliği: Durum sütununda "Sipariş zamanı" yanında aciliyet rozeti (ör. "Kritik").
   - Testler: `tests/insights.test.ts` yorumdaki Kritik örnek (60 adet / 30 gün, iki kanal, stok 10, tedarik 10 → öneri 24), Tükendi öneri, önerisiz tükenen, önerisi olan Yeterli; Sipariş ver = Sipariş zamanı; Az öneri `level` ile.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #86 PR #92 inceleme düzeltmesi: tedarik penceresi açılış revizyonuyla yazar · PR #92 · Yazan: Claude
+- Ne değişti:
+  - Tedarik bilgisi penceresi açılış revizyonunu ve değerlerini taşır (`SupplyBase`). `writeSupply` ilk yazmada açılış revizyonunu, ikinci yazmada ilk yanıtın yeni revizyonunu kullanır; panelin en yeni kart revizyonu kullanılmaz. Araya başka oturumun değişikliği girerse sunucu 409 verir, değişiklik ezilmez.
+  - İkinci adım başarısızsa pencere ilk adımın sonucunu (yeni revizyon, kaydedilen fiyat) tutar; yeniden denemede yalnız kalan adım gönderilir.
+  - `saveSupply` (pano) tek komut kaydedip yeni revizyonu döndürür.
+  - Testler: `tests/insights.test.ts` dış güncelleme (açılış revizyonu → 409, dış değer korunur), ikinci adım kesilip yeniden denenmesi, iki adım arasında dış güncelleme.
+- Şema: Değişiklik yok

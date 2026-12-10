@@ -185,6 +185,8 @@ const rank = (i: {state: CoverageState}) => stateOrder.indexOf(i.state);
 /** Satış hızının hesaplanabilmesi için gereken en az gözlem günü. */
 export const minCoverageDays = 7;
 export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null;
+  /** Kartın revizyonu; tedarik penceresi açılış revizyonu olarak taşır (#86 inceleme). */
+  revision?: string;
   /** Sipariş önerisi (#71): tedarik süresi (gün) ve güncel tedarik fiyatı (kuruş, KDV hariç TRY). */
   leadDays?: number | null; replacementCost?: number | null};
 /** Sipariş önerisinin güvenlik payı (gün, #71). */
