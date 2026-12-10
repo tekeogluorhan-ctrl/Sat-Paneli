@@ -39,9 +39,12 @@ export function priceChange(current: number | null, text: string): {error: strin
 
 type Refresh = {busy: boolean; error: string};
 
-function MarketCell({check, refresh, onRefresh, name}: {check: MarketCheck | undefined; refresh: Refresh | undefined; onRefresh: () => void; name: string}) {
+/** loaded: toplu okuma durumu; okuma bitmeden veya başarısızken kayıtsız kart "Henüz kontrol edilmedi" sayılmaz. */
+function MarketCell({check, loaded, refresh, onRefresh, name}: {check: MarketCheck | undefined; loaded: "loading" | "ready" | "error";
+  refresh: Refresh | undefined; onRefresh: () => void; name: string}) {
   return <div className="price-market">
-    {!check ? <span className="insight-muted" data-market="unchecked">Henüz kontrol edilmedi</span>
+    {!check ? loaded === "ready" ? <span className="insight-muted" data-market="unchecked">Henüz kontrol edilmedi</span>
+      : <span className="insight-muted" data-market={loaded}>{loaded === "loading" ? "Kayıtlı sonuç okunuyor…" : "Kayıtlı sonuç okunamadı"}</span>
       : check.status === "found" ? <span data-market="found"><strong>{money(check.total!, "TRY")}</strong>
         <small>{check.seller}{check.shipping ? " · " + money(check.price!, "TRY") + " + " + money(check.shipping, "TRY") + " kargo" : " · kargo dahil"}</small>
         <small>Son kontrol {when(check.checkedAt)}</small>
@@ -138,7 +141,7 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
           {/* Kayıtlı fiyat değişince (kayıt veya panel yenilemesi) giriş güncel fiyatla yeniden kurulur. */}
           <td data-label="Satış fiyatım"><PriceCell key={card.price ?? "yok"} card={card} save={save} saved={savedId === card.id}
             setSaved={on => setSavedId(on ? card.id : id => id === card.id ? null : id)}/></td>
-          <td data-label="En düşük piyasa fiyatı"><MarketCell check={checks.get(card.id)} refresh={refresh[card.id]} onRefresh={() => void refreshRow(card)} name={card.name}/></td>
+          <td data-label="En düşük piyasa fiyatı"><MarketCell check={checks.get(card.id)} loaded={load.status} refresh={refresh[card.id]} onRefresh={() => void refreshRow(card)} name={card.name}/></td>
         </tr>)}</tbody>
       </table></div> : <p className="insight-muted">Aramaya uyan ürün yok.</p>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>

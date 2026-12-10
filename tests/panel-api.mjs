@@ -497,6 +497,13 @@ try {
   assert.equal(stockWrites.length,2);
   assert.equal((await direct(stockUser)).result.panel.products[0].quantity,expected);
   assert.deepEqual([...shopFixtures.values()].map(shop=>shop.quantity),[expected,expected]);
+  // #98: satış fiyatı düzenlemesi stok senkronu tetiklemez; adet, mağaza stoğu ve senkron durumu aynı kalır.
+  const pricedShared=(await direct(stockUser)).result.panel.products[0];
+  assert.equal((await direct(stockUser,{action:"set-price",id:pricedShared.id,revision:pricedShared.revision,price:15000})).status,200);
+  const afterPrice=(await direct(stockUser)).result.panel;
+  assert.deepEqual([afterPrice.products[0].price,afterPrice.products[0].quantity],[150,expected]);
+  assert.deepEqual((await stockJob(stockUser)).result.stores.map(shop=>shop.state),["matched","matched"],"fiyat kaydı senkron başlatmaz");
+  assert.equal(stockWrites.length,2,"fiyat kaydı mağazaya stok yazmaz");
 
   const zeroSale={...physicalSale,id:crypto.randomUUID(),lines:[{...physicalSale.lines[0],units:expected}]};
   assert.equal((await direct(stockUser,zeroSale)).status,200);
@@ -802,6 +809,15 @@ try {
     assert.deepEqual((await market(seller)).result.checks,[c1]);
     const own=await market(seller,{query:ev207.code,productId:card.id});
     assert.deepEqual([own.result.check.total,own.result.check.seller],[76000,"Mağaza B"]);
+    // Kendi ürünüm ad araması doğrulanmış bağ kurmazsa (model kodu olmayan genel ad) kayıtlı sonucu silmez.
+    const plain={action:"add-product",id:crypto.randomUUID(),sku:"EV-208",name:"Hasır sepet",barcode:ev207.code,quantity:3,price:30000,unitCost:null};
+    assert.equal((await direct(seller,plain)).status,200);
+    ev207.rows=[{source:"Mağaza A",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo",title:"Hasır sepet"}];
+    const plainFound=(await market(seller,{productId:plain.id})).result.check;
+    assert.deepEqual([plainFound.status,plainFound.total],["found",74900],JSON.stringify(plainFound));
+    const vague=await market(seller,{query:"Hasır sepet",productId:plain.id});
+    assert.equal(vague.status,200);
+    assert.deepEqual(vague.result.check,plainFound,"genel ad araması (doğrulanmamış bağ) kayda yazılmaz");
     // Doğrulanmış teklif kalmadı → "none" ve kontrol zamanı.
     ev207.rows=[{source:"Mağaza C",price:"₺690,00",extracted_price:690}];
     const none=(await market(seller,{productId:card.id})).result.check;

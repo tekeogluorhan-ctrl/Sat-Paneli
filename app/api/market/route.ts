@@ -52,7 +52,11 @@ export async function POST(request: Request) {
   const target = card && ownCardQuery(card, query.query) ? card : null;
   try {
     const result = await searchMarket(query.query, query.kind, {apiKey: env.SERPAPI_API_KEY});
-    const check = target ? await saveMarketCheck(owner, startedAt, marketCheckOf(target, result)) : undefined;
+    // Satır yenilemesi her sonucu yazar ("Doğrulanmış teklif yok" dahil). Kendi ürünüm araması yalnız bağ ve model
+    // doğrulandığında (gerekçesiz sonuç) yazar; doğrulanmamış ad araması kayıtlı sonucu silmez.
+    const summary = target ? marketCheckOf(target, result) : null;
+    const write = summary && (body.data.query === undefined || summary.note === null);
+    const check = target ? write ? await saveMarketCheck(owner, startedAt, summary) : await readMarketCheck(owner, target.id) : undefined;
     return json({result, ...(target ? {check} : {})});
   } catch (e) {
     const check = target ? await readMarketCheck(owner, target.id).catch(() => null) : undefined;

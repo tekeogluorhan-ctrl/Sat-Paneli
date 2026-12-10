@@ -1393,6 +1393,16 @@ async function run(label, options) {
   await priceRow("EV-104").locator("[data-market='found']").waitFor();
   log(/₺[\d.,]+,\d\d/.test(await text(priceRow("EV-104").locator("[data-market='found']"))) && /Örnek Mağaza A/.test(await text(priceRow("MT-132").locator(".price-market"))),
     tag + "Yenile yalnız o ürünü örnek tekliflerle günceller");
+  // Piyasa Analizi → Kendi ürünüm: fiziki karta kesin bağlı aramanın sonucu Satış fiyatları'ndaki aynı kayda yansır.
+  log(/Henüz kontrol edilmedi/.test(await text(priceRow("EV-316").locator(".price-market"))), tag + "EV-316 henüz kontrol edilmedi");
+  await open("piyasa");
+  const own316 = await page.$eval("#market-product", s => [...s.options].find(o => /EV-316/.test(o.textContent) && /Fiziki|Doğrudan/.test(o.parentElement.label ?? ""))?.value);
+  await page.locator("#market-product").selectOption(own316);
+  await page.locator(".market-table").first().waitFor();
+  await productTab("Satış fiyatları", "#urunler/satis-fiyatlari");
+  await priceRow("EV-316").locator("[data-market='found']").waitFor();
+  log(/₺[\d.,]+,\d\d.*Örnek Mağaza A/.test(await text(priceRow("EV-316").locator(".price-market"))),
+    tag + "Kendi ürünüm araması (fiziki kart) Satış fiyatları'ndaki son kontrole yansır " + await text(priceRow("EV-316").locator(".price-market")));
   const cupStock = await text(cupRow.locator("td").first());
   await cupRow.locator("input").fill("779,90");
   await cupRow.getByRole("button", {name: "Kaydet"}).click();

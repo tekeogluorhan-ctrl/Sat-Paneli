@@ -340,7 +340,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
    * Örnek piyasa araması (ağ yok). Teklifler aynı SKU'lu örnek mağaza ilanının fiyatından türetilir; "Satış fiyatım"
    * düzenlemesi örnek piyasa toplamını değiştirmez. productId verilip sorgu kartın kendi barkodu veya adıysa özet yazılır.
    */
-  function marketSearch(query: string, productId?: string) {
+  function marketSearch(query: string, productId?: string, refresh = false) {
     const startedAt = clock();
     const card = productId ? s.physical.find(p => p.id === productId) : undefined;
     const target = card && ownCardQuery(card, query) ? card : undefined;
@@ -352,7 +352,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       ...(target ? {check: structuredClone(s.marketChecks.get(target.id) ?? null)} : {})}};
     if (!target) return {ok: true, reply: structuredClone({result})};
     const prior = s.marketStarted.get(target.id) ?? -Infinity;
-    if (startedAt > prior) { s.marketChecks.set(target.id, marketCheckOf(target, result)); s.marketStarted.set(target.id, startedAt); }
+    // Üretimdeki kural: satır yenilemesi her sonucu, Kendi ürünüm araması yalnız doğrulanmış bağla yazar.
+    const summary = marketCheckOf(target, result);
+    if (startedAt > prior && (refresh || summary.note === null)) { s.marketChecks.set(target.id, summary); s.marketStarted.set(target.id, startedAt); }
     return {ok: true, reply: structuredClone({result, check: s.marketChecks.get(target.id) ?? null})};
   }
   const client: PanelClient = {
@@ -620,7 +622,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         if (!card) return {ok: false, reply: {error: "Fiziki ürün bulunamadı.", code: "not_found"}};
         const query = cardMarketQuery(card);
         if (!query) return {ok: false, reply: {error: "Bu ürünün barkodu veya adı piyasa araması için uygun değil.", code: "invalid_query"}};
-        return marketSearch(query.query, productId);
+        return marketSearch(query.query, productId, true);
       },
       checks: async () => structuredClone([...s.marketChecks.values()].filter(c => s.physical.some(p => p.id === c.productId))),
       records: async () => structuredClone(s.profits),

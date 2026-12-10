@@ -69,11 +69,12 @@ test("liste yardımcıları: arama, fiyat girişi, fiziki kartı olmayan ilanlar
   assert.ok("error" in priceChange(79990, "0")! && "error" in priceChange(79990, "abc")!);
   assert.equal(unlinkedSkus([{sku: "EV-207"}], [{sku: "EV-207", channel: "trendyol"}, {sku: "EV-207", channel: "hepsiburada"}, {sku: "MT-1", channel: "trendyol"},
     {sku: "MT-1", channel: "shopify"}, {sku: "X", channel: "manual"}]), 1);
-  const physical = [{id: card.id, sku: "EV-207", channel: "manual"}, {id: "example-physical-MT", sku: "MT", channel: "manual"}] as Product[];
+  const physical = [{id: card.id, sku: "EV-207", channel: "manual", account: "İşletme stoğu", revision: "r1"},
+    {id: "example-physical-MT", sku: "MT", channel: "manual", account: "İşletme stoğu", revision: "r1"}] as unknown as Product[];
   assert.equal(linkedCard({id: "t1", sku: "EV-207", channel: "trendyol", physicalLinked: true} as Product, physical)?.id, card.id);
   assert.equal(linkedCard({id: "t1", sku: "EV-207", channel: "trendyol", physicalLinked: false} as Product, physical), null, "doğrulanmamış bağ");
-  assert.equal(linkedCard({id: card.id, sku: "EV-207", channel: "manual"} as Product, physical)?.id, card.id);
-  assert.equal(linkedCard({id: "example-physical-MT", sku: "MT", channel: "manual"} as Product, physical), null, "örnek kart kimliği uuid değil");
+  assert.equal(linkedCard({id: card.id, sku: "EV-207", channel: "manual", account: "İşletme stoğu"} as Product, physical)?.id, card.id);
+  assert.equal(linkedCard({id: "example-physical-MT", sku: "MT", channel: "manual", account: "İşletme stoğu"} as Product, physical), null, "örnek kart kimliği uuid değil");
 });
 
 test("statik demo: fiyat düzenleme stok, ilan fiyatı ve satışları değiştirmez; eski revizyon 409; yeni fiziki satışta varsayılan", async () => {

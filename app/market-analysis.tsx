@@ -4,6 +4,7 @@ import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucid
 import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
 import { countText, dateTime, recordKey, type Product } from "@/lib/commerce/model";
 import { marketStats, type ProfitRecord } from "@/lib/commerce/profit";
+import { linkedPhysical } from "@/lib/commerce/inventory";
 import { exampleFor, exampleMarket, exampleProfitRecords, isExample } from "@/lib/commerce/demo";
 import { CatalogPicker, MarketStatsPanel, PriceAdviceCard, RebuyCard, productQuery } from "./market-advice";
 import type { MarketClient } from "./market-client";
@@ -60,12 +61,10 @@ function OfferTable({offers, winnerId, caption, sample = false}: {offers: Market
  * seçilir, tam ürün adı arama alanına yazılır; arama kullanıcı başlatana kadar yapılmaz.
  */
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Seçili ürünün fiziki kartı (#98): kartın kendisi veya fiziki bağı doğrulanmış ilanın aynı SKU'lu tek kartı. */
+/** Seçili ürünün fiziki kartı (#98): mevcut kesin SKU bağı (`linkedPhysical`); örnek kartlar (uuid olmayan) gönderilmez. */
 export function linkedCard(selected: Product | null, physical: Product[]): Product | null {
-  if (!selected) return null;
-  const found = selected.channel === "manual" ? physical.filter(p => p.id === selected.id)
-    : selected.physicalLinked ? physical.filter(p => p.sku === selected.sku) : [];
-  return found.length === 1 && uuidPattern.test(found[0].id) ? found[0] : null;
+  const card = selected ? linkedPhysical(selected, physical) : null;
+  return card && uuidPattern.test(card.id) ? card : null;
 }
 const recordsFailure = (e: unknown) => e instanceof Error ? e.message : "Kârlılık kayıtları yüklenemedi.";
 
