@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
-import { addMonths, businessMonth, change, channelComparison, comparePeriods, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
-  monthOf, monthPeriod, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
+import { addMonths, businessMonth, change, channelComparison, comparePeriods, highReturn, lineReturn, periodCoverage, periodOf, periodSummary, periodText, presetPeriods,
+  monthOf, monthPeriod, returnAnalysis, shiftMonth, stockCoverage, type CoverageWindow } from "../lib/commerce/insights";
 import type { BusinessExpense } from "../lib/commerce/expenses";
 import { expenseCommand } from "../lib/commerce/panel-commands";
 import type { ReportEntry, SalesLine, Shipment } from "../lib/commerce/management";
@@ -357,4 +357,64 @@ test("#55 kanal karşılaştırması: aynı SKU'nun kanal ve adetleri, birim kâ
   const one = channelComparison(unpriced, nov, "TRY", now).skus[0];
   assert.ok(!one.comparable && one.stores.every(s => !s.best), "yalnız bir mağazada birim kâr hesaplanabiliyorsa işaret yok");
   assert.equal(one.stores.find(s => s.channel === "hepsiburada")!.unitProfit, null);
+});
+
+// ── #57 İade analizi ──
+test("#57 iade analizi: TS-310 tam ve kısmi iade, kargo zararı, mağaza ortalaması, Yüksek iade ve Sonuç bekliyor", () => {
+  const nov = periodOf("2026-11-01", "2026-11-30");
+  const ts = (units: number | null, ordered: number, value: number, sales: number | null): SalesLine =>
+    ({...line("TS-310", 0, 0), units, ordered, shippedValue: value, sales});
+  // Trendyol TS-310: 10 adet; 2 tam iade paketi (1'er adet) + 1 kısmi iade (3'ten 1) = 3 iade, %30,00.
+  const full1 = pkg("trendyol", "2026-11-02", ts(0, 1, 30_000, 0), {status: "returned"});
+  const full2 = pkg("trendyol", "2026-11-03", ts(0, 1, 30_000, 0), {status: "returned"});
+  const part = pkg("trendyol", "2026-11-04", ts(2, 3, 90_000, 60_000));
+  const kept = pkg("trendyol", "2026-11-05", ts(5, 5, 150_000, 150_000));
+  // Trendyol'un iadesiz diğer ürünü: 15 adet → mağaza 25 adette 3 iade = %12,00.
+  const other = [6, 7, 8].map(d => pkg("trendyol", "2026-11-0" + d, line("MT-132", 5, 200_000)));
+  // Hepsiburada TS-310: 5 adet, iade yok; net adedi bilinmeyen paket "Sonuç bekliyor".
+  const hb = pkg("hepsiburada", "2026-11-09", ts(5, 5, 150_000, 150_000));
+  const unknown = pkg("hepsiburada", "2026-11-10", ts(null, 2, 60_000, null));
+  // USD iade TRY dökümüne girmez; bekleyen ve iptal paketler kapsam dışı; dönem dışı iade sayılmaz.
+  const usdReturn = pkg("shopify", "2026-11-11", ts(0, 1, 1_000, 0), {status: "returned", currency: "USD"});
+  const waiting = pkg("trendyol", "2026-11-12", ts(1, 1, 30_000, 30_000), {status: "pending"});
+  const cancelledPkg = pkg("trendyol", "2026-11-13", ts(0, 1, 0, 0), {status: "cancelled"});
+  const outside = pkg("trendyol", "2026-10-20", ts(0, 1, 30_000, 0), {status: "returned"});
+  const all = [full1, full2, part, kept, ...other, hb, unknown, usdReturn, waiting, cancelledPkg, outside];
+  const rows = salesLineReport({shipments: all, products: [], entries: all.flatMap(s => [entry(s, "cost", s.sku, 10_000), entry(s, "freight", s.id, 4_500)]),
+    commission: (s, l) => ({key: commissionKey(s, l), amount: 1_000, source: "verified", snapshot: ""}) as CommissionResult}).rows;
+  const r = returnAnalysis(rows, nov, "TRY");
+  const ty = r.stores.find(s => s.channel === "trendyol")!, hbStore = r.stores.find(s => s.channel === "hepsiburada")!;
+  assert.deepEqual([ty.ordered, ty.returned, ty.rate!.toFixed(2)], [25, 3, "12.00"]);
+  const tyTs = r.skus.find(s => s.sku === "TS-310" && s.channel === "trendyol")!;
+  assert.deepEqual([tyTs.ordered, tyTs.returned, tyTs.full, tyTs.partial, tyTs.rate!.toFixed(2), tyTs.packages], [10, 3, 2, 1, "30.00", 2]);
+  // Kargo zararı yalnız tam iade paketlerinin satıcı kargosu: ₺45 + ₺45 = ₺90 (kısmi iade paketinin kargosu satışın gideridir).
+  assert.deepEqual(tyTs.shipping, {amount: 9_000, known: 2, of: 2});
+  // İade edilen satış: ₺300 + ₺300 (tam) + ₺900 − ₺600 (kısmi) = ₺900.
+  assert.deepEqual(tyTs.refunded, {amount: 90_000, known: 3, of: 3});
+  assert.equal(tyTs.high, true, "30,00 ≥ 10 ve ≥ 1,5 × 12,00");
+  assert.equal(r.skus[0], tyTs, "Yüksek iade başta");
+  const hbTs = r.skus.find(s => s.sku === "TS-310" && s.channel === "hepsiburada")!;
+  assert.deepEqual([hbTs.ordered, hbTs.returned, hbTs.rate, hbTs.pending, hbTs.high], [5, 0, 0, 1, false]);
+  assert.deepEqual([hbStore.ordered, hbStore.pending], [5, 1]);
+  assert.ok(!r.skus.find(s => s.sku === "MT-132")!.high);
+  assert.deepEqual([r.total.ordered, r.total.returned, r.total.pending, r.total.rate!.toFixed(2), r.total.shipping.amount], [30, 3, 1, "10.00", 9_000]);
+  assert.ok(!r.stores.some(s => s.channel === "shopify"), "USD ayrı");
+  const usd = returnAnalysis(rows, nov, "USD");
+  assert.deepEqual(usd.stores.map(s => [s.channel, s.returned, s.rate]), [["shopify", 1, 100]]);
+  assert.equal(usd.skus[0].high, false, "tek iade işaret almaz");
+  // Kural sınırları tam sayıyla: %10 ve 1,5 kat dahil; 2'den az iade işaret almaz.
+  assert.equal(highReturn({returned: 2, ordered: 20}, {returned: 4, ordered: 60}), true);
+  assert.equal(highReturn({returned: 2, ordered: 21}, {returned: 2, ordered: 100}), false);
+  assert.equal(highReturn({returned: 3, ordered: 20}, {returned: 7, ordered: 60}), false);
+  assert.equal(highReturn({returned: 1, ordered: 2}, {returned: 1, ordered: 100}), false);
+});
+
+test("#57 tam iade paketinde kanal kalemi adet taşısa da sipariş edilen adedin tamamı iadedir; Kanallar iade oranı aynı kuralla", () => {
+  // Para birimi doğrulanamayan satır net adedini korur (ör. Shopify currentQuantity 1); iade paketinde yine tam iadedir.
+  const odd = pkg("trendyol", "2026-11-14", {...line("TS-310", 1, 30_000), ordered: 2, currency: "USD"}, {status: "returned"});
+  const row = salesLineReport({shipments: [odd], products: [], entries: [], commission: () => undefined}).rows[0];
+  assert.equal(row.state, "returned");
+  assert.deepEqual(lineReturn(row), {ordered: 2, full: 2, partial: 0});
+  const c = channelComparison([row], periodOf("2026-11-01", "2026-11-30"), "TRY", now);
+  assert.deepEqual([c.totals[0].returns.returned, c.totals[0].returns.ordered], [2, 2]);
 });

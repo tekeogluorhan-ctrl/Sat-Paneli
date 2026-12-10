@@ -264,6 +264,13 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **İşaret:** Üründe en az iki mağazada birim kâr hesaplanabiliyorsa ve en yüksek değer tekse o mağaza "En yüksek birim kâr" olur; tek mağazalı, eşit veya karşılaştırılamayan üründe işaret yok.
 - **Ekran:** Yönetim Raporu → Kanallar (`app/management/channels.tsx`): Son 30 gün / Bu ay / Geçen ay / özel tarih, para birimi, geçmiş kapsamı, kanal toplamları ve ürün kartları (varsayılan: birden çok mağazada satılanlar; 20'şer gösterilir). Görünüm yazma yapmaz, rapor (pin) yüklemesi başlatmaz.
 
+## İade analizi (#57)
+
+- **Satır kuralı:** `lineReturn` (`lib/commerce/insights.ts`): tam iade paketinde (`state` returned) sipariş edilen adedin tamamı tam iadedir — kanal kalemi pozitif adet taşısa da; diğer satırlarda sipariş − net adet kısmi iade/iptaldir. Net adedi bilinmeyen satırın sonucu yoktur: iade sayılmaz, oranın paydasına girmez, "Sonuç bekliyor"da sayılır. Kanallar görünümündeki iade oranı (`returnStats`) da aynı kuralı kullanır.
+- **Hesap:** `returnAnalysis` seçili dönem ve para birimindeki Satış Satırları satırlarını (bekleyen ve iptal hariç; #52 geçmişi + doğrudan satış) mağaza ve SKU × mağaza bazında toplar: sipariş edilen adet, iade (tam · kısmi), oran, iade edilen satış (sevk değeri − net satış; iki tutarı bilinen iadeli satırlardan, bilinen / toplam satır), iade kargo zararı (yalnız tam iade paketlerinin doğrulanmış satıcı kargo payı; kısmi iade paketinin kargosu satışın gideridir) ve tam iade paketi sayısı.
+- **Kanal ortalaması ve işaret:** Kanal ortalaması aynı mağazanın (kanal + hesap) dönemdeki iade oranıdır. "Yüksek iade": en az 2 iade, oran ≥ %10 ve oran ≥ mağaza ortalamasının 1,5 katı; sınırlar dahil, kayan nokta yerine tam sayıyla karşılaştırılır (`highReturn`). Para birimleri birleştirilmez.
+- **Ekran:** Yönetim Raporu → İadeler (`app/management/returns.tsx`): Son 30 gün / Bu ay / Geçen ay / özel tarih, para birimi, geçmiş kapsamı, mağaza ortalamaları ve genel oran, ürün × mağaza tablosu (Yüksek iade / İade alanlar / Tüm ürünler; 20'şer). Görünüm yazma yapmaz, rapor (pin) yüklemesi başlatmaz. İade nedeni kanallardan ortak modelde gelmediği için gösterilmez.
+
 ## Yerine koyma maliyeti (#56)
 
 - **Veri:** `direct_products.replacement_cost_minor` (güncel tedarik fiyatı, KDV hariç TRY kuruş) ve `replacement_at` (`drizzle/0010_replacement_cost.sql`). Yazma `POST /api/direct-sales` `set-replacement` (`id`, `revision`, `replacementCost` veya `null`): `set-cost` gibi revizyonlu ve `owner` ile sınırlı (`setReplacementCost`); kayıtlı alış maliyeti, adet, sayım ve satışlar değişmez, stok senkronu tetiklenmez. `readDirectPanel` kartla birlikte döner.

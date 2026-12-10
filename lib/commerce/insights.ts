@@ -324,13 +324,24 @@ export function businessMonth({rows, expenses, month, currency, coverage = null,
 
 // ── Kanal karşılaştırması (#55) ────────────────────────────────────────────────────────────────────────────────
 
-/** Net adedi bilinen satırların sipariş edilen ve iade/iptal sonrası düşen adedi; oran = düşen ÷ sipariş × 100. */
+/**
+ * Satırın iade sonucu (#57): tam iade paketinde sipariş edilen adedin tamamı iadedir (kanal kalemi pozitif adet taşısa
+ * da); diğer satırlarda sipariş − net adet kısmi iade veya iptaldir. Net adedi bilinmeyen satırın sonucu yoktur (null).
+ */
+export function lineReturn(r: SalesLineRow): {ordered: number; full: number; partial: number} | null {
+  if (r.state === "returned") return {ordered: r.line.ordered, full: r.line.ordered, partial: 0};
+  if (r.units === null) return null;
+  return {ordered: r.line.ordered, full: 0, partial: Math.max(0, r.line.ordered - r.units)};
+}
+
+/** Sonucu bilinen satırların sipariş edilen ve iade/iptal sonrası düşen adedi; oran = düşen ÷ sipariş × 100. */
 export function returnStats(lines: SalesLineRow[]) {
   let ordered = 0, returned = 0, unknown = 0;
   for (const r of lines) {
-    if (r.units === null) { unknown++; continue; }
-    ordered += r.line.ordered;
-    returned += Math.max(0, r.line.ordered - r.units);
+    const x = lineReturn(r);
+    if (!x) { unknown++; continue; }
+    ordered += x.ordered;
+    returned += x.full + x.partial;
   }
   return {ordered, returned, unknown, rate: ordered > 0 ? 100 * returned / ordered : null};
 }
@@ -396,4 +407,87 @@ export function channelComparison(rows: SalesLineRow[], period: Period, currency
   }).sort((a, b) => b.stores.length - a.stores.length || b.stores.reduce((n, s) => n + s.sales.amount, 0) - a.stores.reduce((n, s) => n + s.sales.amount, 0)
     || a.name.localeCompare(b.name, "tr"));
   return {period, days, totals, skus};
+}
+
+// ── İade analizi (#57) ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** Bilinen tutar toplamı: `known` tutarı bilinen, `of` tutarın gerektiği satır sayısı. */
+export type PartialAmount = {amount: number; known: number; of: number};
+export type ReturnFigures = {
+  lines: number; orders: number;
+  /** Sonucu bilinen satırların sipariş edilen adedi (oranın paydası). */
+  ordered: number;
+  /** Tam iade paketlerindeki ve kısmi iade/iptalle düşen adet; returned = full + partial. */
+  returned: number; full: number; partial: number;
+  rate: number | null;
+  /** Net adedi bilinmeyen satır: iade sayılmaz, oranın paydasına girmez ("Sonuç bekliyor"). */
+  pending: number;
+  /** İade/iptalle düşen satış = sevk değeri − net satış (KDV hariç); iadeli ve iki tutarı bilinen satırlardan. */
+  refunded: PartialAmount;
+  /** İade kargo zararı: tam iade paketlerinde doğrulanmış satıcı kargo payı. */
+  shipping: PartialAmount;
+  /** Tam iade paketi sayısı. */
+  packages: number;
+};
+export type ReturnGroup = ReturnFigures & {
+  key: string; channel: SalesChannel; account: string; sku: string; name: string;
+  /** En az 2 iade, oran ≥ %10 ve oran ≥ mağaza ortalamasının 1,5 katı. Mağaza satırlarında hep false. */
+  high: boolean;
+};
+export type ReturnAnalysis = {period: Period; currency: string; total: ReturnFigures; stores: ReturnGroup[]; skus: ReturnGroup[]};
+
+function returnFigures(lines: SalesLineRow[]): ReturnFigures {
+  const f: ReturnFigures = {lines: lines.length, orders: uniqueOrders(lines), ordered: 0, returned: 0, full: 0, partial: 0, rate: null, pending: 0,
+    refunded: {amount: 0, known: 0, of: 0}, shipping: {amount: 0, known: 0, of: 0}, packages: 0};
+  const packages = new Set<string>();
+  for (const r of lines) {
+    const x = lineReturn(r);
+    if (!x) { f.pending++; continue; }
+    f.ordered += x.ordered; f.full += x.full; f.partial += x.partial;
+    if (x.full + x.partial > 0) {
+      f.refunded.of++;
+      if (r.line.shippedValue !== null && r.sales !== null) { f.refunded.amount += Math.max(0, r.line.shippedValue - r.sales); f.refunded.known++; }
+    }
+    if (r.state === "returned") {
+      packages.add(JSON.stringify([r.shipment.channel, r.shipment.account, r.shipment.id]));
+      f.shipping.of++;
+      if (r.shipping !== null) { f.shipping.amount += r.shipping; f.shipping.known++; }
+    }
+  }
+  f.returned = f.full + f.partial;
+  f.rate = f.ordered > 0 ? 100 * f.returned / f.ordered : null;
+  f.packages = packages.size;
+  return f;
+}
+
+/** Yüksek iade kuralı tam sayılarla: r/o ≥ 0,10 ve r/o ≥ 1,5 × R/O (kayan nokta sınır hatası olmadan). */
+export const highReturn = (g: Pick<ReturnFigures, "returned" | "ordered">, store: Pick<ReturnFigures, "returned" | "ordered">) =>
+  g.returned >= 2 && g.ordered > 0 && g.returned * 10 >= g.ordered && 2 * g.returned * store.ordered >= 3 * store.returned * g.ordered;
+
+/**
+ * Seçili dönem ve para biriminde mağaza ve SKU × mağaza iade dökümü (bekleyen ve iptal edilen paketler hariç). Kanal
+ * ortalaması, aynı mağazanın (kanal + hesap) dönemdeki iade oranıdır. Para birimleri birleştirilmez.
+ */
+export function returnAnalysis(rows: SalesLineRow[], period: Period, currency: string): ReturnAnalysis {
+  const scoped = focusSalesLines(rows.filter(r => r.shipment.currency === currency && r.shipment.at >= period.start && r.shipment.at < period.end), "coverage");
+  const group = (lines: SalesLineRow[], key: string): ReturnGroup => {
+    const s = lines[0].shipment;
+    return {...returnFigures(lines), key, channel: s.channel, account: s.account, sku: lines[0].line.sku,
+      name: lines.find(r => r.line.name)?.line.name ?? lines[0].line.sku, high: false};
+  };
+  const stores = byStore(scoped).map(lines => group(lines, storeKey(lines[0].shipment.channel, lines[0].shipment.account)))
+    .sort((a, b) => b.returned - a.returned || b.ordered - a.ordered || a.key.localeCompare(b.key));
+  const byKey = new Map<string, SalesLineRow[]>();
+  for (const r of scoped) {
+    const key = JSON.stringify([r.line.sku ? "sku:" + r.line.sku : "name:" + r.line.name, r.shipment.channel, r.shipment.account]);
+    byKey.set(key, [...byKey.get(key) ?? [], r]);
+  }
+  const skus = [...byKey].map(([key, lines]) => {
+    const g = group(lines, key);
+    const store = stores.find(s => s.channel === g.channel && s.account === g.account)!;
+    g.high = highReturn(g, store);
+    return g;
+  }).sort((a, b) => Number(b.high) - Number(a.high) || b.returned - a.returned || (b.rate ?? -1) - (a.rate ?? -1) || a.name.localeCompare(b.name, "tr")
+    || a.key.localeCompare(b.key));
+  return {period, currency, total: returnFigures(scoped), stores, skus};
 }

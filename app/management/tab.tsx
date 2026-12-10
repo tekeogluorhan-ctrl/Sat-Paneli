@@ -11,6 +11,7 @@ import { reportLoadDue, type ManagementView, type ReportLoadKey, type ReportStor
 import Periods from "./periods";
 import Business from "./business";
 import Channels from "./channels";
+import Returns from "./returns";
 import { commissionRequest, usePanelClient, type ManagementReply, type PanelClient } from "../panel-client";
 import { basisNames, commissionKey, commissionReview, commissionTotals, type CommissionResult } from "@/lib/commerce/commission";
 import { amountText, salesChannelIds, countText, dateTime, day, salesNames, since, storeKey, recordKey, type Connected, type Product } from "@/lib/commerce/model";
@@ -328,7 +329,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     if(row){setChanged("");setDetail(row);}
   };
   const tabs=<div className="management-segment management-views" role="group" aria-label="Yönetim raporu görünümü">
-    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"],["donemler","Dönemler"],["kanallar","Kanallar"],["isletme","İşletme"],["hakedis","Hakediş"]] as const).map(([id,label])=><button type="button" key={id}
+    {([["karlilik","Kârlılık"],["satirlar","Satış satırları"],["donemler","Dönemler"],["kanallar","Kanallar"],["iadeler","İadeler"],["isletme","İşletme"],["hakedis","Hakediş"]] as const).map(([id,label])=><button type="button" key={id}
       aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
   </div>;
   // Satış satırlarında (kokpitten açılış dahil) rapor verisi yüklenirken, okunamadığında veya farklı aktarıma aitken
@@ -348,6 +349,11 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   if(view==="kanallar")return <div className="view-stack management-view">
     {tabs}
     <Channels connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
+  </div>;
+  // İadeler (#57): ürün ve mağaza bazında iade dökümü; geçmişin salt okunur okuması.
+  if(view==="iadeler")return <div className="view-stack management-view">
+    {tabs}
+    <Returns connections={connections} direct={direct} now={now} demo={demo||!signedIn}/>
   </div>;
   // İşletme (#54): ayın geçmiş okuması salt okunurdur; yalnız gider ekleme/düzenleme/silme yazar.
   if(view==="isletme")return <div className="view-stack management-view">
