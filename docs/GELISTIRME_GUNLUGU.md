@@ -535,3 +535,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Stok yeterliliği ve atıl stok (#53)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #60 (#52) üzerine kuruludur; önce #60 birleştirilmeli. Gerçek veride hız, geçmiş biriktikçe 30 güne ulaşır.
+## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
+  - Her bağlı mağazanın son aktarımı yanıtta bir kapsam penceresi olarak döner; migration sonrası ilk yenilemeden önce son 14 gün "Geçmiş yok" sayılmaz. Kısmi aktarım kapsamı "sınırlı" işaretler.
+  - Testler: `tests/history.test.ts` (yeni, 4 test); `tests/panel-api.mjs` pencere sayısı 2 kayıtlı + 2 son aktarım.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Yanıt sözleşmesine yeni alan eklenmedi; `windows` dizisi son aktarım pencerelerini de içerir. Üst dallar (#61, #62, #66, #82) bu kapsamı kullanır.
