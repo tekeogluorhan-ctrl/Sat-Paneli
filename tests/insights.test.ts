@@ -961,3 +961,40 @@ test("#74 inceleme 7580735314: Nakit rozeti ve Tamamla aynı satırlar; farklı 
   // Eski hesap (lineReach) geriye bakışın bütün kâr eksiklerini sayardı; yeni küme tyOld'u içermez.
   assert.equal(reach.keys.includes(tyOld.key), false);
 });
+
+import { writtenRevision } from "../app/supply-dialog";
+
+test("#86 inceleme 7580735789: ikinci yazma ilk UPDATE'in ürettiği revizyonu kullanır; panel okumasından önce gelen dış değişiklik korunur", async () => {
+  // Sunucu modeli (route.ts): UPDATE … RETURNING r1 → (başka oturum süreyi 15 güne çevirir, r2) → panel okunur → yanıt {panel, revision}.
+  const card = {revision: "r0", replacementCost: 26_500 as number | null, leadDays: 14 as number | null};
+  let n = 0, raceOnce = true;
+  const sent: SupplyCommand[] = [];
+  const route = async (c: SupplyCommand) => {
+    sent.push(c);
+    if (c.revision !== card.revision) return {status: 409, body: {error: "Ürün kaydı değişti veya bulunamadı."}};
+    if (c.action === "set-replacement") card.replacementCost = c.replacementCost; else card.leadDays = c.leadDays;
+    const written = card.revision = "r" + ++n;
+    if (raceOnce) { raceOnce = false; card.leadDays = 15; card.revision = "r" + ++n; } // başka oturum, panel okumasından önce
+    return {status: 200, body: {panel: {products: [{id: "1", ...card}]}, revision: written}};
+  };
+  const save = async (c: SupplyCommand) => {
+    const res = await route(c);
+    if (res.status !== 200) throw new Error((res.body as {error: string}).error + " (409)");
+    return writtenRevision(res.body as {revision?: string});
+  };
+  const opening: SupplyBase = {revision: "r0", replacementCost: 26_500, leadDays: 14};
+  let base = opening;
+  await assert.rejects(writeSupply("1", opening, {replacementCost: 28_050, leadDays: 20}, save, s => { base = s; }), /tedarik süresi kaydedilemedi.*409/);
+  assert.deepEqual(sent.map(c => [c.action, c.revision]), [["set-replacement", "r0"], ["set-lead-time", "r1"]], "ikinci yazma r1 ile (panelin r2'si değil)");
+  assert.deepEqual([card.replacementCost, card.leadDays, card.revision], [28_050, 15, "r2"], "15 gün korunur, 20 yazılmaz");
+  // Tekrar denemede fiyat yeniden yazılmaz; yalnız süre, ilk yazmanın revizyonuyla gider ve yine 409 alır.
+  assert.deepEqual(base, {revision: "r1", replacementCost: 28_050, leadDays: 14});
+  const retry = supplyChange(base, "280,50", "20");
+  assert.ok("change" in retry);
+  assert.deepEqual(retry.change, {leadDays: 20});
+  await assert.rejects(writeSupply("1", base, retry.change, save, s => { base = s; }), /409/);
+  assert.deepEqual(sent.slice(2).map(c => [c.action, c.revision]), [["set-lead-time", "r1"]]);
+  assert.equal(card.leadDays, 15);
+  // Revizyon alanı olmayan yanıt panelden tamamlanmaz.
+  assert.throws(() => writtenRevision({}), /yeniden açın/);
+});

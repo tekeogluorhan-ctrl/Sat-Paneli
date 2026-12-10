@@ -785,3 +785,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `keyReach`: kümeden Satış satırlarında eksik gider süzgecine giren (düzeltilebilir) satırlar ve tabloda olmayan (arşiv) satırlar. "Tamamla" Satış satırlarını yalnız bu kimliklerle açar (`SalesLinesInitial.keys`); listede "… N satır gösteriliyor · Süzgeci kaldır" notu.
   - Testler: `tests/insights.test.ts` 5 ve 30 gün vadeli iki mağaza regresyonu; #58 testi `keys` alanına uyarlandı; `tests/completeness.test.ts` Satış satırlarının yalnız verilen kimlikleri gösterdiği render testi. Yalnız arşivdeki satırların açıklaması korunur.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #86 PR #92 ikinci inceleme: ilk yazmanın gerçek revizyonu · PR #92 · Yazan: Claude
+- Ne değişti:
+  - `setReplacementCost` ve `setLeadTime` kendi `UPDATE … RETURNING` revizyonunu döner; `/api/direct-sales` bu değeri yanıtta ayrı `revision` alanıyla verir (panel ve diğer komutların yanıtı değişmez). Statik demo arka ucu aynı alanı döner.
+  - İstemci (`writtenRevision`) revizyonu yanıttaki panelden değil bu alandan alır; alan yoksa hata verir.
+  - Testler: `tests/insights.test.ts` ilk yazma r1, panel okumasından önce dış süre 15 gün (r2): ikinci yazma r1 ile 409, 15 gün korunur; tekrar denemede fiyat yeniden yazılmaz. `tests/panel-api.mjs` iki yazmada dönen revizyon kaydın revizyonudur.
+- Şema: Değişiklik yok
