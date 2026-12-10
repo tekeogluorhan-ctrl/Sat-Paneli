@@ -429,10 +429,10 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Uç (`/api/market`):**
   - `GET` oturum sahibinin hâlâ var olan kartlarının özetlerini topluca okur; sağlayıcıya gitmez. Açılış, arama ve sayfa değişimi yalnız bunu kullanır.
   - `POST {productId}` satır yenilemesidir. Kart sahiplikle okunur (başkasınınki 404, sağlayıcıya istek yok). Sorgu `cardMarketQuery` ile üretilir: geçerli barkod, yoksa Piyasa Analizi'ndeki gibi ürün adı.
-  - `POST {query, productId}` Piyasa Analizi → Kendi ürünüm aramasıdır. Seçili ürünün kartı `linkedCard` ile bulunur: kartın kendisi veya `physicalLinked` ilanın aynı SKU'lu tek kartı. Sorgu kartın kendi barkodu veya adıysa (`ownCardQuery`) sonuç aynı özete yazılır; bağımsız sorgu yazılmaz.
+  - `POST {query, productId}` Piyasa Analizi → Kendi ürünüm aramasıdır. Seçili ürünün kartı `linkedCard` ile bulunur: kartın kendisi veya `physicalLinked` ilanın aynı SKU'lu tek kartı. Sorgu kartın kendi barkodu veya adıysa (`ownCardQuery`) ve bağ ile model doğrulandıysa (gerekçesiz özet) sonuç aynı özete yazılır. Bağımsız sorgu ve doğrulanmamış ad araması (ör. model kodu olmayan genel ad) yazılmaz, kayıtlı sonucu silmez. Satır yenilemesi ise "Doğrulanmış teklif yok" dahil her sonucu yazar.
   - Yazma tek koşullu ifadedir (`saveMarketCheck`). Kart oturum sahibinde değilse yazmaz. `started_at` kayıttakinden yeni değilse yazmaz; geciken eski istek yeni kontrolü ezmez. Yanıt saklanan güncel özeti (`check`) taşır.
   - Sağlayıcı hatasında (kota, süre, kesinti, yapılandırma) özet yazılmaz; yanıt hata kodu ve önceki özetle döner. Ekran "Yenileme başarısız … Önceki sonuç korunuyor" yazar. İstemci de satır başına en son isteği izler.
-- **Durumlar:** kayıt yok → "Henüz kontrol edilmedi"; `none` → "Doğrulanmış teklif yok" + kontrol zamanı (+ gerekçe); `found` → tutar, satıcı, fiyat + kargo, son kontrol, varsa "Teklif" bağlantısı.
+- **Durumlar:** toplu okuma sürerken "Kayıtlı sonuç okunuyor…", başarısızsa "Kayıtlı sonuç okunamadı"; kayıt yok → "Henüz kontrol edilmedi"; `none` → "Doğrulanmış teklif yok" + kontrol zamanı (+ gerekçe); `found` → tutar, satıcı, fiyat + kargo, son kontrol, varsa "Teklif" bağlantısı.
 - **Statik demo:** `demo/demo-backend.ts`, `PanelClient.market.refresh` / `checks` sözleşmesini bellekte uygular.
   - Teklifler aynı SKU'lu örnek ilanın fiyatından türetilir (`exampleMarket`); "Satış fiyatım" düzenlemesi örnek piyasa toplamını değiştirmez.
   - EV-207 ve MT-132'de teklifli, MT-411'de teklifsiz önceden kontrol vardır; diğerleri kontrol edilmemiştir.
