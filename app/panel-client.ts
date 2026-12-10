@@ -23,7 +23,8 @@ export type Reply<T> = {ok: boolean; status: number; body: T};
 export type ChannelReply = {channels?: Connected[]; panel?: DirectPanel; signedIn?: boolean; error?: string};
 export type ChannelCommand = {action: "connect"; channel: Channel; values: Credentials} |
   {action: "sync" | "disconnect"; channel: Channel; account: string; revision: string};
-export type DirectReply = {panel?: DirectPanel; saleId?: string; error?: string};
+/** `revision`: tedarik yazmasının (set-replacement, set-lead-time) kendi ürettiği ürün revizyonu (#86 inceleme). */
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; error?: string};
 export type ManagementReply = {entries?: ReportEntry[]; entry?: ReportEntry; amount?: number; commissions?: CommissionResult[];
   revisions?: Record<string, string>; error?: string} & Partial<OrderProfitReport>;
 /** Dönemler (#52): kalıcı geçmiş + son aktarım, salt okunur. */

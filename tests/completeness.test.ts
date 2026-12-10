@@ -51,3 +51,18 @@ test("#74 inceleme: eksik satırları yalnız arşivde olan dönem → Tamamla y
   // Başka para birimi kapsam dışı.
   assert.deepEqual(lineReach(history, autumn, "USD", keys), {reachable: 0, older: 0});
 });
+
+import { SalesLines } from "../app/management/sales-lines";
+
+test("#74 inceleme 7580735314: Tamamla'nın açtığı Satış satırları yalnız rozetteki kimlikleri gösterir", () => {
+  const shipments = [pkg("k1", "2026-12-01", [line("1", "EV-1")]), pkg("k2", "2026-12-02", [line("2", "EV-2")]), pkg("k3", "2026-12-03", [line("3", "EV-3")])];
+  const input = {shipments, products: [], entries: [], commission: () => undefined};
+  const keys = report(shipments).map(r => r.key);
+  const html = (only?: string[]) => renderToStaticMarkup(createElement(SalesLines, {input, now: Date.parse("2026-12-05T12:00:00+03:00"), warnings: [],
+    onOpen: () => {}, initial: {start: "2026-11-01", end: "2026-12-05", currency: "TRY", focus: "all", keys: only, keysLabel: "Nakit tahmininde tahsilatı hesaplanamayan satırlar"}}));
+  const shown = (h: string) => ["EV-1", "EV-2", "EV-3"].filter(s => h.includes(">" + s + "<"));
+  const some = html([keys[1]]);
+  assert.match(some, /Nakit tahmininde tahsilatı hesaplanamayan satırlar: 1 satır gösteriliyor/);
+  assert.deepEqual(shown(some), ["EV-2"]);
+  assert.deepEqual(shown(html()), ["EV-1", "EV-2", "EV-3"], "kimlik verilmezse süzgeç yok");
+});

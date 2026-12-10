@@ -381,6 +381,9 @@ try {
   assert.equal(replaced.status,200,JSON.stringify(replaced.result));
   const withReplacement=await fizProduct();
   assert.deepEqual([withReplacement.replacementCost,withReplacement.unitCost,withReplacement.quantity],[70000,0,9]);
+  // #86 inceleme 7580735789: yanıt, bu yazmanın UPDATE … RETURNING revizyonunu ayrı alanda taşır.
+  assert.ok(typeof replaced.result.revision==="string"&&replaced.result.revision!==plain.revision,"yeni revizyon döner");
+  assert.equal(replaced.result.revision,withReplacement.revision,"dönen revizyon kaydın revizyonu");
   assert.ok(Math.abs(withReplacement.replacementAt-Date.now())<60_000,"giriş zamanı kaydedilir");
   assert.equal((await direct(costUser,setReplacement)).status,409,"eski revizyon");
   assert.equal((await direct(costUser,{...setReplacement,revision:withReplacement.revision,replacementCost:null})).status,200);
@@ -394,9 +397,11 @@ try {
   assert.equal((await direct("beta",setLead)).status,409,"başka kullanıcının kaydı");
   for(const leadDays of [0,181,2.5])assert.equal((await direct(costUser,{...setLead,leadDays})).status,400,"tedarik süresi "+leadDays);
   assert.equal((await fizProduct()).leadDays,null,"reddedilen istekler değer yazmaz");
-  assert.equal((await direct(costUser,setLead)).status,200);
+  const leadSaved=await direct(costUser,setLead);
+  assert.equal(leadSaved.status,200);
   const withLead=await fizProduct();
   assert.deepEqual([withLead.leadDays,withLead.unitCost,withLead.quantity,withLead.replacementCost],[10,0,9,null]);
+  assert.equal(leadSaved.result.revision,withLead.revision,"tedarik süresi yazmasının revizyonu döner");
   assert.equal((await direct(costUser,setLead)).status,409,"eski revizyon");
   assert.equal((await direct(costUser,{...setLead,revision:withLead.revision,leadDays:null})).status,200);
   assert.equal((await fizProduct()).leadDays,null,"temizleme");
