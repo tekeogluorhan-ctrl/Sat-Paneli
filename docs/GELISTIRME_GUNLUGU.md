@@ -828,3 +828,19 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - "Tamamla" Satış satırlarını bu kimliklerle açar (`keys`); `sumReach` kaldırıldı. `keyReach` (#82) ile düzeltilebilir ve arşivdeki eski satırlar ayrılır.
   - Testler: `tests/completeness.test.ts` ayrık (1–4 Kasım / 1–4 Aralık) ve örtüşen (10–30 Kasım / 20 Kasım–4 Aralık) özel tarih senaryoları.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · 2. inceleme turu: yığın taşıma ve squash ön denemesi · PR #60–#95 · Yazan: Claude
+- Ne değişti:
+  - #60, #82, #92, #93 düzeltmeleri kendi dallarında yapıldı (girdileri yukarıda). Yığın sırasıyla `git merge` ile #95'e kadar taşındı; zorla push ve rebase yok.
+  - #94'e taşırken korunanlar: İşletme geçmiş uyarısı (`uncovered`), Nakit'te eksik haftaların boş haftalarla gruplanmaması (`groupCashWeeks`), Nakit "Tamamla" satır kimlikleri.
+- Squash ön denemesi (yalnız yerel; GitHub'da birleştirme, taban değişikliği yok):
+  - Bütün PR'ların tabanı `main`. #60 squash edildikten sonra #61 olduğu gibi squash edilirse 5 dosyada çakışıyor: `app/management/history-data.ts`, `app/management/insights.css`, `demo/demo-backend.ts`, `lib/commerce/insights.ts`, `tests/insights.test.ts`. Sonrakiler de aynı biçimde (#62'de 11 … #95'te 11 dosya) çakışıyor.
+  - Neden: squash commit'i dalın atası değildir; 3 yollu birleşmede taban eski `main` olur. Sonraki dalın aynı satırları yeniden değiştirmesi çakışma sayılır.
+  - Çözüm denendi ve 22 PR'ın tamamında temiz çıktı:
+    - Önceki PR'ın gerçek squash SHA'sı `S` oluşunca sıradaki dalda `git merge -s ours S` yapılır.
+    - Bu güvenlidir, çünkü dal önceki PR'ın başını zaten içerir (atalık 22/22 doğrulandı).
+    - Normal push ile push'lanır, ardından squash edilir.
+    - Her adımda `main` ağacı PR başının ağacıyla birebir aynı çıktı.
+  - Koşul: `S` ile dal arasında `main`'e başka commit girmemiş olmalı. Girdiyse `-s ours S`'den sonra `git merge origin/main` normal biçimde yapılır.
+  - #97 bağımsızdır: `main`'e temiz. Yığından sonra yalnız `package.json` `"test"` satırında çakışır; iki test listesi birleştirilir.
+- Şema: Değişiklik yok
