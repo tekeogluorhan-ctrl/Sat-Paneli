@@ -2,7 +2,7 @@ import { amountText, recordKey, salesNames, storeKey, type Product, type SalesCh
 import { basisNames, categoryFor, commissionAmount, type CategoryMapping, type CommissionBasis, type CommissionRule } from "./commission";
 import { netDirectSale } from "./direct-sale";
 import { linkedPhysical, physicalCurrency, physicalValue } from "./inventory";
-import { compareOffers, listingLink, marketQuery, safeLink, type MarketResult } from "./market";
+import { compareOffers, listingLink, marketQuery, plainText, safeLink, type MarketResult } from "./market";
 
 export type AnalysisChannel = SalesChannel;
 export const analysisNames = salesNames;
@@ -296,7 +296,8 @@ function hasPhone(text: string): boolean {
   return false;
 }
 // Fiziki adres ve iletişim sözcükleri (satıcı adının bir bölümünde geçerse o bölüm saklanmaz).
-const addressWords = /(?<!\p{L})(?:mahalle(?:si)?|mah|mh|cadde(?:si)?|cad|cd|sokak|sokağı|sok|sk|bulvar(?:ı)?|blv|apartman(?:ı)?|apt|daire|kat|no|numara|posta\s*kodu|köyü?|mevkii?|osb|organize\s+sanayi|iş\s*merkezi|blok|tel|telefon|gsm|whatsapp|iletişim|iletisim|adres(?:i)?|e-?posta|mail|faks|fax)(?!\p{L})|(?<!\d)\d{5}(?!\d)/iu;
+// Karşılaştırma `plainText` üzerinde yapılır (Türkçe büyük harf ve şapkasız yazım dahil: "MAHALLESİ", "Mahallesi", "mahallesi").
+const addressWords = /(?<!\p{L})(?:mahalle(?:si)?|mah|mh|cadde(?:si)?|cad|cd|sokak|sokagi|sok|sk|bulvar(?:i)?|blv|apartman(?:i)?|apt|daire|kat|no|numara|posta\s*kodu|koyu?|mevkii?|osb|organize\s+sanayi|is\s*merkezi|blok|tel|telefon|gsm|whatsapp|iletisim|adres(?:i)?|e-?posta|mail|faks|fax)(?!\p{L})|(?<!\d)\d{5}(?!\d)/u;
 
 /**
  * Satıcının görünen adı (#98 inceleme 4873690780, 4874391234). Sağlayıcı metni ayraçlarla (·, |, virgül, noktalı virgül,
@@ -312,13 +313,14 @@ export function safeSeller(raw: string | null): string | null {
     .replace(/\+?\d[\d\s().-]{6,}\d/g, m => m.replace(/\D/g, "").length >= 10 || hasPhone(m) ? " " : m)
     .split(/[·|•,;/()\[\]]|\s[-–—]\s/)
     .map(part => part.replace(/\s+/g, " ").trim().replace(/^[\s:-]+|[\s:-]+$/g, ""))
-    .filter(part => part && !hasPhone(part) && !addressWords.test(part) && part.replace(/\D/g, "").length < 10);
+    .filter(part => part && !hasPhone(part) && !addressWords.test(plainText(part)) && part.replace(/\D/g, "").length < 10);
   const text = parts.join(" · ");
   return text ? text.slice(0, 120) : null;
 }
 
-// Ürün sayfası olmayan yol bölümleri: iletişim, profil, hesap, sepet, arama ve yönlendirme.
-const unsafeSegment = /^(?:iletisim|iletişim|contact(?:-us)?|telefon|tel|phone|whatsapp|wa|adres|address|profil|profile|kullanici|kullanıcı|uye|üye|user|users|member|members|hesap|account|login|signin|giris|giriş|sepet|cart|checkout|search|url|aclk|redirect|redir|r|out|go|click|track)$/i;
+// Ürün sayfası olmayan yol bölümleri: iletişim, profil, hesap, sepet, arama ve yönlendirme. Çözülmüş bölüm `plainText` ile
+// karşılaştırılır ("İLETİŞİM", "%C4%B0LET%C4%B0%C5%9E%C4%B0M", "Iletisim").
+const unsafeSegment = /^(?:iletisim|contact(?:-us)?|telefon|tel|phone|whatsapp|wa|adres|address|profil|profile|kullanici|uye|user|users|member|members|hesap|account|login|signin|giris|sepet|cart|checkout|search|url|aclk|redirect|redir|r|out|go|click|track)$/u;
 
 /**
  * Teklif bağlantısı (#98 inceleme 4873690780, 4874391234): yalnız güvenli HTTPS kökü ve ürün yolu saklanır. Sorgu
@@ -333,7 +335,7 @@ export function safeOfferLink(raw: string | null): string | null {
   let decoded: string;
   try { decoded = decodeURIComponent(path); } catch { return null; }
   if (path === "/" || /[@;]/.test(decoded) || hasPhone(decoded)) return null;
-  if (decoded.split("/").some(segment => unsafeSegment.test(segment))) return null;
+  if (decoded.split("/").some(segment => unsafeSegment.test(plainText(segment)))) return null;
   if (/(?:^|\.)google\.[a-z.]+$/i.test(url.hostname) && !/^\/shopping\/product\/[\w-]+\/?$/.test(path)) return null;
   return url.origin + path;
 }

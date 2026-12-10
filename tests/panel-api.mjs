@@ -910,6 +910,33 @@ try {
     assert.equal(addressRow.seller,"Örnek Mağaza"); assert.equal(addressRow.link,null);
     for(const [where,text] of [["D1",JSON.stringify(addressRow)],["GET /api/market",JSON.stringify(addressList)]])
       for(const bad of ["Atatürk","İnönü","Mahallesi","Daire","No: 12","iletisim","0532"])assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
+
+    // İnceleme 4874559289: ölçüsüz kartta çelişen 55/43 inç tekliflerden fiyat seçilmez; 43 inç kart ₺599 teklifi bulur.
+    const t500={action:"add-product",id:crypto.randomUUID(),sku:"TV-500",name:"Televizyon T500",barcode:ev207.code,quantity:1,price:1200000,unitCost:null};
+    const t500s={action:"add-product",id:crypto.randomUUID(),sku:"TV-500-43",name:"Televizyon T500 43 inç",barcode:ev207.code,quantity:1,price:1100000,unitCost:null};
+    assert.equal((await direct(seller,t500)).status,200); assert.equal((await direct(seller,t500s)).status,200);
+    ev207.rows=[{source:"Mağaza 55a",price:"₺800,00",extracted_price:800,delivery:"Ücretsiz kargo",title:"Televizyon T500 55 inç"},
+      {source:"Mağaza 55b",price:"₺830,00",extracted_price:830,delivery:"Ücretsiz kargo",title:"Televizyon T500 55 inç"},
+      {source:"Mağaza 43",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Televizyon T500 43 inç"}];
+    const t500Row=await market(seller,{productId:t500.id});
+    assert.deepEqual(t500Row.result.result.reference.measures,["55 inç"],"genel sonuç değişmez");
+    assert.deepEqual([t500Row.result.check.status,t500Row.result.check.total],["none",null],JSON.stringify(t500Row.result.check));
+    const t500Own=await market(seller,{query:ev207.code,productId:t500.id});
+    assert.equal(t500Own.result.check.total,null,"Kendi ürünüm de çelişen ölçüden fiyat seçmez");
+    const t500sCheck=(await market(seller,{productId:t500s.id})).result.check;
+    assert.deepEqual([t500sCheck.status,t500sCheck.total,t500sCheck.seller,t500sCheck.link],["found",59900,"Mağaza 43","https://magaza3.example/ev-207"],JSON.stringify(t500sCheck));
+
+    // İnceleme 4874559305: Türkçe büyük harfli adres ve URL kodlu /İLETİŞİM yolu D1'e ve toplu okumaya geçmez; ad korunur.
+    ev207.rows=[{source:"Örnek Mağaza · ATATÜRK MAHALLESİ, İSMET İNÖNÜ CADDESİ, DAİRE 4",price:"₺720,00",extracted_price:720,
+      delivery:"+₺29,00 kargo",title:"Termos X123 500 ml",link:"https://magaza.example/urun/termos-x123/%C4%B0LET%C4%B0%C5%9E%C4%B0M"}];
+    const upper=(await market(seller,{productId:termos.id})).result.check;
+    assert.deepEqual([upper.status,upper.total,upper.seller,upper.link],["found",74900,"Örnek Mağaza",null],JSON.stringify(upper));
+    const upperRow=await db.prepare("SELECT * FROM market_checks WHERE owner=? AND physical_product_id=?").bind(seller,termos.id).first();
+    const upperList=(await market(seller)).result;
+    assert.deepEqual([upperRow.seller,upperRow.link],["Örnek Mağaza",null]);
+    assert.deepEqual(upperList.checks.filter(c=>c.productId===termos.id).map(c=>[c.seller,c.link]),[["Örnek Mağaza",null]]);
+    for(const [where,text] of [["D1",JSON.stringify(upperRow)],["GET /api/market",JSON.stringify(upperList)]])
+      for(const bad of ["ATATÜRK","MAHALLES","İNÖNÜ","CADDES","DAİRE","%C4%B0LET","İLETİŞİM","iletisim"])assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
   }
 
   console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98)");

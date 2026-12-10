@@ -922,3 +922,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Dikkat / açık kalan:
   - Ad ile adres aynı bölümde (ayraçsız) yazılmışsa bölüm bütünüyle atılır; satıcı "Satıcı adı yok" görünebilir.
   - Kartın adında ölçü yazmıyorsa ölçü denetlenmez (barkod/model doğrulaması geçerli).
+
+## 2026-12-10 · #98 inceleme düzeltmesi, 3. tur (2 bulgu) · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Çelişen ölçü (4874559289): kartın adında yazmayan varyant ölçüsü tekliflerde çelişiyorsa sayısal özet üretilmez. "Televizyon T500" + 55 inç ₺800/₺830 + 43 inç ₺599 → "Doğrulanmış teklif yok". "Televizyon T500 43 inç" → ₺599, satıcı ve bağlantı. Genel Piyasa Analizi değişmedi (55 inç, ₺800).
+  - Türkçe harf (4874559305): adres, iletişim ve yol sözcükleri `plainText` ile karşılaştırılır. "ATATÜRK MAHALLESİ, İSMET İNÖNÜ CADDESİ, DAİRE 4" atılır, "Örnek Mağaza" kalır. URL kodlu `/İLETİŞİM` yolu saklanmaz.
+- Şema: Değişiklik yok.
+- Dikkat / açık kalan: Ölçüsüz kartta teklifler tek ölçüde birleşiyorsa (ör. hepsi 55 inç) o ölçü kabul edilir.

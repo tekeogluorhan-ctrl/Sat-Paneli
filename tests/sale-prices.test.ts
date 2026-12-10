@@ -125,6 +125,29 @@ test("43 inç kart: çoğunluk 55 inç olsa da 43 inç teklifin fiyatı, satıc�
   assert.deepEqual([usd.status, usd.total], ["none", null]);
 });
 
+// İnceleme 4874559289: kartın adında ölçü yoksa tekliflerde çelişen ölçüden fiyat seçilmez; kart ölçüsü yazıyorsa doğru teklif.
+test("ölçüsüz kart: çelişen 55/43 inç tekliflerden fiyat seçilmez; 43 inç kart ₺599 teklifi bulur", () => {
+  const rows = [
+    row(1, "Mağaza 55a", "₺800,00", 800, "Ücretsiz kargo", "Televizyon T500 55 inç"),
+    row(2, "Mağaza 55b", "₺830,00", 830, "Ücretsiz kargo", "Televizyon T500 55 inç"),
+    row(3, "Mağaza 43", "₺599,00", 599, "Ücretsiz kargo", "Televizyon T500 43 inç", {link: "https://tv.example/t500-43"}),
+  ];
+  const general = run(code, "barcode", rows);
+  // Genel Piyasa Analizi: çoğunluk ölçüsü (55 inç) karşılaştırılır, kazanan ₺800.
+  assert.deepEqual(general.reference.measures, ["55 inç"]);
+  assert.equal(general.offers.find(o => o.id === general.winnerId)!.store, "Mağaza 55a");
+  const bare = marketCheckOf({...card, name: "Televizyon T500"}, general);
+  assert.deepEqual([bare.status, bare.total, bare.price, bare.seller, bare.link], ["none", null, null, null, null]);
+  const sized = marketCheckOf({...card, name: "Televizyon T500 43 inç"}, general);
+  assert.deepEqual([sized.status, sized.total, sized.seller, sized.link], ["found", 59900, "Mağaza 43", "https://tv.example/t500-43"]);
+  // Teklifler aynı ölçüde birleşiyorsa ölçüsüz kart en düşüğü alır; tek teklifte çelişen ölçü ("55 / 43 inç") de belirsizliktir.
+  const agreed = marketCheckOf({...card, name: "Televizyon T500"}, run(code, "barcode", [rows[0], rows[1]]));
+  assert.deepEqual([agreed.status, agreed.total, agreed.seller], ["found", 80000, "Mağaza 55a"]);
+  const mixed = row(4, "Karışık", "₺500,00", 500, "Ücretsiz kargo", "Televizyon T500 55 inç / 43 inç");
+  const oneMixed = marketCheckOf({...card, name: "Televizyon T500"}, run(code, "barcode", [rows[1], mixed]));
+  assert.deepEqual([oneMixed.status, oneMixed.total], ["none", null]);
+});
+
 // İnceleme 4873690780: özet ham sorgu taşımaz; satıcı adı ve bağlantı kişisel veri ve kimlik bilgisinden arındırılır.
 test("piyasa özetinde kişisel veri ve kimlik bilgisi saklanmaz", () => {
   const leaky = row(1, "Ayşe Yılmaz ayse.yilmaz@example.test 0532 123 45 67 www.ornek.example", "₺719,00", 719, "+₺30,00 kargo", card.name,
@@ -158,6 +181,13 @@ test("piyasa özetinde kişisel veri ve kimlik bilgisi saklanmaz", () => {
   assert.equal(safeOfferLink("https://magaza.example/urun/termos-x123-0532-123-45-67"), null);
   assert.equal(safeOfferLink("https://magaza.example/satici/profil/ev-207"), null);
   assert.equal(safeOfferLink("https://magaza.example/urun/termos-x123-p-1234567890"), "https://magaza.example/urun/termos-x123-p-1234567890");
+  // İnceleme 4874559305: Türkçe büyük harf ve URL kodlu yol; satıcı adının özgün yazımı korunur.
+  assert.equal(safeSeller("Örnek Mağaza · ATATÜRK MAHALLESİ, İSMET İNÖNÜ CADDESİ, DAİRE 4"), "Örnek Mağaza");
+  assert.equal(safeSeller("ÖRNEK MAĞAZA | CUMHURİYET MAH. GÜL SK. NO:5"), "ÖRNEK MAĞAZA");
+  assert.equal(safeSeller("Örnek Mağaza · ILETISIM: bilgi"), "Örnek Mağaza");
+  for (const path of ["%C4%B0LET%C4%B0%C5%9E%C4%B0M", "İLETİŞİM", "ILETISIM", "Iletisim", "I%CC%87LETI%CC%87S%CC%A7I%CC%87M", "KULLANICI", "ÜYE"])
+    assert.equal(safeOfferLink("https://magaza.example/urun/termos-x123/" + path), null, path);
+  assert.equal(safeOfferLink("https://magaza.example/urun/TERMOS-X123"), "https://magaza.example/urun/TERMOS-X123");
   // Satıcı bağlantısı temizlenemezse Google ürün sayfası kullanılır.
   const redirect = marketCheckOf(card, run(code, "barcode", [row(1, "Mağaza A", "₺719,00", 719, "+₺30,00 kargo", card.name,
     {link: "https://www.google.com/url?q=https://magaza.example/x&usg=abc", product_link: "https://www.google.com/shopping/product/77?prds=x"})]));

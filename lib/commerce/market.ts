@@ -386,6 +386,11 @@ function variantReason(d: Draft, reference: MarketReference): string | null {
 // Mouse Pad" → pad, "Cezve Sapı Yedek Parça" → sap, "İçin Cezve Seti" → set. Baştaki sıfat veya ortak ürün sözcüğü
 // ("kablosuz", "kahve") türü kanıtlamaz. Model kodunun başlıkta geçmesi tür kanıtı değildir.
 const foldText = (text: string) => lower(text).normalize("NFC").replace(/[çğıöşü]/g, c => fold[c]);
+/**
+ * Karşılaştırma metni: Türkçe büyük/küçük harf kurallarıyla küçültülür (İ → i, I → ı), Türkçe harfler sadeleştirilir
+ * (ı → i, ş → s …) ve kalan birleşik işaretler atılır. "İLETİŞİM", "ILETISIM" ve "iletişim" aynı metne iner.
+ */
+export const plainText = (text: string) => foldText(text.normalize("NFC")).normalize("NFD").replace(/\p{M}/gu, "");
 const partMarkers = new Set(["yedek", "yedegi", "aksesuar", "aksesuari", "aksesuarlari", "spare", "replacement"]);
 const compatMarkers = new Set(["uyumlu", "compatible", "icin"]);
 const partFillers = new Set(["parca", "parcasi", "parcalari", "part", "parts", "ile"]);
@@ -577,6 +582,17 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
       (dim === "inç" && matched.some(d => (measured.get(d)!.get(dim) ?? []).some(largeScreen)))))
     .sort((a, b) => Number(b === "inç") - Number(a === "inç") || a.localeCompare(b));
   // Kart referansında varyant tekliflerin çoğunluğundan seçilmez; ölçüler aşağıda karta göre denetlenir.
+  const cardMeasures = card ? byDimension(measuresOf(card.name)) : null;
+  // Kart referansında, kartın adında yazmayan bir varyant ölçüsü tekliflerde çelişiyorsa (55 ve 43 inç) hangisinin
+  // kartın ürünü olduğu doğrulanamaz: o ölçüyü taşıyan hiçbir teklif kesin eşleşme sayılmaz. Tekliflerin hepsi aynı
+  // ölçüdeyse kabul edilir. Tek teklifte birden çok değer ("55 inç / 43 inç") de çelişki sayılır. Kartta yazan ölçü ayrıca
+  // denetlenir.
+  if (variantDims.length && cardMeasures) {
+    for (const dim of variantDims.filter(dim => !cardMeasures.has(dim))) {
+      const keys = new Set(matched.flatMap(d => (measured.get(d)!.get(dim) ?? []).map(m => m.key)));
+      if (keys.size > 1) for (const d of matched) reasons.set(d, "Ölçü ürün kaydında yok; teklifler farklı ölçüde");
+    }
+  }
   if (variantDims.length && !card) {
     const groups = new Map<string, { offers: Draft[]; measures: Measure[] }>();
     for (const d of matched) {
@@ -596,8 +612,7 @@ export function compareOffers(query: string, kind: "text" | "barcode", drafts: D
     if (chosen) referenceMeasures.push(...chosen.measures.map(m => m.text));
   }
   const candidates = drafts.filter(d => reasons.get(d) === null);
-  const cardMeasures = card ? byDimension(measuresOf(card.name)) : null;
-  const reference: MarketReference = card ? {
+  const reference: MarketReference = card && cardMeasures ? {
     storage: storageOf(card.name), measures: [...cardMeasures!.values()].flat().map(m => m.text), pack: packOf(card.name),
     condition: conditionOf(card.name), productId: kind === "barcode" ? mostCommon(hits.map(d => d.productId).filter((id): id is string => !!id)) : null,
   } : {
