@@ -7,7 +7,7 @@ import { CircleAlert, Info, Undo2 } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
-import { presetPatch, returnKindFromHash, scopePeriod, singlePreset, type ReportScope } from "./views";
+import { presetPatch, returnKindFromHash, scopeCurrencies, scopePeriod, singlePreset, type ReportScope } from "./views";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { periodCoverage, returnAnalysis, type PartialAmount, type ReturnFigures  } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
@@ -38,8 +38,7 @@ export default function Returns({connections, direct, now, demo, scope, onScope}
   </section>;
 
   const ready = history.status === "ready" ? history : null;
-  const codes = ready ? [...new Set(ready.report.rows.map(r => r.shipment.currency))].sort() : [];
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies(ready ? ready.report.rows.map(r => r.shipment.currency) : [], chosen);
   const result = ready && period ? returnAnalysis(ready.report.rows, period, currency) : null;
   const coverage = ready && period ? periodCoverage(period, connections, ready.windows, now) : null;
   const counts = result ? {high: result.skus.filter(s => s.high).length, returned: result.skus.filter(s => s.returned > 0).length, all: result.skus.length} : null;
@@ -71,6 +70,7 @@ export default function Returns({connections, direct, now, demo, scope, onScope}
           <option value="custom">Özel tarih</option>
         </Select>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
+        {ready && noCurrency && <p className="notice info" data-currency-empty>Seçili dönemde {currency} satırı yok; para birimleri birleştirilmez.</p>}
       </div>
       {preset === "custom" && <div className="insight-dates"><fieldset><legend>Dönem</legend>
         <label>Başlangıç<input type="date" value={scope.start} onChange={e => onScope({start: e.target.value})}/></label>
