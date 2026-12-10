@@ -875,6 +875,24 @@ test("#86 tedarik bilgisi penceresi: fiyat ve süre birlikte doğrulanır, yaln�
   assert.match((supplyChange(item, "abc", "10") as {error: string}).error, /320,00/);
 });
 
+import { groupCashWeeks, type CashWeek } from "../lib/commerce/insights";
+
+test("#88 nakit: tahsilatı ve gideri olmayan art arda haftalar tek satır; tek boş hafta, baş, orta, son ve hiç boş yok", () => {
+  const week = (i: number, collections: number, expenses = 0): CashWeek => ({start: i * 7 * day, end: (i + 1) * 7 * day, collections, expenses,
+    net: collections - expenses, cumulative: 0, stores: [], items: [], missing: []});
+  const shape = (rows: ReturnType<typeof groupCashWeeks>) => rows.map(r => r.kind === "week" ? r.index : "boş×" + r.weeks);
+  assert.deepEqual(shape(groupCashWeeks([0, 1, 2, 3].map(i => week(i, 100)))), [0, 1, 2, 3], "hiç boş yok");
+  assert.deepEqual(shape(groupCashWeeks([week(0, 0), week(1, 0), week(2, 100), week(3, 0, 50)])), ["boş×2", 2, 3], "baş");
+  assert.deepEqual(shape(groupCashWeeks([week(0, 100), week(1, 0), week(2, 0), week(3, 0), week(4, 100)])), [0, "boş×3", 4], "orta");
+  assert.deepEqual(shape(groupCashWeeks([week(0, 100), week(1, 0), week(2, 0)])), [0, "boş×2"], "son");
+  assert.deepEqual(shape(groupCashWeeks([week(0, 100), week(1, 0), week(2, 100)])), [0, 1, 2], "tek boş hafta kendi satırında");
+  const [empty] = groupCashWeeks([{...week(0, 0), cumulative: 5}, {...week(1, 0), cumulative: 5}]);
+  assert.deepEqual(empty, {kind: "empty", start: 0, end: 14 * day, weeks: 2, cumulative: 5});
+  // Geçmişi eksik hafta (#58 inceleme) "beklenen tahsilat yok" satırına katılmaz.
+  const gap = {...week(1, 0), missing: [{key: "trendyol:4201", channel: "trendyol" as const, account: "4201", days: 3, limited: false}]};
+  assert.deepEqual(shape(groupCashWeeks([week(0, 100), gap, week(2, 0), week(3, 0)])), [0, 1, "boş×2"]);
+});
+
 import { writeSupply, type SupplyBase, type SupplyCommand } from "../app/supply-dialog";
 
 test("#86 inceleme 7579081739: tedarik penceresi açılış revizyonuyla yazar; dış güncelleme ezilmez, ikinci adım yeniden denenir", async () => {

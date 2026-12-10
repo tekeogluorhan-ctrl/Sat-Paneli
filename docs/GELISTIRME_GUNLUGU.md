@@ -706,6 +706,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Dönemler, Kanallar ve İadeler sadeleştirme (#87)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #92 (#86), #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #88 Nakit, İşletme, Satış satırları sadeleştirme · PR #94 · Yazan: Claude
+- Ne değişti:
+  - Nakit: haftalık tahmin vadelerden önce; eksik vade tek satır uyarı + "Vade gir"; vade tablosu kapalı açılırda; tek mağazalı haftada kırılım yok; boş haftalar gruplu (demo: 4 Oca – 24 Oca).
+  - İşletme: kâr satırı notu kalktı, "Reklam / satış", gider satırı Tür · Hedef · Tutar, satıra dokunmak düzenler, Sil pencerede onaylı.
+  - Satış satırları: tek kapsam uyarısı ve "Mağaza verilerini yenile", açıklama "Nasıl hesaplanır?" içinde, telefon kartında kapalıyken "… eksik · Tamamla".
+  - Testler: `tests/insights.test.ts` 1 yeni test (boş hafta gruplama: baş, orta, son, tek boş, hiç boş yok); demo E2E Nakit sırası/kırılım/gruplar, vade girme ve açılırdan düzenleme, İşletme gider satırı ve onaylı silme, Satış satırları kartından Tamamla (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit, İşletme ve Satış satırları sadeleştirme (#88)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #93 (#87), #92, #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).

@@ -1,9 +1,9 @@
 "use client";
 // Yönetim Raporu → İşletme (#54). Seçili ayın komisyon sonrası ürün kârından (kalıcı sipariş geçmişi + doğrudan satış,
-// Satış Satırları kuralları) işletme giderleri düşülür. Reklam mağaza ve SKU bazında net satışla oranlanır (ACoS).
+// Satış Satırları kuralları) işletme giderleri düşülür. Reklam mağaza ve SKU bazında net satışla oranlanır (reklam / satış, #88).
 // Para birimleri birleştirilmez; kârı hesaplanamayan satır tahminle doldurulmaz, kapsam yazılır.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Building2, CircleAlert, CircleCheck, Info, Megaphone, Pencil, Plus, Trash2 } from "lucide-react";
+import { Building2, CircleAlert, CircleCheck, Info, Megaphone, Plus, Trash2 } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
@@ -121,8 +121,9 @@ export default function Business({connections, direct, now, demo, scope, onScope
           <tbody>
             <tr><th scope="row">Net satış</th><td data-label="Tutar">{value(!uncovered && result.summary.sales.known ? result.summary.sales.amount : null)}
               <small>{uncovered ? "Sipariş geçmişi yok" : countText(result.summary.orders) + " tekil sipariş"}</small></td></tr>
-            <tr><th scope="row">Komisyon sonrası ürün kârı</th><td data-label="Tutar">{value(uncovered || (result.summary.lines && !result.summary.profit.known) ? null : result.summary.profit.amount)}
-              <small>{uncovered ? "Bilinmiyor" : countText(result.summary.profit.known) + " / " + countText(result.summary.lines) + " satır" + (result.summary.estimated ? " · " + countText(result.summary.estimated) + " tahmini" : "")}</small></td></tr>
+            {/* #88: kapsam notu yok; tamlık tablonun altındaki rozette. Geçmiş yoksa (#54 inceleme) tutar bilinmiyor. */}
+            <tr><th scope="row">Komisyon sonrası ürün kârı</th><td data-label="Tutar" data-lines={result.summary.profit.known + "/" + result.summary.lines}>
+              {value(uncovered || (result.summary.lines && !result.summary.profit.known) ? null : result.summary.profit.amount)}{uncovered && <small>Bilinmiyor</small>}</td></tr>
             {result.categories.map(c => <tr key={c.category}><th scope="row">{expenseCategoryNames[c.category]}</th>
               <td data-label="Tutar" className="loss">{minus(c.amount)}<small>{countText(c.count)} kayıt</small></td></tr>)}
             <tr className="insight-total"><th scope="row">İşletme net kârı</th>
@@ -144,49 +145,52 @@ export default function Business({connections, direct, now, demo, scope, onScope
         <p className="insight-coverage"><span><b>Toplam reklam:</b> {money(result.ads, currency)}</span><span><b>Reklam / net satış:</b> {percent(result.acos)}</span>
           {result.general > 0 && <span><b>Mağazaya bağlanmamış:</b> {money(result.general, currency)}</span>}</p>
         {result.stores.length + result.skus.length ? <div className="insight-scroll"><table className="insight-table">
-          <thead><tr><th scope="col">Reklam hedefi</th><th scope="col">Reklam</th><th scope="col">Net satış</th><th scope="col">ACoS</th><th scope="col">Reklam sonrası kâr</th></tr></thead>
+          <thead><tr><th scope="col">Reklam hedefi</th><th scope="col">Reklam</th><th scope="col">Net satış</th><th scope="col">Reklam / satış</th><th scope="col">Reklam sonrası kâr</th></tr></thead>
           <tbody>{[...result.stores, ...result.skus].map(t => <tr key={t.key}><th scope="row">{target(t)}</th>
             <td data-label="Reklam">{money(t.ads, currency)}</td>
             <td data-label="Net satış">{value(t.sales.known ? t.sales.amount : null)}{!t.lines && <small>Bu ay satış yok</small>}</td>
-            <td data-label="ACoS">{percent(t.acos)}</td>
-            <td data-label="Reklam sonrası kâr" className={t.afterAds !== null && t.afterAds < 0 ? "loss" : undefined}>{value(t.afterAds)}
-              {t.profit.known < t.lines && <small>{countText(t.profit.known)} / {countText(t.lines)} satır</small>}</td></tr>)}</tbody>
+            <td data-label="Reklam / satış">{percent(t.acos)}</td>
+            <td data-label="Reklam sonrası kâr" className={t.afterAds !== null && t.afterAds < 0 ? "loss" : undefined}>{value(t.afterAds)}</td></tr>)}</tbody>
         </table></div> : <p className="insight-muted">Bu ay mağazaya bağlı reklam gideri yok.</p>}
-        <HowCalculated><p className="insight-hint">ACoS = reklam ÷ hedefin net satışı. Ürün koduna bağlı reklam yalnız o mağazadaki ürün satırlarıyla oranlanır; mağazaya bağlanmamış reklam yalnız toplam orana girer.</p></HowCalculated>
+        <HowCalculated><p className="insight-hint">Reklam / satış = reklam ÷ hedefin net satışı. Ürün koduna bağlı reklam yalnız o mağazadaki ürün satırlarıyla oranlanır; mağazaya bağlanmamış reklam yalnız toplam orana girer.</p></HowCalculated>
       </section>
     </>}
     {expenses.status === "ready" && valid && <section className="panel insight-table-panel" aria-labelledby="isletme-giderler">
       <h3 id="isletme-giderler">Giderler · {monthName(month)}</h3>
-      {own.length ? <div className="insight-scroll"><table className="insight-table">
-        <thead><tr><th scope="col">Kategori</th><th scope="col">Hedef</th><th scope="col">Tutar</th><th scope="col">Not</th><th scope="col"><span className="sr-only">İşlemler</span></th></tr></thead>
-        <tbody>{own.map(e => <tr key={e.id} data-planned={"planned" in e || undefined}><th scope="row">{expenseCategoryNames[e.category]}
-          {"planned" in e ? <span className="insight-badge" data-tone="warn">Planlı</span> : e.recurring && <span className="insight-badge">Her ay</span>}</th>
-          <td data-label="Hedef">{e.channel && e.account ? target({channel: e.channel, account: e.account, sku: e.sku}) : "Genel"}</td>
-          <td data-label="Tutar">{money(e.amount, e.currency)}</td>
-          <td data-label="Not">{e.note || "—"}</td>
-          <td data-label="">{"planned" in e ? <div className="insight-actions">
-            <button type="button" className="btn subtle" disabled={busy} aria-label={"Gerçekleşti olarak kaydet: " + expenseCategoryNames[e.category] + " " + money(e.amount, e.currency)}
-              onClick={() => void realize(e)}><CircleCheck size={15} aria-hidden="true"/> Gerçekleşti olarak kaydet</button>
-          </div> : <div className="insight-actions">
-            <button type="button" className="btn subtle" disabled={busy} aria-label={"Düzenle: " + expenseCategoryNames[e.category] + " " + money(e.amount, e.currency)}
-              onClick={() => { setProblem(""); setEditing({expense: e}); }}><Pencil size={15} aria-hidden="true"/> Düzenle</button>
-            <button type="button" className="btn subtle" disabled={busy} aria-label={"Sil: " + expenseCategoryNames[e.category] + " " + money(e.amount, e.currency)}
-              onClick={() => void mutate({action: "remove", id: e.id, revision: e.revision})}><Trash2 size={15} aria-hidden="true"/> Sil</button>
-          </div>}</td></tr>)}</tbody>
+      {/* #88: gider satırı tek satır (Tür · Hedef · Tutar); satıra dokunmak düzenlemeyi açar, Sil düzenleme penceresinde. */}
+      {own.length ? <div className="insight-scroll"><table className="insight-table expense-table">
+        <thead><tr><th scope="col">Tür</th><th scope="col">Hedef</th><th scope="col">Tutar</th></tr></thead>
+        <tbody>{own.map(e => {
+          const label = expenseCategoryNames[e.category] + " " + money(e.amount, e.currency);
+          const planned = "planned" in e;
+          const open = () => { if (!busy && !planned) { setProblem(""); setEditing({expense: e}); } };
+          return <tr key={e.id} data-planned={planned || undefined} className={planned ? undefined : "expense-row"} onClick={open}>
+            <th scope="row">{planned ? expenseCategoryNames[e.category] : <button type="button" className="expense-open" disabled={busy} aria-haspopup="dialog"
+              aria-label={"Düzenle: " + label} onClick={ev => { ev.stopPropagation(); open(); }}>{expenseCategoryNames[e.category]}</button>}
+              {planned ? <span className="insight-badge" data-tone="warn">Planlı</span> : e.recurring && <span className="insight-badge">Her ay</span>}
+              {planned && <button type="button" className="text-btn expense-realize" disabled={busy} aria-label={"Gerçekleşti olarak kaydet: " + label}
+                onClick={() => void realize(e)}><CircleCheck size={14} aria-hidden="true"/> Gerçekleşti</button>}</th>
+            <td data-label="Hedef">{e.channel && e.account ? target({channel: e.channel, account: e.account, sku: e.sku}) : "Genel"}</td>
+            <td data-label="Tutar">{money(e.amount, e.currency)}</td></tr>;
+        })}</tbody>
       </table></div> : <p className="insight-muted">Bu ay için gider kaydı yok.</p>}
       {own.some(e => "planned" in e) && <p className="insight-hint">Planlı giderler “Her ay tekrarla” işaretli son kayıttan gelir ve net kâra dahildir. Gerçek tutar farklıysa
-        “Gerçekleşti olarak kaydet” sonrası düzenleyin; tekrarı durdurmak için son kaydın işaretini kaldırın.</p>}
+        “Gerçekleşti” ile kaydedip sonra düzenleyin; tekrarı durdurmak için son kaydın işaretini kaldırın.</p>}
     </section>}
     {editing && <ExpenseDialog expense={editing.expense} month={month} connections={connections} busy={busy} problem={problem}
       onClose={() => { setEditing(null); setProblem(""); }}
+      remove={editing.expense ? async () => { const e = editing.expense!; if (await mutate({action: "remove", id: e.id, revision: e.revision})) setEditing(null); } : undefined}
       save={async (id, revision, entry) => { if (await mutate({action: "save", id, revision, entry})) { setEditing(null); setMonth(entry.month); } }}/>}
   </div>;
 }
 
-function ExpenseDialog({expense, month, connections, busy, problem, onClose, save}: {
+function ExpenseDialog({expense, month, connections, busy, problem, onClose, save, remove}: {
   expense: BusinessExpense | null; month: string; connections: Connected[]; busy: boolean; problem: string;
   onClose: () => void; save: (id: string, revision: string | null, entry: ExpenseEntry) => Promise<void>;
+  /** Kayıtlı gideri siler (#88): onay adımıyla. */
+  remove?: () => Promise<void>;
 }) {
+  const [confirming, setConfirming] = useState(false);
   const [id] = useState(() => expense?.id ?? crypto.randomUUID());
   const [form, setForm] = useState({
     month: expense?.month ?? month, category: expense?.category ?? "rent" as ExpenseCategory,
@@ -227,7 +231,13 @@ function ExpenseDialog({expense, month, connections, busy, problem, onClose, sav
     <label className="field-check"><input type="checkbox" checked={form.recurring} onChange={e => set({recurring: e.target.checked})}/>
       <span>Her ay tekrarla<small>Sonraki aylarda aynı gider yeniden girilene kadar planlı olarak görünür.</small></span></label>
     {(invalid || problem) && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>{invalid || problem}</p>}
-    <div className="dialog-actions"><button className="btn subtle" type="button" disabled={busy} onClick={onClose}>Vazgeç</button>
-      <button className="btn primary" type="submit" disabled={busy}>{busy ? "Kaydediliyor…" : "Kaydet"}</button></div>
+    {confirming && remove ? <div className="dialog-actions expense-confirm" role="group" aria-label="Silme onayı">
+      <span>Bu gider silinsin mi?</span>
+      <button className="btn subtle" type="button" disabled={busy} onClick={() => setConfirming(false)}>Vazgeç</button>
+      <button className="btn danger" type="button" disabled={busy} onClick={() => void remove()}><Trash2 size={15} aria-hidden="true"/> Evet, sil</button></div>
+    : <div className="dialog-actions">
+      {remove && <button className="btn subtle expense-remove" type="button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={15} aria-hidden="true"/> Sil</button>}
+      <button className="btn subtle" type="button" disabled={busy} onClick={onClose}>Vazgeç</button>
+      <button className="btn primary" type="submit" disabled={busy}>{busy ? "Kaydediliyor…" : "Kaydet"}</button></div>}
   </form></Dialog>;
 }

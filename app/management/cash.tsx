@@ -2,6 +2,7 @@
 // Yönetim Raporu → Nakit (#58). Önümüzdeki 8 haftada pazaryerlerinden gelecek tahmini ödemeler (net satış − komisyon −
 // satıcı kargosu, sipariş günü + mağaza vadesi), #54 işletme giderleri ve hafta sonu kümülatif net nakit. Satırlar kalıcı
 // sipariş geçmişinin salt okunur okumasıdır (`useHistory`); yalnız mağaza vadesi kaydedilir. Hesap `cashForecast`.
+// #88: önce haftalık tahmin; eksik vade tek satır uyarı + "Vade gir"; vade tablosu tahminin altında açılırda; boş haftalar gruplu.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CircleAlert, Info, Pencil, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
@@ -13,7 +14,7 @@ import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryNames, type BusinessExpense } from "@/lib/commerce/expenses";
-import { cashForecast, cashLookback, keyReach, type CashStore } from "@/lib/commerce/insights";
+import { cashForecast, cashLookback, groupCashWeeks, keyReach, type CashStore } from "@/lib/commerce/insights";
 import { countText, dateTime, day, names, type Channel, type Connected } from "@/lib/commerce/model";
 import { istanbulDate } from "@/lib/commerce/management";
 import { maxPayoutDays, type PayoutTerm } from "@/lib/commerce/payout";
@@ -120,21 +121,10 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
       {result.incomplete > 0 && <p className="notice warning" data-cash="coverage"><CircleAlert size={17} aria-hidden="true"/>
         {countText(result.incomplete)} haftanın tahsilatı eksik olabilir: ödemesi bu haftalara düşecek siparişlerin bir kısmının geçmişi okunamadı
         (mağaza ilk bağlandığında yalnız son 14 gün aktarılır veya veriler düzenli yenilenmedi). Bu haftalardaki tutar kesin sıfır değildir.</p>}
-      <section className="panel insight-table-panel" aria-labelledby="nakit-vadeler">
-        <h3 id="nakit-vadeler">Mağaza ödeme vadeleri</h3>
-        {missing.length > 0 && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>
-          Vade girilmedi: {missing.map(s => names[s.channel] + " · " + s.account).join(", ")}. Bu mağazaların satışları tahmine girmez.</p>}
-        {result.stores.length ? <div className="insight-scroll"><table className="insight-table">
-          <thead><tr><th scope="col">Mağaza</th><th scope="col">Ödeme vadesi</th><th scope="col">8 haftalık tahsilat</th><th scope="col">Hesaplanamayan</th>
-            <th scope="col"><span className="sr-only">İşlem</span></th></tr></thead>
-          <tbody>{result.stores.map(s => <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>
-            {storeCells(s)}
-            <td data-label="İşlem"><button type="button" className="btn subtle" disabled={busy} onClick={() => { setProblem(""); setEditing(s); }}
-              aria-label={names[s.channel] + " · " + s.account + " ödeme vadesini " + (s.days === null ? "gir" : "düzenle")}>
-              <Pencil size={15} aria-hidden="true"/> {s.days === null ? "Vade gir" : "Düzenle"}</button></td></tr>)}</tbody>
-        </table></div> : <p className="insight-muted">Bağlı pazaryeri mağazası yok.</p>}
-        <p className="insight-hint">Vade, sipariş tarihinden sonra pazaryerinin ödemeyi yaptığı gün sayısıdır (0–{maxPayoutDays}). Doğrudan satış peşin sayılır ve takvime girmez.</p>
-      </section>
+      {missing.length > 0 && <p className="notice warning cash-missing" role="alert"><CircleAlert size={17} aria-hidden="true"/>
+        <span>Vade girilmedi: {missing.map(s => names[s.channel] + " · " + s.account).join(", ")}. Bu mağazaların satışları tahmine girmez.</span>
+        {missing.map(s => <button key={s.key} type="button" className="btn subtle" disabled={busy} onClick={() => { setProblem(""); setEditing(s); }}
+          aria-label={names[s.channel] + " · " + s.account + " ödeme vadesini gir"}>Vade gir{missing.length > 1 ? " · " + names[s.channel] : ""}</button>)}</p>}
       <section className="panel insight-table-panel" aria-labelledby="nakit-haftalar">
         <h3 id="nakit-haftalar">Haftalık nakit · {currency} <span className="insight-badge">Tahmini</span></h3>
         <p className="insight-coverage">
@@ -144,16 +134,24 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
           <span><b>En düşük kümülatif:</b> <span className={low.cumulative < 0 ? "loss" : undefined}>{signed(low.cumulative)}</span> ({low.start === result.start ? "bu hafta" : short(low.start) + " haftası"})</span></p>
         <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Hafta</th><th scope="col">Tahmini tahsilat</th><th scope="col">İşletme gideri</th><th scope="col">Net</th><th scope="col">Kümülatif</th></tr></thead>
-          <tbody>{result.weeks.map((w, i) => <tr key={w.start}>
+          <tbody>{groupCashWeeks(result.weeks).map(row => {
+            if (row.kind === "empty") return <tr key={row.start} data-empty={row.weeks}>
+              <th scope="row">{short(row.start)} – {short(row.end - day)}: beklenen tahsilat ve gider yok</th>
+              <td data-label="Tahmini tahsilat" className="desk-only">—</td><td data-label="İşletme gideri" className="desk-only">—</td><td data-label="Net" className="desk-only">—</td>
+              <td data-label="Kümülatif" className={row.cumulative < 0 ? "loss" : undefined}>{signed(row.cumulative)}</td></tr>;
+            const w = row.week, i = row.index;
+            return <tr key={w.start}>
             <th scope="row">{i === 0 ? "Bu hafta" : short(w.start) + " haftası"}<small>{short(w.start)} – {short(w.end - day)}</small></th>
             <td data-label="Tahmini tahsilat" data-missing={w.missing.length || undefined}>{w.collections ? money(w.collections, currency) : "—"}
               {w.missing.length > 0 && <span className="insight-badge" data-tone="warn">Eksik olabilir</span>}
-              {w.stores.map(s => <small key={s.key}>{names[s.channel]} · {s.account}: {money(s.amount, currency)}</small>)}
+              {/* #88: mağaza kırılımı yalnız haftaya iki veya daha çok mağaza katkı veriyorsa. */}
+              {w.stores.length > 1 && w.stores.map(s => <small key={s.key}>{names[s.channel]} · {s.account}: {money(s.amount, currency)}</small>)}
               {w.missing.map(m => <small key={"m" + m.key}>{names[m.channel]} · {m.account}: {m.days ? countText(m.days) + " sipariş günü okunamadı" : "kısmi aktarım"}</small>)}</td>
             <td data-label="İşletme gideri">{minus(w.expenses)}{w.items.map(x => <small key={x.category + x.month}>{expenseCategoryNames[x.category]}: {money(x.amount, currency)}
               {x.planned > 0 && <> · {x.planned === x.amount ? "planlı" : money(x.planned, currency) + " planlı"}</>}</small>)}</td>
             <td data-label="Net" className={w.net < 0 ? "loss" : undefined}>{w.net ? signed(w.net) : "—"}</td>
-            <td data-label="Kümülatif" className={w.cumulative < 0 ? "loss" : undefined}>{signed(w.cumulative)}</td></tr>)}
+            <td data-label="Kümülatif" className={w.cumulative < 0 ? "loss" : undefined}>{signed(w.cumulative)}</td></tr>;
+          })}
             <tr className="insight-total"><th scope="row">8 hafta</th><td data-label="Tahmini tahsilat">{money(result.collections, currency)}</td>
               <td data-label="İşletme gideri">{minus(result.expenses)}</td><td data-label="Net" className={result.net < 0 ? "loss" : undefined}>{signed(result.net)}</td>
               <td data-label="Kümülatif" className={result.net < 0 ? "loss" : undefined}>{signed(result.net)}</td></tr></tbody>
@@ -167,6 +165,21 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
           Gelecek ayların giderlerini İşletme görünümünden ekleyebilirsiniz.</p>}
         <HowCalculated><p className="insight-hint">Kümülatif nakit sıfırdan başlar; banka bakiyesi dahil değildir. İptal, iade ve onay bekleyen satırlar tahsilata girmez; ödeme günü bugünden önce olan
           satış ödenmiş sayılır. İşletme giderleri ayın ilk gününün haftasına yazılır; “Her ay tekrarla” işaretli giderler sonraki aylarda planlı olarak eklenir. Pazaryerinin gerçek ödeme takvimi ve kesintileri farklı olabilir.</p></HowCalculated>
+      </section>
+      <section className="panel insight-table-panel" aria-labelledby="nakit-vadeler">
+        <details className="insight-breakdown cash-terms">
+          <summary><h3 id="nakit-vadeler">Mağaza ödeme vadeleri</h3></summary>
+        {result.stores.length ? <div className="insight-scroll"><table className="insight-table">
+          <thead><tr><th scope="col">Mağaza</th><th scope="col">Ödeme vadesi</th><th scope="col">8 haftalık tahsilat</th><th scope="col">Hesaplanamayan</th>
+            <th scope="col"><span className="sr-only">İşlem</span></th></tr></thead>
+          <tbody>{result.stores.map(s => <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>
+            {storeCells(s)}
+            <td data-label="İşlem"><button type="button" className="btn subtle" disabled={busy} onClick={() => { setProblem(""); setEditing(s); }}
+              aria-label={names[s.channel] + " · " + s.account + " ödeme vadesini " + (s.days === null ? "gir" : "düzenle")}>
+              <Pencil size={15} aria-hidden="true"/> {s.days === null ? "Vade gir" : "Düzenle"}</button></td></tr>)}</tbody>
+        </table></div> : <p className="insight-muted">Bağlı pazaryeri mağazası yok.</p>}
+        <p className="insight-hint">Vade, sipariş tarihinden sonra pazaryerinin ödemeyi yaptığı gün sayısıdır (0–{maxPayoutDays}). Doğrudan satış peşin sayılır ve takvime girmez.</p>
+        </details>
       </section>
     </>}
     {editing && <TermDialog shop={editing} term={termOf(editing)} busy={busy} problem={problem} onClose={() => { setEditing(null); setProblem(""); }}
