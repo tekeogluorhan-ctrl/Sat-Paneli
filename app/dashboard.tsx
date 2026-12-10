@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
+import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
 import { type Connected, type Order, type Product, type SalesChannel, countOrders, names, dateTime, since, storeKey } from "@/lib/commerce/model";
 import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
@@ -35,14 +35,18 @@ import type { PayoutTerm } from "@/lib/commerce/payout";
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
   {id:"dogrudan-satis",label:"Doğrudan satış",icon:Banknote},
-  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Ürün kârlılığı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
+  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Fiyat ve maliyet planı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
 ] as const;
+// Telefon alt menüsü (#89): 640 px altında yan menü yerine sabit alt çubuk. Aynı `nav` listesinden üretilir: dört ana sekme kısa adla,
+// kalanlar "Diğer" menüsünde. Masaüstü düzeni değişmez.
+const phoneMain: Partial<Record<View,string>> = {ozet:"Özet",siparisler:"Siparişler",urunler:"Ürünler",yonetim:"Rapor"};
+const phoneTabs=nav.filter(n=>n.id in phoneMain), phoneMore=nav.filter(n=>!(n.id in phoneMain));
 const headings: Record<View,[string,string]> = {
   ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
   siparisler:["Siparişler","Tüm satış kanallarındaki siparişleri ve paket durumlarını inceleyin."],
   "dogrudan-satis":["Doğrudan satış","Elden teslim ettiğiniz ürünlerin satışını ve stok düşümünü kaydedin."],
   urunler:["Ürünler ve stok","Mağazalarınızın ürünlerini, stoklarını ve satış fiyatlarını izleyin."],
-  karlilik:["Ürün kârlılığı","Ürünlerin satış fiyatını, birim maliyetini ve kâr marjını karşılaştırın."],
+  karlilik:["Fiyat ve maliyet planı","Planlanan satış fiyatı, birim maliyet ve analiz adediyle beklenen kârı hesaplayın. Gerçekleşen kâr Yönetim raporundadır."],
   piyasa:["Piyasa Analizi","Bir ürünü arayın; Türkiye’deki pazaryeri ve mağaza tekliflerini kargo dahil toplamla karşılaştırın."],
   yonetim:["Yönetim raporu","En çok satan ürünleri, sipariş kârlılığını ve son katalog durumunu inceleyin."],
   komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
@@ -59,6 +63,10 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
 }) {
   const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
   const [productTab,setProductTab]=useState<ProductTab>("envanter");
+  const [moreOpen,setMoreOpen]=useState(false);const moreButton=useRef<HTMLButtonElement>(null);
+  // "Diğer" menüsü dışarı dokunulunca kapanır (#89).
+  useEffect(()=>{if(!moreOpen)return;const close=(e:PointerEvent)=>{if(!(e.target as Element|null)?.closest?.(".phone-nav"))setMoreOpen(false);};
+    document.addEventListener("pointerdown",close);return ()=>document.removeEventListener("pointerdown",close);},[moreOpen]);
   const [direct,setDirect]=useState(initialDirect),[directProblem,setDirectProblem]=useState(initialDirectError);
   const [period,setPeriod]=useState(7),[chosenCode,setCode]=useState("TRY"),[filter,setFilter]=useState<OrderFilter>("all"),[stockFilter,setStockFilter]=useState<StockFilter>("all"),[channel,setChannel]=useState<SalesChannel|"all">("all");
   const [detail,setDetail]=useState<Order|null>(null),[initialProblem,setInitialProblem]=useState(initialError),[message,setMessage]=useState(""),[problem,setProblem]=useState("");
@@ -277,6 +285,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   return <PanelClientProvider value={client}><div className={sandbox?"shell demo-shell":"shell"}><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label={siteName+" ana sayfa"}><Brand/></a>
     <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{nav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
     <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{page==="karlilik"?"Çalışma alanım":demo||sandbox?"Örnek mağaza":"Mağazalarım"}</strong><small>{page==="karlilik"?"Ürün analizleri":demo||sandbox?"Demo çalışma alanı":connected.length?connected.length+" bağlı mağaza":"İşletme stoğu"}</small></div></div></div></aside>
+    <nav className="phone-nav" aria-label="Telefon menüsü" onKeyDown={e=>{if(e.key==="Escape"&&moreOpen){setMoreOpen(false);moreButton.current?.focus();}}}>
+      {phoneTabs.map(n=><a key={n.id} className={page===n.id?"phone-link active":"phone-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>{setMoreOpen(false);navGo(n.id);}}><n.icon size={20} aria-hidden="true"/><span>{phoneMain[n.id]}</span></a>)}
+      <button ref={moreButton} type="button" className={phoneMore.some(n=>n.id===page)?"phone-link active":"phone-link"} aria-expanded={moreOpen} aria-controls="phone-more" onClick={()=>setMoreOpen(!moreOpen)}><Menu size={20} aria-hidden="true"/><span>Diğer</span></button>
+      <div id="phone-more" className="phone-more" hidden={!moreOpen}>{phoneMore.map(n=><a key={n.id} className={page===n.id?"active":undefined} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>{setMoreOpen(false);navGo(n.id);}}><n.icon size={18} aria-hidden="true"/>{n.label}</a>)}</div>
+    </nav>
     <div className="workspace"><header className="topbar"><div className="crumb"><PanelLeft size={18}/><span>Çalışma alanı</span><ChevronRight size={13}/><strong>{nav.find(n=>n.id===page)?.label}</strong></div>
       {sandbox?<div className="mode demo demo-badge" role="note"><FlaskConical size={15}/> {sandbox.badge}</div>:<div className={"mode "+(page==="karlilik"?"analysis-mode":demo&&page!=="dogrudan-satis"?"demo":"live")}>{page==="karlilik"?<Calculator size={15}/>:demo&&page!=="dogrudan-satis"?<FlaskConical size={15}/>:<Store size={15}/>} {page==="karlilik"?"Ürün analizi":page==="dogrudan-satis"?"İşletme kayıtları":demo?"Örnek veriler":loadFailed?"Veri bekleniyor":"Mağaza verileri"}</div>}</header>
     <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>

@@ -6,7 +6,7 @@ import { viewFromLocation } from "../lib/site-name";
 
 test("görünümler üç başlıkta, sırası ve adları sabit (#68)", () => {
   assert.deepEqual(viewGroups.map(g => [g.label, g.views.map(([, label]) => label)]), [
-    ["Kâr", ["Kârlılık", "Satış satırları", "Dönemler"]],
+    ["Kâr", ["Gerçekleşen kâr", "Satış satırları", "Dönemler"]],
     ["Ürün ve kanal", ["Kanallar", "İadeler"]],
     ["Para", ["İşletme", "Nakit", "Hakediş"]],
   ]);

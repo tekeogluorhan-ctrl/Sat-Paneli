@@ -6,7 +6,7 @@ import { istanbulDate } from "@/lib/commerce/management";
 import { day } from "@/lib/commerce/model";
 
 export const viewGroups: readonly {id: string; label: string; views: readonly (readonly [ManagementView, string])[]}[] = [
-  {id: "kar", label: "Kâr", views: [["karlilik", "Kârlılık"], ["satirlar", "Satış satırları"], ["donemler", "Dönemler"]]},
+  {id: "kar", label: "Kâr", views: [["karlilik", "Gerçekleşen kâr"], ["satirlar", "Satış satırları"], ["donemler", "Dönemler"]]},
   {id: "urun", label: "Ürün ve kanal", views: [["kanallar", "Kanallar"], ["iadeler", "İadeler"]]},
   {id: "para", label: "Para", views: [["isletme", "İşletme"], ["nakit", "Nakit"], ["hakedis", "Hakediş"]]},
 ];
@@ -14,7 +14,7 @@ export const managementViews: readonly ManagementView[] = viewGroups.flatMap(g =
 export const viewLabel = (view: ManagementView) => viewGroups.flatMap(g => g.views).find(([id]) => id === view)?.[1] ?? view;
 
 /**
- * Adresteki Yönetim Raporu görünümü. `#yonetim` ve bilinmeyen görünüm Kârlılık'tır; adres Yönetim Raporu'na ait değilse null
+ * Adresteki Yönetim Raporu görünümü. `#yonetim` ve bilinmeyen görünüm Gerçekleşen kâr’dır; adres Yönetim Raporu'na ait değilse null
  * (ör. `#ozet`). Sorgu kısmı (`?…`) yok sayılır.
  */
 export function viewFromHash(hash: string): ManagementView | null {

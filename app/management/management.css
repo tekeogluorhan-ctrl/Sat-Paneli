@@ -564,3 +564,19 @@
   .management-ranks button {grid-template-columns:23px minmax(0,1fr) minmax(80px,1fr)}
   .rank-profit {grid-column:2/-1}
 }
+
+/* Telefonda katlanır sipariş kartları (#89): kart başlığında sipariş no · tutar · net kâr; dokununca ürün satırları açılır. */
+.management-order-toggle {display:none}
+@media(max-width:640px) {
+  .management-order th > div {flex-wrap:wrap}
+  .management-order-toggle {
+    display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:8px;width:100%;margin-top:8px;min-height:44px;padding:6px 8px;
+    border:1px solid var(--report-border);border-radius:9px;background:#fff;color:var(--report-ink);font:inherit;text-align:left;cursor:pointer;
+  }
+  .management-order-toggle span {display:grid;gap:1px;min-width:0}
+  .management-order-toggle small {color:var(--report-muted);font-size:.75rem;font-weight:600}
+  .management-order-toggle svg {transition:transform .15s}
+  .management-order-group[data-open] .management-order-toggle svg {transform:rotate(180deg)}
+  .management-order-group:not([data-open]) .management-line,
+  .management-order-group:not([data-open]) .management-subtotal {display:none}
+}

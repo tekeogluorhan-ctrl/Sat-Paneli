@@ -99,7 +99,7 @@ try {
     log((await field("Ödeme farkı")).startsWith("−₺10,00") && await status() === "Tutar farklı", tag + "banka ₺790 → −₺10,00 Tutar farklı");
     await page.waitForTimeout(500);
     log(api.length === 0, tag + "Hakediş açılışı, dosya, karşılaştırma ve banka girdisi /api isteği yok " + JSON.stringify(api));
-    await pickView("Kârlılık");
+    await pickView("Gerçekleşen kâr");
     await page.waitForTimeout(500);
     log(api.length === 0, tag + "aynı aktarımla Kârlılık'a dönüş yeniden yüklemez " + JSON.stringify(api) + " (menü açılışı: " + JSON.stringify(opening) + ")");
     await pickView("Hakediş");
@@ -140,16 +140,30 @@ try {
     const late = api.filter(r => r !== "GET /api/channels");
     log(late.length === 0, tag + "Hakediş açıkken dönen mağaza yenilemesi rapor/pin isteği başlatmaz " + JSON.stringify(late));
     api = [];
-    await pickView("Kârlılık");
+    await pickView("Gerçekleşen kâr");
     await page.waitForTimeout(1500);
     log(api.filter(r => r === "GET /api/management").length === 1 && api.filter(r => r === "POST /api/commissions").length === 1 && api.length === 2,
       tag + "Kârlılık'a dönüşte güncel aktarımla rapor bir kez yüklenir (mevcut davranış) " + JSON.stringify(api));
     api = [];
     await pickView("Satış satırları");
     await pickView("Hakediş");
-    await pickView("Kârlılık");
+    await pickView("Gerçekleşen kâr");
     await page.waitForTimeout(800);
     log(api.length === 0, tag + "aynı aktarımla görünüm değişimleri yeniden yüklemez " + JSON.stringify(api));
+    // 3. #89: 360 px'te alt çubuktan gezinme (Diğer → Bağlantılar, Rapor); 1280 px'te alt çubuk yok, yan menü aynı.
+    const phoneNav = page.getByRole("navigation", {name: "Telefon menüsü"});
+    if (width < 640) {
+      log(!(await page.getByRole("navigation", {name: "Ana menü"}).isVisible()) && await phoneNav.isVisible(), tag + "#89 telefonda alt çubuk görünür, yan menü gizli");
+      await phoneNav.getByRole("button", {name: "Diğer"}).click();
+      await phoneNav.getByRole("link", {name: "Bağlantılar"}).click();
+      await page.getByRole("heading", {level: 1, name: "Mağaza bağlantıları"}).waitFor();
+      await phoneNav.getByRole("link", {name: "Rapor"}).click();
+      await page.getByRole("heading", {level: 1, name: "Yönetim raporu"}).waitFor();
+      log(await page.evaluate(() => location.hash) === "#yonetim", tag + "#89 Diğer → Bağlantılar, sonra Rapor → #yonetim");
+    } else {
+      log(!(await phoneNav.isVisible()) && await page.getByRole("navigation", {name: "Ana menü"}).getByRole("link", {name: "Fiyat ve maliyet planı"}).isVisible(),
+        tag + "#89 masaüstünde alt çubuk yok; yan menüde Fiyat ve maliyet planı");
+    }
     log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
     await context.close();
   }

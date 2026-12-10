@@ -101,7 +101,7 @@ export function ProfitEditor({edit,catalog,known,signedIn,signInUrl,busy,error,c
             {category.name} · {percent(suggestedRate/100)} önerisini uygula</button>}</div>
       </div>}
       <div className="live-calc" aria-live="polite"><div className="calc-caption"><Calculator size={16}/> Hesaplanan sonuç</div>
-        <div className="calc-values"><div><small>Birim maliyet</small><b>{calc?money(calc.cost,draft.currency):"—"}</b></div><div><small>Birim kâr</small><b className={calc&&calc.profit<0?"loss-result":"gain-result"}>{calc?money(calc.profit,draft.currency):"—"}</b></div><div><small>Kâr marjı</small><b>{percent(calc?.margin??null)}</b></div><div><small>Toplam kâr</small><b>{calc&&base?money(calc.profit*base.units,draft.currency):"—"}</b></div></div>
+        <div className="calc-values"><div><small>Birim maliyet</small><b>{calc?money(calc.cost,draft.currency):"—"}</b></div><div><small>Birim kâr</small><b className={calc&&calc.profit<0?"loss-result":"gain-result"}>{calc?money(calc.profit,draft.currency):"—"}</b></div><div><small>Kâr marjı</small><b>{percent(calc?.margin??null)}</b></div><div><small>Planlanan kâr</small><b>{calc&&base?money(calc.profit*base.units,draft.currency):"—"}</b></div></div>
       </div>
       {(invalid||error)&&<p className="inline-error" role="alert">{invalid||error}</p>}
       {confirmDelete?<div className="delete-confirm"><p>Bu ürünün {analysisNames[draft.channel]} analiz kaydı rapordan kaldırılsın mı?</p><div className="dialog-actions"><button type="button" className="btn subtle" disabled={busy} onClick={()=>setConfirmDelete(false)}>Vazgeç</button><button type="button" className="btn danger" disabled={busy} onClick={onDelete}>Kaydı kaldır</button></div></div>:

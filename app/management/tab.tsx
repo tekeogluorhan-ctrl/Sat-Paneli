@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChartNoAxesCombined, ClipboardList, Coins, Package, ReceiptText, ShoppingBag, SlidersHorizontal,
-  Truck, Wallet } from "lucide-react";
+  Truck, Wallet, ChevronDown } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { OrderDetail, Pagination, SearchBox } from "../records";
 import { SalesLines, type SalesLinesInitial } from "./sales-lines";
@@ -139,10 +139,10 @@ function ReportSummary({summary,currency,period,demo,onComplete}:{
     {label:"Satıcı kargosu",icon:Truck,k:t.shipping},
     {label:"Komisyon",icon:ReceiptText,k:t.commission},
   ];
-  return <section className="management-summary" aria-label="Kârlılık özeti">
+  return <section className="management-summary" aria-label="Gerçekleşen kâr özeti">
     <div className="management-hero">
       <div className="management-hero-heading">
-        <h2>Kârlılık özeti</h2>
+        <h2>Gerçekleşen kâr özeti</h2>
         <p>{period} · {currency} · KDV hariç{demo?" · Örnek veri":""}</p>
       </div>
       <div className="management-profit-metric management-net">
@@ -199,6 +199,9 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const [channel,setChannel]=useState("all"),[store,setStore]=useState("all"),[chosen,setCurrency]=useState("TRY"),[status,setStatus]=useState("all");
   const [term,setTerm]=useState(""),[orderNo,setOrderNo]=useState(""),[sort,setSort]=useState("units");
   const [selected,setSelected]=useState(""),[page,setPage]=useState(1);
+  // Telefonda sipariş kartları kapalı başlar (#89); masaüstünde açma düğmesi gizlidir ve satırlar her zaman görünür.
+  const [openOrders,setOpenOrders]=useState<ReadonlySet<string>>(new Set());
+  const toggleOrder=(key:string)=>setOpenOrders(prev=>{const next=new Set(prev);if(!next.delete(key))next.add(key);return next;});
   const [detail,setDetail]=useState<ReportRow|null>(null),[editor,setEditor]=useState<Draft|null>(null);
   const [changed,setChanged]=useState("");
   const [verifying,setVerifying]=useState<CommissionResult|null>(null);
@@ -503,11 +506,17 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
         const subCommission=commissionTotals(rows.map(r=>({profit:r.profit,sales:r.line.sales,commission:commission(r)})));
         const subNet=orderTotal(rows,net),subSales=orderTotal(rows,r=>r.line.sales);
         const label=rows.length<(s.lines?.length??0)||selected||term||status!=="all"?"Gösterilen satırların toplamı":"Sipariş toplamı";
-        return <tbody className="management-order-group" key={key} role="rowgroup">
+        const expanded=openOrders.has(key);
+        return <tbody className="management-order-group" key={key} role="rowgroup" data-open={expanded||undefined}>
           <tr className="management-order" role="row"><th scope="rowgroup" colSpan={6}><div>
             <strong>{s.number}</strong><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small>
             <time dateTime={new Date(s.at).toISOString()}>{dateTime(s.at,{day:"numeric",month:"short",year:"numeric"})}</time>
-          </div></th></tr>
+          </div>
+            <button type="button" className="management-order-toggle" aria-expanded={expanded} onClick={()=>toggleOrder(key)}
+              aria-label={`${s.number} siparişi · tutar ${value(subSales,currency)} · net kâr ${value(subNet,currency)} · ${expanded?"satırları gizle":"satırları göster"}`}>
+              <span><small>Tutar</small><b>{value(subSales,currency)}</b></span>
+              <span><small>Net kâr</small><b className={subNet===null?"":signClass(subNet)}>{value(subNet,currency)}</b></span>
+              <ChevronDown size={18} aria-hidden="true"/></button></th></tr>
           {rows.map(r=>{
             const result=commission(r),profit=net(r),sales=r.line.sales;
             const saleUnit=sales!==null&&r.line.units?sales/r.line.units:null;

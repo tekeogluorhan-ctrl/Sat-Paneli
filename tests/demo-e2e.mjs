@@ -177,7 +177,7 @@ try { ({chromium} = require("playwright")); } catch { console.error("Playwright 
 const browser = await chromium.launch();
 // Dokuz sekme (#48): üretimdeki menü sırası ve sayfa başlıkları.
 const tabs = [["ozet", "Genel bakış", "Satış özeti"], ["siparisler", "Siparişler", "Siparişler"], ["dogrudan-satis", "Doğrudan satış", "Doğrudan satış"],
-  ["urunler", "Ürünler ve stok", "Ürünler ve stok"], ["karlilik", "Ürün kârlılığı", "Ürün kârlılığı"], ["piyasa", "Piyasa Analizi", "Piyasa Analizi"],
+  ["urunler", "Ürünler ve stok", "Ürünler ve stok"], ["karlilik", "Fiyat ve maliyet planı", "Fiyat ve maliyet planı"], ["piyasa", "Piyasa Analizi", "Piyasa Analizi"],
   ["yonetim", "Yönetim raporu", "Yönetim raporu"], ["komisyonlar", "Komisyon oranları", "Komisyon oranları"], ["kanallar", "Bağlantılar", "Mağaza bağlantıları"]];
 const heading = Object.fromEntries(tabs.map(([id, , h1]) => [id, h1]));
 const demoNotice = "Demo: işlemler yalnızca bu sekmede, örnek verilerle yapılır. Sayfayı yenileyince örnek çalışma alanı başa döner; gerçek mağazaya bağlanılmaz ve sunucuya kayıt yapılmaz.";
@@ -197,7 +197,17 @@ async function run(label, options) {
   const text = async (target) => squash(await (typeof target === "string" ? page.locator(target) : target).first().textContent());
   const h1 = (id) => page.getByRole("heading", {level: 1, name: heading[id], exact: true});
   const nav = page.locator("nav[aria-label='Ana menü'] a");
-  const open = async (id) => { await nav.and(page.locator(`[href='#${id}']`)).click(); await h1(id).waitFor(); };
+  // #89: 640 px altında yan menü gizlidir; gezinme alt çubuktan (Özet · Siparişler · Ürünler · Rapor · Diğer) yapılır.
+  const phoneNav = page.getByRole("navigation", {name: "Telefon menüsü"});
+  const phoneMoreIds = ["dogrudan-satis", "karlilik", "piyasa", "komisyonlar", "kanallar"];
+  const open = async (id) => {
+    if (await nav.first().isVisible()) await nav.and(page.locator(`[href='#${id}']`)).click();
+    else {
+      if (phoneMoreIds.includes(id) && await phoneNav.getByRole("button", {name: "Diğer"}).getAttribute("aria-expanded") !== "true") await phoneNav.getByRole("button", {name: "Diğer"}).click();
+      await phoneNav.locator(`a[href='#${id}']`).click();
+    }
+    await h1(id).waitFor();
+  };
   // #86: Ürünler ve stok sayfa içi sekmeleri (Envanter · Stok planı · Tedarik maliyeti), adreste tutulur.
   const productTab = async (name, hash) => { await open("urunler"); await page.locator(".product-tabs").getByRole("link", {name}).click();
     await page.waitForFunction(h => location.hash === h, hash); };
@@ -215,6 +225,29 @@ async function run(label, options) {
   log(await text(".demo-notice") === demoNotice && await page.locator(".demo-notice[role=note]").count() === 1, tag + "ortak demo bildirimi: işlemler geçici, yenilemede başa döner");
   const labels = (await nav.allTextContents()).map(squash);
   log(JSON.stringify(labels) === JSON.stringify(tabs.map(([, name]) => name)), tag + "menü üretimdeki dokuz sekme ve sırayla aynı " + JSON.stringify(labels));
+  // #89: telefonda alt çubuk aynı listeden; yan menü sekmeleri ve sayfa açıklaması gizli. Masaüstünde alt çubuk yok.
+  if (mobile) {
+    const bar = (await phoneNav.locator(":scope > a, :scope > button").allTextContents()).map(squash).join("|");
+    const more = phoneNav.locator("#phone-more");
+    log(bar === "Özet|Siparişler|Ürünler|Rapor|Diğer" && !(await nav.first().isVisible()) && !(await page.locator(".heading p").isVisible()) && !(await more.isVisible()),
+      tag + "#89 alt çubuk Özet · Siparişler · Ürünler · Rapor · Diğer; yan menü ve açıklama gizli " + bar);
+    const box = await phoneNav.boundingBox();
+    log(box && Math.abs(box.y + box.height - page.viewportSize().height) <= 1 && box.width >= 359, tag + "#89 alt çubuk ekranın altına sabit " + JSON.stringify(box));
+    await phoneNav.getByRole("button", {name: "Diğer"}).click();
+    const moreLabels = (await more.locator("a").allTextContents()).map(squash);
+    log(await more.isVisible() && JSON.stringify(moreLabels) === JSON.stringify(["Doğrudan satış", "Fiyat ve maliyet planı", "Piyasa Analizi", "Komisyon oranları", "Bağlantılar"]),
+      tag + "#89 Diğer menüsü kalan beş sekme " + JSON.stringify(moreLabels));
+    await page.keyboard.press("Escape");
+    log(!(await more.isVisible()) && await phoneNav.getByRole("button", {name: "Diğer"}).getAttribute("aria-expanded") === "false", tag + "#89 Escape Diğer menüsünü kapatır");
+    await phoneNav.getByRole("link", {name: "Rapor"}).click();
+    await h1("yonetim").waitFor();
+    log(await phoneNav.getByRole("link", {name: "Rapor"}).getAttribute("aria-current") === "page", tag + "#89 Rapor sekmesi Yönetim raporunu açar, etkin işaretli");
+    await open("kanallar");
+    log(!(await more.isVisible()) && /active/.test(await phoneNav.getByRole("button", {name: "Diğer"}).getAttribute("class")), tag + "#89 Diğer → Bağlantılar açılır, menü kapanır, Diğer etkin");
+    await open("ozet");
+  } else {
+    log(!(await page.getByRole("navigation", {name: "Telefon menüsü"}).isVisible()) && await page.locator(".heading p").isVisible(), tag + "#89 masaüstünde alt çubuk yok, sayfa açıklaması görünür");
+  }
   for (const [id] of tabs) {
     await open(id);
     await page.waitForLoadState("networkidle");
@@ -525,7 +558,7 @@ async function run(label, options) {
   const cockpitNet = squash(await text(page.locator("[data-cockpit='profit']")));
   const cockpitLines = squash(await text(page.locator("[data-cockpit='coverage']"))).match(/^(\d+) \/ (\d+) satır/)?.slice(1).join("/");
   await open("yonetim");
-  log(await page.getByRole("region", {name: "Kârlılık özeti"}).count() + await page.locator("[aria-label='Kârlılık özeti']").count() > 0, tag + "Yönetim raporu: Kârlılık görünümü açılır");
+  log(await page.getByRole("region", {name: "Gerçekleşen kâr özeti"}).count() + await page.locator("[aria-label='Gerçekleşen kâr özeti']").count() > 0, tag + "Yönetim raporu: Kârlılık görünümü açılır");
   const summaryBox = page.locator("section.management-summary");
   const reportNet = squash(await text(summaryBox.locator("[data-summary='net']")));
   const reportLines = await summaryBox.locator("[data-summary='coverage']").getAttribute("data-lines");
@@ -541,6 +574,21 @@ async function run(label, options) {
   log(breakdown.length === 6 && Math.abs(breakdown[0] - breakdown[1] - breakdown[2] - breakdown[4] - breakdown[5]) < 0.005
     && Math.abs(breakdown[0] - breakdown[1] - breakdown[2] - breakdown[3]) < 0.005, tag + "Hesap dökümü: satış − maliyet − kargo − komisyon = Net kâr " + JSON.stringify(breakdown));
   log(await overflow() <= 0, tag + "Kârlılık özeti yatay taşma " + await overflow());
+  // #89: telefonda sipariş kartları kapalı (sipariş no · tutar · net kâr); dokununca ürün satırları açılır. Masaüstünde satırlar açık.
+  const orderGroup = page.locator(".management-order-group").first();
+  await orderGroup.waitFor();
+  const orderToggle = orderGroup.locator(".management-order-toggle");
+  if (mobile) {
+    const toggleName = squash(await orderToggle.getAttribute("aria-label"));
+    log(await orderToggle.getAttribute("aria-expanded") === "false" && !(await orderGroup.locator(".management-line").first().isVisible())
+      && /siparişi · tutar .*₺.* · net kâr .*(₺|—)/.test(toggleName), tag + "#89 telefonda sipariş kartı kapalı: " + toggleName);
+    await orderToggle.click();
+    log(await orderToggle.getAttribute("aria-expanded") === "true" && await orderGroup.locator(".management-line").first().isVisible(), tag + "#89 dokununca sipariş satırları açılır");
+    log(await overflow() <= 0, tag + "#89 açık sipariş kartı yatay taşma " + await overflow());
+    await orderToggle.click();
+  } else {
+    log(!(await orderToggle.isVisible()) && await orderGroup.locator(".management-line").first().isVisible(), tag + "#89 masaüstünde sipariş satırları açık, kart düğmesi yok");
+  }
   await pickView("Satış satırları");
   const lines = page.locator(mobile ? ".sales-line-cards > li" : "tr.sales-line-row");
   const lineOf = (product, order) => lines.filter({hasText: product}).filter({hasText: order}).first();
@@ -738,7 +786,7 @@ async function run(label, options) {
   const groupNames = mobile ? await viewSelect.locator("optgroup").evaluateAll(g => g.map(x => x.label))
     : await viewButtons.getByRole("group").evaluateAll(g => g.map(x => x.getAttribute("aria-label")));
   log(await viewSelect.isVisible() === mobile && await viewButtons.isVisible() === !mobile, tag + "Yönetim raporu gezinmesi (#68): " + (mobile ? "dar ekranda açılır liste" : "masaüstünde düğme grupları"));
-  log(JSON.stringify(viewNames) === JSON.stringify(["Kârlılık", "Satış satırları", "Dönemler", "Kanallar", "İadeler", "İşletme", "Nakit", "Hakediş"]) &&
+  log(JSON.stringify(viewNames) === JSON.stringify(["Gerçekleşen kâr", "Satış satırları", "Dönemler", "Kanallar", "İadeler", "İşletme", "Nakit", "Hakediş"]) &&
     JSON.stringify(groupNames) === JSON.stringify(["Kâr", "Ürün ve kanal", "Para"]),
     tag + "Yönetim raporu görünümleri üç başlıkta: Kâr (Kârlılık, Satış satırları, Dönemler), Ürün ve kanal (Kanallar, İadeler), Para (İşletme, Nakit, Hakediş)");
   const beforeHakedis = requests.length;
@@ -795,8 +843,8 @@ async function run(label, options) {
   await settlementDialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
   // Görünüm değişiminde oturum içi girdi korunur; mevcut rapor görünümleri çalışır.
   await hkBank("HK-1001").fill("790,00");
-  await pickView("Kârlılık");
-  log(await page.locator("[aria-label='Kârlılık özeti']").count() === 1, tag + "Hakediş'ten sonra Kârlılık görünümü açılır");
+  await pickView("Gerçekleşen kâr");
+  log(await page.locator("[aria-label='Gerçekleşen kâr özeti']").count() === 1, tag + "Hakediş'ten sonra Kârlılık görünümü açılır");
   await pickView("Satış satırları");
   await page.locator(mobile ? ".sales-line-cards > li" : "tr.sales-line-row").first().waitFor();
   await pickView("Hakediş");
@@ -856,7 +904,7 @@ async function run(label, options) {
   await hkRelease();
   log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: yeni dosya seçimi sonrası eski okuma uygulanmaz");
   await hkChooseLate("geciken-4.csv");
-  await pickView("Kârlılık");
+  await pickView("Gerçekleşen kâr");
   await hkRelease();
   await pickView("Hakediş");
   log((await hkFileName()).startsWith("yeni.csv") && await hkOrder("HK-LATE").count() === 0, tag + "geciken okuma: görünüm kapandıktan sonra eski okuma uygulanmaz");
@@ -1289,6 +1337,20 @@ async function run(label, options) {
   log(await overflow() <= 0, tag + "Simülasyon yatay taşma " + await overflow());
   await page.screenshot({path: path.join(shotDir, label + "-simulasyon.png"), fullPage: true});
   await simulation.getByRole("button", {name: "Sıfırla"}).click();
+  // #89: alanlarda örnek değer yok; hazır düğmeler alanı doldurur, birlikte basılınca etkiler birleşir.
+  const presetGroup = simulation.getByRole("group", {name: "Hazır değişiklikler"});
+  log(await simulation.locator(".simulation-fields input[placeholder]").count() === 0 && (await presetGroup.getByRole("button").allTextContents()).map(squash).join("|") === "%5 indirim|Kargo +₺10,00|Komisyon +1 puan|Sıfırla",
+    tag + "#89 simülasyon: yer tutucu yok; hazır düğmeler %5 indirim · Kargo +₺10,00 · Komisyon +1 puan · Sıfırla");
+  await presetGroup.getByRole("button", {name: "%5 indirim"}).click();
+  await simulation.getByText("önce ₺465,00").first().waitFor();
+  log(await simulation.getByLabel("Fiyat değişimi", {exact: true}).inputValue() === "-5" && await simCell("Trendyol", "Birim kâr") === "₺108,74önce ₺129,20"
+    && await presetGroup.getByRole("button", {name: "%5 indirim"}).getAttribute("aria-pressed") === "true", tag + "#89 %5 indirim düğmesi = elle −5 (Trendyol ₺108,74)");
+  await presetGroup.getByRole("button", {name: "Kargo +₺10,00"}).click();
+  await simulation.getByText("₺98,74").first().waitFor();
+  log(await simulation.getByLabel("Kargo değişimi (TRY)").inputValue() === "10" && await simCell("Trendyol", "Birim kâr") === "₺98,74önce ₺129,20", tag + "#89 Kargo +₺10 indirimle birleşir (Trendyol ₺98,74)");
+  await presetGroup.getByRole("button", {name: "Komisyon +1 puan"}).click();
+  log(await simulation.getByLabel("Komisyon değişimi (puan)").inputValue() === "1", tag + "#89 Komisyon +1 puan alanı doldurur");
+  await simulation.getByRole("button", {name: "Sıfırla"}).click();
   log(await simulation.getByLabel("Fiyat değişimi", {exact: true}).inputValue() === "" && squash(await reportTotals.textContent()) === reportBefore,
     tag + "Simülasyon: Sıfırla; kârlılık raporu ve kayıtlar değişmedi");
   const simulationRequests = requests.slice(beforeSimulation).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname));
@@ -1303,7 +1365,7 @@ async function run(label, options) {
   await page.getByRole("heading", {name: "İade analizi"}).waitFor();
   await page.evaluate(() => { location.hash = "yonetim/bilinmeyen"; });
   await page.locator(".management-summary, section[aria-label='Yönetim raporu filtreleri']").first().waitFor();
-  log(mobile ? await viewSelect.inputValue() === "karlilik" : await viewButtons.getByRole("button", {name: "Kârlılık"}).getAttribute("aria-pressed") === "true",
+  log(mobile ? await viewSelect.inputValue() === "karlilik" : await viewButtons.getByRole("button", {name: "Gerçekleşen kâr"}).getAttribute("aria-pressed") === "true",
     tag + "yenilemede aynı görünüm; bilinmeyen görünüm Kârlılık'a düşer");
   log(await overflow() <= 0 && errors.length === 0, tag + "adres akışında taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
 

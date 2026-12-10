@@ -75,7 +75,7 @@ export function PriceAdviceCard({product, catalog, records, recordsError, result
     {m.sources.length > 0 && <details className="market-advice-sources"><summary>{sample ? <>Örnek kaynaklar · {m.count} örnek teklif</> : <>Kaynaklar · {m.count} doğrulanmış teklif · kontrol {dateTime(m.checkedAt, {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}</>}</summary>
       <ul>{m.sources.map((s, i) => <li key={i}>{s.store} · {money(s.total, m.currency)} (kargo dahil){s.link && <> · <a href={s.link} target="_blank" rel="noopener noreferrer">Teklif<ExternalLink size={12} aria-hidden="true"/><span className="sr-only"> (yeni sekmede açılır)</span></a></>}</li>)}</ul>
     </details>}
-    <p className="market-hint"><Info size={13} aria-hidden="true"/> Salt okunur öneri: mağaza fiyatı değiştirilmez. Piyasa toplamı müşterinin ödediği kargoyu içerir; mağaza fiyatınız müşteriye ek kargo yansıtmadığınız (kargo dahil) varsayımıyla bu toplamla karşılaştırılır. Satıcı kargo maliyeti ve diğer maliyetler Ürün kârlılığındaki aynı mağaza, para birimi ve SKU kaydından gelir.</p>
+    <p className="market-hint"><Info size={13} aria-hidden="true"/> Salt okunur öneri: mağaza fiyatı değiştirilmez. Piyasa toplamı müşterinin ödediği kargoyu içerir; mağaza fiyatınız müşteriye ek kargo yansıtmadığınız (kargo dahil) varsayımıyla bu toplamla karşılaştırılır. Satıcı kargo maliyeti ve diğer maliyetler Fiyat ve maliyet planındaki aynı mağaza, para birimi ve SKU kaydından gelir.</p>
   </section>;
 }
 
@@ -170,6 +170,6 @@ export function RebuyCard({product, physical, catalog, records, result, stats, s
       <button type="button" className="btn primary" disabled={saving.step === "busy"} onClick={() => void storeReplacement()}>{saving.step === "busy" ? "Kaydediliyor…" : "Evet, kaydet"}</button>
       <button type="button" className="btn subtle" disabled={saving.step === "busy"} onClick={() => setSaving({step: "idle"})}>Vazgeç</button></div>}
     {saving.message && <p className={saving.step === "done" ? "notice" : "notice warning"} role={saving.step === "done" ? "status" : "alert"}>{saving.message}</p>}
-    <p className="market-hint" id="market-rebuy-basis"><Info size={13} aria-hidden="true"/> Senaryo maliyetini {c} olarak, 1 satış biriminin (paketli üründe aynı paketin 1 paketi) tedarik kargosu dahil, Ürün kârlılığı kaydıyla aynı vergi esasında girin. Piyasa referansı ve fiziki alış maliyeti yalnızca karşılaştırma içindir; otomatik KDV veya kur dönüşümü yapılmaz. Satıcı satış kargosu, diğer gider ve komisyon aynı mağaza, para birimi ve SKU kaydından gelir. Hesap geçicidir; kayıtlı maliyet, stok değeri ve mağaza fiyatı değişmez.</p>
+    <p className="market-hint" id="market-rebuy-basis"><Info size={13} aria-hidden="true"/> Senaryo maliyetini {c} olarak, 1 satış biriminin (paketli üründe aynı paketin 1 paketi) tedarik kargosu dahil, Fiyat ve maliyet planı kaydıyla aynı vergi esasında girin. Piyasa referansı ve fiziki alış maliyeti yalnızca karşılaştırma içindir; otomatik KDV veya kur dönüşümü yapılmaz. Satıcı satış kargosu, diğer gider ve komisyon aynı mağaza, para birimi ve SKU kaydından gelir. Hesap geçicidir; kayıtlı maliyet, stok değeri ve mağaza fiyatı değişmez.</p>
   </section>;
 }

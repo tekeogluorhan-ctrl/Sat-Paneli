@@ -72,7 +72,7 @@ export default function ReplacementSection({cards, catalog, records}: {cards: Di
               {l.reasons.map(reason => <small key={reason}>{reason}</small>)}</td></tr>)}</tbody>
         </table></div> : <p className="insight-muted">{onlyLoss ? "Tedarik fiyatıyla zarar eden ilan yok." : "Tedarik fiyatı girilen ürünlerin ilanı yok."}</p>}
       </>}
-      <p className="insight-hint">Satış fiyatı mağazanın mevcut fiyatıdır; satıcı kargosu, diğer gider ve komisyon aynı mağaza, para birimi ve ürün kodunun Ürün kârlılığı kaydından gelir. Kaydı olmayan ilanda kâr hesaplanmaz. Kur dönüşümü yapılmaz; {salesNames.manual} fiyatı fiziki kartın KDV hariç fiyatıdır.</p>
+      <p className="insight-hint">Satış fiyatı mağazanın mevcut fiyatıdır; satıcı kargosu, diğer gider ve komisyon aynı mağaza, para birimi ve ürün kodunun Fiyat ve maliyet planı kaydından gelir. Kaydı olmayan ilanda kâr hesaplanmaz. Kur dönüşümü yapılmaz; {salesNames.manual} fiyatı fiziki kartın KDV hariç fiyatıdır.</p>
     </>}
   </section>;
 }

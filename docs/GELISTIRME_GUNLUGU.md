@@ -716,6 +716,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Nakit, İşletme ve Satış satırları sadeleştirme (#88)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #93 (#87), #92, #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-06 · #89 Adlar ve telefon gezinmesi · PR #95 · Yazan: Claude
+- Ne değişti:
+  - Adlar: "Ürün kârlılığı" → Fiyat ve maliyet planı (toplam: Planlanan kâr); Yönetim raporu "Kârlılık" → Gerçekleşen kâr. Adresler (`#karlilik`, `#yonetim/karlilik`) aynı.
+  - Simülasyon: yer tutucular kalktı; hazır düğmeler %5 indirim · Kargo +₺10,00 · Komisyon +1 puan · Sıfırla.
+  - Telefon (640 px altı): sabit alt çubuk Özet · Siparişler · Ürünler · Rapor · Diğer; yan menü sekmeleri ve sayfa açıklaması gizli; Gerçekleşen kâr sipariş listesi kapalı kartlar (sipariş no · tutar · net kâr), dokununca açılır.
+  - Testler: `tests/views.test.ts` görünüm adları güncellendi; demo E2E alt çubuk, Diğer menüsü, Escape, Rapor/Bağlantılar gezinmesi, kapalı sipariş kartı, simülasyon hazır düğmeleri (1280 ve 360 px); panel E2E 360 px alt çubuk gezinmesi ve 1280 px'te alt çubuk yokluğu.
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Adlar ve telefon gezinmesi (#89)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #94 (#88), #93, #92, #91, #90, #83 … #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Gerçek telefonda (iOS güvenli alan, ekran klavyesi açıkken alt çubuk) elle denenmedi.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -817,4 +827,25 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `unionCompleteness`: iki dönemin birleşimindeki benzersiz satırlardan rozetin bilinen/toplam sayısı ve eksik gider kimlikleri; ayrık dönemlerde aradaki günler alınmaz, örtüşen dönemde satır bir kez sayılır. İki sütunlu karşılaştırma ve tek rozet korunur.
   - "Tamamla" Satış satırlarını bu kimliklerle açar (`keys`); `sumReach` kaldırıldı. `keyReach` (#82) ile düzeltilebilir ve arşivdeki eski satırlar ayrılır.
   - Testler: `tests/completeness.test.ts` ayrık (1–4 Kasım / 1–4 Aralık) ve örtüşen (10–30 Kasım / 20 Kasım–4 Aralık) özel tarih senaryoları.
+- Şema: Değişiklik yok
+
+## 2026-12-10 · 2. inceleme turu: yığın taşıma ve squash ön denemesi · PR #60–#95 · Yazan: Claude
+- Ne değişti:
+  - #60, #82, #92, #93 düzeltmeleri kendi dallarında yapıldı (girdileri yukarıda). Yığın sırasıyla `git merge` ile #95'e kadar taşındı; zorla push ve rebase yok.
+  - #94'e taşırken korunanlar: İşletme geçmiş uyarısı (`uncovered`), Nakit'te eksik haftaların boş haftalarla gruplanmaması (`groupCashWeeks`), Nakit "Tamamla" satır kimlikleri.
+- Squash ön denemesi (yalnız yerel; GitHub'da birleştirme, taban değişikliği yok):
+  - Bütün PR'ların tabanı `main`. #60 squash edildikten sonra #61 olduğu gibi squash edilirse 5 dosyada çakışıyor: `app/management/history-data.ts`, `app/management/insights.css`, `demo/demo-backend.ts`, `lib/commerce/insights.ts`, `tests/insights.test.ts`. Sonrakiler de aynı biçimde (#62'de 11 … #95'te 11 dosya) çakışıyor.
+  - Neden: squash commit'i dalın atası değildir; 3 yollu birleşmede taban eski `main` olur. Sonraki dalın aynı satırları yeniden değiştirmesi çakışma sayılır.
+  - Çözüm denendi ve 22 PR'ın tamamında temiz çıktı:
+    - Önceki PR'ın gerçek squash SHA'sı `S` oluşunca sıradaki dalda `git merge -s ours S` yapılır.
+    - Bu güvenlidir, çünkü dal önceki PR'ın başını zaten içerir (atalık 22/22 doğrulandı).
+    - Normal push ile push'lanır, ardından squash edilir.
+    - Her adımda `main` ağacı PR başının ağacıyla birebir aynı çıktı.
+  - **Güvenlik koşulu:** `-s ours S` yalnız `S`'nin ağacı önceki PR başının ağacına eşitse doğrudur. Yani `S`'den önce `main`'e başka değişiklik girmemiş olmalı. Aksi hâlde o değişiklikler sessizce düşer ve sonradan yapılan `git merge origin/main` onları geri getirmez, çünkü `S` artık atadır.
+  - Her adımdan önce şunu çalıştırın: `git diff --quiet S <önceki PR head SHA> && echo uygun`. Çıktı yoksa `-s ours` kullanılmaz; normal `git merge origin/main` yapılır ve çakışmalar dalın kendi değişiklikleri korunarak elle çözülür.
+  - `S`'den **sonra** `main`'e giren commit'ler için `-s ours S` ardından normal `git merge origin/main` doğrudur.
+  - **Birleştirme sırası:** önce yığın (#60 → … → #95), en son #97.
+    - #97 `main`'e tek başına temiz.
+    - Yığından sonra yalnız `package.json` `"test"` satırında çakışır: yığının listesi korunur, sonuna `tests/claude-plugins.test.ts` eklenir.
+    - #97 yığından önce birleştirilmemeli. Yoksa her adımda yukarıdaki koşul bozulur. Bu sıra yerelde denenmedi.
 - Şema: Değişiklik yok
