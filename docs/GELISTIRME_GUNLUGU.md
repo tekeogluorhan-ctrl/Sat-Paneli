@@ -912,3 +912,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Eski 0014'ü uygulamış yerel D1 kopyaları yeniden oluşturulmalı. Canlı D1'de `d1_migrations` içinde 0014 olmadığı doğrulanmalı.
   - Çok adetli kartta tekli teklifler sayılmaz: sonuç "Doğrulanmış teklif yok" olabilir.
   - KDV esası (Tedarik maliyeti) Orhan'ın kapsam kararını bekliyor.
+
+## 2026-12-10 · #98 inceleme düzeltmesi, 2. tur (3 bulgu) · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Kart ölçüsü (4874391211): kartta yazan ölçü teklifte tek ve eşdeğer değerle (500 ml = 0,5 L) yazılmalı. Ölçüsüz, farklı veya çelişkili teklif sayılmaz.
+  - Varyant referansı (4874391227): `compareOffers` isteğe bağlı kart referansı alır. Özet, teklifleri kartın paket, kapasite, durum ve ölçüsüyle yeniden karşılaştırır. Çoğunluk 55 inç olsa da 43 inç kart ₺749'u, altılı kart doğrulanmış altılı teklifi bulur. Genel Piyasa Analizi değişmedi; satır yenilemesi ve Kendi ürünüm aynı kuralı kullanır.
+  - Kişisel veri (4874391234): `safeSeller` fiziki adres ve iletişim bölümlerini atar, görünen adı korur. `safeOfferLink` iletişim, profil veya hesap bölümü ya da telefon içeren yolu saklamaz.
+- Şema: Değişiklik yok (0014 bu turda değişmedi).
+- Dikkat / açık kalan:
+  - Ad ile adres aynı bölümde (ayraçsız) yazılmışsa bölüm bütünüyle atılır; satıcı "Satıcı adı yok" görünebilir.
+  - Kartın adında ölçü yazmıyorsa ölçü denetlenmez (barkod/model doğrulaması geçerli).
