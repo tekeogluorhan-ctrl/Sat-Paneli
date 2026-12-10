@@ -1,6 +1,6 @@
 "use client";
 // Ürünler ve stok › Satış fiyatları (#98). Satır kaynağı fiziki ürün kartıdır (`DirectPanel.products`): fiziki adet, kartın KDV
-// dahil TRY satış fiyatı (`set-price`) ve Piyasa Analizi'nin bu karta yazdığı son kontrol (`market_checks`). Açılış, arama ve
+// dahil TRY satış fiyatı (`set-price`) ve Piyasa Analizi’nin bu karta yazdığı son kontrol (`market_checks`). Açılış, arama ve
 // sayfa değişimi sağlayıcıya istek göndermez; yalnız satırdaki "Yenile" o ürünü sorgular. Tutarlar sunucuda hesaplanır.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CircleAlert, ExternalLink, Info, RefreshCw, Tags } from "lucide-react";
@@ -56,11 +56,9 @@ function MarketCell({check, refresh, onRefresh, name}: {check: MarketCheck | und
   </div>;
 }
 
-function PriceCell({card, save}: {card: DirectProduct; save: SavePrice}) {
+function PriceCell({card, save, saved, setSaved}: {card: DirectProduct; save: SavePrice; saved: boolean; setSaved: (saved: boolean) => void}) {
   const current = minor(card.price);
-  const [text, setText] = useState(inputText(current)), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false), [saved, setSaved] = useState(false);
-  // Kart başka yoldan değişirse (panel yenilemesi) giriş güncel fiyata döner.
-  useEffect(() => { setText(inputText(current)); }, [current]);
+  const [text, setText] = useState(inputText(current)), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -87,6 +85,8 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   const [checks, setChecks] = useState<Map<string, MarketCheck>>(new Map());
   const [load, setLoad] = useState<{status: "loading" | "ready"} | {status: "error"; message: string}>({status: "loading"});
   const [refresh, setRefresh] = useState<Record<string, Refresh>>({});
+  // Son kaydedilen satır: kayıttan sonra hücre güncel fiyatla yeniden kurulsa da "Kaydedildi" görünür kalır.
+  const [savedId, setSavedId] = useState<string | null>(null);
   // Satır başına en son yenileme isteği: geciken eski yanıt yeni sonucun üzerine yazılmaz (sunucu da aynı kuralı uygular).
   const latest = useRef(new Map<string, number>()), controllers = useRef(new Map<string, AbortController>());
   useEffect(() => {
@@ -123,10 +123,10 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   return <section className="panel insight-table-panel sale-prices" aria-labelledby="satis-fiyatlari-title">
     <div className="insight-head">
       <h2 id="satis-fiyatlari-title"><Tags size={19} aria-hidden="true"/> Satış fiyatları</h2>
-      <p>Her fiziki ürünün adedi, kendi satış fiyatınız (KDV dahil, TRY) ve Piyasa Analizi'nin bulduğu en düşük doğrulanmış kargo dahil fiyat. Kaydettiğiniz fiyat yeni fiziki doğrudan satışta varsayılan gelir; stok, mağaza ilan fiyatları ve geçmiş satışlar değişmez.</p>
+      <p>Her fiziki ürünün adedi, kendi satış fiyatınız (KDV dahil, TRY) ve Piyasa Analizi’nin bulduğu en düşük doğrulanmış kargo dahil fiyat. Kaydettiğiniz fiyat yeni fiziki doğrudan satışta varsayılan gelir; stok, mağaza ilan fiyatları ve geçmiş satışlar değişmez.</p>
     </div>
     {load.status === "error" && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>{load.message} Satırdaki Yenile ile ürün bazında kontrol edebilirsiniz.</p>}
-    {unlinked > 0 && <p className="insight-hint" data-sale-prices="unlinked"><Info size={13} aria-hidden="true"/> {countText(unlinked)} SKU yalnız mağaza ilanında var; Envanter'de fiziki kartı eklenip SKU eşleşince burada görünür.</p>}
+    {unlinked > 0 && <p className="insight-hint" data-sale-prices="unlinked"><Info size={13} aria-hidden="true"/> {countText(unlinked)} SKU yalnız mağaza ilanında var; Envanter’de fiziki kartı eklenip SKU eşleşince burada görünür.</p>}
     {!cards.length ? <p className="notice info"><Info size={17} aria-hidden="true"/>Fiziki ürün kartı yok. Envanter sekmesinden fiziki ürün ekleyin.</p> : <>
       <SearchBox q={q} setQ={value => { setQ(value); setPage(1); }} placeholder="Ürün adı, SKU veya barkod ara"/>
       {rows.length ? <div className="insight-scroll"><table className="insight-table price-table">
@@ -135,12 +135,14 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
           <th scope="row">{card.name}<small className="mono">{card.sku}{card.barcode ? " · " + card.barcode : ""}</small></th>
           <td data-label="Fiziki stok">{card.countedAt === null ? <span className="insight-muted">Sayım bekliyor</span> : <>{countText(card.quantity)} adet</>}
             {card.shortage > 0 && <small className="loss">{countText(card.shortage)} adet eksik</small>}</td>
-          <td data-label="Satış fiyatım"><PriceCell card={card} save={save}/></td>
+          {/* Kayıtlı fiyat değişince (kayıt veya panel yenilemesi) giriş güncel fiyatla yeniden kurulur. */}
+          <td data-label="Satış fiyatım"><PriceCell key={card.price ?? "yok"} card={card} save={save} saved={savedId === card.id}
+            setSaved={on => setSavedId(on ? card.id : id => id === card.id ? null : id)}/></td>
           <td data-label="En düşük piyasa fiyatı"><MarketCell check={checks.get(card.id)} refresh={refresh[card.id]} onRefresh={() => void refreshRow(card)} name={card.name}/></td>
         </tr>)}</tbody>
       </table></div> : <p className="insight-muted">Aramaya uyan ürün yok.</p>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
-      <p className="insight-hint">Piyasa fiyatı yalnız aynı ürün ve varyantla kesin eşleşen, kargosu bilinen TRY tekliflerinden gelir; kontrol kartın barkoduyla (yoksa ürün adıyla) yapılır. Piyasa Analizi'nde Kendi ürünüm ile yapılan aynı arama da bu kayda yansır.</p>
+      <p className="insight-hint">Piyasa fiyatı yalnız aynı ürün ve varyantla kesin eşleşen, kargosu bilinen TRY tekliflerinden gelir; kontrol kartın barkoduyla (yoksa ürün adıyla) yapılır. Piyasa Analizi’nde Kendi ürünüm ile yapılan aynı arama da bu kayda yansır.</p>
     </>}
   </section>;
 }
