@@ -899,3 +899,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Canlı D1'e migration 0014 uygulanmalı (operatör).
   - Gerçek SerpApi ile canlı doğrulama yapılmadı.
   - Tedarik maliyeti sekmesindeki not kart fiyatını "KDV hariç" diye anıyor; bu issue kart fiyatını KDV dahil kabul ediyor. Kapsam dışı, ayrıca değerlendirilmeli.
+
+## 2026-12-10 · #98 inceleme düzeltmesi (5 bulgu) · PR #99 · Yazan: Claude
+- Ne değişti:
+  - Piyasa özeti (4873690762): en düşük toplam yalnız fiziki kartla aynı paket adedi, kapasite, durum ve ölçüdeki tekliflerden seçilir (`sameCardVariant`). Tekli kartta yalnız aynı barkodlu altılı set gelirse "Doğrulanmış teklif yok"; daha ucuz set + tekli teklifte tekli teklifin fiyatı, satıcısı ve bağlantısı. `listingLink` ve Piyasa Analizi değişmedi.
+  - Kişisel veri (4873690780): ham sorgu özetten ve tablodan çıkarıldı. Satıcı adı `safeSeller`, bağlantı `safeOfferLink` ile arındırılır (yalnız HTTPS kökü + ürün yolu; ürünü tanımlamayan bağlantı saklanmaz).
+  - Geciken toplu piyasa okuması (4873690788) satır bazında birleşir; daha yeni satır sonucu korunur.
+  - 409 çakışma uyarısı (4873690793) satır kimliğiyle üst bileşende tutulur; güncel fiyat yüklenince de görünür.
+  - Geciken stok okuması (4873690805): doğrudan satış verisi damgayla uygulanır; kayıttan önce başlamış okuma kaydedilen fiyatı geri almaz.
+- Şema: `drizzle/0014_market_checks.sql` `query` sütunu olmadan drizzle-kit ile yeniden üretildi. 0014 birleşmemiş ve canlıya uygulanmamıştı. 0013 ve öncesi, snapshot'ları ve önceki günlük girdileri değişmedi.
+- Dikkat / açık kalan:
+  - Eski 0014'ü uygulamış yerel D1 kopyaları yeniden oluşturulmalı. Canlı D1'de `d1_migrations` içinde 0014 olmadığı doğrulanmalı.
+  - Çok adetli kartta tekli teklifler sayılmaz: sonuç "Doğrulanmış teklif yok" olabilir.
+  - KDV esası (Tedarik maliyeti) Orhan'ın kapsam kararını bekliyor.
