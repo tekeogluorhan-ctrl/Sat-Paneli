@@ -510,6 +510,11 @@ export type CashWeek = {
   collections: number; expenses: number; net: number; cumulative: number;
   stores: {key: string; channel: Channel; account: string; amount: number}[];
   items: {category: ExpenseCategory; month: string; amount: number}[];
+  /**
+   * Vadesi girilmiş mağazalardan, bu haftaya ödemesi düşecek sipariş günlerinin (bugüne kadar) geçmişi eksik olanlar
+   * (#58 inceleme): `days` kapsanmayan sipariş günü, `limited` yalnız kısmi aktarımla kapsanan gün. Boşsa hafta tam kapsamlıdır.
+   */
+  missing: {key: string; channel: Channel; account: string; days: number; limited: boolean}[];
 };
 export type CashForecast = {
   currency: string; start: number; end: number;
@@ -520,6 +525,8 @@ export type CashForecast = {
   /** Başlangıcı bugünden önce olan bu ayın giderleri: gerçekleşmiş sayılır, tahmine girmez. */
   pastExpenses: number;
   collections: number; expenses: number; net: number;
+  /** Tahsilatı eksik olabilecek hafta sayısı (sipariş geçmişi kapsamı yetersiz). */
+  incomplete: number;
 };
 
 /** Pencerenin hafta sınırları: ilk hafta bugünden pazar sonuna, sonrakiler pazartesi–pazar (Türkiye saati). */
@@ -542,10 +549,12 @@ export function cashLookback(terms: Pick<PayoutTerm, "days">[], now: number): Pe
  * sipariş günü + mağaza vadesine; iptal, iade ve bekleyen satır ve doğrudan satış tahsilata girmez. İşletme giderleri
  * ayın ilk gününün haftasına yazılır. Bugünden önceki ödeme ve gider günleri gerçekleşmiş sayılır. Para birimleri birleştirilmez.
  */
-export function cashForecast({rows, terms, expenses, stores, currency, now}: {
+export function cashForecast({rows, terms, expenses, stores, currency, now, windows = null}: {
   rows: SalesLineRow[]; terms: PayoutTerm[]; expenses: BusinessExpense[]; stores: {channel: Channel; account: string}[]; currency: string; now: number;
+  /** Sipariş geçmişinin aktarım pencereleri; verilmezse kapsam denetlenmez (tam kabul edilir). */
+  windows?: CoverageWindow[] | null;
 }): CashForecast {
-  const weeks: CashWeek[] = cashWindow(now).map(w => ({...w, collections: 0, expenses: 0, net: 0, cumulative: 0, stores: [], items: []}));
+  const weeks: CashWeek[] = cashWindow(now).map(w => ({...w, collections: 0, expenses: 0, net: 0, cumulative: 0, stores: [], items: [], missing: []}));
   const start = weeks[0].start, end = weeks[weeks.length - 1].end;
   const weekOf = (time: number) => weeks.find(w => time >= w.start && time < w.end);
   const termOf = new Map(terms.map(t => [storeKey(t.channel, t.account), t.days]));
@@ -582,6 +591,16 @@ export function cashForecast({rows, terms, expenses, stores, currency, now}: {
       if (item) item.amount += e.amount; else week.items.push({category: e.category, month: e.month, amount: e.amount});
     } else if (e.month === current && first < start) pastExpenses += e.amount;
   }
+  // Kapsam (#58 inceleme): haftaya ödemesi düşecek sipariş günleri [hafta − vade), bugüne kadar, aktarım pencereleriyle karşılaştırılır.
+  if (windows) for (const store of cash) {
+    if (store.days === null) continue;
+    for (const w of weeks) {
+      const orders = {start: w.start - store.days * day, end: w.end - store.days * day};
+      if (orders.start > startOfDay(now)) continue;
+      const c = periodCoverage(orders, [{channel: store.channel, label: store.account}], windows, now);
+      if (c.missingDays || c.limited) w.missing.push({key: store.key, channel: store.channel, account: store.account, days: c.missingDays, limited: c.limited});
+    }
+  }
   let running = 0;
   for (const w of weeks) {
     w.net = w.collections - w.expenses; running += w.net; w.cumulative = running;
@@ -590,5 +609,5 @@ export function cashForecast({rows, terms, expenses, stores, currency, now}: {
   }
   const collections = weeks.reduce((n, w) => n + w.collections, 0), spent = weeks.reduce((n, w) => n + w.expenses, 0);
   return {currency, start, end, lookback: Math.max(0, ...terms.map(t => t.days)), weeks, stores: cash, unknown, pastExpenses,
-    collections, expenses: spent, net: collections - spent};
+    collections, expenses: spent, net: collections - spent, incomplete: weeks.filter(w => w.missing.length).length};
 }

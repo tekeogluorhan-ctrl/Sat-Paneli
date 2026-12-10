@@ -490,3 +490,28 @@ test("#58 nakit tahmini: Trendyol 28 gün vadeyle ₺805, Aralık kirası ilk ha
   for (const bad of [121, -1, 1.5]) assert.equal(payoutCommand.safeParse({action: "save", channel: "trendyol", account: "TY", revision: null, days: bad}).success, false);
   assert.equal(payoutCommand.safeParse({action: "save", channel: "manual", account: "TY", revision: null, days: 0}).success, false);
 });
+
+test("#58 inceleme 7579081453: 60 gün vadeli mağazada yalnız 14 günlük aktarım → kapsamsız haftalar eksik işaretli, kesin sıfır değil", () => {
+  const today = Date.parse("2026-12-05T15:00:00+03:00");
+  const stores = [{channel: "trendyol" as const, account: accounts.trendyol}, {channel: "hepsiburada" as const, account: accounts.hepsiburada}];
+  const terms: PayoutTerm[] = [{channel: "trendyol", account: accounts.trendyol, days: 60, revision: "r", updatedAt: 0},
+    {channel: "hepsiburada", account: accounts.hepsiburada, days: 7, revision: "r", updatedAt: 0}];
+  const synced = today - 3_600_000;
+  const recent = (channel: "trendyol" | "hepsiburada"): CoverageWindow => ({channel, account: accounts[channel], syncedAt: synced, from: synced - 13 * day, partial: false});
+  const f = cashForecast({rows: [], terms, expenses: [], stores, currency: "TRY", now: today, windows: [recent("trendyol"), recent("hepsiburada")]});
+  // Trendyol: 8 haftanın ödemesi 60 gün önceki siparişlerden gelir; son 14 gün dışında kalan sipariş günleri okunamadı.
+  const ty = f.weeks.filter(w => w.missing.some(m => m.channel === "trendyol"));
+  assert.ok(ty.length >= 6, "en az 6 hafta eksik: " + ty.length);
+  assert.equal(f.weeks[0].collections, 0);
+  assert.ok(f.weeks[0].missing.find(m => m.channel === "trendyol")!.days > 0);
+  // Hepsiburada 7 gün vade: ödemesi bu ve gelecek haftaya düşen siparişler son 14 günde, kapsam tam.
+  assert.equal(f.weeks.some(w => w.missing.some(m => m.channel === "hepsiburada")), false);
+  assert.equal(f.incomplete, ty.length);
+  // Geçmişi 90 gün olan mağazada eksik hafta yok; pencere verilmezse denetim yapılmaz.
+  const long: CoverageWindow = {...recent("trendyol"), from: synced - 89 * day};
+  assert.equal(cashForecast({rows: [], terms, expenses: [], stores, currency: "TRY", now: today, windows: [long, recent("hepsiburada")]}).incomplete, 0);
+  assert.equal(cashForecast({rows: [], terms, expenses: [], stores, currency: "TRY", now: today}).incomplete, 0);
+  // Kısmi aktarım kapsamı da eksik sayılır.
+  const partialHb = cashForecast({rows: [], terms, expenses: [], stores, currency: "TRY", now: today, windows: [long, {...recent("hepsiburada"), partial: true}]});
+  assert.ok(partialHb.weeks.some(w => w.missing.some(m => m.channel === "hepsiburada" && m.limited)));
+});
