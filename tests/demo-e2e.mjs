@@ -1369,6 +1369,47 @@ async function run(label, options) {
     tag + "yenilemede aynı görünüm; bilinmeyen görünüm Kârlılık'a düşer");
   log(await overflow() <= 0 && errors.length === 0, tag + "adres akışında taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // #98 Satış fiyatları: doğrudan adres, fiziki kart satırları, arama, fiyat düzenleme, örnek piyasa yenilemesi ve yeni satışta varsayılan fiyat.
+  await page.goto(origin + "/#urunler/satis-fiyatlari");
+  const prices = page.locator("section.sale-prices");
+  await prices.locator("tbody tr").first().waitFor();
+  log(await page.locator(".product-tabs a[aria-current='page']").textContent() === "Satış fiyatları" && await prices.locator("tbody tr").count() === 12,
+    tag + "Satış fiyatları doğrudan adresle açılır; 12 fiziki kart, kart başına bir satır");
+  const priceHeads = (await prices.locator("thead th").allTextContents()).map(squash);
+  const priceRow = (sku) => prices.locator(`tr[data-sku='${sku}']`);
+  const cupRow = priceRow("EV-207");
+  log(JSON.stringify(priceHeads) === JSON.stringify(["Ürün / SKU", "Fiziki stok", "Satış fiyatım", "En düşük piyasa fiyatı"])
+    && /\d+ adet/.test(await text(cupRow.locator("td").first())) && await cupRow.locator("input").isVisible()
+    && /₺[\d.,]+,\d\d.*Örnek Mağaza A.*Son kontrol/.test(await text(cupRow.locator(".price-market"))),
+    tag + "dört alan tek satırda: ürün/SKU, fiziki adet, düzenlenebilir fiyat, piyasa toplamı " + await text(cupRow));
+  const priceSearch = prices.getByRole("textbox", {name: /ara/});
+  await priceSearch.fill("MT-411");
+  log(await prices.locator("tbody tr").count() === 1 && /Doğrulanmış teklif yok/.test(await text(prices.locator("tbody tr"))), tag + "SKU ile arama; doğrulanmış teklif yok durumu");
+  await priceSearch.fill("2000000003000");
+  log(await prices.locator("tbody tr").count() === 1, tag + "barkodla arama");
+  await priceSearch.fill("");
+  log(/Henüz kontrol edilmedi/.test(await text(priceRow("EV-104").locator(".price-market"))), tag + "ilk kontrolden önce: Henüz kontrol edilmedi");
+  await priceRow("EV-104").getByRole("button", {name: /yenile/}).click();
+  await priceRow("EV-104").locator("[data-market='found']").waitFor();
+  log(/₺[\d.,]+,\d\d/.test(await text(priceRow("EV-104").locator("[data-market='found']"))) && /Örnek Mağaza A/.test(await text(priceRow("MT-132").locator(".price-market"))),
+    tag + "Yenile yalnız o ürünü örnek tekliflerle günceller");
+  const cupStock = await text(cupRow.locator("td").first());
+  await cupRow.locator("input").fill("779,90");
+  await cupRow.getByRole("button", {name: "Kaydet"}).click();
+  await cupRow.locator(".price-saved").waitFor();
+  log(await cupRow.locator("input").inputValue() === "779,90" && await text(cupRow.locator("td").first()) === cupStock,
+    tag + "fiyat 779,90 kaydedildi; fiziki adet değişmedi (" + cupStock + ")");
+  await cupRow.locator("input").fill("0");
+  await cupRow.getByRole("button", {name: "Kaydet"}).click();
+  log(/799,90 biçiminde/.test(await text(cupRow.locator(".price-error"))), tag + "geçersiz fiyat reddedilir");
+  log(await overflow() <= 0, tag + "Satış fiyatları taşma yok");
+  await open("dogrudan-satis");
+  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
+  const priceSelect = page.locator(".direct-line select").first();
+  await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
+  log(await page.getByRole("textbox", {name: /Birim satış/}).inputValue() === "779,90", tag + "yeni fiziki doğrudan satışta varsayılan birim fiyat 779,90");
+  log(errors.length === 0, tag + "Satış fiyatları akışında hata yok " + JSON.stringify(errors.slice(0, 3)));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });
