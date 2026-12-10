@@ -681,6 +681,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `stockCoverage` geçmiş okumasının `partial` bilgisini alır ve `limited` (yalnız kısmi aktarımla kapsanan gün), `partial` (5.000 paket sınırı) döndürür. Gün boşluğu, kısmi aktarım veya kesik okumada satışsız ürün "Veri yetersiz" olur; Atıl sayısına ve bağlı sermayeye girmez. Stok ekranı nedeni yazar.
   - Kokpit aynı `stockCoverage` sonucunu kullandığı için sayıları da aynı kurala uyar.
   - Testler: `tests/insights.test.ts` 1 yeni test (tam kapsam, kesik okuma, kısmi aktarım, gün boşluğu; aynı SKU iki kanalda).
+## 2026-12-10 · #52 PR #60 ikinci inceleme: sipariş kapsamı bayrağı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `ordersPartial` (`lib/commerce/history-store.ts`): aktarımın sipariş kapsamı genel `partial` veya `stockOrdersPartial` ise kısmidir (ör. n11'de tarihi olmayan paket atlandı). Arşive yazılan pencere ve yanıta eklenen son aktarım penceresi bu tek kuralı kullanır; bayrağı olmayan eski anlık görüntülerde yalnız `partial`.
+  - Testler: `tests/history.test.ts` — `partial:false, stockOrdersPartial:true` için arşiv penceresi SQL'i (partial=1), son aktarım penceresi ve kapsam sınırlı; eski anlık görüntü uyumu. 5.000 sınırı ve tekilleştirme testleri korunur.
 - Şema: Değişiklik yok
 
 ## 2026-12-10 · #54 PR #62 inceleme düzeltmesi: geçmişi olmayan ay satışsız ay sayılmaz · PR #62 · Yazan: Claude
@@ -730,3 +734,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Testler: yeni `tests/completeness.test.ts` (eksikleri yalnız arşivde olan dönem, karma dönem, yalnız son aktarım, başka para birimi; rozet HTML'i).
 - Şema: Değişiklik yok
 - Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
+
+## 2026-12-10 · #74 PR #82 ikinci inceleme: Nakit rozeti ve Tamamla aynı satırlar · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `cashForecast` tahsilatı hesaplanamayan, ödeme günü pencereye düşen satırların kimliklerini taşır (`unknown.keys`). Nakit rozeti ve "Tamamla" bu kümeyi kullanır; ödemesi geçmiş veya yalnız alış maliyeti eksik satır sırf geriye bakış aralığında olduğu için sayılmaz.
+  - `keyReach`: kümeden Satış satırlarında eksik gider süzgecine giren (düzeltilebilir) satırlar ve tabloda olmayan (arşiv) satırlar. "Tamamla" Satış satırlarını yalnız bu kimliklerle açar (`SalesLinesInitial.keys`); listede "… N satır gösteriliyor · Süzgeci kaldır" notu.
+  - Testler: `tests/insights.test.ts` 5 ve 30 gün vadeli iki mağaza regresyonu; #58 testi `keys` alanına uyarlandı; `tests/completeness.test.ts` Satış satırlarının yalnız verilen kimlikleri gösterdiği render testi. Yalnız arşivdeki satırların açıklaması korunur.
+- Şema: Değişiklik yok
