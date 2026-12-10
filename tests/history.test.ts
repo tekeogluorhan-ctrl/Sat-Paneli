@@ -52,3 +52,38 @@ test("#52 inceleme: migration sonrası, ilk yenilemeden önce son aktarımın 14
   const limited = mergeHistory([], [], [store([recent], syncedAt, true)], ...range, false);
   assert.equal(periodCoverage(last7, [{channel: "trendyol", label: "TY"}], limited.windows, now).limited, true);
 });
+
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "../db/schema";
+import { archiveOrders, ordersPartial } from "../lib/commerce/history-store";
+
+test("#52 inceleme 7580734923: partial:false + stockOrdersPartial:true → arşiv penceresi ve son aktarım penceresi kısmi", () => {
+  // Ortak kural; bayrağı olmayan eski anlık görüntüde yalnız genel partial.
+  assert.equal(ordersPartial({partial: false, stockOrdersPartial: true}), true);
+  assert.equal(ordersPartial({partial: false, stockOrdersPartial: false}), false);
+  assert.equal(ordersPartial({partial: false}), false, "eski anlık görüntü");
+  assert.equal(ordersPartial({partial: true}), true, "eski anlık görüntü, genel kısmi");
+
+  // Arşive yazma: pencere satırının partial değeri 1 (D1'e bağlanmadan yalnız SQL üretilir).
+  const db = drizzle({} as never, {schema}) as never;
+  const windowParams = (snapshot: {orders: Order[]; partial: boolean; stockOrdersPartial?: boolean}) => {
+    const statements = archiveOrders(db, "u1", "n11", "N11", "r", snapshot, now) as {toSQL(): {sql: string; params: unknown[]}}[];
+    const window = statements.at(-1)!.toSQL();
+    assert.match(window.sql, /order_history_windows/);
+    return window.params;
+  };
+  const partialAt = (params: unknown[]) => params[5];
+  assert.equal(partialAt(windowParams({orders: [order("n1", now - day)], partial: false, stockOrdersPartial: true})), 1);
+  assert.equal(partialAt(windowParams({orders: [order("n1", now - day)], partial: false, stockOrdersPartial: false})), 0);
+  assert.equal(partialAt(windowParams({orders: [], partial: false})), 0, "eski anlık görüntü tam kalır");
+  assert.equal(partialAt(windowParams({orders: [], partial: true})), 1);
+
+  // Yanıta eklenen son aktarım penceresi de kısmi; arşivden okunan kısmi pencere korunur.
+  const n11 = {...store([order("n1", now - day)]), stockOrdersPartial: true};
+  const stored: HistoryWindow = {channel: "trendyol", account: "TY", syncedAt: now - 20 * day, from: now - 33 * day, partial: true};
+  const result = mergeHistory([], [stored], [n11], ...range, false);
+  assert.deepEqual(result.windows.map(w => w.partial), [true, true]);
+  // Stok planı bu pencereyi doğrulanmış sayamaz: kapsam sınırlı.
+  assert.equal(periodCoverage(periodOf("2026-11-28", "2026-12-04"), [n11], result.windows, now).limited, true);
+  assert.equal(mergeHistory([], [], [store([order("n1", now - day)])], ...range, false).windows[0].partial, false, "bayraksız aktarım tam");
+});
