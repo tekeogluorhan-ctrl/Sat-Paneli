@@ -88,3 +88,12 @@ export function returnKindFromHash(hash: string): "high" | "returned" | "all" | 
   const kind = new URLSearchParams(hash.split("?")[1] ?? "").get("kapsam") ?? "";
   return Object.hasOwn(returnKinds, kind) ? returnKinds[kind as keyof typeof returnKinds] : null;
 }
+
+/**
+ * Görünümün para birimi seçenekleri (#69 inceleme 7579082598). Seçili birim verilerde olmasa da korunur ve seçeneklere
+ * eklenir; adres ile ekrandaki birim hep aynıdır, o birimde satır yoksa boş sonuç gösterilir (`empty`). Birimler birleştirilmez.
+ */
+export function scopeCurrencies(found: Iterable<string>, chosen: string) {
+  const present = new Set(found);
+  return {codes: [...new Set([...present, chosen])].sort(), currency: chosen, empty: !present.has(chosen)};
+}

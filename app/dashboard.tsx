@@ -150,7 +150,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     !signedIn?{status:"unavailable",message:"Stok yeterliliği için oturum açın."}:
     coverageHistory.status==="error"?{status:"error",message:coverageHistory.message}:
     coverageHistory.status!=="ready"?{status:"loading"}:
-    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now})};
+    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now,partial:coverageHistory.partial})};
   const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
   // Bugün yapılacaklar kuralları (#72) ve Panel kurulumu (#73): Genel bakışta vade ve giderler salt okunur okunur; nakit
   // tahmini için geçmiş vade kadar geriden ayrıca okunur. Okunamayan kaynak null'dur: kuralı gösterilmez, kurulum adımı "Okunamadı".
@@ -258,19 +258,15 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     const {panel,saleId}=await saveDirectPanel(command);
     return panel.orders.find(order=>order.id===saleId);
   }
-  /** Tedarik bilgisi (#86): değişen alanlar mevcut komutlarla sırayla; ikinci kayıt ilkinin döndürdüğü güncel revizyonla. */
-  const saveSupply:SaveSupply=async(id,change)=>{
-    let card=direct.products.find(p=>p.id===id);
+  /**
+   * Tedarik bilgisi (#86): tek komut; revizyonu pencere verir (açılış veya önceki adımın yanıtı), en yeni kart revizyonu
+   * kullanılmaz (#86 inceleme 7579081739). Sıralama ve yeniden deneme `writeSupply` içinde.
+   */
+  const saveSupply:SaveSupply=async command=>{
+    const {panel}=await saveDirectPanel(command);
+    const card=panel.products.find(p=>p.id===command.id);
     if(!card)throw new Error("Ürün kaydı bulunamadı. Sayfayı yenileyin.");
-    let saved=false;
-    if(change.replacementCost!==undefined){
-      const {panel}=await saveDirectPanel({action:"set-replacement",id,revision:card.revision,replacementCost:change.replacementCost});
-      card=panel.products.find(p=>p.id===id)??card;saved=true;
-    }
-    if(change.leadDays!==undefined){
-      try{await saveDirectPanel({action:"set-lead-time",id,revision:card.revision,leadDays:change.leadDays});}
-      catch(e){throw saved?new Error("Tedarik fiyatı kaydedildi; tedarik süresi kaydedilemedi. "+(e instanceof Error?e.message:"")):e;}
-    }
+    return card.revision;
   };
   async function saveDirectPanel(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");

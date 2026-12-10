@@ -8,12 +8,13 @@ import { CircleAlert, Info, Pencil, Wallet } from "lucide-react";
 import { ChannelName, Dialog, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
+import { scopeCurrencies } from "./views";
 import type { ReportScope } from "./views";
 import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryNames, type BusinessExpense } from "@/lib/commerce/expenses";
-import { cashForecast, cashLookback, groupCashWeeks, type CashStore } from "@/lib/commerce/insights";
+import { cashForecast, cashLookback, groupCashWeeks, lineReach, periodOf, type CashStore } from "@/lib/commerce/insights";
 import { countText, dateTime, day, names, type Channel, type Connected } from "@/lib/commerce/model";
 import { istanbulDate } from "@/lib/commerce/management";
 import { maxPayoutDays, type PayoutTerm } from "@/lib/commerce/payout";
@@ -23,12 +24,14 @@ type Load<T> = {status: "loading"} | {status: "error"; message: string} | {statu
 type Shop = {channel: Channel; account: string};
 const short = (t: number) => dateTime(t, {day: "numeric", month: "short"});
 
-export default function Cash({connections, direct, now, demo, scope, onScope, onLines}: {
+export default function Cash({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak para birimi (#69); Nakit her zaman önümüzdeki 8 haftadır, dönemi kullanmaz. */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
   /** Veri tamlığı rozetinden Satış satırları (#74). */
   onLines?: (initial: SalesLinesInitial) => void;
+  /** Satış satırlarındaki eksik satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
+  lineKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   const [terms, setTerms] = useState<Load<PayoutTerm>>({status: "loading"});
@@ -66,10 +69,9 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
   const expenseList = expenses.status === "ready" ? expenses.list : [];
   const rows = history.status === "ready" ? history.report.rows : null;
   const stores: Shop[] = connections.map(c => ({channel: c.channel, account: c.label}));
-  const codes = [...new Set([...(rows ?? []).filter(r => r.shipment.channel !== "manual").map(r => r.shipment.currency), ...expenseList.map(e => e.currency)])].sort();
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies([...(rows ?? []).filter(r => r.shipment.channel !== "manual").map(r => r.shipment.currency), ...expenseList.map(e => e.currency)], chosen);
   const ready = rows && terms.status === "ready" && expenses.status === "ready";
-  const result = ready ? cashForecast({rows, terms: termList, expenses: expenseList, stores, currency, now}) : null;
+  const result = ready ? cashForecast({rows, terms: termList, expenses: expenseList, stores, currency, now, windows: history.status === "ready" ? history.windows : null}) : null;
   const signed = (n: number) => (n < 0 ? "−" : "") + money(Math.abs(n), currency);
   const minus = (n: number) => n ? "−" + money(n, currency) : "—";
   const missing = result ? result.stores.filter(s => s.days === null) : [];
@@ -100,6 +102,7 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
         <p>Önümüzdeki 8 haftada pazaryerlerinden gelecek tahmini ödemeler ve işletme giderleri. Tahsilat = net satış − komisyon − satıcı kargosu; sipariş günü + mağaza vadesine yazılır. Tutarlar KDV hariç, seçili para birimindedir.</p>
       </div>
       {codes.length > 1 && <div className="insight-filters"><Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select></div>}
+      {noCurrency && (history.status === "ready") && <p className="notice info" data-currency-empty>{currency} satırı ve gideri yok; tutarlar boş.</p>}
       {result && <p className="insight-periods">{dateTime(result.start, {day: "numeric", month: "short", year: "numeric"})} – {dateTime(result.end - day, {day: "numeric", month: "short", year: "numeric"})}
         {result.lookback > 0 && <> · Geçmiş {countText(result.lookback)} gün geriden okundu</>}</p>}
     </section>
@@ -111,6 +114,9 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
       <button type="button" className="btn subtle" onClick={() => { setTerms({status: "loading"}); setExpenses({status: "loading"}); setAttempt(n => n + 1); }}>Tekrar dene</button></p>}
     {result && low && <>
       {history.status === "ready" && history.partial && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>Geçmiş okuma sınırına ulaşıldı (5.000 paket); tahsilat eksik olabilir.</p>}
+      {result.incomplete > 0 && <p className="notice warning" data-cash="coverage"><CircleAlert size={17} aria-hidden="true"/>
+        {countText(result.incomplete)} haftanın tahsilatı eksik olabilir: ödemesi bu haftalara düşecek siparişlerin bir kısmının geçmişi okunamadı
+        (mağaza ilk bağlandığında yalnız son 14 gün aktarılır veya veriler düzenli yenilenmedi). Bu haftalardaki tutar kesin sıfır değildir.</p>}
       {missing.length > 0 && <p className="notice warning cash-missing" role="alert"><CircleAlert size={17} aria-hidden="true"/>
         <span>Vade girilmedi: {missing.map(s => names[s.channel] + " · " + s.account).join(", ")}. Bu mağazaların satışları tahmine girmez.</span>
         {missing.map(s => <button key={s.key} type="button" className="btn subtle" disabled={busy} onClick={() => { setProblem(""); setEditing(s); }}
@@ -132,9 +138,11 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
             const w = row.week, i = row.index;
             return <tr key={w.start}>
             <th scope="row">{i === 0 ? "Bu hafta" : short(w.start) + " haftası"}<small>{short(w.start)} – {short(w.end - day)}</small></th>
-            <td data-label="Tahmini tahsilat">{w.collections ? money(w.collections, currency) : "—"}
+            <td data-label="Tahmini tahsilat" data-missing={w.missing.length || undefined}>{w.collections ? money(w.collections, currency) : "—"}
+              {w.missing.length > 0 && <span className="insight-badge" data-tone="warn">Eksik olabilir</span>}
               {/* #88: mağaza kırılımı yalnız haftaya iki veya daha çok mağaza katkı veriyorsa. */}
-              {w.stores.length > 1 && w.stores.map(s => <small key={s.key}>{names[s.channel]} · {s.account}: {money(s.amount, currency)}</small>)}</td>
+              {w.stores.length > 1 && w.stores.map(s => <small key={s.key}>{names[s.channel]} · {s.account}: {money(s.amount, currency)}</small>)}
+              {w.missing.map(m => <small key={"m" + m.key}>{names[m.channel]} · {m.account}: {m.days ? countText(m.days) + " sipariş günü okunamadı" : "kısmi aktarım"}</small>)}</td>
             <td data-label="İşletme gideri">{minus(w.expenses)}{w.items.map(x => <small key={x.category + x.month}>{expenseCategoryNames[x.category]}: {money(x.amount, currency)}
               {x.planned > 0 && <> · {x.planned === x.amount ? "planlı" : money(x.planned, currency) + " planlı"}</>}</small>)}</td>
             <td data-label="Net" className={w.net < 0 ? "loss" : undefined}>{w.net ? signed(w.net) : "—"}</td>
@@ -146,7 +154,8 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
         </table></div>
         {/* Veri tamlığı (#74): ödeme günü pencerede olan satırlardan tahsilatı hesaplanabilenler; vadesiz mağaza tahmine girmez. */}
         <Completeness label="Tahsilat verisi" known={result.stores.reduce((n, s) => n + s.lines, 0)} total={result.stores.reduce((n, s) => n + s.lines, 0) + result.unknown.lines}
-          onComplete={onLines ? () => onLines({start: istanbulDate(result.start - result.lookback * day), end: istanbulDate(now), currency, focus: "missing"}) : undefined}/>
+          onComplete={onLines ? () => onLines({start: istanbulDate(result.start - result.lookback * day), end: istanbulDate(now), currency, focus: "missing"}) : undefined}
+          reach={rows && lineKeys ? lineReach(rows, periodOf(istanbulDate(result.start - result.lookback * day), istanbulDate(now)), currency, lineKeys) : null}/>
         {result.pastExpenses > 0 && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Bu ayın {minus(result.pastExpenses)} gideri ay başında gerçekleşmiş sayıldı ve tahmine girmedi.
           Gelecek ayların giderlerini İşletme görünümünden ekleyebilirsiniz.</p>}
         <HowCalculated><p className="insight-hint">Kümülatif nakit sıfırdan başlar; banka bakiyesi dahil değildir. İptal, iade ve onay bekleyen satırlar tahsilata girmez; ödeme günü bugünden önce olan

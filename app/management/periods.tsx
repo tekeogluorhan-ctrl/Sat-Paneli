@@ -6,12 +6,12 @@ import { CalendarRange, CircleAlert, Info } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
-import { customPeriod, presetPatch, type ReportScope } from "./views";
+import { customPeriod, presetPatch, type ReportScope, scopeCurrencies } from "./views";
 import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import {
-  comparePeriods, periodCoverage, periodPresets, periodText, presetPeriods,
+  comparePeriods, lineReach, periodCoverage, periodPresets, periodText, presetPeriods,
   type Change, type Period, type PeriodCoverage, type PeriodSummary,
 } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
@@ -22,12 +22,17 @@ const range = (p: Period) => dateTime(p.start, {day: "numeric", month: "short", 
 const coverageText = (c: PeriodCoverage) => c.status === "full" ? "Tam geçmiş" : c.status === "none" ? "Geçmiş yok" :
   "Kısmi geçmiş · " + countText(c.missingDays) + " mağaza-gün eksik";
 
-export default function Periods({connections, direct, now, demo, scope, onScope, onLines}: {
+/** İki dönemin rozeti tek (#87); ulaşılabilir ve eski satırlar iki dönemden toplanır (#74 inceleme). */
+const sumReach = (a: {reachable: number; older: number}, b: {reachable: number; older: number}) => ({reachable: a.reachable + b.reachable, older: a.older + b.older});
+
+export default function Periods({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
   /** Veri tamlığı rozetinden Satış satırları (#74). */
   onLines?: (initial: SalesLinesInitial) => void;
+  /** Satış satırlarındaki eksik satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
+  lineKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   // Bu dönem (a) ortak seçimdir (#69); özel tarihte önceki dönem (b) varsayılan olarak hemen önceki eş uzunlukta dönemdir ve burada değiştirilebilir.
@@ -46,8 +51,7 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
   const tooLong = !!span && span.end - span.start > 400 * day;
   const history = useHistory(client, demo || tooLong ? null : span, connections, direct);
   const ready = history.status === "ready" ? history : null;
-  const codes = ready ? [...new Set(ready.report.rows.map(r => r.shipment.currency))].sort() : [];
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies(ready ? ready.report.rows.map(r => r.shipment.currency) : [], chosen);
   const rows = ready?.report.rows ?? null;
   // React Compiler bileşeni kendisi önbelleğe alır; elle useMemo kullanılmaz.
   const comparison = rows && periods ? comparePeriods(rows, periods.a, periods.b, currency) : null;
@@ -103,6 +107,7 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
           <option value="custom">Özel tarih</option>
         </Select>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
+        {ready && noCurrency && <p className="notice info" data-currency-empty>Seçili dönemde {currency} satırı yok; para birimleri birleştirilmez.</p>}
       </div>
       {preset === "custom" && <div className="insight-dates">
         <fieldset><legend>Bu dönem</legend>
@@ -132,7 +137,8 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
           {coverage.a.status !== "full" && <span><b>Bu dönem:</b> {coverageText(coverage.a)}</span>}
           {coverage.b.status !== "full" && <span><b>Önceki dönem:</b> {coverageText(coverage.b)}</span>}</p>}
         {periods && <Completeness known={comparison.a.profit.known + comparison.b.profit.known} total={comparison.a.lines + comparison.b.lines}
-          onComplete={onLines ? () => onLines({...periodText({start: Math.min(periods.a.start, periods.b.start), end: Math.max(periods.a.end, periods.b.end)}), currency, focus: "missing"}) : undefined}/>}
+          onComplete={onLines ? () => onLines({...periodText({start: Math.min(periods.a.start, periods.b.start), end: Math.max(periods.a.end, periods.b.end)}), currency, focus: "missing"}) : undefined}
+          reach={rows && lineKeys ? sumReach(lineReach(rows, periods.a, currency, lineKeys), lineReach(rows, periods.b, currency, lineKeys)) : null}/>}
         {table(metrics)}
         <details className="insight-breakdown"><summary>Maliyet dökümü</summary>{table(breakdown, "Maliyet dökümü")}</details>
         <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Kâr yalnız maliyeti, kargosu ve komisyonu bilinen satırlardan hesaplanır; bilinmeyen tutar sıfır sayılmaz.</p></HowCalculated>
