@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import { Archive, Banknote, CircleAlert, ClipboardCheck, Gauge, GitCompareArrows, PackageOpen, ReceiptText, ShoppingCart, TrendingDown, Truck, Package, Undo2, Wallet, ChevronRight } from "lucide-react";
 import type { TodoRule } from "@/lib/commerce/insights";
+import { minorText } from "@/lib/commerce/inventory";
 import { countText, dateTime } from "@/lib/commerce/model";
 import { money, signClass } from "@/lib/commerce/profit";
 import { expenseNames, type CockpitSummary, type ExpenseKind, type SalesLineFocus } from "@/lib/commerce/sales-lines";
@@ -42,12 +43,12 @@ function RuleItem({rule, onOpen}: {rule: TodoRule; onOpen: (target: CockpitTarge
     case "cash": return <Item icon={Banknote} label="Nakit eksiye düşüyor" value={signed(rule.amount, rule.currency)}
       note={"8 haftalık tahminde en düşük kümülatif · " + dateTime(rule.week, {day: "numeric", month: "short"}) + " haftası"} onClick={() => onOpen({kind: "cash", currency: rule.currency})}/>;
     case "reorder": return <Item icon={ShoppingCart} label="Sipariş verilecek ürün" value={countText(rule.count)}
-      note={rule.amount ? "Önerilen alım " + money(rule.amount, "TRY") + (rule.missingCost ? " · " + countText(rule.missingCost) + " üründe maliyet yok" : "") : "Tedarik süresine göre önerilen alım"}
+      note={rule.amount ? "Önerilen alım " + minorText(rule.amount) + (rule.missingCost ? " · " + countText(rule.missingCost) + " üründe maliyet yok" : "") : "Tedarik süresine göre önerilen alım"}
       onClick={() => onOpen({kind: "coverage", filter: "reorder"})}/>;
     case "returns": return <Item icon={Undo2} label="Yüksek iadeli ürün" value={countText(rule.count)} note={"Son 30 gün · " + rule.currency + " · mağaza ortalamasının 1,5 katı"}
       onClick={() => onOpen({kind: "returns", currency: rule.currency})}/>;
     case "idle": return <Item icon={Archive} label="Atıl stok" value={countText(rule.count)}
-      note={money(rule.amount, "TRY") + " sermaye bağlı · 30 günde satış yok" + (rule.missingCost ? " · " + countText(rule.missingCost) + " üründe maliyet yok" : "")}
+      note={minorText(rule.amount) + " sermaye bağlı · 30 günde satış yok" + (rule.missingCost ? " · " + countText(rule.missingCost) + " üründe maliyet yok" : "")}
       onClick={() => onOpen({kind: "coverage", filter: "idle"})}/>;
   }
 }
