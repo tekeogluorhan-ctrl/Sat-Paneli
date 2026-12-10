@@ -28,6 +28,13 @@ const mf = new Miniflare({
 const results = [];
 const log = (ok, message) => { results.push(ok); console.log((ok ? "PASS " : "FAIL ") + message); };
 const squash = s => (s ?? "").replace(/\s+/g, " ").trim();
+/** Giriş değeri beklenen değere gelene kadar bekler (en çok ms); son değeri döner. */
+const waitValue = async (input, want, ms = 10_000) => {
+  const end = Date.now() + ms;
+  let value = await input.inputValue().catch(() => "");
+  while (value !== want && Date.now() < end) { await new Promise(r => setTimeout(r, 50)); value = await input.inputValue().catch(() => ""); }
+  return value;
+};
 
 try {
   const url = await mf.ready;
@@ -62,6 +69,15 @@ try {
     .bind("qa-owner", cardId, crypto.randomUUID(), "EV-207", "Taş seramik kupa EV-207", "8690000000207", 24, now, 79990, 21000).run();
   await db.prepare("INSERT INTO market_checks (owner,physical_product_id,status,started_at,checked_at,total_minor,price_minor,shipping_minor,seller,link,note) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
     .bind("qa-owner", cardId, "found", now - 3_600_000, now - 3_600_000, 74900, 71900, 3000, "Mağaza A", "https://magaza.example/ev-207", null).run();
+  // İnceleme 4873690788: ikinci kartın özeti, geciken toplu okumanın diğer kartları yine yüklediğini göstermek için.
+  const otherId = crypto.randomUUID();
+  await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .bind("qa-owner", otherId, crypto.randomUUID(), "MT-132", "Bambu kesme tahtası MT-132", "8690000000132", 9, now, 45000, 15000).run();
+  await db.prepare("INSERT INTO market_checks (owner,physical_product_id,status,started_at,checked_at,total_minor,price_minor,shipping_minor,seller,link,note) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    .bind("qa-owner", otherId, "found", now - 7_200_000, now - 7_200_000, 33000, 33000, 0, "Mağaza M", null, null).run();
+  // Başka oturumun fiyat değişikliği: fiyat ve revizyon birlikte değişir (set-price ile aynı etki).
+  const setPrice = minor => db.prepare("UPDATE direct_products SET sale_minor=?, revision=? WHERE id=?").bind(minor, crypto.randomUUID(), cardId).run();
+  const salePrice = async () => (await db.prepare("SELECT sale_minor AS p FROM direct_products WHERE id=?").bind(cardId).first()).p;
   const browser = await chromium.launch();
   for (const width of [1280, 360]) {
     const tag = `[${width}] `;
@@ -199,6 +215,89 @@ try {
     errors.push(...expected);
     log(/Yenileme başarısız.*Önceki sonuç korunuyor/.test(squash(await row.locator(".price-error").textContent())) && /₺749,00/.test(squash(await row.locator(".price-market").textContent())),
       tag + "#98 sağlayıcı hatasında önceki sonuç korunur ve hata yazılır");
+
+    // 5. İnceleme 4873690788: açılıştaki toplu okuma geciktiğinde satır yenilemesinin daha yeni sonucu (₺700,00) korunur.
+    // Bekletilen GET'in eski yanıtı (₺749,00) yenilemeden önce sunucudan alınır, yenilemeden sonra teslim edilir.
+    const other = page.locator("section.sale-prices tr[data-sku='MT-132']");
+    for (const late of ["eski", "boş"]) {
+      const heldMarket = [];
+      const fresh = {productId: cardId, status: "found", checkedAt: Date.now() + 60_000, total: 70000, price: 70000, shipping: 0, seller: "Yeni Mağaza", link: null, note: null};
+      await page.route("**/api/market", route => route.request().method() === "GET" ? void heldMarket.push(route)
+        : route.fulfill({json: {result: null, check: fresh}}));
+      await page.reload(); // adres zaten #urunler/satis-fiyatlari; goto yalnız hash değiştirip yeniden yüklemezdi
+      await row.locator("[data-market='loading']").waitFor({timeout: 30_000});
+      while (!heldMarket.length) await page.waitForTimeout(20);
+      const stale = await heldMarket[0].fetch();
+      const body = late === "eski" ? await stale.json() : {checks: []};
+      await row.getByRole("button", {name: /yenile/}).click();
+      await row.locator("[data-market='found']", {hasText: "₺700,00"}).waitFor();
+      for (const route of heldMarket.splice(0)) await route.fulfill({json: body});
+      // Eşleme noktası: aynı toplu yanıt diğer kartı yükledi (eski yanıtta ₺330,00, boş yanıtta "Henüz kontrol edilmedi").
+      await other.locator(late === "eski" ? "[data-market='found']" : "[data-market='unchecked']").waitFor();
+      await page.waitForTimeout(300);
+      const shown = squash(await row.locator(".price-market").textContent());
+      log(/₺700,00.*Yeni Mağaza/.test(shown) && !/₺749,00/.test(shown)
+        && (late === "boş" || /₺330,00/.test(squash(await other.locator(".price-market").textContent()))),
+        tag + `#98 geciken ${late} toplu okuma yenilenen ₺700,00 sonucunu ezmez; diğer kart yüklendi (${shown})`);
+      await page.unroute("**/api/market");
+    }
+
+    // 6. İnceleme 4873690793: başka oturum fiyatı ₺810,00 yaptı; eski revizyonla ₺900,00 kaydı 409 alır. Hücre güncel fiyatla
+    // yeniden kurulsa da çakışma uyarısı görünür kalır.
+    await page.reload(); // adres zaten #urunler/satis-fiyatlari; goto yalnız hash değiştirip yeniden yüklemezdi
+    await row.locator("[data-market='found']").waitFor({timeout: 30_000});
+    await setPrice(81000);
+    await row.locator("input").fill("900,00");
+    const conflict = page.waitForResponse(r => r.url().endsWith("/api/direct-sales") && r.request().method() === "POST");
+    const errors409 = errors.length;
+    await row.getByRole("button", {name: "Kaydet"}).click();
+    const conflictStatus = (await conflict).status();
+    await waitValue(row.locator("input"), "810,00");
+    await page.waitForTimeout(300);
+    errors.push(...errors.splice(errors409).filter(e => !/status of 409/.test(e)));
+    const warning = squash(await row.locator(".price-edit .price-error").textContent().catch(() => ""));
+    log(conflictStatus === 409 && await row.locator("input").inputValue() === "810,00" && /başka bir oturumda değişti/.test(warning) && await salePrice() === 81000,
+      tag + `#98 409 sonrası güncel ₺810,00 ile çakışma uyarısı görünür (${conflictStatus}, "${warning}")`);
+
+    // 7. İnceleme 4873690805: ₺799,90 taşıyan periyodik stok okuması bekletilir; ₺950,00 kaydedilir; eski yanıt sonra gelir.
+    // Satış fiyatları ve yeni fiziki Doğrudan satış formu ₺950,00 gösterir; sonraki güncel okuma uygulanır.
+    await setPrice(79990);
+    await page.reload(); // adres zaten #urunler/satis-fiyatlari; goto yalnız hash değiştirip yeniden yüklemezdi
+    await row.locator("[data-market='found']").waitFor({timeout: 30_000});
+    await waitValue(row.locator("input"), "799,90");
+    await page.waitForLoadState("networkidle");
+    const heldStock = [];
+    let holdStock = true;
+    await page.route("**/api/direct-sales", route => holdStock && route.request().method() === "GET" ? void heldStock.push(route) : route.continue());
+    await page.clock.runFor(31_000);
+    while (!heldStock.length) await page.waitForTimeout(20);
+    const staleStock = await heldStock[0].fetch();
+    const staleBody = await staleStock.json();
+    const stalePrice = staleBody.panel.products.find(p => p.id === cardId).price;
+    await row.locator("input").fill("950,00");
+    await row.getByRole("button", {name: "Kaydet"}).click();
+    await row.locator(".price-saved").waitFor();
+    const savedMinor = await salePrice();
+    const released = page.waitForEvent("requestfinished", r => r.url().endsWith("/api/direct-sales") && r.method() === "GET");
+    for (const route of heldStock.splice(0)) await route.fulfill({response: staleStock, json: staleBody});
+    await released;
+    await page.waitForTimeout(300);
+    const afterStale = await row.locator("input").inputValue();
+    await page.evaluate(() => { location.hash = "dogrudan-satis"; });
+    const saleLine = page.getByRole("group", {name: "Satış satırı 1"});
+    await saleLine.getByLabel("Ürün").selectOption({value: cardId});
+    const saleDefault = await saleLine.getByLabel(/Birim satış/).inputValue();
+    log(stalePrice === 799.9 && savedMinor === 95000 && afterStale === "950,00" && /^950(,00?)?$/.test(saleDefault),
+      tag + `#98 geciken ₺799,90 stok okuması kaydedilen ₺950,00'ı geri almaz (D1 ${savedMinor}, fiyat sekmesi ${afterStale}, yeni satış ${saleDefault})`);
+    // Sonraki güncel okuma (başka oturumda ₺960,00) normal uygulanır.
+    holdStock = false;
+    await setPrice(96000);
+    const nextRead = page.waitForEvent("requestfinished", r => r.url().endsWith("/api/direct-sales") && r.method() === "GET");
+    await page.clock.runFor(31_000);
+    await nextRead;
+    await page.evaluate(() => { location.hash = "urunler/satis-fiyatlari"; });
+    log(await waitValue(row.locator("input"), "960,00") === "960,00", tag + "#98 sonraki periyodik stok okuması güncel ₺960,00'ı uygular");
+    await page.unroute("**/api/direct-sales");
     const overflow98 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     log(overflow98 <= 0, tag + "#98 Satış fiyatları yatay taşma yok (" + overflow98 + ")");
     log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));

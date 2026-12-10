@@ -59,9 +59,14 @@ function MarketCell({check, loaded, refresh, onRefresh, name}: {check: MarketChe
   </div>;
 }
 
-function PriceCell({card, save, saved, setSaved}: {card: DirectProduct; save: SavePrice; saved: boolean; setSaved: (saved: boolean) => void}) {
+/**
+ * saved ve problem üst bileşende satır kimliğiyle tutulur: kayıt veya 409 çakışmasından sonra panel yeniden okunup hücre
+ * güncel fiyatla yeniden kurulsa da "Kaydedildi" ya da hata uyarısı görünür kalır (#98 inceleme 4873690793).
+ */
+function PriceCell({card, save, saved, setSaved, problem, setProblem}: {card: DirectProduct; save: SavePrice; saved: boolean;
+  setSaved: (saved: boolean) => void; problem: string; setProblem: (problem: string) => void}) {
   const current = minor(card.price);
-  const [text, setText] = useState(inputText(current)), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
+  const [text, setText] = useState(inputText(current)), [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -76,7 +81,7 @@ function PriceCell({card, save, saved, setSaved}: {card: DirectProduct; save: Sa
   const dirty = text.trim() !== inputText(current);
   return <form className="price-edit" onSubmit={submit}>
     <label><span className="sr-only">{card.name} satış fiyatı (KDV dahil, TRY)</span>
-      <input inputMode="decimal" value={text} onChange={e => { setText(e.target.value); setSaved(false); }} aria-invalid={!!problem || undefined}/></label>
+      <input inputMode="decimal" value={text} onChange={e => { setText(e.target.value); setSaved(false); setProblem(""); }} aria-invalid={!!problem || undefined}/></label>
     <button type="submit" className="btn primary" disabled={busy || !dirty}>{busy ? "Kaydediliyor…" : "Kaydet"}</button>
     {problem ? <small className="price-error" role="alert">{problem}</small>
       : saved ? <small className="price-saved" role="status">Kaydedildi</small> : <small className="insight-muted">KDV dahil</small>}
@@ -90,11 +95,23 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   const [refresh, setRefresh] = useState<Record<string, Refresh>>({});
   // Son kaydedilen satır: kayıttan sonra hücre güncel fiyatla yeniden kurulsa da "Kaydedildi" görünür kalır.
   const [savedId, setSavedId] = useState<string | null>(null);
+  // Satır başına kayıt hatası (ör. 409 çakışma): hücre yeniden kurulsa da uyarı kaybolmaz.
+  const [problems, setProblems] = useState<Record<string, string>>({});
   // Satır başına en son yenileme isteği: geciken eski yanıt yeni sonucun üzerine yazılmaz (sunucu da aynı kuralı uygular).
   const latest = useRef(new Map<string, number>()), controllers = useRef(new Map<string, AbortController>());
   useEffect(() => {
     let live = true;
-    market.checks().then(list => { if (live) { setChecks(new Map(list.map(c => [c.productId, c]))); setLoad({status: "ready"}); } },
+    // Toplu okuma satır bazında birleştirilir: okuma sürerken satır yenilemesi daha yeni bir sonuç getirdiyse o korunur,
+    // yanıtta olmayan kart silinmez (#98 inceleme 4873690788).
+    market.checks().then(list => {
+      if (!live) return;
+      setChecks(m => {
+        const next = new Map(m);
+        for (const c of list) { const shown = next.get(c.productId); if (!shown || c.checkedAt > shown.checkedAt) next.set(c.productId, c); }
+        return next;
+      });
+      setLoad({status: "ready"});
+    },
       (e: unknown) => { if (live) setLoad({status: "error", message: e instanceof Error ? e.message : "Piyasa özetleri yüklenemedi."}); });
     const pending = controllers.current;
     return () => { live = false; for (const c of pending.values()) c.abort(); };
@@ -140,7 +157,8 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
             {card.shortage > 0 && <small className="loss">{countText(card.shortage)} adet eksik</small>}</td>
           {/* Kayıtlı fiyat değişince (kayıt veya panel yenilemesi) giriş güncel fiyatla yeniden kurulur. */}
           <td data-label="Satış fiyatım"><PriceCell key={card.price ?? "yok"} card={card} save={save} saved={savedId === card.id}
-            setSaved={on => setSavedId(on ? card.id : id => id === card.id ? null : id)}/></td>
+            setSaved={on => setSavedId(on ? card.id : id => id === card.id ? null : id)} problem={problems[card.id] ?? ""}
+            setProblem={text => setProblems(p => ({...p, [card.id]: text}))}/></td>
           <td data-label="En düşük piyasa fiyatı"><MarketCell check={checks.get(card.id)} loaded={load.status} refresh={refresh[card.id]} onRefresh={() => void refreshRow(card)} name={card.name}/></td>
         </tr>)}</tbody>
       </table></div> : <p className="insight-muted">Aramaya uyan ürün yok.</p>}
