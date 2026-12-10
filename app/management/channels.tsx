@@ -6,23 +6,25 @@ import { CircleAlert, Info, Network } from "lucide-react";
 import { ChannelName, Select } from "../panel-ui";
 import { usePanelClient } from "../panel-client";
 import { useHistory } from "./history-data";
-import { presetPatch, scopePeriod, singlePreset, type ReportScope } from "./views";
+import { presetPatch, scopePeriod, singlePreset, type ReportScope, scopeCurrencies } from "./views";
 import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
-import { channelComparison, periodCoverage, periodText, type ChannelStats } from "@/lib/commerce/insights";
+import { channelComparison, lineReach, periodCoverage, periodText, type ChannelStats } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
 import { money, percent } from "@/lib/commerce/profit";
 
 const presets = {"last-30": "Son 30 gün", "month-to-date": "Bu ay", "last-month": "Geçen ay"} as const;
 const pageSize = 20;
 
-export default function Channels({connections, direct, now, demo, scope, onScope, onLines}: {
+export default function Channels({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
   /** Veri tamlığı rozetinden Satış satırları (#74). */
   onLines?: (initial: SalesLinesInitial) => void;
+  /** Satış satırlarındaki eksik satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
+  lineKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   const preset = singlePreset(scope), chosen = scope.currency;
@@ -38,8 +40,7 @@ export default function Channels({connections, direct, now, demo, scope, onScope
   </section>;
 
   const ready = history.status === "ready" ? history : null;
-  const codes = ready ? [...new Set(ready.report.rows.map(r => r.shipment.currency))].sort() : [];
-  const currency = codes.includes(chosen) ? chosen : codes.includes("TRY") ? "TRY" : codes[0] ?? "TRY";
+  const {codes, currency, empty: noCurrency} = scopeCurrencies(ready ? ready.report.rows.map(r => r.shipment.currency) : [], chosen);
   const result = ready && period ? channelComparison(ready.report.rows, period, currency, now) : null;
   const coverage = ready && period ? periodCoverage(period, connections, ready.windows, now) : null;
   const skus = result ? result.skus.filter(s => !multi || s.stores.length > 1) : [];
@@ -71,6 +72,7 @@ export default function Channels({connections, direct, now, demo, scope, onScope
           <option value="custom">Özel tarih</option>
         </Select>
         {codes.length > 1 && <Select value={currency} label="Para birimi" onChange={setCurrency}>{codes.map(c => <option key={c}>{c}</option>)}</Select>}
+        {ready && noCurrency && <p className="notice info" data-currency-empty>Seçili dönemde {currency} satırı yok; para birimleri birleştirilmez.</p>}
       </div>
       {preset === "custom" && <div className="insight-dates"><fieldset><legend>Dönem</legend>
         <label>Başlangıç<input type="date" value={scope.start} onChange={e => onScope({start: e.target.value})}/></label>
@@ -87,7 +89,8 @@ export default function Channels({connections, direct, now, demo, scope, onScope
       <section className="panel insight-table-panel" aria-labelledby="kanallar-toplam">
         <h3 id="kanallar-toplam">Kanal toplamları · {currency}</h3>
         <Completeness known={result.totals.reduce((n, s) => n + s.profit.known, 0)} total={result.totals.reduce((n, s) => n + s.lines, 0)}
-          onComplete={onLines && period ? () => onLines({...periodText(period), currency, focus: "missing"}) : undefined}/>
+          onComplete={onLines && period ? () => onLines({...periodText(period), currency, focus: "missing"}) : undefined}
+          reach={ready && period && lineKeys ? lineReach(ready.report.rows, period, currency, lineKeys) : null}/>
         {result.totals.length ? <div className="insight-scroll"><table className="insight-table">
           <thead>{head}</thead>
           <tbody>{result.totals.map(s => <tr key={s.key}><th scope="row"><ChannelName channel={s.channel}/><small className="store-identity">{s.account}</small></th>{cells(s)}</tr>)}</tbody>
