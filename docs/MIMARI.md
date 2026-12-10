@@ -241,7 +241,9 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   ```
   npm run claude:plugins        # = bash scripts/claude-plugins.sh
   ```
-  Betik beşini `claude plugin install <ad>@anthropic-plugin-directory --scope project` ile kurar (pazar yerleşik; `marketplace add` gerekmez), tekrar çalıştırmak zararsızdır ve sonunda listeyi denetler. Beklenen `claude plugin list` çıktısı (sürümler değişebilir):
+  Betik beşini `claude plugin install <ad>@anthropic-plugin-directory --scope project` ile kurar (pazar yerleşik; `marketplace add` gerekmez), tekrar çalıştırmak zararsızdır.
+- **Doğrulama (#96 inceleme 7580734582):** Betik sonunda yapılandırılmış listeyi (`claude plugin list --json`) `scripts/claude-plugins-check.mjs`'e verir. Her eklenti için aynı kayıtta `scope: "project"`, `enabled: true` ve (varsa) `projectPath` = depo kökü aranır; ad listede geçse de yalnız kullanıcı kapsamında, devre dışı veya başka projeye aitse betik hata koduyla çıkar ve eksik/yanlış eklentiyi yazar. Başarı satırı: "Beş eklenti proje kapsamında kurulu ve etkin." Testler: `tests/claude-plugins.test.ts` (eksik, devre dışı, kullanıcı kapsamı, başka proje, beşi etkin; betiğin tamamı sahte CLI ile, `CLAUDE_BIN` yalnız testler içindir).
+- Her klonda bir kez `npm run claude:plugins` çalıştırılmasının kabul ölçütü olarak yeterliliği operatör (Orhan) kararıdır; bu belge kararı varsaymaz. İnsan okuması için beklenen `claude plugin list` çıktısı (sürümler değişebilir):
   ```
   Installed plugins:
     > cloudflare@anthropic-plugin-directory          Scope: project   Status: √ enabled

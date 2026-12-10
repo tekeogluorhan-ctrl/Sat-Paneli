@@ -528,3 +528,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `scripts/claude-plugins.sh` + `npm run claude:plugins`: beş eklentiyi `--scope project` ile kurar ve listeyi denetler. Yeni temiz profilde çalıştırıldı: beşi "Scope: project · enabled".
   - `MIMARI.md`: her klonda bir defalık kurulum, beklenen liste çıktısı, otomatik kurulum olmadığı ve bulutta Cloudflare MCP'nin ağ izni olmadan bağlanamadığı.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #96 PR #97 2. inceleme düzeltmesi: kapsam ve etkinlik doğrulaması · PR #97 · Yazan: Claude
+- Ne değişti:
+  - Bulgu (7580734582) doğrulandı: betik yalnız eklenti adını metin listesinde arıyordu; kullanıcı kapsamında veya devre dışı eklenti de başarı veriyordu.
+  - `scripts/claude-plugins-check.mjs` (yeni): `claude plugin list --json` çıktısında her eklenti için aynı kayıtta proje kapsamı + etkin + (varsa) bu depo yolu aranır; değilse betik 1 ile çıkar ve sorunu yazar.
+  - `tests/claude-plugins.test.ts`: eksik, devre dışı, kullanıcı kapsamı, başka proje, beşi etkin ve JSON olmayan çıktı; betiğin tamamı sahte CLI ile (0/1 çıkış kodu).
+  - Gerçek CLI ile temiz profilde: kurulum sonrası başarı; proje kapsamında devre dışı bırakılan `cloudflare` için hata ve çıkış kodu 1.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Her klonda bir kez `npm run claude:plugins` kabulü Orhan'ın kararıdır; kabul ölçütü değiştirilmedi.
