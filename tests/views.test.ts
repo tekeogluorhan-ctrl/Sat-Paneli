@@ -29,7 +29,7 @@ test("adresteki görünüm: alt yol, bilinmeyen görünüm ve başka bölüm (#6
 });
 
 // ── Ortak dönem ve para birimi (#69) ──
-import { customPeriod, defaultScope, monthScope, presetPatch, scopeFromHash, scopeMonth, scopePeriod, scopeQuery, singlePreset } from "../app/management/views";
+import { customPeriod, defaultScope, monthScope, presetPatch, scopeCurrencies, scopeFromHash, scopeMonth, scopePeriod, scopeQuery, singlePreset } from "../app/management/views";
 import { istanbulDate } from "../lib/commerce/management";
 
 const now = Date.parse("2026-12-05T09:00:00Z");
@@ -93,4 +93,16 @@ test("#86 Ürünler ve stok sekmeleri adresten okunur; bilinmeyen alt yol Envant
   assert.equal(productTabFromHash("#urunler/tedarik?x=1"), "tedarik");
   assert.equal(productTabFromHash("#urunler/yok"), "envanter");
   assert.equal(productTabFromHash("#yonetim/tedarik"), "envanter");
+});
+
+test("#69 inceleme 7579082598: seçili para birimi veride olmasa da korunur, seçeneklere eklenir ve boş sonuç işaretlenir", () => {
+  // Yalnız TRY verisi olan dönem, ?para=USD adresinde USD kalır; TRY tutarı gösterilmez.
+  const usd = scopeFromHash("#yonetim/iadeler?para=USD", Date.parse("2026-12-05T15:00:00+03:00"));
+  assert.equal(usd.currency, "USD");
+  assert.deepEqual(scopeCurrencies(["TRY", "TRY"], usd.currency), {codes: ["TRY", "USD"], currency: "USD", empty: true});
+  assert.equal(scopeQuery({...usd}), "?para=USD");
+  // Veride olan birim: seçenekler değişmez, boş değil.
+  assert.deepEqual(scopeCurrencies(["USD", "TRY"], "TRY"), {codes: ["TRY", "USD"], currency: "TRY", empty: false});
+  // Hiç veri yokken varsayılan TRY korunur.
+  assert.deepEqual(scopeCurrencies([], "TRY"), {codes: ["TRY"], currency: "TRY", empty: true});
 });

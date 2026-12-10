@@ -8,14 +8,45 @@ import { reorderSafetyDays } from "@/lib/commerce/insights";
 import { money, parseMinor } from "@/lib/commerce/profit";
 import { Dialog } from "./panel-ui";
 
-export type SupplyTarget = {id: string; name: string; sku: string; unitCost: number | null; replacementCost?: number | null; leadDays?: number | null};
+/** Pencerenin açıldığı andaki kart; `revision` açılış revizyonudur (#86 inceleme 7579081739). */
+export type SupplyTarget = {id: string; name: string; sku: string; unitCost: number | null; replacementCost?: number | null; leadDays?: number | null;
+  revision?: string};
 export type SupplyChange = {replacementCost?: number | null; leadDays?: number | null};
-export type SaveSupply = (id: string, change: SupplyChange) => Promise<void>;
+export type SupplyCommand =
+  | {action: "set-replacement"; id: string; revision: string; replacementCost: number | null}
+  | {action: "set-lead-time"; id: string; revision: string; leadDays: number | null};
+/** Tek komutu kaydeder ve kartın yeni revizyonunu döndürür; eşzamanlı değişiklikte (409) hata atar. */
+export type SaveSupply = (command: SupplyCommand) => Promise<string>;
+/** Formun karşılaştırıldığı kayıt: açılış değerleri ve revizyonu; her başarılı adımdan sonra o adımın sonucuyla ilerler. */
+export type SupplyBase = {revision: string; replacementCost: number | null; leadDays: number | null};
+
+/**
+ * Değişen alanları mevcut iki komutla sırayla yazar (#86 inceleme 7579081739). İlk yazma pencerenin açılış revizyonunu,
+ * ikinci yazma ilk yanıtın yeni revizyonunu kullanır; araya başka oturumun değişikliği girerse sunucu 409 ile reddeder ve
+ * değişiklik ezilmez. Her başarılı adım `step` ile bildirilir; ikinci adım başarısızsa yeniden denemede yalnız o adım,
+ * ilk yanıtın revizyonuyla gönderilir.
+ */
+export async function writeSupply(id: string, base: SupplyBase, change: SupplyChange, save: SaveSupply, step: (next: SupplyBase) => void): Promise<SupplyBase> {
+  let current = base, saved = false;
+  if (change.replacementCost !== undefined) {
+    const revision = await save({action: "set-replacement", id, revision: current.revision, replacementCost: change.replacementCost});
+    current = {...current, revision, replacementCost: change.replacementCost}; saved = true; step(current);
+  }
+  if (change.leadDays !== undefined) {
+    try {
+      const revision = await save({action: "set-lead-time", id, revision: current.revision, leadDays: change.leadDays});
+      current = {...current, revision, leadDays: change.leadDays}; step(current);
+    } catch (e) {
+      throw saved ? new Error("Tedarik fiyatı kaydedildi; tedarik süresi kaydedilemedi. " + (e instanceof Error ? e.message : "")) : e;
+    }
+  }
+  return current;
+}
 
 const priceText = (n: number | null | undefined) => n == null ? "" : (n / 100).toLocaleString("tr-TR", {minimumFractionDigits: 2, useGrouping: false});
 
 /** Formdaki iki alanı doğrular ve yalnız değişenleri döndürür; hata metni veya değişiklik. Boş alan kaydı siler. */
-export function supplyChange(item: SupplyTarget, price: string, days: string): {error: string} | {change: SupplyChange} {
+export function supplyChange(item: Pick<SupplyTarget, "replacementCost" | "leadDays">, price: string, days: string): {error: string} | {change: SupplyChange} {
   const p = price.trim(), d = days.trim();
   const replacementCost = p ? parseMinor(p) : null;
   if (p && (replacementCost === null || replacementCost <= 0)) return {error: "Tedarik fiyatını 320,00 biçiminde girin veya alanı boşaltın."};
@@ -31,14 +62,18 @@ export function SupplyDialog({item, close, save}: {item: SupplyTarget; close: ()
   const [price, setPrice] = useState(priceText(item.replacementCost));
   const [days, setDays] = useState(item.leadDays == null ? "" : String(item.leadDays));
   const [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
+  // Açılış kaydı: panel arka planda yenilense de form bu revizyonla yazar; başka oturumun değişikliği 409 ile görünür.
+  const [base, setBase] = useState<SupplyBase | null>(() => item.revision ? {revision: item.revision,
+    replacementCost: item.replacementCost ?? null, leadDays: item.leadDays ?? null} : null);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    const result = supplyChange(item, price, days);
+    if (!base) { setProblem("Ürün kaydı bulunamadı. Sayfayı yenileyin."); return; }
+    const result = supplyChange(base, price, days);
     if ("error" in result) { setProblem(result.error); return; }
     if (!Object.keys(result.change).length) { close(); return; }
     setBusy(true); setProblem("");
-    try { await save(item.id, result.change); close(); }
+    try { await writeSupply(item.id, base, result.change, save, setBase); close(); }
     catch (err) { setProblem(err instanceof Error ? err.message : "Tedarik bilgisi kaydedilemedi."); }
     finally { setBusy(false); }
   }
