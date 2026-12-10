@@ -598,3 +598,70 @@ export function replacementTotals(results: ReplacementResult[]) {
     recorded: sum(r => r.value.recorded!), replacement: sum(r => r.value.replacement!), diff: sum(r => r.value.diff!),
     losses: results.flatMap(r => r.listings.filter(l => l.loss).map(l => ({card: r.card, listing: l})))};
 }
+
+// ── Fiyat simülasyonu (#59) ─────────────────────────────────────────────────────────────────────────────────────
+// Bir SKU'nun bütün kanal/mağaza kayıtlarına aynı değişiklik uygulanır; girdi kaydedilmez, kayıt ve mağaza fiyatı
+// değişmez. Tutarlar kaydın para biriminde kuruştur; yüzde ve komisyon puanı on binde birdir (500 = %5, 100 = 1 puan).
+export type SimulationShift = {kind: "percent" | "amount"; value: number};
+export type SimulationChange = {price: SimulationShift; purchase: SimulationShift; shipping: number; commissionPoints: number};
+export const noSimulationChange: SimulationChange = {price: {kind: "percent", value: 0}, purchase: {kind: "percent", value: 0}, shipping: 0, commissionPoints: 0};
+type Unit = ReturnType<typeof measure>;
+export type SimulationResult = {
+  record: ProfitRecord;
+  before: Unit & {sale: number; total: number};
+  /** Yeni değerler; değişiklik geçersiz bir tutar üretiyorsa (ör. eksi fiyat) null. */
+  after: (Unit & {sale: number; purchase: number; shipping: number; commissionBp: number; total: number}) | null;
+  /** Yeni giderlerle başabaş satış fiyatı (`requiredSale`, hedef 0). */
+  breakEven: number | null;
+  /** Kayıttaki toplam kârı yeni birim kârla korumak için gereken adet (yukarı yuvarlanır). */
+  units: number | null;
+  note: string | null;
+};
+
+/** "−5", "+2,5", "10" → işaretli yüzde/tutar (yüzlerde bir); boş girdi değişiklik yok (0); geçersiz girdi null. */
+export function parseSigned(input: string): number | null {
+  const value = input.trim().replace(/^[−–]/, "-");
+  if (!value) return 0;
+  const sign = value.startsWith("-") ? -1 : 1, body = value.replace(/^[+-]\s*/, "");
+  if (!body) return null;
+  const n = parseMinor(body);
+  return n === null ? null : sign * n;
+}
+const shifted = (base: number, s: SimulationShift) => s.kind === "percent" ? Math.round(base * (10_000 + s.value) / 10_000) : base + s.value;
+
+export function simulate(record: ProfitRecord, change: SimulationChange): SimulationResult {
+  const unit = measure(record);
+  const before = {...unit, sale: record.sale, total: unit.profit * record.units};
+  const sale = shifted(record.sale, change.price), purchase = shifted(record.purchase, change.purchase);
+  const shipping = record.shipping + change.shipping, commissionBp = record.commissionBp + change.commissionPoints;
+  const invalid = sale <= 0 ? "Yeni satış fiyatı sıfır veya altında" : purchase < 0 ? "Yeni alış fiyatı sıfırın altında"
+    : shipping < 0 ? "Yeni kargo sıfırın altında" : commissionBp < 0 || commissionBp > 10_000 ? "Yeni komisyon oranı %0–%100 dışında"
+    : [sale, purchase, shipping].some(n => n > maxMoney) ? "Tutar sınırı aşıldı" : null;
+  if (invalid) return {record, before, after: null, breakEven: null, units: null, note: invalid};
+  const costs = {purchase, shipping, extra: record.extra, commissionBp};
+  const next = measure({...costs, sale});
+  const after = {...next, sale, purchase, shipping, commissionBp, total: next.profit * record.units};
+  const units = next.profit > 0 && before.total > 0 ? Math.floor((before.total + next.profit - 1) / next.profit) : null;
+  return {record, before, after, breakEven: requiredSale(costs, 0), units,
+    note: next.profit <= 0 ? "Kârla korunamaz" : before.total <= 0 ? "Kayıtta toplam kâr yok" : null};
+}
+
+/** Simülasyona seçilebilecek SKU'lar: para birimi + SKU (para birimleri ayrı seçenektir). */
+export function simulationSkus(records: ProfitRecord[]) {
+  const groups = new Map<string, {key: string; sku: string; name: string; currency: string; count: number}>();
+  for (const r of records) {
+    const key = JSON.stringify([r.currency, r.sku]), g = groups.get(key);
+    if (g) g.count++; else groups.set(key, {key, sku: r.sku, name: r.name, currency: r.currency, count: 1});
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count || a.sku.localeCompare(b.sku, "tr") || a.currency.localeCompare(b.currency));
+}
+
+/** Seçili SKU'nun (aynı para birimi) her kanal/mağaza kaydı ayrı satır; toplamlar yalnız bütün satırlar geçerliyse. */
+export function simulateSku(records: ProfitRecord[], key: string, change: SimulationChange) {
+  const rows = records.filter(r => JSON.stringify([r.currency, r.sku]) === key)
+    .sort((a, b) => a.channel.localeCompare(b.channel) || (a.account ?? "").localeCompare(b.account ?? "", "tr") || a.id.localeCompare(b.id))
+    .map(r => simulate(r, change));
+  const before = rows.reduce((n, r) => n + r.before.total, 0);
+  const after = rows.every(r => r.after) ? rows.reduce((n, r) => n + r.after!.total, 0) : null;
+  return {rows, before, after};
+}
