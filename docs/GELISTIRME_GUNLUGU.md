@@ -631,3 +631,43 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Sipariş önerisi (#71)".
 - Şema: `0013_lead_time` (yeni sütun).
 - Dikkat / açık kalan: #78 (#70), #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Canlı D1'de migration 0013 yayından önce uygulanmalı.
+## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
+- Ne değişti:
+  - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
+  - Her bağlı mağazanın son aktarımı yanıtta bir kapsam penceresi olarak döner; migration sonrası ilk yenilemeden önce son 14 gün "Geçmiş yok" sayılmaz. Kısmi aktarım kapsamı "sınırlı" işaretler.
+  - Testler: `tests/history.test.ts` (yeni, 4 test); `tests/panel-api.mjs` pencere sayısı 2 kayıtlı + 2 son aktarım.
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: Yanıt sözleşmesine yeni alan eklenmedi; `windows` dizisi son aktarım pencerelerini de içerir. Üst dallar (#61, #62, #66, #82) bu kapsamı kullanır.
+
+## 2026-12-10 · #53 PR #61 inceleme düzeltmesi: doğrulanamayan satış yokluğu Atıl sayılmaz · PR #61 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage` geçmiş okumasının `partial` bilgisini alır ve `limited` (yalnız kısmi aktarımla kapsanan gün), `partial` (5.000 paket sınırı) döndürür. Gün boşluğu, kısmi aktarım veya kesik okumada satışsız ürün "Veri yetersiz" olur; Atıl sayısına ve bağlı sermayeye girmez. Stok ekranı nedeni yazar.
+  - Kokpit aynı `stockCoverage` sonucunu kullandığı için sayıları da aynı kurala uyar.
+  - Testler: `tests/insights.test.ts` 1 yeni test (tam kapsam, kesik okuma, kısmi aktarım, gün boşluğu; aynı SKU iki kanalda).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #54 PR #62 inceleme düzeltmesi: geçmişi olmayan ay satışsız ay sayılmaz · PR #62 · Yazan: Claude
+- Ne değişti:
+  - `businessMonth` ayın mağaza-gün kapsamını (`periodCoverage`) ve okuma sınırını alır. Hiç kapsamı olmayan ayda net kâr bilinmiyor (giderler listelenir); kısmi kapsam ve 5.000 paket sınırı İşletme ekranında yazılır.
+  - Testler: `tests/insights.test.ts` 1 yeni test (geçmişi olmayan ay, tam kapsamlı satışsız ay, yarı kapsamlı ay + okuma sınırı).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #58 PR #66 inceleme düzeltmesi: nakit tahmininde eksik sipariş geçmişi · PR #66 · Yazan: Claude
+- Ne değişti:
+  - `cashForecast` aktarım pencerelerini alır; vadesi girilmiş her mağaza için haftaya ödemesi düşecek sipariş günlerini (bugüne kadar) geçmişle karşılaştırır. Eksik veya kısmi kapsamlı hafta `missing` taşır, toplam `incomplete`.
+  - Nakit ekranı: üstte "N haftanın tahsilatı eksik olabilir" uyarısı; hafta satırında "Eksik olabilir" rozeti ve mağaza bazında okunamayan sipariş günü. Kapsamsız hafta kesin sıfır gibi sunulmaz.
+  - Testler: `tests/insights.test.ts` 1 yeni test (60 gün vade + 14 günlük aktarım, 7 gün vade tam kapsam, 90 günlük geçmiş, pencere yok, kısmi aktarım).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #69 PR #77 inceleme düzeltmesi: seçili para birimi korunur · PR #77 · Yazan: Claude
+- Ne değişti:
+  - `scopeCurrencies` (`app/management/views.ts`): seçili birim veride olmasa da korunur ve seçeneklere eklenir; Dönemler, Kanallar, İadeler, İşletme ve Nakit bunu kullanır. O birimde satır yoksa boş sonuç ve "Seçili dönemde USD satırı yok" notu; TRY'ye veya ilk birime düşülmez.
+  - Testler: `tests/views.test.ts` 1 yeni test; demo E2E İadeler Geçen ay + `?para=USD` (1280 ve 360 px).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #70 PR #78 inceleme düzeltmesi: planlı gider tek kez gerçekleşir · PR #78 · Yazan: Claude
+- Ne değişti:
+  - "Gerçekleşti olarak kaydet" her tıklamada rastgele UUID yerine `realizedExpenseId(kaynak, ay)` ile kaynak ve aydan türetilen sabit UUID kullanır; kullanıcı ayrımı sunucuda `(owner, id)` anahtarıyla korunur.
+  - `saveExpense`: revizyonsuz eklemede kayıt çakışırsa yeniden okunur; alanlar aynıysa ikinci istek de başarılıdır (eşzamanlı veya yeniden gönderim), farklıysa 409.
+  - Testler: `tests/insights.test.ts` kimlik testi (aynı kaynak+ay aynı, başka ay/kaynak farklı, komut şeması kabul eder); `tests/panel-api.mjs` iki eşzamanlı gerçekleşme + yeniden gönderim tek gider bırakır, başka kullanıcıya yazılmaz.
+- Şema: Değişiklik yok

@@ -542,7 +542,9 @@ try {
   const read=await history(detailUser);
   assert.equal(read.status,200,JSON.stringify(read.result));
   assert.deepEqual(read.result.orders.map(o=>[o.account,o.id]).sort(),[["4201","pkg-a"],["4201","pkg-b"],["4202","pkg-c"]]);
-  assert.equal(read.result.windows.length,2);
+  // #52 inceleme 7579040753: iki kayıtlı aktarım penceresi + her bağlı mağazanın son aktarımı (migration sonrası ilk yenilemeden önce de kapsam).
+  assert.equal(read.result.windows.length,4);
+  assert.deepEqual([...new Set(read.result.windows.map(w=>w.account))].sort(),["4201","4202"]);
   assert.equal(read.result.partial,false);
   assert.equal(Object.keys(read.result.revisions).length,2);
   assert.equal(await facts(detailUser),factsBefore,"geçmiş okuması komisyon kuralını sabitlemez");
@@ -619,6 +621,16 @@ try {
   const stoppedRepeat=stopped.result.expenses.find(e=>e.id===repeatId);
   assert.equal(stoppedRepeat.recurring,false,"tekrar durdurulur");
   assert.equal((await expenses(detailUser,{action:"remove",id:repeatId,revision:stoppedRepeat.revision})).status,200);
+
+  // #70 inceleme 7579083574: planlı giderin gerçekleşmesi iki sekmeden aynı anda gönderilir; kaynak+ay kimliği tek gerçek gider bırakır.
+  const realizedId="5a0c1f6e-3b2d-5c4e-8a9b-0d1e2f3a4b5c", realizedEntry={...rent,month:"2026-08",recurring:true};
+  const both=await Promise.all([1,2].map(()=>expenses(detailUser,{action:"save",id:realizedId,revision:null,entry:realizedEntry})));
+  assert.deepEqual(both.map(r=>r.status),[200,200],"eşzamanlı aynı gerçekleşme iki istekte de başarılı");
+  assert.equal((await expenses(detailUser,{action:"save",id:realizedId,revision:null,entry:realizedEntry})).status,200,"yeniden gönderim");
+  const afterRealize=(await expenses(detailUser)).result.expenses.filter(e=>e.month==="2026-08");
+  assert.deepEqual(afterRealize.map(e=>e.id),[realizedId],"tek gerçek gider");
+  assert.equal((await expenses("beta")).result.expenses.some(e=>e.id===realizedId),false,"başka kullanıcıya yazılmaz");
+  assert.equal((await expenses(detailUser,{action:"remove",id:realizedId,revision:afterRealize[0].revision})).status,200);
 
   // #58: mağaza ödeme vadesi. Revizyonlu kaydet/kaldır; yeni vade yalnız bağlı mağazaya; başka kullanıcı göremez ve değiştiremez.
   const terms=(user,payload,requestOrigin=origin)=>api(user,payload,requestOrigin,"payout-terms");

@@ -136,7 +136,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     !signedIn?{status:"unavailable",message:"Stok yeterliliği için oturum açın."}:
     coverageHistory.status==="error"?{status:"error",message:coverageHistory.message}:
     coverageHistory.status!=="ready"?{status:"loading"}:
-    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now})};
+    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now,partial:coverageHistory.partial})};
   const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
   function openCoverage(){go("urunler");window.setTimeout(()=>document.getElementById("stok-yeterliligi")?.scrollIntoView({block:"start"}),50);}
   // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
