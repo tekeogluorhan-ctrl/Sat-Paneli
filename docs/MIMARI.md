@@ -319,3 +319,10 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Veri:** Genel bakışta oturum açıkken vade ve giderler salt okunur okunur; nakit tahmini için geçmiş `cashLookback` kadar geriden, stok yeterliliği ve iadeler için son 30 günün geçmişi (mevcut stok yeterliliği okuması) kullanılır. Para birimi kokpitin para birimidir; para birimleri birleştirilmez. Yazma yoktur.
 - **Ekran:** Kokpit "Bugün yapılacaklar" listesinin sonuna kural maddeleri eklenir. Nakit → `#yonetim/nakit`, Yüksek iade → `#yonetim/iadeler?kapsam=yuksek` (İadeler kapsamı adresten yalnız ilk açılışta okunur; `returnKindFromHash`), Sipariş ve Atıl → Ürünler ve stok · Stok yeterliliği ilgili süzgeçle. Menüden Ürünler ve stok açılınca süzgeç "Tümü"ne döner.
 - Dikkat / açık kalan: #79 (#71) ve öncesi (#76–#78, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.
+
+## Panel kurulumu (#73)
+
+- **Hesap:** `setupChecklist` (`lib/commerce/insights.ts`): yedi adım — mağaza bağlandı; kokpit özetinin (`cockpitSummary.missing`, seçili dönem ve para birimi) eksik alış maliyeti, kargo ve komisyon satırları; vadesi girilmemiş bağlı mağaza (kanal + hesap); bu ayın gerçek veya planlı (#70) gideri; stoklu (adet > 0) fiziki kartta tedarik fiyatı (#56) veya tedarik süresi (#71) eksikliği. Mağaza yoksa diğer adımlar `waiting`; okunamayan kaynak `unknown`. Yüzde = tamam ÷ (tamam + eksik), aşağı yuvarlanır; yedi adım tamamsa `complete`.
+- **Veri:** Kural maddeleriyle (#72) aynı salt okunur vade ve gider okuması; ek istek yoktur. Örnek veride (`demoMode`) kart gösterilmez.
+- **Ekran:** `app/setup.tsx` `SetupCard`, Genel bakışta kokpitin altında. Bağlantılar: Kanal ayarları; Satış satırları (Eksik alış maliyeti / satıcı kargosu / komisyon, kokpit dönemi); Nakit (Mağaza ödeme vadeleri); İşletme; Ürünler ve stok · Stok yeterliliği. Tamamlanınca tek satır "Kurulum tamam".
+- Dikkat / açık kalan: #80 (#72) ve öncesi (#76–#79, #60–#67) üzerine kuruludur; sırayla birleştirilmeli.

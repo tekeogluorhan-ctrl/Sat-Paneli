@@ -353,6 +353,45 @@ async function run(label, options) {
   log(await page.evaluate(() => location.hash) === "#yonetim/iadeler?kapsam=yuksek" && await highChip.getAttribute("aria-pressed") === "true"
     && Number((await text(highChip)).match(/(\d+)$/)?.[1]) === highRule && await highRows.count() === highRule && highRule > 0,
     tag + "Yüksek iadeli ürün (" + highRule + ") → İadeler · Yüksek iade süzgeci, son 30 gün");
+  // Panel kurulumu (#73): yedi adım, yüzde = tamam / hesaplanabilen; eksik gider sayıları kokpitle aynı; Hepsiburada'nın vadesi
+  // yok; vade adımı Nakit'i açar.
+  await open("ozet");
+  const setup = page.locator("section.setup");
+  await setup.locator(".setup-item").first().waitFor();
+  const setupSteps = await setup.locator(".setup-item").evaluateAll(items => items.map(i => [i.querySelector("b").textContent, i.querySelector(".setup-item-status").textContent]));
+  const setupStatus = Object.fromEntries(setupSteps);
+  const doneSteps = setupSteps.filter(([, st]) => st === "Tamam").length;
+  const missingCount = async (name) => squash(await text(page.locator(".cockpit-missing .cockpit-item").filter({hasText: name}).locator(".cockpit-item-value")));
+  const lineStatus = (n) => n === "0" ? "Tamam" : n + " satırda eksik";
+  log(JSON.stringify(setupSteps.map(([n]) => n)) === JSON.stringify(["Mağaza bağlandı", "Alış maliyetleri tam", "Kargo giderleri tam", "Komisyonlar tam", "Ödeme vadeleri", "İşletme giderleri", "Tedarik bilgileri"])
+    && squash(await text(setup.locator("h2"))) === "Panel kurulumu %" + Math.floor(100 * doneSteps / 7)
+    && (await text(setup.locator(".cockpit-head p"))).startsWith(doneSteps + " / 7 adım tamam")
+    && setupStatus["Mağaza bağlandı"] === "Tamam" && setupStatus["Ödeme vadeleri"] === "1 mağazada vade yok" && setupStatus["İşletme giderleri"] === "Tamam"
+    && setupStatus["Alış maliyetleri tam"] === lineStatus(await missingCount("Alış maliyeti")) && setupStatus["Kargo giderleri tam"] === lineStatus(await missingCount("Satıcı kargosu"))
+    && setupStatus["Komisyonlar tam"] === lineStatus(await missingCount("Komisyon")) && /^\d+ üründe eksik$/.test(setupStatus["Tedarik bilgileri"]),
+    tag + "Panel kurulumu: " + await text(setup.locator("h2")) + " " + JSON.stringify(setupStatus));
+  log(await overflow() <= 0, tag + "Panel kurulumu yatay taşma " + await overflow());
+  await setup.screenshot({path: path.join(shotDir, label + "-kurulum.png")});
+  await setup.getByRole("button", {name: /^Alış maliyetleri tam/}).click();
+  await h1("yonetim").waitFor();
+  const lineScope = page.getByRole("combobox", {name: "Satır kapsamı"});
+  await lineScope.waitFor();
+  log(await page.evaluate(() => location.hash) === "#yonetim/satirlar" && await lineScope.inputValue() === "missing-cost",
+    tag + "Alış maliyetleri → Satış satırları · Eksik alış maliyeti");
+  await open("ozet");
+  await setup.getByRole("button", {name: /^Ödeme vadeleri/}).click();
+  await h1("yonetim").waitFor();
+  await page.locator("#nakit-vadeler").waitFor();
+  log(await page.evaluate(() => location.hash) === "#yonetim/nakit", tag + "Ödeme vadeleri → Nakit · Mağaza ödeme vadeleri");
+  await open("ozet");
+  await setup.getByRole("button", {name: /^İşletme giderleri/}).click();
+  await page.locator("#isletme-title").waitFor();
+  log(await page.evaluate(() => location.hash) === "#yonetim/isletme", tag + "İşletme giderleri → İşletme");
+  await open("ozet");
+  await setup.getByRole("button", {name: /^Tedarik bilgileri/}).click();
+  await h1("urunler").waitFor();
+  await coverage.waitFor();
+  log(await coverage.isVisible(), tag + "Tedarik bilgileri → Ürünler ve stok · Stok yeterliliği");
   await open("urunler");
   // Yerine koyma maliyeti (#56): kayıtlı maliyet ve tedarik fiyatıyla stok değeri; tedarik fiyatı girişi ilanı zarara çevirir.
   const replacement = page.locator("#yerine-koyma");

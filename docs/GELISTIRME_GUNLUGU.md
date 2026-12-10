@@ -641,6 +641,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Bugün yapılacaklar kuralları (#72)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #79 (#71), #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli. Örnek veride nakit tahmini eksiye düşmediği için nakit maddesi yalnız birim testinde doğrulandı.
+
+## 2026-12-05 · #73 Panel kurulumu kontrol listesi · PR #81 · Yazan: Claude
+- Ne değişti:
+  - `setupChecklist`, `SetupStep`, `SetupChecklist` (`lib/commerce/insights.ts`): yedi adım, durum (tamam / eksik / bekliyor / okunamadı) ve yüzde.
+  - `SetupCard` (`app/setup.tsx`, `app/cockpit.css`): Genel bakışta kokpitin altında; her adımdan ilgili yere bağlantı; %100'de "Kurulum tamam". Vade ve gider okuması hata durumunu da taşır (`app/dashboard.tsx`).
+  - Testler: `tests/insights.test.ts` 1 yeni test (mağaza yok → yalnız 1. adım, vadesi eksik mağaza sayısı, eksik gider satırları, planlı gider ve yıl sınırı, stoksuz kart, okunamayan kaynak, aşağı yuvarlama), demo E2E kart, yüzde, kokpitle aynı eksik sayıları ve dört bağlantı (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Panel kurulumu (#73)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #80 (#72), #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).

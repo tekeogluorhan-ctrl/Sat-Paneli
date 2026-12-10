@@ -727,3 +727,47 @@ test("#72 inceleme 7579083286: atıl stok uyarısı stok ekranıyla aynı kesin 
   assert.equal(minorText(rule.amount), minorText(coverage.idle.amount));
   assert.match(minorText(rule.amount), /9\.999\.999\.980\.000\.000,01/);
 });
+
+import { setupChecklist } from "../lib/commerce/insights";
+
+test("#73 panel kurulumu: yedi adım, yüzde tamamlanan / hesaplanabilen, bekleyen ve okunamayan adım yüzde dışında", () => {
+  const stores = [{channel: "trendyol" as const, label: "Ana mağaza"}, {channel: "hepsiburada" as const, label: "Ana mağaza"}];
+  const expense = (month: string, recurring: boolean): BusinessExpense => ({id: crypto.randomUUID(), revision: crypto.randomUUID(), month, category: "rent",
+    channel: null, account: null, sku: null, currency: "TRY", amount: 4_000_00, note: "Kira", recurring});
+  const full = {stores, missing: {cost: 0, shipping: 0, commission: 0},
+    terms: stores.map(s => ({channel: s.channel, account: s.label})), expenses: [expense("2026-12", false)],
+    cards: [{quantity: 5, replacementCost: 32_000, leadDays: 14}], month: "2026-12"};
+  const ok = setupChecklist(full);
+  assert.deepEqual(ok.steps.map(s => s.id), ["store", "cost", "shipping", "commission", "terms", "expenses", "supply"]);
+  assert.deepEqual([ok.done, ok.counted, ok.percent, ok.complete], [7, 7, 100, true]);
+
+  // Bağlı mağaza yok: yalnız 1. adım eksik, diğerleri bekler; yüzde 0 / 1.
+  const none = setupChecklist({...full, stores: []});
+  assert.deepEqual(none.steps.map(s => s.state), ["missing", "waiting", "waiting", "waiting", "waiting", "waiting", "waiting"]);
+  assert.deepEqual([none.done, none.counted, none.percent, none.complete], [0, 1, 0, false]);
+
+  // Vadesi eksik mağaza sayısı; aynı kanalın başka hesabı vade saymaz.
+  const terms = setupChecklist({...full, terms: [{channel: "trendyol", account: "İkinci mağaza"}]});
+  assert.deepEqual(terms.steps[4], {id: "terms", state: "missing", count: 2});
+  assert.deepEqual([terms.done, terms.counted, terms.percent], [6, 7, 85], "6/7 aşağı yuvarlanır");
+
+  // Satış satırlarında eksik gider sayıları kokpit özetinden.
+  const lines = setupChecklist({...full, missing: {cost: 3, shipping: 0, commission: 1}});
+  assert.deepEqual(lines.steps.slice(1, 4).map(s => [s.state, s.count]), [["missing", 3], ["done", 0], ["missing", 1]]);
+
+  // Planlı gider (geçen ayın tekrar eden kirası) bu ayın işletme adımını tamamlar; tekrar etmeyen geçen ay gideri tamamlamaz.
+  assert.equal(setupChecklist({...full, expenses: [expense("2026-11", true)]}).steps[5].state, "done");
+  assert.deepEqual(setupChecklist({...full, expenses: [expense("2026-11", false)]}).steps[5], {id: "expenses", state: "missing", count: 1});
+  assert.equal(setupChecklist({...full, month: "2027-01", expenses: [expense("2026-12", true)]}).steps[5].state, "done", "yıl sınırı");
+
+  // Stoksuz kart tedarik adımına sayılmaz; stoklu kartta fiyat veya süre eksikse sayılır.
+  const supply = setupChecklist({...full, cards: [{quantity: 0, replacementCost: null, leadDays: null}, {quantity: 2, replacementCost: 100, leadDays: null},
+    {quantity: 1, leadDays: 7}, {quantity: 4, replacementCost: 100, leadDays: 7}]});
+  assert.deepEqual(supply.steps[6], {id: "supply", state: "missing", count: 2});
+  assert.equal(setupChecklist({...full, cards: [{quantity: 0, replacementCost: null, leadDays: null}]}).steps[6].state, "done");
+
+  // Okunamayan kaynak: adım "unknown", yüzdeye katılmaz; kalanlar tamamsa %100 olur ama kurulum tamam sayılmaz.
+  const unknown = setupChecklist({...full, missing: null, terms: null, expenses: null});
+  assert.deepEqual(unknown.steps.map(s => s.state), ["done", "unknown", "unknown", "unknown", "unknown", "unknown", "done"]);
+  assert.deepEqual([unknown.done, unknown.counted, unknown.percent, unknown.complete], [2, 2, 100, false]);
+});
