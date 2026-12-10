@@ -841,6 +841,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
     - Bu güvenlidir, çünkü dal önceki PR'ın başını zaten içerir (atalık 22/22 doğrulandı).
     - Normal push ile push'lanır, ardından squash edilir.
     - Her adımda `main` ağacı PR başının ağacıyla birebir aynı çıktı.
-  - Koşul: `S` ile dal arasında `main`'e başka commit girmemiş olmalı. Girdiyse `-s ours S`'den sonra `git merge origin/main` normal biçimde yapılır.
-  - #97 bağımsızdır: `main`'e temiz. Yığından sonra yalnız `package.json` `"test"` satırında çakışır; iki test listesi birleştirilir.
+  - **Güvenlik koşulu:** `-s ours S` yalnız `S`'nin ağacı önceki PR başının ağacına eşitse doğrudur. Yani `S`'den önce `main`'e başka değişiklik girmemiş olmalı. Aksi hâlde o değişiklikler sessizce düşer ve sonradan yapılan `git merge origin/main` onları geri getirmez, çünkü `S` artık atadır.
+  - Her adımdan önce şunu çalıştırın: `git diff --quiet S <önceki PR head SHA> && echo uygun`. Çıktı yoksa `-s ours` kullanılmaz; normal `git merge origin/main` yapılır ve çakışmalar dalın kendi değişiklikleri korunarak elle çözülür.
+  - `S`'den **sonra** `main`'e giren commit'ler için `-s ours S` ardından normal `git merge origin/main` doğrudur.
+  - **Birleştirme sırası:** önce yığın (#60 → … → #95), en son #97.
+    - #97 `main`'e tek başına temiz.
+    - Yığından sonra yalnız `package.json` `"test"` satırında çakışır: yığının listesi korunur, sonuna `tests/claude-plugins.test.ts` eklenir.
+    - #97 yığından önce birleştirilmemeli. Yoksa her adımda yukarıdaki koşul bozulur. Bu sıra yerelde denenmedi.
 - Şema: Değişiklik yok
