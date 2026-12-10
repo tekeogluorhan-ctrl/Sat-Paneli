@@ -11,7 +11,7 @@ import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import {
-  comparePeriods, periodCoverage, periodPresets, periodText, presetPeriods,
+  comparePeriods, lineReach, periodCoverage, periodPresets, periodText, presetPeriods,
   type Change, type Period, type PeriodCoverage, type PeriodSummary,
 } from "@/lib/commerce/insights";
 import { countText, dateTime, day, type Connected } from "@/lib/commerce/model";
@@ -22,12 +22,14 @@ const range = (p: Period) => dateTime(p.start, {day: "numeric", month: "short", 
 const coverageText = (c: PeriodCoverage) => c.status === "full" ? "Tam geçmiş" : c.status === "none" ? "Geçmiş yok" :
   "Kısmi geçmiş · " + countText(c.missingDays) + " mağaza-gün eksik";
 
-export default function Periods({connections, direct, now, demo, scope, onScope, onLines}: {
+export default function Periods({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
   /** Veri tamlığı rozetinden Satış satırları (#74). */
   onLines?: (initial: SalesLinesInitial) => void;
+  /** Satış satırlarındaki eksik satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
+  lineKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   // A dönemi ortak seçimdir (#69); özel tarihte B varsayılan olarak A'dan hemen önceki eş uzunlukta dönemdir ve burada değiştirilebilir.
@@ -119,7 +121,8 @@ export default function Periods({connections, direct, now, demo, scope, onScope,
         <p className="insight-coverage"><span><b>Dönem A:</b> {coverageText(coverage.a)}</span><span><b>Dönem B:</b> {coverageText(coverage.b)}</span></p>
         {periods && <div className="completeness-row">{(["a", "b"] as const).map(k => <Completeness key={k} label={"Dönem " + k.toUpperCase() + " kâr verisi"}
           known={comparison[k].profit.known} total={comparison[k].lines}
-          onComplete={onLines ? () => onLines({...periodText(periods[k]), currency, focus: "missing"}) : undefined}/>)}</div>}
+          onComplete={onLines ? () => onLines({...periodText(periods[k]), currency, focus: "missing"}) : undefined}
+          reach={rows && lineKeys ? lineReach(rows, periods[k], currency, lineKeys) : null}/>)}</div>}
         <div className="insight-scroll"><table className="insight-table">
           <thead><tr><th scope="col">Ölçü</th><th scope="col">Dönem A</th><th scope="col">Dönem B</th>
             <th scope="col">Değişim</th><th scope="col">%</th></tr></thead>

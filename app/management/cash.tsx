@@ -13,7 +13,7 @@ import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryNames, type BusinessExpense } from "@/lib/commerce/expenses";
-import { cashForecast, cashLookback, type CashStore } from "@/lib/commerce/insights";
+import { cashForecast, cashLookback, lineReach, periodOf, type CashStore } from "@/lib/commerce/insights";
 import { countText, dateTime, day, names, type Channel, type Connected } from "@/lib/commerce/model";
 import { istanbulDate } from "@/lib/commerce/management";
 import { maxPayoutDays, type PayoutTerm } from "@/lib/commerce/payout";
@@ -23,12 +23,14 @@ type Load<T> = {status: "loading"} | {status: "error"; message: string} | {statu
 type Shop = {channel: Channel; account: string};
 const short = (t: number) => dateTime(t, {day: "numeric", month: "short"});
 
-export default function Cash({connections, direct, now, demo, scope, onScope, onLines}: {
+export default function Cash({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak para birimi (#69); Nakit her zaman önümüzdeki 8 haftadır, dönemi kullanmaz. */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
   /** Veri tamlığı rozetinden Satış satırları (#74). */
   onLines?: (initial: SalesLinesInitial) => void;
+  /** Satış satırlarındaki eksik satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
+  lineKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   const [terms, setTerms] = useState<Load<PayoutTerm>>({status: "loading"});
@@ -154,7 +156,8 @@ export default function Cash({connections, direct, now, demo, scope, onScope, on
         </table></div>
         {/* Veri tamlığı (#74): ödeme günü pencerede olan satırlardan tahsilatı hesaplanabilenler; vadesiz mağaza tahmine girmez. */}
         <Completeness label="Tahsilat verisi" known={result.stores.reduce((n, s) => n + s.lines, 0)} total={result.stores.reduce((n, s) => n + s.lines, 0) + result.unknown.lines}
-          onComplete={onLines ? () => onLines({start: istanbulDate(result.start - result.lookback * day), end: istanbulDate(now), currency, focus: "missing"}) : undefined}/>
+          onComplete={onLines ? () => onLines({start: istanbulDate(result.start - result.lookback * day), end: istanbulDate(now), currency, focus: "missing"}) : undefined}
+          reach={rows && lineKeys ? lineReach(rows, periodOf(istanbulDate(result.start - result.lookback * day), istanbulDate(now)), currency, lineKeys) : null}/>
         {result.pastExpenses > 0 && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Bu ayın {minus(result.pastExpenses)} gideri ay başında gerçekleşmiş sayıldı ve tahmine girmedi.
           Gelecek ayların giderlerini İşletme görünümünden ekleyebilirsiniz.</p>}
         <HowCalculated><p className="insight-hint">Kümülatif nakit sıfırdan başlar; banka bakiyesi dahil değildir. İptal, iade ve onay bekleyen satırlar tahsilata girmez; ödeme günü bugünden önce olan

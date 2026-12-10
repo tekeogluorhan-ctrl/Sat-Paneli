@@ -714,3 +714,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Kokpit notları stok ekranıyla aynı `minorText` biçimleyicisini kullanır; iki görünüm büyük tutarda da aynı metni yazar.
   - Testler: `tests/insights.test.ts` 999.999.999 adet × 999.999.999 kuruş regresyonu (999.999.998.000.000.001 kuruş, iki görünümde aynı metin); #72 testi bigint'e uyarlandı.
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #74 PR #82 inceleme düzeltmesi: "Tamamla" yalnız ulaşabildiği satırlara · PR #82 · Yazan: Claude
+- Ne değişti:
+  - `lineReach` (`lib/commerce/insights.ts`): görünüm kapsamındaki eksik gider satırlarını Satış satırlarında açılabilen (son mağaza aktarımı + doğrudan satış) ve arşivde kalan eski satırlar olarak ayırır. Yönetim raporu Satış satırlarındaki eksik satır anahtarlarını görünümlere verir.
+  - Veri tamlığı rozeti: ulaşılabilir satır yoksa "Tamamla" gösterilmez; karma dönemde "Tamamla (N satır)"; eski satırlar için "N satır son mağaza aktarımından (14 gün) eski; Satış satırlarında listelenmediği için buradan tamamlanamaz". Görünüm kapsamı (dönem, para birimi) korunur. Dönemler, Kanallar, İşletme ve Nakit.
+  - Testler: yeni `tests/completeness.test.ts` (eksikleri yalnız arşivde olan dönem, karma dönem, yalnız son aktarım, başka para birimi; rozet HTML'i).
+- Şema: Değişiklik yok

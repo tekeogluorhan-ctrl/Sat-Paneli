@@ -12,7 +12,7 @@ import { Completeness, HowCalculated } from "./insight-ui";
 import type { SalesLinesInitial } from "./sales-lines";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { expenseCategoryIds, expenseCategoryNames, monthPattern, type BusinessExpense, type ExpenseCategory, type ExpenseEntry } from "@/lib/commerce/expenses";
-import { businessMonth, monthExpenses, monthOf, monthPeriod, periodCoverage, periodText, realizedExpenseId, shiftMonth, type AdTarget, type PlannedExpense } from "@/lib/commerce/insights";
+import { businessMonth, lineReach, monthExpenses, monthOf, monthPeriod, periodCoverage, periodText, realizedExpenseId, shiftMonth, type AdTarget, type PlannedExpense } from "@/lib/commerce/insights";
 import { countText, dateTime, names, storeKey, type Channel, type Connected } from "@/lib/commerce/model";
 import { inputMinor, money, parseMinor, percent } from "@/lib/commerce/profit";
 
@@ -20,12 +20,14 @@ type Expenses = {status: "loading"} | {status: "error"; message: string} | {stat
 type Editing = {expense: BusinessExpense | null};
 const monthName = (month: string) => dateTime(monthPeriod(month).start + 12 * 3_600_000, {month: "long", year: "numeric"});
 
-export default function Business({connections, direct, now, demo, scope, onScope, onLines}: {
+export default function Business({connections, direct, now, demo, scope, onScope, onLines, lineKeys}: {
   connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">; now: number; demo: boolean;
   /** Ortak dönem ve para birimi (#69). */
   scope: ReportScope; onScope: (patch: Partial<ReportScope>) => void;
   /** Veri tamlığı rozetinden Satış satırları (#74). */
   onLines?: (initial: SalesLinesInitial) => void;
+  /** Satış satırlarındaki eksik satır anahtarları (#74 inceleme): "Tamamla"nın ulaşabildiği satırlar. */
+  lineKeys?: ReadonlySet<string>;
 }) {
   const client = usePanelClient();
   // Ay ortak dönemin bitiş ayıdır (#69); ay değişince ortak dönem o ay olur.
@@ -132,7 +134,8 @@ export default function Business({connections, direct, now, demo, scope, onScope
         {!uncovered && result.coverage?.status === "partial" && <p className="notice warning" data-coverage="partial">Ayın {countText(result.coverage.missingDays)} mağaza-günü için sipariş geçmişi yok; satış ve ürün kârı eksik olabilir.</p>}
         {!uncovered && (result.coverage?.limited || result.partial) && <p className="notice warning" data-coverage="limited">{result.partial ? "Sipariş geçmişi 5.000 paket sınırında kesildi" : "Bazı günler yalnız kısmi mağaza aktarımıyla kapsanıyor"}; satış ve ürün kârı eksik olabilir.</p>}
         <Completeness known={result.summary.profit.known} total={result.summary.lines}
-          onComplete={onLines ? () => onLines({...periodText(monthPeriod(month)), currency, focus: "missing"}) : undefined}/>
+          onComplete={onLines ? () => onLines({...periodText(monthPeriod(month)), currency, focus: "missing"}) : undefined}
+          reach={rows && lineKeys ? lineReach(rows, monthPeriod(month), currency, lineKeys) : null}/>
         {month === monthOf(now) && <p className="insight-hint"><Info size={13} aria-hidden="true"/> Ay sürüyor: satışlar bugüne kadardır, aylık giderler ayın tamamı içindir.</p>}
         <HowCalculated><p className="insight-hint">Bekleyen ve iptal kalemler hariçtir. Ürün kârı yalnız hesaplanabilen satırlardan; bilinmeyen tutar sıfır sayılmaz. Başka para birimindeki giderler bu sonuca girmez.</p></HowCalculated>
       </section>
