@@ -765,8 +765,8 @@ export function setupChecklist({stores, missing, terms, expenses, cards, month}:
 /** Tutarı bilinen satır payı, aşağı yuvarlanmış yüzde (%99,6 → %99; %100 yalnız eksik yokken). Satır yoksa null. */
 /**
  * Görünüm kapsamındaki eksik gider satırlarından Satış satırlarında açılabilenler (#74 inceleme 7579082321).
- * Satış satırları yalnız son mağaza aktarımını (son 14 gün) ve doğrudan satışları içerir; `keys` o tablodaki eksik satır
- * anahtarlarıdır. Arşivde kalan eski satırlar `older` olarak sayılır; "Tamamla" onlara ulaşamaz.
+ * Satış satırları yalnız son mağaza aktarımını (son 14 gün) ve doğrudan satışları içerir; `keys` o tablodaki bütün satır
+ * anahtarlarıdır. Tabloda hiç olmayan (yalnız arşivde kalan) eksik satırlar `older` sayılır; "Tamamla" onlara ulaşamaz.
  */
 export function lineReach(rows: SalesLineRow[], period: Period, currency: string, keys: ReadonlySet<string>): {reachable: number; older: number} {
   const missing = focusSalesLines(rows.filter(r => r.shipment.currency === currency && r.shipment.at >= period.start && r.shipment.at < period.end), "missing");

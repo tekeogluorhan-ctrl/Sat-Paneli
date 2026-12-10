@@ -721,3 +721,4 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Veri tamlığı rozeti: ulaşılabilir satır yoksa "Tamamla" gösterilmez; karma dönemde "Tamamla (N satır)"; eski satırlar için "N satır son mağaza aktarımından (14 gün) eski; Satış satırlarında listelenmediği için buradan tamamlanamaz". Görünüm kapsamı (dönem, para birimi) korunur. Dönemler, Kanallar, İşletme ve Nakit.
   - Testler: yeni `tests/completeness.test.ts` (eksikleri yalnız arşivde olan dönem, karma dönem, yalnız son aktarım, başka para birimi; rozet HTML'i).
 - Şema: Değişiklik yok
+- Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
