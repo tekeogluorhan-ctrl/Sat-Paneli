@@ -22,7 +22,7 @@ import { dateFloor, istanbulDate, lineKey, ranked, reportKey, reportRows, totals
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
-import { focusSalesLines, panelReportInput, profitSummary, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { panelReportInput, profitSummary, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
 import { Completeness } from "./insight-ui";
 
 type Draft={row:ReportRow;kind:EntryKind};
@@ -254,7 +254,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     [demo,now,connections,direct,entries,report.commissions]);
   const data=salesInput,commissionByLine=salesInput.byLine;
   // "Tamamla"nın ulaşabildiği eksik satırlar (#74 inceleme 7579082321): Satış satırları yalnız son aktarımı ve doğrudan satışları gösterir.
-  const lineKeys=useMemo(()=>new Set(focusSalesLines(salesLineReport(salesInput).rows,"missing").map(r=>r.key)),[salesInput]);
+  // Tablodaki bütün satır anahtarları: geçmişte eksik görünen satır tabloda varsa "eski" sayılmaz (komisyon/gider kaydı farklı yüklenmiş olsa da).
+  const lineKeys=useMemo(()=>new Set(salesLineReport(salesInput).rows.map(r=>r.key)),[salesInput]);
   const updates=new Map(connections.map(c=>[storeKey(c.channel,c.label),c.syncedAt]));
   const directAccounts=[...new Set(direct.orders.map(order=>order.account))];
   const shops=[...connections,...directAccounts.map(label=>({channel:"manual" as const,label}))]
