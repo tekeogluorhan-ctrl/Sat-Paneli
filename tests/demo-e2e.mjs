@@ -243,9 +243,34 @@ async function run(label, options) {
   log(!!saleNo && /kaydedildi\. Stok düşüldü\./.test(await text(receipt)) && await physical() === "32 adet", tag + "2 adet satış " + saleNo + " kaydedildi, fiziki stok 34 → 32");
   // Ürünler ve stok
   await open("urunler");
-  const evRow = page.locator("tbody tr").filter({hasText: "EV-405"}).first();
+  const evRow = page.locator(".inventory-table tbody tr").filter({hasText: "EV-405"}).first();
   const evCells = (await evRow.locator("td").allTextContents()).map(squash);
   log(evCells[0] === "32" && evCells.some(c => c.startsWith("₺7.040,00")), tag + "Ürünler ve stok: EV-405 fiziki 32, değer ₺7.040,00 " + JSON.stringify(evCells));
+  // Stok yeterliliği (#53): 30 günlük örnek geçmişten satış hızı, durum süzgeci ve atıl stok sermayesi; kokpitten geçiş.
+  const coverage = page.locator("#stok-yeterliligi");
+  await coverage.locator("tbody tr").first().waitFor();
+  const coverageLine = await text(coverage.locator(".insight-coverage"));
+  log(/Pencere: 30 gün/.test(coverageLine) && /Atıl stok sermayesi: ₺[\d.,]+,\d\d/.test(coverageLine),
+    tag + "Stok yeterliliği: kullanılan pencere ve atıl stok sermayesi yazar " + coverageLine);
+  const coverageChips = coverage.getByRole("group", {name: "Stok yeterliliği durumu"});
+  const chipCount = async (name) => Number((await text(coverageChips.getByRole("button", {name: new RegExp("^" + name)}))).match(/(\d+)$/)?.[1]);
+  const coverageTotal = await chipCount("Tümü"), idleCount = await chipCount("Atıl"), lowCount = await chipCount("Tükendi") + await chipCount("Kritik");
+  await coverageChips.getByRole("button", {name: /^Atıl/}).click();
+  const idleStates = (await coverage.locator("tbody td[data-label='Durum']").allTextContents()).map(squash);
+  log(coverageTotal >= idleCount && idleCount > 0 && idleStates.length === idleCount && idleStates.every(t => t === "Atıl")
+    && (await coverage.locator("tbody td[data-label='Bağlı sermaye']").allTextContents()).every(t => /^₺[\d.,]+/.test(squash(t))),
+    tag + "Stok yeterliliği: Atıl süzgeci " + idleCount + " / " + coverageTotal + " ürün, bağlı sermaye tutarlı");
+  await coverageChips.getByRole("button", {name: /^Tümü/}).click();
+  log(await coverage.locator("tbody tr").count() === coverageTotal && await overflow() <= 0, tag + "Stok yeterliliği: tüm ürünler, yatay taşma " + await overflow());
+  await coverage.screenshot({path: path.join(shotDir, label + "-stok-yeterliligi.png")});
+  await open("ozet");
+  const lowItem = page.locator(".cockpit-item").filter({hasText: "Tükenmek üzere"});
+  await lowItem.locator(".cockpit-item-value").filter({hasText: /^\d+$/}).waitFor();
+  log(Number(await text(lowItem.locator(".cockpit-item-value"))) === lowCount, tag + "Genel bakış: Tükenmek üzere = Tükendi + Kritik (" + lowCount + ")");
+  await lowItem.click();
+  await h1("urunler").waitFor();
+  await coverage.waitFor();
+  log(await coverage.isVisible(), tag + "Tükenmek üzere → Ürünler ve stok · Stok yeterliliği");
   // Siparişler: kanal filtresi, arama ve ayrıntı
   await open("siparisler");
   await page.getByRole("group", {name: "Satış kanalı"}).getByRole("button", {name: /Doğrudan satış/}).click();

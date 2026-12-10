@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { commissionKey, type CommissionResult } from "@/lib/commerce/commission";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import type { CoverageWindow, Period } from "@/lib/commerce/insights";
-import { istanbulDate, type ReportEntry, type Shipment } from "@/lib/commerce/management";
+import { dateFloor, istanbulDate, type ReportEntry, type Shipment } from "@/lib/commerce/management";
 import { day, type Connected } from "@/lib/commerce/model";
 import { revisionsMatch, salesLineReport, type SalesLineReport } from "@/lib/commerce/sales-lines";
 import type { PanelClient } from "../panel-client";
@@ -41,15 +41,17 @@ export function useHistory(client: PanelClient, range: Period | null, connection
     });
     return () => controller.abort();
   }, [client, key, connections]);
+  // Aralık nesnesi her çizimde yeni olabilir; hesap yalnız aralık anahtarı (gün) değişince yenilenir.
   const report = useMemo(() => {
-    if (!loaded || !range) return null;
+    if (!loaded || loaded.range !== key) return null;
+    const [start, end] = key.split("/").map((d, i) => dateFloor(d) + i * day);
     const byLine = new Map(loaded.commissions.map(r => [r.key, r]));
-    const manual = direct.orders.filter(o => o.at >= range.start && o.at < range.end);
+    const manual = direct.orders.filter(o => o.at >= start && o.at < end);
     return salesLineReport({shipments: [...loaded.orders, ...manual], products: [...connections.flatMap(c => c.products), ...direct.products],
       entries: loaded.entries, commission: (s, l) => byLine.get(commissionKey(s, l))});
-  }, [loaded, range, connections, direct.orders, direct.products]);
+  }, [loaded, key, connections, direct.orders, direct.products]);
   if (!key) return {status: "idle"};
   if (failure?.range === key) return {status: "error", message: failure.message};
-  if (!loaded || loaded.range !== key || !report || !revisionsMatch(connections, loaded.revisions)) return {status: "loading"};
+  if (!loaded || !report || !revisionsMatch(connections, loaded.revisions)) return {status: "loading"};
   return {status: "ready", report, windows: loaded.windows, partial: loaded.partial};
 }
