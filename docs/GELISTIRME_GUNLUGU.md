@@ -559,3 +559,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Kokpit aynı `stockCoverage` sonucunu kullandığı için sayıları da aynı kurala uyar.
   - Testler: `tests/insights.test.ts` 1 yeni test (tam kapsam, kesik okuma, kısmi aktarım, gün boşluğu; aynı SKU iki kanalda).
 - Şema: Değişiklik yok
+
+## 2026-12-10 · #54 PR #62 inceleme düzeltmesi: geçmişi olmayan ay satışsız ay sayılmaz · PR #62 · Yazan: Claude
+- Ne değişti:
+  - `businessMonth` ayın mağaza-gün kapsamını (`periodCoverage`) ve okuma sınırını alır. Hiç kapsamı olmayan ayda net kâr bilinmiyor (giderler listelenir); kısmi kapsam ve 5.000 paket sınırı İşletme ekranında yazılır.
+  - Testler: `tests/insights.test.ts` 1 yeni test (geçmişi olmayan ay, tam kapsamlı satışsız ay, yarı kapsamlı ay + okuma sınırı).
+- Şema: Değişiklik yok

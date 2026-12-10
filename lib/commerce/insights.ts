@@ -265,8 +265,13 @@ export type BusinessMonth = {
   summary: PeriodSummary;
   categories: {category: ExpenseCategory; amount: number; count: number}[];
   ads: number; other: number; expenses: number;
-  /** Ürün kârı − işletme giderleri. Satırlar var ama hiçbirinin kârı hesaplanamıyorsa yok (tahmin üretilmez). */
+  /**
+   * Ürün kârı − işletme giderleri. Satırlar var ama hiçbirinin kârı hesaplanamıyorsa yok (tahmin üretilmez). Ayın hiçbir
+   * mağaza-günü kapsanmıyorsa da yok: satışsız ay ile geçmişi olmayan ay ayrıdır (#54 inceleme).
+   */
   net: number | null;
+  /** Ayın mağaza-gün kapsamı ve geçmiş okumasının 5.000 paket sınırında kesilip kesilmediği; verilmezse tam kabul edilir. */
+  coverage: PeriodCoverage | null; partial: boolean;
   /** Reklam: mağazaya bağlı (SKU'suz), SKU'ya bağlı ve mağazaya bağlanmamış (genel) toplam. */
   stores: AdTarget[]; skus: AdTarget[]; general: number;
   /** Toplam reklam ÷ ayın net satışı × 100. */
@@ -274,8 +279,8 @@ export type BusinessMonth = {
 };
 
 /** Seçili ay ve para biriminde işletme net kârı, kategori dökümü ve reklam/satış oranları. Para birimleri birleştirilmez. */
-export function businessMonth({rows, expenses, month, currency}: {
-  rows: SalesLineRow[]; expenses: BusinessExpense[]; month: string; currency: string;
+export function businessMonth({rows, expenses, month, currency, coverage = null, partial = false}: {
+  rows: SalesLineRow[]; expenses: BusinessExpense[]; month: string; currency: string; coverage?: PeriodCoverage | null; partial?: boolean;
 }): BusinessMonth {
   const period = monthPeriod(month);
   const summary = periodSummary(rows, period, currency);
@@ -310,7 +315,8 @@ export function businessMonth({rows, expenses, month, currency}: {
   const all = [...targets.values()];
   return {
     month, currency, period, summary, categories, ads, other: total - ads, expenses: total,
-    net: summary.lines > 0 && !summary.profit.known ? null : summary.profit.amount - total,
+    net: coverage?.status === "none" || (summary.lines > 0 && !summary.profit.known) ? null : summary.profit.amount - total,
+    coverage, partial,
     stores: all.filter(t => t.sku === null).sort(order), skus: all.filter(t => t.sku !== null).sort(order), general,
     acos: summary.sales.known && summary.sales.amount > 0 ? 100 * ads / summary.sales.amount : null,
   };

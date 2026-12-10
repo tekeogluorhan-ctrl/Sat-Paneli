@@ -276,6 +276,25 @@ test("#54 kârı hesaplanamayan ayda işletme net kârı tahmin edilmez; satış
   assert.equal(monthOf(Date.parse("2026-11-30T21:30:00Z")), "2026-12");
 });
 
+test("#54 inceleme 7579080860: geçmişi olmayan ay ≠ tam kapsamlı satışsız ay; kısmi kapsam ve okuma sınırı taşınır", () => {
+  const stores = [{channel: "trendyol" as const, label: "TY Mağaza"}];
+  const rent: BusinessExpense = {id: "y", revision: "r", month: "2026-09", category: "rent", channel: null, account: null, sku: null, currency: "TRY", amount: 100_000, note: ""};
+  const win = (from: string, to: string): CoverageWindow =>
+    ({channel: "trendyol", account: "TY Mağaza", syncedAt: Date.parse(to + "T12:00:00+03:00"), from: Date.parse(from + "T00:00:00+03:00"), partial: false});
+  // Mağaza Ekim'de bağlandı: Eylül'ün hiç kapsamı yok → net kâr bilinmiyor, gider yine listelenir.
+  const none = periodCoverage(monthPeriod("2026-09"), stores, [win("2026-10-01", "2026-12-05")], now);
+  const unknown = businessMonth({rows: [], expenses: [rent], month: "2026-09", currency: "TRY", coverage: none});
+  assert.deepEqual([none.status, unknown.net, unknown.expenses, unknown.categories.length], ["none", null, 100_000, 1]);
+  // Eylül'ün tamamı kapsanmış ve satış yok → net kâr = −gider.
+  const full = periodCoverage(monthPeriod("2026-09"), stores, [win("2026-08-20", "2026-12-05")], now);
+  const empty = businessMonth({rows: [], expenses: [rent], month: "2026-09", currency: "TRY", coverage: full});
+  assert.deepEqual([full.status, empty.net], ["full", -100_000]);
+  // Yarısı kapsanan ay: net hesaplanır, kapsam ve okuma sınırı ekrana taşınır.
+  const half = periodCoverage(monthPeriod("2026-09"), stores, [win("2026-09-16", "2026-12-05")], now);
+  const partial = businessMonth({rows: [], expenses: [rent], month: "2026-09", currency: "TRY", coverage: half, partial: true});
+  assert.deepEqual([partial.coverage?.status, partial.coverage?.missingDays, partial.partial, partial.net], ["partial", 15, true, -100_000]);
+});
+
 test("#54 gider komutu: kanal/mağaza birlikte, yalnız reklamda; SKU mağazaya bağlı; ay ve tutar sınırları", () => {
   const base = {action: "save", id: "6f1c2e8a-1b2c-4d5e-8f90-123456789abc", revision: null,
     entry: {month: "2026-11", category: "ads", channel: "trendyol", account: "TY", sku: "EV-207", currency: "TRY", amount: 150_000, note: ""}};
