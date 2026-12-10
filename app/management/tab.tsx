@@ -22,7 +22,8 @@ import { dateFloor, istanbulDate, lineKey, ranked, reportKey, reportRows, totals
   type EntryKind, type ReportEntry, type ReportInput, type ReportRow, type Shipment } from "@/lib/commerce/management";
 import { inputMinor, money, parseMinor, percent, signClass } from "@/lib/commerce/profit";
 import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/lib/commerce/order-profit";
-import { focusSalesLines, panelReportInput, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { focusSalesLines, panelReportInput, profitSummary, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
+import { Completeness } from "./insight-ui";
 
 type Draft={row:ReportRow;kind:EntryKind};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
@@ -90,8 +91,6 @@ function EntryEditor({draft,entries,onClose,save}:{draft:Draft;entries:ReportEnt
 
 const commissionSource = (result:CommissionResult|undefined) => result?.source==="verified"?"Doğrulanmış kesinti":
   result?.source==="rule"?"Orandan hesaplandı":result?.source==="direct"?"Elden satış":"Komisyon eksik";
-const afterCommission=(row:ReportRow,result:CommissionResult|undefined)=>
-  row.profit===null||result?.amount==null?null:row.profit-result.amount;
 
 function VerifyCommission({result,onClose,onSaved}:{result:CommissionResult;onClose:()=>void;onSaved:()=>void}){
   const [problem,setProblem]=useState(""),[busy,setBusy]=useState(false);
@@ -128,26 +127,17 @@ function Catalog({products,updates}:{products:Product[];updates:Map<string,numbe
   </li>)}</ul>:<span className="muted">Katalogda eşleşme yok</span>;
 }
 
-function ProfitMetric({label,amount,margin,currency,note}:{
-  label:string; amount:number|null; margin:number|null; currency:string; note:string;
+/** Kârlılık özeti (#84): kokpitle aynı satır kuralından tek "Net kâr"; ara kademeler "Hesap dökümü" açılırında. */
+function ReportSummary({summary,currency,period,demo,onComplete}:{
+  summary:ReturnType<typeof profitSummary>; currency:string; period:string; demo:boolean; onComplete?:()=>void;
 }){
-  return <div className="management-profit-metric">
-    <span>{label}</span>
-    <strong data-loss={amount!==null&&amount<0}>{value(amount,currency)}</strong>
-    <small><b>{percent(margin)} marj</b>{note}</small>
-  </div>;
-}
-
-function ReportSummary({summary,commissionSummary,rows,currency,period,demo}:{
-  summary:ReturnType<typeof totals>; commissionSummary:ReturnType<typeof commissionTotals>;
-  rows:ReportRow[]; currency:string; period:string; demo:boolean;
-}){
-  const lineCount=rows.length;
+  const {totals:t,breakdown:b}=summary;
+  const missing=(k:{known:number})=>t.count-k.known;
   const tiles=[
-    {label:"Net ürün satışı",icon:ShoppingBag,amount:rows.some(r=>r.line.sales!==null)?summary.sales:null,caption:countText(summary.units)+" net adet"},
-    {label:"Bilinen ürün maliyeti",icon:Package,amount:rows.some(r=>r.cost!==null)?summary.cost:null},
-    {label:"Bilinen satıcı kargosu",icon:Truck,amount:rows.some(r=>r.shipping!==null)?summary.shipping:null},
-    {label:"Bilinen komisyon",icon:ReceiptText,amount:commissionSummary.known?commissionSummary.commission:null,caption:countText(commissionSummary.known)+" satır"},
+    {label:"Net ürün satışı",icon:ShoppingBag,k:t.sales,caption:countText(t.units.amount)+" net adet"},
+    {label:"Ürün maliyeti",icon:Package,k:t.cost},
+    {label:"Satıcı kargosu",icon:Truck,k:t.shipping},
+    {label:"Komisyon",icon:ReceiptText,k:t.commission},
   ];
   return <section className="management-summary" aria-label="Kârlılık özeti">
     <div className="management-hero">
@@ -155,33 +145,41 @@ function ReportSummary({summary,commissionSummary,rows,currency,period,demo}:{
         <h2>Kârlılık özeti</h2>
         <p>{period} · {currency} · KDV hariç{demo?" · Örnek veri":""}</p>
       </div>
-      <div className="management-profit-pair">
-        <ProfitMetric label="Komisyon sonrası kâr" amount={commissionSummary.complete?commissionSummary.profit:null}
-          margin={commissionSummary.margin} currency={currency} note={countText(commissionSummary.estimated)+" satır orandan hesaplandı"}/>
-        <ProfitMetric label="Kargo sonrası kâr" amount={summary.complete?summary.profit:null}
-          margin={summary.margin} currency={currency} note={countText(summary.complete)+" hesaplanan · "+countText(summary.missing)+" eksik satır"}/>
+      <div className="management-profit-metric management-net">
+        <span>Net kâr</span>
+        <strong data-loss={summary.net!==null&&summary.net<0} data-summary="net">{value(summary.net,currency)}</strong>
+        <small><b>{percent(summary.margin)} marj</b>{summary.estimated?countText(summary.estimated)+" satırda komisyon orandan hesaplandı":"Komisyon ve satıcı kargosu sonrası"}</small>
       </div>
-      <div className="management-coverage">
-        <p><b>{countText(commissionSummary.complete)} / {countText(lineCount)} satır</b> için komisyon sonrası kâr hesaplandı.</p>
-        <progress value={commissionSummary.complete} max={Math.max(lineCount,1)} aria-label="Komisyon sonrası kârı hesaplanan satırlar"/>
+      <div className="management-coverage" data-summary="coverage" data-lines={summary.computed+"/"+summary.total}>
+        <Completeness known={summary.computed} total={summary.total} onComplete={onComplete}/>
       </div>
+      {summary.computed>0&&<details className="management-breakdown">
+        <summary>Hesap dökümü</summary>
+        <p>Kârı hesaplanan {countText(summary.computed)} satır:</p>
+        <dl>
+          <div><dt>Net satış</dt><dd>{value(b.sales,currency)}</dd></div>
+          <div><dt>− Ürün maliyeti</dt><dd>{value(b.cost,currency)}</dd></div>
+          <div><dt>− Satıcı kargosu</dt><dd>{value(b.shipping,currency)}</dd></div>
+          <div><dt>= Kargo sonrası kâr</dt><dd>{value(b.sales-b.cost-b.shipping,currency)}</dd></div>
+          <div><dt>− Komisyon</dt><dd>{value(b.commission,currency)}</dd></div>
+          <div className="management-breakdown-total"><dt>= Net kâr</dt><dd>{value(b.profit,currency)}</dd></div>
+        </dl>
+      </details>}
     </div>
     <dl className="management-metrics">
-      {tiles.map(({label,icon:Icon,amount,caption})=><div className="management-metric" key={label}>
+      {tiles.map(({label,icon:Icon,k,caption})=><div className="management-metric" key={label}>
         <dt><span aria-hidden="true"><Icon size={17}/></span>{label}</dt>
-        <dd>{value(amount,currency)}{caption&&<small>{caption}</small>}</dd>
+        <dd>{value(k.known?k.amount:null,currency)}{missing(k)>0?<small>{countText(missing(k))} satır eksik</small>:caption&&<small>{caption}</small>}</dd>
       </div>)}
     </dl>
   </section>;
 }
 
-function OrderProfit({net,margin,kargo,kargoMargin,currency}:{
-  net:number|null; margin:number|null; kargo:number|null; kargoMargin:number|null; currency:string;
-}){
+function OrderProfit({net,margin,currency}:{net:number|null; margin:number|null; currency:string}){
   return <>
     <strong className={net===null?"":signClass(net)}>{value(net,currency)}</strong>
     {margin!==null&&<span className="management-margin">{percent(margin)}</span>}
-    <small>Kargo sonrası {value(kargo,currency)}{kargo===null?" · Eksik veri":kargoMargin!==null?" · "+percent(kargoMargin):""}</small>
+    {net===null&&<small>Eksik veri</small>}
   </>;
 }
 
@@ -265,6 +263,10 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const codes=[...new Set(data.shipments.map(s=>s.currency))].sort();
   const currency=codes.includes(chosen)?chosen:codes[0]??"TRY";
   const allRows=useMemo(()=>reportRows(data.shipments,data.products,data.entries),[data]);
+  // Kâr tek kuraldan (#84): Satış satırları ve kokpitle aynı satır kârı (tam iadede satıcı kargo payı zarar).
+  const lineByKey=useMemo(()=>new Map(salesLineReport(data).rows.map(r=>[r.key,r])),[data]);
+  const lineOf=(r:ReportRow)=>lineByKey.get(commissionKey(r.shipment,r.line));
+  const net=(r:ReportRow)=>lineOf(r)?.profit??null;
   const orderMoney=useMemo(()=>{
     if(view!=="satirlar")return null;
     const results=[...commissionByLine.values()];
@@ -278,11 +280,10 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   const filtered=allRows.filter(r=>validDates&&r.shipment.at>=startAt&&r.shipment.at<endAt&&
     (channel==="all"||r.shipment.channel===channel)&&(account==="all"||storeKey(r.shipment.channel,r.shipment.account)===account)&&r.shipment.currency===currency&&
     simplify(r.line.name+" "+r.line.sku).includes(simplify(term))&&simplify(r.shipment.number).includes(simplify(orderNo))&&
-    (status==="all"||(status==="missing"?r.profit===null:r.profit!==null&&(status==="loss"?r.profit<0:r.profit>=0))));
-  const chart=ranked(filtered,sort==="profit").filter(g=>g.total.units>0||sort==="profit").slice(0,10);
+    (status==="all"||(status==="missing"?net(r)===null:net(r)!==null&&(status==="loss"?net(r)!<0:net(r)!>=0))));
+  const chart=ranked(filtered.map(r=>({...r,profit:net(r)})),sort==="profit").filter(g=>g.total.units>0||sort==="profit").slice(0,10);
   const visible=selected?filtered.filter(r=>r.productKey===selected):filtered;
-  const summary=totals(visible);
-  const commissionSummary=commissionTotals(visible.map(r=>({profit:r.profit,sales:r.line.sales,commission:commission(r)})));
+  const summary=profitSummary(visible.flatMap(r=>lineOf(r)??[]));
   const ordered=new Map<string,ReportRow[]>();
   for(const r of [...visible].sort((a,b)=>b.shipment.at-a.shipment.at)){
     const key=reportKey(r.shipment),group=ordered.get(key)??[];group.push(r);ordered.set(key,group);
@@ -316,12 +317,12 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
     {detail&&!editor&&!verifying&&(()=>{
       const row=allRows.find(r=>r.shipment.channel===detail.shipment.channel&&r.shipment.account===detail.shipment.account&&r.shipment.id===detail.shipment.id&&r.line.id===detail.line.id)??detail;
       const s=row.shipment,result=commission(row);
-      const profit=afterCommission(row,result);
+      const profit=net(row);
       return <Dialog title={row.line.name||"Ürün ayrıntıları"} onClose={()=>setDetail(null)} className="management-detail">
         <p className="dialog-help">{s.number} · <ChannelName channel={s.channel}/> · {s.account} · {row.line.sku||"SKU eksik"}</p>
         <div className="management-detail-top">
           <div><Wallet size={17} aria-hidden="true"/><span>Net satış</span><strong>{value(row.line.sales,s.currency)}</strong></div>
-          <div><Coins size={17} aria-hidden="true"/><span>Komisyon sonrası kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
+          <div><Coins size={17} aria-hidden="true"/><span>Net kâr</span><strong className={profit===null?"":signClass(profit)}>{value(profit,s.currency)}</strong></div>
         </div>
         <section className="management-detail-catalog">
           <h3><Package size={16} aria-hidden="true"/> Son katalog kaydı</h3><Catalog products={matches(row)} updates={updates}/>
@@ -428,7 +429,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   }
   return <div className="view-stack management-view">
     {tabs}
-    <ReportSummary summary={summary} commissionSummary={commissionSummary} rows={visible} currency={currency} period={period} demo={demo}/>
+    <ReportSummary summary={summary} currency={currency} period={period} demo={demo}
+      onComplete={validDates?()=>openLines({start,end,currency,focus:"missing"}):undefined}/>
     <section className="panel management-filters" aria-label="Yönetim raporu filtreleri">
       <div className="management-filter-heading">
         <h2><SlidersHorizontal size={17} aria-hidden="true"/> Filtreler</h2>
@@ -483,7 +485,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
             <span className="rank-track" aria-hidden="true"><span style={{width:100*g.total.units/largestUnits+"%"}}/></span>
           </span>
           <span className="rank-sale"><small>Net satış</small>{g.records.some(r=>r.line.sales!==null)?moneyLabel(g.total.sales):"—"}</span>
-          <span className="rank-profit"><small>Kargo sonrası kâr</small><strong className={signClass(g.total.profit)}>{g.total.complete?moneyLabel(g.total.profit):"—"}</strong></span>
+          <span className="rank-profit"><small>Net kâr</small><strong className={signClass(g.total.profit)}>{g.total.complete?moneyLabel(g.total.profit):"—"}</strong></span>
         </button>
       </li>)}</ol>:<p className="management-caption">Bu filtrelerle listelenecek ürün bulunamadı.</p>}
     </section>
@@ -495,10 +497,11 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
         {selected&&<button type="button" className="btn subtle management-selection" onClick={()=>{setSelected("");setPage(1);}}>{selectedName||"Ürün filtresi"} · Temizle</button>}
       </div>
       {orders.length?<><div className="management-table-scroll"><table className="management-table" aria-label="Sipariş kârlılığı" role="table"><thead><tr>
-        {["Ürün","Net satış","Ürün maliyeti","Kargo ve komisyon","Komisyon sonrası kâr","Son stok / fiyat"].map(t=><th scope="col" key={t}>{t}</th>)}
+        {["Ürün","Net satış","Ürün maliyeti","Kargo ve komisyon","Net kâr","Son stok / fiyat"].map(t=><th scope="col" key={t}>{t}</th>)}
       </tr></thead>{orders.slice((current-1)*8,current*8).map(([key,rows])=>{
-        const s=rows[0].shipment,sub=totals(rows),complete=sub.missing===0;
+        const s=rows[0].shipment,sub=totals(rows);
         const subCommission=commissionTotals(rows.map(r=>({profit:r.profit,sales:r.line.sales,commission:commission(r)})));
+        const subNet=orderTotal(rows,net),subSales=orderTotal(rows,r=>r.line.sales);
         const label=rows.length<(s.lines?.length??0)||selected||term||status!=="all"?"Gösterilen satırların toplamı":"Sipariş toplamı";
         return <tbody className="management-order-group" key={key} role="rowgroup">
           <tr className="management-order" role="row"><th scope="rowgroup" colSpan={6}><div>
@@ -506,7 +509,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
             <time dateTime={new Date(s.at).toISOString()}>{dateTime(s.at,{day:"numeric",month:"short",year:"numeric"})}</time>
           </div></th></tr>
           {rows.map(r=>{
-            const result=commission(r),profit=afterCommission(r,result),sales=r.line.sales;
+            const result=commission(r),profit=net(r),sales=r.line.sales;
             const saleUnit=sales!==null&&r.line.units?sales/r.line.units:null;
             return <tr className="management-line" role="row" key={lineKey(r.shipment.id,r.line.id)}>
               <td className="management-identity" role="cell"><button type="button" className="text-btn management-product" onClick={()=>setDetail(r)}>{r.line.name||"Ürün adı eksik"}</button><small>{r.line.sku||"SKU eksik"}</small></td>
@@ -518,9 +521,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
                 <span><span>Komisyon</span> <b>{value(result?.amount??null,currency)}</b></span>
                 <small>{commissionSource(result)}</small>
               </td>
-              <td className="management-net-profit" data-label="Komisyon sonrası kâr" role="cell">
-                <OrderProfit net={profit} margin={profit!==null&&sales!==null&&sales>0?100*profit/sales:null}
-                  kargo={r.profit} kargoMargin={r.profit!==null&&sales!==null&&sales>0?100*r.profit/sales:null} currency={currency}/>
+              <td className="management-net-profit" data-label="Net kâr" role="cell">
+                <OrderProfit net={profit} margin={profit!==null&&sales!==null&&sales>0?100*profit/sales:null} currency={currency}/>
               </td>
               <td className="management-desktop-stock" role="cell"><Catalog products={matches(r)} updates={updates}/></td>
             </tr>;
@@ -534,10 +536,8 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
               <span><span>Kargo</span> <b>{value(orderTotal(rows,r=>r.shipping),currency)}</b></span>
               <span><span>Komisyon</span> <b>{value(subCommission.known===rows.length?subCommission.commission:null,currency)}</b></span>
             </td>
-            <td className="management-net-profit" data-label="Komisyon sonrası kâr" role="cell">
-              <OrderProfit net={subCommission.complete===rows.length?subCommission.profit:null}
-                margin={subCommission.complete===rows.length?subCommission.margin:null} kargo={complete?sub.profit:null}
-                kargoMargin={complete?sub.margin:null} currency={currency}/>
+            <td className="management-net-profit" data-label="Net kâr" role="cell">
+              <OrderProfit net={subNet} margin={subNet!==null&&subSales!==null&&subSales>0?100*subNet/subSales:null} currency={currency}/>
             </td>
             <td className="management-desktop-stock" role="cell"/>
           </tr>

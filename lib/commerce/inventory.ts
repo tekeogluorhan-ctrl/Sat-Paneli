@@ -1,9 +1,11 @@
 import { salesNames, recordKey, stockGroups, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
 
+// Birleşik envanter süzgeçleri mağaza ilan adedine bakar (#84): fiziki stok durumlarıyla ("Tükendi", Stok yeterliliği)
+// karışmasın diye adlarında "ilan" geçer. Hücre etiketleri mağaza sütununda kaldığı için kısa adlarını korur.
 export const stockFilterLabels = {
   all: "Tüm ürünler",
-  low: "Düşük stok",
-  out: "Tükenen",
+  low: "İlan stoğu düşük",
+  out: "İlanı tükenen",
   diff: "Stok farkı",
   unknown: "Stok belirtilmedi",
 };
@@ -11,8 +13,8 @@ export type StockFilter = keyof typeof stockFilterLabels;
 type StockState = "low" | "out" | "unknown" | "available";
 
 export const stockStateLabels: Record<StockState, string> = {
-  low: stockFilterLabels.low,
-  out: stockFilterLabels.out,
+  low: "Düşük stok",
+  out: "Tükenen",
   unknown: stockFilterLabels.unknown,
   available: "Stokta",
 };

@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { commissionKey, type CommissionResult } from "../lib/commerce/commission";
 import { businessMonth, channelComparison, comparePeriods, monthPeriod, periodOf, presetPeriods, returnAnalysis, type Amount, type Period } from "../lib/commerce/insights";
-import { istanbulDate, type ReportEntry, type SalesLine, type Shipment } from "../lib/commerce/management";
+import { istanbulDate, reportRows, type ReportEntry, type SalesLine, type Shipment } from "../lib/commerce/management";
 import { day, type SalesChannel } from "../lib/commerce/model";
-import { salesLineReport, type SalesLineRow } from "../lib/commerce/sales-lines";
+import { filterSalesLines, profitSummary, salesLineReport, type SalesLineRow } from "../lib/commerce/sales-lines";
 import { createDemoBackend } from "../demo/demo-backend";
 
 const now = Date.parse("2026-12-05T15:00:00+03:00");
@@ -84,6 +84,33 @@ test("#75 Kasım TRY: Dönemler = Kanallar = İşletme = İadeler; eksik komisyo
   assert.deepEqual(ev.stores.map(s => [s.channel, s.units.amount, s.sales.amount]).sort(),
     [["hepsiburada", 3, 150_000], ["manual", 1, 52_000], ["trendyol", 3, 150_000]]);
   assert.deepEqual(sum(ev.stores.map(s => s.sales)), {amount: 352_000, known: 4});
+});
+
+/**
+ * Kârlılık (#84) yolu: Yönetim raporu `reportRows` satırlarını süzer, her satırın kârını Satış satırlarının satır kuralından
+ * alır (`commissionKey`) ve `profitSummary` ile toplar. Kokpit aynı satırları `filterSalesLines` ile seçer.
+ */
+function profitability(shipments: Shipment[], entries: ReportEntry[], lines: SalesLineRow[], period: Period, currency: string) {
+  const byKey = new Map(lines.map(r => [r.key, r]));
+  const visible = reportRows(shipments, [], entries).filter(r => r.shipment.at >= period.start && r.shipment.at < period.end && r.shipment.currency === currency);
+  return profitSummary(visible.flatMap(r => byKey.get(commissionKey(r.shipment, r.line)) ?? []));
+}
+
+test("#84 Kârlılık = Genel bakış kokpiti = Dönemler: aynı Net kâr ve satır sayısı; tam iade kargo zararı dahil, döküm tam tutar", () => {
+  for (const currency of ["TRY", "USD"]) {
+    const report = profitability(shipments, entries, rows, november, currency);
+    const cockpit = profitSummary(filterSalesLines(rows, {start: november.start, end: november.end, channel: "all", store: "all", currency, status: "all", query: ""}));
+    const periods = comparePeriods(rows, november, {start: november.start - 30 * day, end: november.start}, currency).a;
+    assert.deepEqual([report.net, report.computed, report.total, report.estimated], [cockpit.net, cockpit.computed, cockpit.total, cockpit.estimated], currency + ": Kârlılık = kokpit");
+    assert.deepEqual([report.net, report.computed, report.total], [periods.profit.amount, periods.profit.known, periods.lines], currency + ": Kârlılık = Dönemler");
+    const b = report.breakdown;
+    assert.equal(b.sales - b.cost - b.shipping - b.commission, b.profit, currency + ": döküm Net kâra eşit");
+  }
+  const tr = profitability(shipments, entries, rows, november, "TRY");
+  // Kasım TRY: ₺1.755 (tam iadenin −₺45 kargo zararı dahil); komisyonu eksik MT-132 kâra girmez: 6 / 7 satır.
+  assert.deepEqual([tr.net, tr.computed, tr.total], [175_500, 6, 7]);
+  const withoutReturn = profitability(shipments.filter(s => s !== fullReturn), entries, rows.filter(r => r.shipment !== fullReturn), november, "TRY");
+  assert.equal(tr.net! - withoutReturn.net!, -4_500, "tam iade satırı kâra satıcı kargo zararıyla girer");
 });
 
 test("#75 dönem sınırı: 1 Aralık 00:00 satırı Aralık'ta, Kasım'ın son dakikası Kasım'da; Aralık ayı da tutarlı", () => {

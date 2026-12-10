@@ -12,8 +12,8 @@ import { HowCalculated } from "./management/insight-ui";
 
 export type CoverageSource = {status: "loading"} | {status: "error"; message: string} | {status: "unavailable"; message: string} |
   {status: "ready"; coverage: StockCoverage};
-const tone: Record<CoverageState, "warn" | "ok" | undefined> = {out: "warn", critical: "warn", low: "warn", idle: undefined, ok: "ok", unknown: undefined};
-// "Sipariş ver" (#71) durum değil, önerisi olan ürünlerin süzgecidir.
+const tone: Record<CoverageState, "warn" | "ok" | undefined> = {out: "warn", critical: "warn", low: "warn", order: "warn", idle: undefined, ok: "ok", unknown: undefined};
+// "Sipariş ver" (#71) durum değil, önerisi olan ürünlerin süzgecidir; "Sipariş zamanı" durumu (#84) bu süzgecin içindedir.
 const filters = ["all", "reorder", "out", "critical", "low", "idle", "ok", "unknown"] as const;
 export type CoverageFilter = (typeof filters)[number];
 
@@ -25,7 +25,8 @@ export default function StockCoverageSection({source, filter: initial = "all", o
   const [filter, setFilter] = useState<CoverageFilter>(initial);
   const [editing, setEditing] = useState<CoverageItem | null>(null);
   const c = source.status === "ready" ? source.coverage : null;
-  const items = c ? c.items.filter(i => filter === "all" || (filter === "reorder" ? i.reorder !== null : i.state === filter)) : [];
+  const items = c ? c.items.filter(i => filter === "all" || (filter === "reorder" ? i.reorder !== null
+    : filter === "out" || filter === "critical" || filter === "low" ? i.level === filter : i.state === filter)) : [];
   const short = (t: number) => dateTime(t, {day: "numeric", month: "short"});
   const daily = (n: number | null) => n === null ? "—" : n.toLocaleString("tr-TR", {maximumFractionDigits: 2}) + " / gün";
   return <section className="panel insight-table-panel stock-coverage" id="stok-yeterliligi" aria-labelledby="stok-yeterliligi-title">
@@ -63,7 +64,8 @@ export default function StockCoverageSection({source, filter: initial = "all", o
           <td data-label={"Satış (" + countText(c.days) + " gün)"}>{countText(i.units)} adet{i.unknown ? <small>{countText(i.unknown)} satırın net adedi bekleniyor</small> : null}</td>
           <td data-label="Hız">{daily(i.daily)}</td>
           <td data-label="Kaç gün yeter">{i.remaining === null ? "—" : countText(Math.floor(i.remaining)) + " gün"}</td>
-          <td data-label="Durum"><span className="insight-badge" data-tone={tone[i.state]}>{coverageStates[i.state]}</span></td>
+          <td data-label="Durum"><span className="insight-badge" data-tone={tone[i.state]}>{coverageStates[i.state]}</span>
+            {i.state === "order" && i.level !== "ok" && <span className="insight-badge" data-tone={tone[i.level]} data-level={i.level}>{coverageStates[i.level]}</span>}</td>
           <td data-label="Sipariş önerisi">{i.reorder ? <><b>{countText(i.reorder.quantity)} adet</b>
               {i.reorder.by === null ? <span className="insight-badge" data-tone="warn">Hemen</span> : <small>en geç {short(i.reorder.by)}</small>}
               <small>{i.reorder.cost === null ? "Maliyet girilmedi" : minorText(i.reorder.cost) + (i.reorder.basis === "purchase" ? " · alış maliyetiyle" : "")}</small></>

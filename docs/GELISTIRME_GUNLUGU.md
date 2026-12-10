@@ -668,6 +668,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Mimari kararlar / yeni kurallar: `MIMARI.md` → "Görünümler arası tutarlılık (#75)".
 - Şema: Değişiklik yok
 - Dikkat / açık kalan: #82 (#74), #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
+
+## 2026-12-05 · #84 Kâr ve stok tutarlılığı · PR #90 · Yazan: Claude
+- Ne değişti:
+  - Kârlılık (özet, sıralama, sipariş listesi, ayrıntı) kârı satış satırı kuralından alır; aynı dönemde Genel bakış ve Kârlılık aynı Net kârı gösterir (demo: ₺652,40, önceden Kârlılık ₺707,40). Özette tek Net kâr, tamlık rozeti ve hesap dökümü; "Bilinen" etiketleri kalktı.
+  - Stok yeterliliğinde "Sipariş zamanı" durumu; Birleşik envanter "İlan stoğu düşük / İlanı tükenen"; kurulumun tedarik adımı yalnız satan ürünleri sayar (demo: 10 → 3); kanal dağılımında ₺0 kanal yerine para birimi notu.
+  - Testler: `tests/consistency.test.ts` 1 yeni test (Kârlılık = kokpit = Dönemler, TRY ve USD, tam iade kargo zararı, döküm), `tests/insights.test.ts` 1 yeni test ve kurulum testi güncellendi; demo E2E Kârlılık = kokpit, rozet, döküm, Sipariş zamanı, ilan süzgeçleri, kanal dağılımı para birimi (1280 ve 360 px).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Kâr ve stok tutarlılığı (#84)".
+- Şema: Değişiklik yok
+- Dikkat / açık kalan: #83 (#75), #82, #81, #80, #79, #78, #77, #76 ve #60–#67 üzerine kuruludur; sırayla birleştirilmeli.
 ## 2026-12-10 · #52 PR #60 inceleme düzeltmesi: geçmiş sınırı ve son aktarım kapsamı · PR #60 · Yazan: Claude
 - Ne değişti:
   - `mergeHistory` (`lib/commerce/history-store.ts`): arşiv ve son aktarım önce tekilleştirilip sıralanır, 5.000 sınırı ve `partial` sonra uygulanır (5.000 arşiv + 1 yeni → 5.000 paket, yeni paket korunur, partial).
@@ -732,6 +741,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `lineReach` (`lib/commerce/insights.ts`): görünüm kapsamındaki eksik gider satırlarını Satış satırlarında açılabilen (son mağaza aktarımı + doğrudan satış) ve arşivde kalan eski satırlar olarak ayırır. Yönetim raporu Satış satırlarındaki eksik satır anahtarlarını görünümlere verir.
   - Veri tamlığı rozeti: ulaşılabilir satır yoksa "Tamamla" gösterilmez; karma dönemde "Tamamla (N satır)"; eski satırlar için "N satır son mağaza aktarımından (14 gün) eski; Satış satırlarında listelenmediği için buradan tamamlanamaz". Görünüm kapsamı (dönem, para birimi) korunur. Dönemler, Kanallar, İşletme ve Nakit.
   - Testler: yeni `tests/completeness.test.ts` (eksikleri yalnız arşivde olan dönem, karma dönem, yalnız son aktarım, başka para birimi; rozet HTML'i).
+- Şema: Değişiklik yok
+
+## 2026-12-10 · #84 PR #90 inceleme düzeltmesi: Sipariş ver = Sipariş zamanı, aciliyet korunur · PR #90 · Yazan: Claude
+- Ne değişti:
+  - `stockCoverage`: sipariş önerisi olan her ürünün durumu "Sipariş zamanı" (`order`); "Sipariş ver" süzgeciyle aynı kural (`reorder !== null`). Yeni `level` alanı aciliyeti (Tükendi / Kritik / Az / Yeterli) korur; Tükendi, Kritik ve Az sayıları ve süzgeçleri aciliyete göre bu ürünleri de içerir; sıra aciliyete göredir.
+  - Stok yeterliliği: Durum sütununda "Sipariş zamanı" yanında aciliyet rozeti (ör. "Kritik").
+  - Testler: `tests/insights.test.ts` yorumdaki Kritik örnek (60 adet / 30 gün, iki kanal, stok 10, tedarik 10 → öneri 24), Tükendi öneri, önerisiz tükenen, önerisi olan Yeterli; Sipariş ver = Sipariş zamanı; Az öneri `level` ile.
 - Şema: Değişiklik yok
 - Ek (aynı inceleme): "eski satır" artık Satış satırları tablosunda hiç bulunmayan satırdır (tablonun bütün anahtarları); geçmiş ve tablo farklı gider/komisyon kaydıyla yüklense de son 14 gündeki satır "eski" yazılmaz.
 
