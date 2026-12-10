@@ -15,11 +15,12 @@ import {
 import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, type Shipment } from "@/lib/commerce/management";
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
-import { channelCommand, commissionCommand, directCommand, managementCommand, profitCommand } from "@/lib/commerce/panel-commands";
+import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, profitCommand } from "@/lib/commerce/panel-commands";
 import type { PriceBasis, ProfitCommissionBasis, ProfitRecord, ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
-import type { CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
+import { monthOf, shiftMonth, type CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
+import type { BusinessExpense } from "@/lib/commerce/expenses";
 
 // ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
 /** Komut gövdesinden `action` alanını çıkarır (kayıt yalnızca veri alanlarını tutar). */
@@ -186,7 +187,19 @@ export function demoSeed(start: number) {
   // Örnek kayıtların giderleri ve oran matrahı KDV hariç doğrulanmıştır. Yalnızca değişmemiş örnek kayıt (aynı kimlik ve
   // revizyon) bu işareti taşır; kullanıcının eklediği veya düzenlediği kayıt üretimdeki gibi onay ya da KDV hariç giriş ister.
   const verified = new Map(profits.map(r => [r.id, r.revision]));
-  return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified,
+  // İşletme giderleri (#54): bu ay ve geçen ay örnek giderler; reklamın biri mağazaya, biri mağazadaki SKU'ya bağlı, biri USD.
+  const month = monthOf(start), prior = shiftMonth(month, -1);
+  const expense = (n: number, month: string, category: BusinessExpense["category"], amount: number, extra: Partial<BusinessExpense> = {}): BusinessExpense =>
+    ({id: seedId(6000 + n), revision: seedId(6100 + n), month, category, channel: null, account: null, sku: null, currency: "TRY", amount, note: "", ...extra});
+  const expenses: BusinessExpense[] = [
+    expense(1, month, "rent", 400_000, {note: "Depo kirası"}), expense(2, month, "packaging", 50_000),
+    expense(3, month, "ads", 150_000, {channel: "trendyol", account: demoAccounts.trendyol, note: "Mağaza reklamı"}),
+    expense(4, month, "ads", 60_000, {channel: "hepsiburada", account: demoAccounts.hepsiburada, sku: "EV-405"}),
+    expense(5, month, "software", 35_000), expense(6, month, "ads", 2_000, {currency: "USD", channel: "shopify", account: demoAccounts.shopify}),
+    expense(7, prior, "rent", 400_000, {note: "Depo kirası"}), expense(8, prior, "packaging", 45_000),
+    expense(9, prior, "ads", 120_000, {channel: "trendyol", account: demoAccounts.trendyol}), expense(10, prior, "accounting", 75_000),
+  ];
+  return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified, expenses,
     sync: {running: false, finishedAt: null, stores: []} as StockSyncStatus};
 }
 
@@ -504,6 +517,27 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       const record: ProfitRecord = {...entry, id: m.id, revision: newId()};
       s.profits = [...s.profits.filter(r => r.id !== m.id), record];
       return reply({record});
+    },
+    async expenses(body) {
+      const list = () => reply({expenses: [...s.expenses].sort((a, b) => b.month.localeCompare(a.month) || a.category.localeCompare(b.category) || a.id.localeCompare(b.id))});
+      if (body === undefined) return list();
+      const input = expenseCommand.safeParse(json(body));
+      if (!input.success) return reply({error: "Ay, kategori, tutar veya mağaza geçersiz. Girdiğiniz değerleri kontrol edin."}, 400);
+      const m = input.data, prior = s.expenses.find(e => e.id === m.id);
+      const stale = () => reply({error: "Bu gider başka bir oturumda değişti veya silindi. Listeyi yenileyip tekrar deneyin."}, 409);
+      if (m.action === "remove") {
+        if (!prior) return reply({error: "Gider bulunamadı."}, 404);
+        if (prior.revision !== m.revision) return stale();
+        s.expenses = s.expenses.filter(e => e.id !== m.id);
+        return list();
+      }
+      if (m.revision && !prior) return reply({error: "Gider bulunamadı."}, 404);
+      if (m.revision ? prior!.revision !== m.revision : prior) return stale();
+      const e = m.entry;
+      if (e.channel && e.account && !(prior?.channel === e.channel && prior.account === e.account) && !store(e.channel, e.account))
+        return reply({error: "Reklam için seçilen mağaza bulunamadı."}, 422);
+      s.expenses = [...s.expenses.filter(x => x.id !== m.id), {...e, id: m.id, revision: newId()}];
+      return list();
     },
     market: {
       async search(query) {

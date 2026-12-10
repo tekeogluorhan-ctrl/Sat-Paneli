@@ -1,6 +1,7 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { channelIds, salesChannelIds } from "../lib/commerce/model";
 import type { DirectSaleLine } from "../lib/commerce/direct-sale";
+import { expenseCategoryIds } from "../lib/commerce/expenses";
 import type { StockBatch, StockSyncState } from "../lib/commerce/stock-sync-model";
 
 export const channels = sqliteTable("channels", {
@@ -181,3 +182,24 @@ export const orderHistoryWindows = sqliteTable("order_history_windows", {
   from:integer("window_start").notNull(),
   partial:integer("partial",{mode:"boolean"}).notNull(),
 }, t=>[primaryKey({columns:[t.owner,t.channel,t.account,t.syncedAt]})]);
+
+/**
+ * İşletme giderleri (#54): siparişe bağlı olmayan aylık giderler (kira, personel, reklam…). Tutar KDV hariç, kuruş.
+ * Reklamda isteğe bağlı kanal + mağaza ve SKU; diğer kategorilerde bu alanlar boştur.
+ */
+export const businessExpenses = sqliteTable("business_expenses", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  revision:text("revision").notNull(),
+  month:text("month").notNull(),
+  category:text("category",{enum:expenseCategoryIds}).notNull(),
+  channel:text("channel",{enum:channelIds}),
+  account:text("account"),
+  sku:text("sku"),
+  currency:text("currency").notNull(),
+  amount:integer("amount_minor").notNull(),
+  note:text("note").notNull().default(""),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  index("business_expenses_month").on(t.owner,t.month),
+]);
