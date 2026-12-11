@@ -1035,9 +1035,29 @@ try {
     const sellerCards=(await direct(seller)).result.panel.products;
     assert.equal(sellerCards.filter(p=>p.barcode==="0012345678936").length,1,"aynı barkoda ikinci kart yok");
     assert.deepEqual([sellerCards.some(p=>p.sku==="YN-500"),sellerCards.filter(p=>p.sku==="YN-501").length],[false,1]);
+
+    // #102 Tolerans aralığı: kullanıcı + fiziki kart bazında kalıcı; başka kart ve kullanıcı etkilenmez; eşzamanlı kayıt 409.
+    const tolCard=await read(seller);
+    assert.equal(tolCard.tolerance,null,"eski kart varsayılanla okunur");
+    const tolSaved=await direct(seller,{action:"set-tolerance",id:card.id,revision:null,lowerBp:300,upperBp:800});
+    assert.equal(tolSaved.status,200,JSON.stringify(tolSaved.result));
+    const tolRead=await read(seller);
+    assert.deepEqual([tolRead.tolerance,tolRead.price,tolRead.revision],[{lowerBp:300,upperBp:800,revision:tolSaved.result.revision},tolCard.price,tolCard.revision],
+      "yeniden okumada korunur; fiyat ve kart revizyonu değişmez");
+    assert.ok((await direct(seller)).result.panel.products.filter(p=>p.id!==card.id).every(p=>p.tolerance===null),"diğer kartlar varsayılan");
+    assert.equal((await direct(seller,{action:"set-tolerance",id:card.id,revision:null,lowerBp:100,upperBp:100})).status,409,"ikinci oturum eski durumla");
+    assert.equal((await direct(rival,{action:"set-tolerance",id:card.id,revision:null,lowerBp:100,upperBp:100})).status,404,"başka kullanıcının kartı");
+    assert.equal((await direct(rival,{action:"reset-tolerance",id:card.id,revision:tolSaved.result.revision})).status,404);
+    assert.equal((await direct(seller,{action:"set-tolerance",id:card.id,revision:tolSaved.result.revision,lowerBp:10001,upperBp:1})).status,400);
+    const tolUpdated=await direct(seller,{action:"set-tolerance",id:card.id,revision:tolSaved.result.revision,lowerBp:250,upperBp:1250});
+    assert.equal(tolUpdated.status,200);
+    assert.equal((await direct(seller,{action:"reset-tolerance",id:card.id,revision:tolSaved.result.revision})).status,409,"eski revizyonla silinmez");
+    assert.equal((await direct(seller,{action:"reset-tolerance",id:card.id,revision:tolUpdated.result.revision})).status,200);
+    assert.equal((await read(seller)).tolerance,null,"varsayılana döndü");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM price_tolerances WHERE owner=?").bind(seller).first()).n,0);
   }
 
-  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100)");
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102)");
 } finally {
   await mf.dispose();
 }

@@ -245,3 +245,18 @@ export const marketChecks = sqliteTable("market_checks", {
 }, t=>[
   primaryKey({columns:[t.owner,t.productId]}),
 ]);
+
+/**
+ * Satış fiyatı tolerans aralığı (#102): kullanıcı ve fiziki kart başına özel alt/üst yüzde (baz puan). Kayıt yoksa
+ * varsayılan −%5 / +%5 geçerlidir; "Varsayılana dön" satırı siler. Satış fiyatına yazmaz.
+ */
+export const priceTolerances = sqliteTable("price_tolerances", {
+  owner:text("owner").notNull(),
+  productId:text("physical_product_id").notNull(),
+  lowerBp:integer("lower_bp").notNull(),
+  upperBp:integer("upper_bp").notNull(),
+  revision:text("revision").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.productId]}),
+]);

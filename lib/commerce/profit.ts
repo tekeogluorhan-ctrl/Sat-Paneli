@@ -810,3 +810,54 @@ export function simulateSku(records: ProfitRecord[], key: string, change: Simula
   const after = rows.every(r => r.after) ? rows.reduce((n, r) => n + r.after!.total, 0) : null;
   return {rows, before, after};
 }
+
+// ── Satış fiyatı ile piyasa farkı ve ürün bazlı tolerans (#102) ─────────────────────────────────────────────────────
+// Fark = kayıtlı KDV dahil TRY satış fiyatı − aynı ürünün doğrulanmış en düşük kargo dahil TRY piyasa toplamı (kuruş).
+// Yüzde paydası piyasa toplamıdır; gösterim iki ondalık (baz puan), tolerans denetimi yuvarlamasız tam karşılaştırmadır.
+/** Tolerans yüzdeleri baz puan (1 bp = %0,01). Alt 0–%100, üst 0–%1.000. */
+export type PriceTolerance = {lowerBp: number; upperBp: number};
+export const defaultTolerance: PriceTolerance = {lowerBp: 500, upperBp: 500};
+export const maxLowerBp = 10_000, maxUpperBp = 100_000;
+
+/** Yüzde girişi: "5", "5,5", "5.25", "%3" (en çok iki ondalık; virgül ve nokta eşdeğer, binlik ayracı yok). */
+export function parsePercentBp(input: string, max: number): number | null {
+  const text = input.trim().replace(/^%\s*/, "").replace(/\s*%$/, "");
+  const m = /^(\d{1,5})(?:[.,](\d{1,2}))?$/.exec(text);
+  if (!m) return null;
+  const bp = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  return bp <= max ? bp : null;
+}
+/** Baz puandan "%5" / "%5,25" metni. */
+export const percentText = (bp: number) => "%" + (bp / 100).toLocaleString("tr-TR", {minimumFractionDigits: bp % 100 ? 2 : 0, maximumFractionDigits: 2});
+export const toleranceText = (t: PriceTolerance) => "−" + percentText(t.lowerBp) + " / +" + percentText(t.upperBp);
+
+export type GapAmounts = {price: number; market: number; diff: number; pctBp: number};
+export type PriceGap = {status: "no-price"} | {status: "no-offer"} | ({status: "equal"} & GapAmounts) | ({status: "above"} & GapAmounts) | ({status: "below"} & GapAmounts);
+
+/** Kayıtlı fiyat (kuruş) ile piyasa özeti karşılaştırması. Fiyat yoksa veya ≤ 0, teklif yoksa ya da toplam ≤ 0 ise fark yok. */
+export function priceGap(price: number | null, check: Pick<MarketCheck, "status" | "total"> | undefined): PriceGap {
+  if (price === null || !Number.isSafeInteger(price) || price <= 0) return {status: "no-price"};
+  if (check?.status !== "found" || check.total === null || !Number.isSafeInteger(check.total) || check.total <= 0) return {status: "no-offer"};
+  const market = check.total, diff = Math.abs(price - market);
+  // |fark| / piyasa × 10.000, en yakın baz puana (yarım yukarı); tam sayı aritmetiği.
+  const pctBp = Number((BigInt(diff) * BigInt(20_000) + BigInt(market)) / BigInt(2 * market));
+  const amounts: GapAmounts = {price, market, diff, pctBp};
+  return price === market ? {status: "equal", ...amounts} : price > market ? {status: "above", ...amounts} : {status: "below", ...amounts};
+}
+
+/** Tolerans aralığı (kuruş, tam sınırlar dahil) yalnız gösterim içindir; denetim `priceReview` ile yuvarlamasız yapılır. */
+export function toleranceRange(market: number, t: PriceTolerance) {
+  return {min: Math.ceil(market * (10_000 - t.lowerBp) / 10_000), max: Math.floor(market * (10_000 + t.upperBp) / 10_000)};
+}
+
+/**
+ * Gözden geçirme: fiyat × 10.000 < piyasa × (10.000 − alt) → altında; > piyasa × (10.000 + üst) → üstünde; sınırlar dahil.
+ * Fiyat veya geçerli teklif yoksa `none` (tolerans dışı sayılmaz).
+ */
+export function priceReview(gap: PriceGap, t: PriceTolerance): "none" | "in" | "below" | "above" {
+  if (gap.status === "no-price" || gap.status === "no-offer") return "none";
+  const price = BigInt(gap.price) * BigInt(10_000), market = BigInt(gap.market);
+  if (price < market * BigInt(10_000 - t.lowerBp)) return "below";
+  if (price > market * BigInt(10_000 + t.upperBp)) return "above";
+  return "in";
+}

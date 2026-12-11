@@ -113,6 +113,13 @@
       "when": 1797000000000,
       "tag": "0015_market_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797002000000,
+      "tag": "0016_price_tolerances",
+      "breakpoints": true
     }
   ]
 }

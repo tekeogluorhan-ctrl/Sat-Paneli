@@ -49,7 +49,9 @@ const newId = () => crypto.randomUUID();
 
 /** priceBasis: yalnızca örnek kartlarda (fiyatlar KDV hariç); kullanıcının eklediği kartta yoktur, senaryo üretimdeki gibi KDV esası ister. */
 type Physical = {id: string; sku: string; name: string; barcode: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string;
-  priceBasis?: PriceBasis; replacementCost?: number | null; replacementAt?: number | null; leadDays?: number | null};
+  priceBasis?: PriceBasis; replacementCost?: number | null; replacementAt?: number | null; leadDays?: number | null;
+  /** Tolerans aralığı (#102): özel ayar; yoksa varsayılan −%5 / +%5. Yalnız bu bellekte. */
+  tolerance?: {lowerBp: number; upperBp: number; revision: string} | null};
 type Sale = DirectSaleRecord & {hash: string};
 type Store = Connected;
 type Sample = {channel: Channel; account: string; snapshot: () => Snapshot};
@@ -132,6 +134,8 @@ export function demoSeed(start: number) {
     Object.assign(physical.find(p => p.sku === sku)!, {replacementCost: cost, replacementAt: start - 2 * day});
   // Tedarik süreleri (#71): EV-207 14 gün (2 gün içinde sipariş), MT-132 45 gün (hemen sipariş); diğerlerinde girilmemiş.
   for (const [sku, days] of [["EV-207", 14], ["MT-132", 45]] as const) Object.assign(physical.find(p => p.sku === sku)!, {leadDays: days});
+  // Tolerans (#102): EV-207'de örnek özel aralık −%3 / +%10; diğer kartlar varsayılan.
+  physical.find(p => p.sku === "EV-207")!.tolerance = {lowerBp: 300, upperBp: 1000, revision: seedId(310)};
   const board132 = physical.find(p => p.sku === "MT-132")!;
   const sales: Sale[] = [{id: seedId(400), sourceChannel: "manual", sourceAccount: directAccount, currency: "TRY", at: at(2, 18), hash: "seed",
     lines: [{productId: board132.id, physicalProductId: board132.id, units: 1, price: 62400, vatBp: 2000, unitCost: 38000, name: board132.name, sku: "MT-132", barcode: board132.barcode}]}];
@@ -272,7 +276,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       const b = balance(p);
       return {id: p.id, channel: "manual", account: directAccount, currency: "TRY", sku: p.sku, name: p.name, barcode: p.barcode,
         revision: p.revision, countedAt: p.countedAt, quantity: Math.max(0, b), shortage: Math.max(0, -b), price: p.price / 100, unitCost: p.unitCost,
-        replacementCost: p.replacementCost ?? null, replacementAt: p.replacementAt ?? null, leadDays: p.leadDays ?? null, ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
+        replacementCost: p.replacementCost ?? null, replacementAt: p.replacementAt ?? null, leadDays: p.leadDays ?? null, tolerance: p.tolerance ?? null,
+        ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
     });
     const storeStock = Object.fromEntries(s.stores.flatMap(c => c.products.map(product => {
       const {quantity, physical} = available(product);
@@ -479,6 +484,14 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             if (p.revision !== c.revision) throw new DemoError(409, "Ürün kaydı başka bir oturumda değişti. Güncel satış fiyatını kontrol edip yeniden onaylayın.");
             if (p.price === c.total) throw new DemoError(409, "Satış fiyatı zaten piyasa fiyatına eşit.");
             Object.assign(p, {price: c.total, revision: revision = newId()});
+          } else if (c.action === "set-tolerance" || c.action === "reset-tolerance") {
+            // Üretimdeki `setPriceTolerance` / `resetPriceTolerance` kuralı: tolerans revizyonu; fiyat ve stok değişmez.
+            const p = s.physical.find(x => x.id === c.id);
+            if (!p) throw new DemoError(404, "Fiziki ürün bulunamadı.");
+            const conflict = "Tolerans başka bir oturumda değişti. Güncel aralığı kontrol edip yeniden kaydedin.";
+            if ((p.tolerance?.revision ?? null) !== c.revision) throw new DemoError(409, conflict);
+            if (c.action === "reset-tolerance") { revision = c.revision; p.tolerance = null; }
+            else p.tolerance = {lowerBp: c.lowerBp, upperBp: c.upperBp, revision: revision = newId()};
           } else if (c.action === "import-stock") {
             imported = importStock(c.rows);
             // Üretimde en az bir satır yazılınca SKU eşitlemesi tetiklenir; demoda örnek ilanlar hemen eşitlenir.

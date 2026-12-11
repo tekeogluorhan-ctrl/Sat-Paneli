@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { addDirectProduct, addDirectStock, countPhysicalStock, importStockRows, matchMarketPrice, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
+import { addDirectProduct, addDirectStock, countPhysicalStock, importStockRows, matchMarketPrice, resetPriceTolerance, setPriceTolerance, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
 import type { ImportResult } from "@/lib/commerce/stock-import";
 import { directCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
@@ -44,10 +44,13 @@ export async function POST(request:Request) {
     else if(input.action==="set-price")revision=await setDirectProductPrice(owner,input.id,input.revision,input.price);
     else if(input.action==="match-market")revision=await matchMarketPrice(owner,input.id,input.revision,input.total,input.check);
     else if(input.action==="import-stock")imported=await importStockRows(owner,input.rows);
+    // Tolerans (#102): yalnız gözden geçirme aralığı; fiyat, stok ve senkron değişmez.
+    else if(input.action==="set-tolerance")revision=await setPriceTolerance(owner,input.id,input.revision,input.lowerBp,input.upperBp);
+    else if(input.action==="reset-tolerance")revision=await resetPriceTolerance(owner,input.id,input.revision);
     else await addDirectProduct(owner,input);
     // Maliyet, tedarik ve satış fiyatı güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.
     // Excel sayımı (#100) yalnız en az bir satır yazıldıysa bağlı ilanları mevcut SKU eşitleme akışına alır.
-    const priceOnly=input.action==="set-cost"||input.action==="set-replacement"||input.action==="set-lead-time"||input.action==="set-price"||input.action==="match-market";
+    const priceOnly=input.action==="set-cost"||input.action==="set-replacement"||input.action==="set-lead-time"||input.action==="set-price"||input.action==="match-market"||input.action==="set-tolerance"||input.action==="reset-tolerance";
     if(input.action==="import-stock"?imported!.some(r=>(r.status==="counted"||r.status==="created")&&!r.repeated):!priceOnly)triggerStockSync(owner);
     return json({panel:await readDirectPanel(owner),saleId,revision,imported});
   }catch(e){

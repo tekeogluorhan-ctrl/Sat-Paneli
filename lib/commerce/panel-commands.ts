@@ -6,7 +6,7 @@ import { importChunk } from "./stock-import";
 import { expenseCategoryIds, monthPattern } from "./expenses";
 import { maxPayoutDays } from "./payout";
 import { channelIds, salesChannelIds, startOfDay } from "./model";
-import { maxMoney, maxUnits } from "./profit";
+import { maxLowerBp, maxMoney, maxUnits, maxUpperBp } from "./profit";
 
 // ── Mağaza bağlantıları (`/api/channels`) ─────────────────────────────────────────────────────────────────────
 export const channelCommand = z.object({action:z.enum(["connect","sync","disconnect"]),channel:z.enum(channelIds),values:z.unknown().optional(),
@@ -31,6 +31,10 @@ export const directCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("set-lead-time"),id:uuid,revision:uuid,leadDays:z.number().int().min(1).max(180).nullable()}).strict(),
   // Satış fiyatım (#98): KDV dahil TRY kuruş; adet, stok senkronu, ilan fiyatı ve eski satışlar değişmez.
   z.object({action:z.literal("set-price"),id:uuid,revision:uuid,price:directAmount}).strict(),
+  // Tolerans aralığı (#102): baz puan; alt 0–%100, üst 0–%1.000 (iki ondalık = tam baz puan).
+  z.object({action:z.literal("set-tolerance"),id:uuid,revision:uuid.nullable(),lowerBp:z.number().int().min(0).max(maxLowerBp),
+    upperBp:z.number().int().min(0).max(maxUpperBp)}).strict(),
+  z.object({action:z.literal("reset-tolerance"),id:uuid,revision:uuid}).strict(),
   // Piyasa fiyatına eşitle (#100): onaylanan tutar sunucuda kayıtlı son kontrolle karşılaştırılır.
   z.object({action:z.literal("match-market"),id:uuid,revision:uuid,total:directAmount.min(1),check:z.number().int().nonnegative().safe()}).strict(),
   // Excel'den stok yükleme (#100): satır numarası dosyadaki satırdır; aynı parçada SKU, kart ve satır tekrarlanmaz.

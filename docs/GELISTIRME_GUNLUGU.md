@@ -963,3 +963,27 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: Değişiklik yok.
 - Doğrulama: Birim testleri, gerçek `SalePrices` bileşeniyle yerel Chromium düzeneği (iki akış; önceki head'de başarısız, yeni head'de geçti) ve esbuild derlemeli demo e2e 563/563.
 - Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı.
+
+## 2026-12-11 · #102 Satış fiyatlarında piyasa farkı ve ürün bazlı tolerans · PR #103 · Yazan: Claude
+- Ne değişti:
+  - Satış fiyatları satırında piyasa toplamının altında fark (₺ ve %, yönlü), etkin aralık ve aralık dışında yüksek kontrastlı "Fiyatı gözden geçir".
+  - Kart bazlı "Toleransı düzenle" (alt/üst ayrı; varsayılan −%5 / +%5; sınırlar dahil; Varsayılana dön yalnız o kart).
+  - "Sadece tolerans dışındakiler (N)" filtresi aramaya uyan tüm sayfalar üzerinden.
+  - Hesap `priceGap`, `priceReview`, `parsePercentBp` (`lib/commerce/profit.ts`); kalıcılık `price_tolerances`; komutlar `set-tolerance` / `reset-tolerance`; demo bellekte aynı kurallar.
+- Mimari kararlar: `MIMARI.md` → "Satış fiyatlarında piyasa farkı ve ürün bazlı tolerans (#102)".
+- Şema: `drizzle/0016_price_tolerances.sql` (yeni tablo). drizzle-kit kurulamadığı için SQL ve `0016_snapshot.json` elle üretildi; `npm run db:generate` ile fark çıkmadığı doğrulanmalı.
+- Dikkat / açık kalan:
+  - Canlı D1'e 0016 uygulanmalı (operatör).
+  - npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı. Birim testleri ve esbuild derlemeli demo e2e (587/587) geçti; yeni SQL migration'lı SQLite'ta elle doğrulandı.
+
+## 2026-12-11 · #102 inceleme düzeltmesi (4887172241) · PR #103 · Yazan: Claude
+- Ne değişti:
+  - Tolerans penceresinin taslağı açılış anındaki özel ayara ve tolerans revizyonuna bağlı. Kart revizyonu ayrı kalır.
+  - Kaydet ve Varsayılana dön komutu `toleranceAction` ile bu revizyondan üretilir. Ayar o zamandan beri değiştiyse (oluşturuldu, güncellendi, silindi) eylem engellenir; kartın yeni revizyonuna kendiliğinden geçmez.
+  - Arka plan okuması başka oturumun ayarını getirirse pencere güncel ayarı gösterir, iki eylemi kapatır. "Güncel ayarı yükle" ile taslak açıkça güncel ayara taşınır, ardından kaydedilebilir.
+- Şema: Değişiklik yok.
+- Doğrulama:
+  - Birim testleri: Kaydet/Varsayılana dön yarışı ve "özel ayar yokken başka oturum oluşturur" senaryosu.
+  - Gerçek `SalePrices` bileşeniyle yerel Chromium düzeneği: önceki head'de başarısız, yeni head'de geçti.
+  - Esbuild derlemeli demo e2e: 587/587.
+- Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı.
