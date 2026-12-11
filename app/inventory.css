@@ -803,3 +803,5 @@
   .price-review { max-width: none; width: 100%; }
   .price-toolbar .price-outside { flex: 1 1 100%; justify-content: center; }
 }
+.tolerance-stale { flex-wrap: wrap; margin: 8px 0 0; }
+.tolerance-stale span { flex: 1 1 220px; }

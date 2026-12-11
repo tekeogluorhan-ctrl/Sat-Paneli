@@ -1,7 +1,7 @@
 // #102 Satış fiyatlarında piyasa farkı ve ürün bazlı tolerans aralığı.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardReview, cardTolerance, gapText } from "../app/sale-prices";
+import { cardReview, cardTolerance, gapText, toleranceAction } from "../app/sale-prices";
 import { createDemoBackend } from "../demo/demo-backend";
 import { directCommand } from "../lib/commerce/panel-commands";
 import {
@@ -95,4 +95,59 @@ test("statik demo: tolerans dışı sayısı tüm kartlarda; fiyat ve tolerans d
   assert.equal(outside().length, n);
   await b.client.direct.save({action: "set-tolerance", id: mt.id, revision: null, lowerBp: 500, upperBp: 2500});
   assert.equal(outside().length, n - 1);
+});
+
+// İnceleme 4887172241: taslak açılış revizyonuna bağlı; arka planda gelen başka oturum ayarı kendiliğinden kullanılmaz.
+test("tolerans penceresi: açık pencere → başka oturum kaydeder → arka plan okuması → eski Kaydet ve Varsayılana dön engellenir", async () => {
+  const start = Date.UTC(2026, 11, 11, 9);
+  const b = createDemoBackend(start, () => start);
+  const card = () => b.peek().panel.products.find(p => p.sku === "MT-132")!;
+  const first = await b.client.direct.save({action: "set-tolerance", id: card().id, revision: null, lowerBp: 300, upperBp: 800});
+  assert.equal(first.ok, true);
+  const opened = card().tolerance!;                                   // pencere −%3/+%8, r1 ile açılır
+  const cardRevision = card().revision;
+  // Kullanıcı alt sınırı %2 yaparken başka oturum −%4/+%10 kaydeder; panel arka planda okur.
+  const other = await b.client.direct.save({action: "set-tolerance", id: card().id, revision: opened.revision, lowerBp: 400, upperBp: 1000});
+  assert.equal(other.ok, true);
+  const current = card().tolerance!;
+  assert.notEqual(current.revision, opened.revision);
+  assert.equal(card().revision, cardRevision, "tolerans kart revizyonunu değiştirmez");
+  const save = toleranceAction(opened, current, card().id, {kind: "save", lowerBp: 200, upperBp: 800});
+  const reset = toleranceAction(opened, current, card().id, {kind: "reset"});
+  assert.ok("blocked" in save && "blocked" in reset, "iki eylem de yeni revizyona kendiliğinden geçmez");
+  // Açılış revizyonuyla gönderilse de sunucu (demo) 409 verir; diğer oturumun ayarı korunur.
+  assert.equal((await b.client.direct.save({action: "set-tolerance", id: card().id, revision: opened.revision, lowerBp: 200, upperBp: 800})).status, 409);
+  assert.equal((await b.client.direct.save({action: "reset-tolerance", id: card().id, revision: opened.revision})).status, 409);
+  assert.deepEqual([card().tolerance!.lowerBp, card().tolerance!.upperBp], [400, 1000]);
+  // Kullanıcı güncel ayarı açıkça yükleyince (taban = güncel) kaydedebilir ya da varsayılana dönebilir.
+  const loaded = card().tolerance!;
+  const after = toleranceAction(loaded, card().tolerance!, card().id, {kind: "save", lowerBp: 200, upperBp: 1000});
+  assert.ok(!("blocked" in after));
+  assert.equal((await b.client.direct.save(after)).ok, true);
+  assert.deepEqual([card().tolerance!.lowerBp, card().tolerance!.upperBp], [200, 1000]);
+  const resetNow = toleranceAction(card().tolerance!, card().tolerance!, card().id, {kind: "reset"});
+  assert.equal((await b.client.direct.save(resetNow as never)).ok, true);
+  assert.equal(card().tolerance, null);
+});
+
+test("tolerans penceresi: açılışta özel ayar yokken başka oturum özel aralık oluşturur; kullanıcı güncel ayarı gördükten sonra kaydeder", async () => {
+  const start = Date.UTC(2026, 11, 11, 9);
+  const b = createDemoBackend(start, () => start);
+  const card = () => b.peek().panel.products.find(p => p.sku === "EV-104")!;
+  const opened = card().tolerance ?? null;                            // varsayılan, revizyon yok
+  assert.equal(opened, null);
+  assert.equal((await b.client.direct.save({action: "set-tolerance", id: card().id, revision: null, lowerBp: 400, upperBp: 1000})).ok, true);
+  const current = card().tolerance!;
+  const blocked = toleranceAction(opened, current, card().id, {kind: "save", lowerBp: 300, upperBp: 800});
+  assert.ok("blocked" in blocked, "özel ayar yokken açılan taslak yeni özel ayarın üstüne yazmaz");
+  assert.ok("blocked" in toleranceAction(null, null, card().id, {kind: "reset"}), "özel ayar yokken varsayılana dön yok");
+  assert.equal((await b.client.direct.save({action: "set-tolerance", id: card().id, revision: null, lowerBp: 300, upperBp: 800})).status, 409);
+  const reviewed = toleranceAction(current, card().tolerance!, card().id, {kind: "save", lowerBp: 300, upperBp: 800});
+  assert.deepEqual(reviewed, {action: "set-tolerance", id: card().id, revision: current.revision, lowerBp: 300, upperBp: 800});
+  assert.equal((await b.client.direct.save(reviewed as never)).ok, true);
+  assert.deepEqual([card().tolerance!.lowerBp, card().tolerance!.upperBp], [300, 800]);
+  // Tersi: açılışta özel ayar varken başka oturum varsayılana döner; eski taslak da engellenir.
+  const before = card().tolerance!;
+  assert.equal((await b.client.direct.save({action: "reset-tolerance", id: card().id, revision: before.revision})).ok, true);
+  assert.ok("blocked" in toleranceAction(before, null, card().id, {kind: "save", lowerBp: 100, upperBp: 100}));
 });

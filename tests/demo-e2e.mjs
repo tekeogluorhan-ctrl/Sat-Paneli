@@ -1552,7 +1552,7 @@ async function run(label, options) {
   await page.keyboard.press("Enter");
   const tolDialog = page.locator("dialog.tolerance-dialog");
   await tolDialog.waitFor();
-  log(/Etkin aralık: −%5 \/ \+%5 \(varsayılan\)/.test(await text(tolDialog)), tag + "#102 pencerede etkin aralık varsayılan");
+  log(/Düzenlenen aralık: −%5 \/ \+%5 \(varsayılan\)/.test(await text(tolDialog)), tag + "#102 pencerede düzenlenen aralık varsayılan");
   await tolDialog.getByRole("textbox", {name: "Üst tolerans (%)"}).focus();
   await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type("8");
   log(/Yeni aralık ₺418,65–₺475,93/.test(await text(tolDialog)), tag + "#102 yeni aralık önizlemesi " + (await text(tolDialog.locator(".tolerance-current"))));

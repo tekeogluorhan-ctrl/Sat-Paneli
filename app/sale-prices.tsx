@@ -138,15 +138,39 @@ function PriceGapLine({card, check, onEdit}: {card: DirectProduct; check: Market
   </div>;
 }
 
-/** Tolerans penceresi (#102): alt ve üst yüzde ayrı; tam sınırlar dahil. Varsayılana dön yalnız bu kartı etkiler. */
+/** Kartın özel tolerans kaydı (null: özel ayar yok); taslağın dayandığı ayar ve revizyonu. Kart revizyonundan ayrıdır. */
+export type ToleranceBase = DirectProduct["tolerance"] | null;
+/**
+ * Tolerans penceresinin eylemi (#102 inceleme 4887172241). Komut, pencerenin açıldığı (veya kullanıcının güncel ayarı açıkça
+ * yüklediği) andaki tolerans revizyonunu kullanır; kartın o anki revizyonuna kendiliğinden geçmez. Ayar o zamandan beri
+ * başka bir işlemde değiştiyse (oluşturuldu, güncellendi veya silindi) eylem engellenir ve güncel ayar gösterilmelidir.
+ */
+export function toleranceAction(base: ToleranceBase, current: ToleranceBase, id: string, action: {kind: "save"; lowerBp: number; upperBp: number} | {kind: "reset"}):
+  PriceCommand | {blocked: string} {
+  if ((base?.revision ?? null) !== (current?.revision ?? null))
+    return {blocked: "Bu ürünün toleransı pencere açıldıktan sonra başka bir işlemde değişti. Güncel ayarı yükleyip gözden geçirin."};
+  if (action.kind === "reset") return base ? {action: "reset-tolerance", id, revision: base.revision} : {blocked: "Bu üründe özel tolerans yok."};
+  return {action: "set-tolerance", id, revision: base?.revision ?? null, lowerBp: action.lowerBp, upperBp: action.upperBp};
+}
+
+/**
+ * Tolerans penceresi (#102): alt ve üst yüzde ayrı; tam sınırlar dahil. Varsayılana dön yalnız bu kartı etkiler. Taslak,
+ * açılış anındaki ayara ve revizyona bağlıdır; arka plan okuması başka oturumun ayarını getirirse fark gösterilir, Kaydet
+ * ve Varsayılana dön kapanır, kullanıcı "Güncel ayarı yükle" ile taslağı güncel ayara açıkça taşır.
+ */
 function ToleranceDialog({card, check, save, close}: {card: DirectProduct; check: MarketCheck | undefined; save: SavePrice; close: () => void}) {
-  const start = cardTolerance(card), text = (bp: number) => (bp / 100).toLocaleString("tr-TR", {maximumFractionDigits: 2, useGrouping: false});
+  const text = (bp: number) => (bp / 100).toLocaleString("tr-TR", {maximumFractionDigits: 2, useGrouping: false});
+  const [base, setBase] = useState<ToleranceBase>(card.tolerance ?? null);
+  const start = base ? {lowerBp: base.lowerBp, upperBp: base.upperBp} : defaultTolerance;
   const [lower, setLower] = useState(text(start.lowerBp)), [upper, setUpper] = useState(text(start.upperBp));
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
+  const current: ToleranceBase = card.tolerance ?? null;
+  const stale = (base?.revision ?? null) !== (current?.revision ?? null);
   const lowerBp = parsePercentBp(lower, maxLowerBp), upperBp = parsePercentBp(upper, maxUpperBp);
   const market = check?.status === "found" && check.total !== null && check.total > 0 ? check.total : null;
   const preview = market !== null && lowerBp !== null && upperBp !== null ? toleranceRange(market, {lowerBp, upperBp}) : null;
-  async function run(command: PriceCommand) {
+  async function run(command: PriceCommand | {blocked: string}) {
+    if ("blocked" in command) { setProblem(command.blocked); return; }
     setBusy(true); setProblem("");
     try { await save(command); close(); }
     catch (e) { setProblem(e instanceof Error ? e.message : "Tolerans kaydedilemedi."); }
@@ -156,8 +180,14 @@ function ToleranceDialog({card, check, save, close}: {card: DirectProduct; check
     e.preventDefault();
     if (busy) return;
     if (lowerBp === null || upperBp === null) { setProblem("Alt tolerans 0–100, üst tolerans 0–1000 arasında, en çok iki ondalıklı yüzde olmalı (ör. 3 veya 7,5)."); return; }
-    void run({action: "set-tolerance", id: card.id, revision: card.tolerance?.revision ?? null, lowerBp, upperBp});
+    void run(toleranceAction(base, current, card.id, {kind: "save", lowerBp, upperBp}));
   }
+  /** Güncel ayarı taslağa açıkça yükler; taslak bundan sonra bu revizyona dayanır. */
+  function loadCurrent() {
+    const t = current ? {lowerBp: current.lowerBp, upperBp: current.upperBp} : defaultTolerance;
+    setBase(current); setLower(text(t.lowerBp)); setUpper(text(t.upperBp)); setProblem("");
+  }
+  const currentText = (current ? toleranceText(current) + " (özel)" : toleranceText(defaultTolerance) + " (varsayılan)");
   return <Dialog title="Toleransı düzenle" onClose={close} freeze={busy} className="tolerance-dialog">
     <p className="dialog-help">{card.name} <span className="mono">· {card.sku}</span></p>
     <form onSubmit={submit}>
@@ -169,13 +199,17 @@ function ToleranceDialog({card, check, save, close}: {card: DirectProduct; check
             aria-invalid={upperBp === null || undefined} aria-describedby="tolerance-help"/></label>
         </div>
         <p id="tolerance-help" className="direct-help">Piyasa fiyatının altında ve üstünde kabul edilen oran; tam sınırlar dahil. Virgül ve nokta eşdeğer, en çok iki ondalık. Özel ayar yoksa −%5 / +%5 geçerlidir. Satış fiyatı değişmez.</p>
-        <p className="tolerance-current" role="status">Etkin aralık: {toleranceText(start)} {card.tolerance ? "(özel)" : "(varsayılan)"}
+        <p className="tolerance-current" role="status">Düzenlenen aralık: {toleranceText(start)} {base ? "(özel)" : "(varsayılan)"}
           {preview && <> · Yeni aralık {money(preview.min, "TRY")}–{money(preview.max, "TRY")} (piyasa {money(market!, "TRY")})</>}</p>
+        {stale && <div className="notice warning tolerance-stale" role="alert"><CircleAlert size={16} aria-hidden="true"/>
+          <span>Bu ürünün toleransı pencere açıldıktan sonra başka bir işlemde değişti. Güncel ayar: <b>{currentText}</b>. Taslağınız kaydedilmedi; güncel ayarı yükleyip gözden geçirin.</span>
+          <button type="button" className="btn subtle" onClick={loadCurrent}>Güncel ayarı yükle</button></div>}
         {problem && <p className="inline-error" role="alert">{problem}</p>}
         <div className="dialog-actions">
-          {card.tolerance && <button type="button" className="btn subtle tolerance-reset" onClick={() => void run({action: "reset-tolerance", id: card.id, revision: card.tolerance!.revision})}>Varsayılana dön</button>}
+          {base && <button type="button" className="btn subtle tolerance-reset" disabled={stale}
+            onClick={() => void run(toleranceAction(base, current, card.id, {kind: "reset"}))}>Varsayılana dön</button>}
           <button type="button" className="btn subtle" onClick={close}>Vazgeç</button>
-          <button type="submit" className="btn primary">{busy ? "Kaydediliyor…" : "Kaydet"}</button>
+          <button type="submit" className="btn primary" disabled={stale}>{busy ? "Kaydediliyor…" : "Kaydet"}</button>
         </div>
       </fieldset>
     </form>
