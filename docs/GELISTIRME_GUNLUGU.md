@@ -955,3 +955,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - 409 sonrası özet (4886598620): `refreshed` kümesi yerine istek damgalı `CheckBook` (`mergeRead`, `mergeRow`). Her okuma ve satır yenilemesi başlarken damga alır; kartın özeti yalnız onu getiren istekten sonra başlamış yanıtla değişir. Açılışta geciken GET yeni satır sonucunu ezmez; çakışmadan sonra başlayan GET, kart tekli veya toplu yenilenmiş olsa da güncel özeti getirir. Doğrulanmış teklif kalmadıysa eşitleme kapanır.
 - Şema: Değişiklik yok (kontrol kimliği mevcut `started_at`).
 - Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı. Yeni SQL migration'lı SQLite'ta elle doğrulandı. Demo e2e esbuild derlemesiyle 563/563.
+
+## 2026-12-11 · #100 inceleme düzeltmesi, 2. tur (2 bulgu) · PR #101 · Yazan: Claude
+- Ne değişti:
+  - Özet sırası (4886739197): `CheckBook` önce sunucu kaydının kimliğine (`checkRevision`) bakar. Daha yeni kayıt, onu getiren istek ne zaman başlamış olursa olsun uygulanır; eski kayıt yeniyi ezmez. İstek başlangıç damgası yalnız kimliği olmayan özette kullanılır. B'nin toplu POST'u sürerken başka karttaki 409 sonrası GET'in okuduğu eski ₺730, POST'un ₺750'lik yeni kaydını artık ezmez.
+  - Eşitleme penceresi (4886739201): `matchGate`. Kartın tekli veya toplu piyasa sorgusu sürerken Onayla kapalıdır ("Kontrol sürüyor…"). `submit` ve `confirmMatch` sorgu sürerken kayıt göndermez. Sonuç gelince yeni teklif gösterilir; değişen kontrol için yeniden onay istenir.
+- Şema: Değişiklik yok.
+- Doğrulama: Birim testleri, gerçek `SalePrices` bileşeniyle yerel Chromium düzeneği (iki akış; önceki head'de başarısız, yeni head'de geçti) ve esbuild derlemeli demo e2e 563/563.
+- Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı.
