@@ -947,3 +947,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Canlı D1'e migration 0015 uygulanmalı (operatör). Uygulanmadan yeni kod `offers` sütununa yazamaz.
   - Bu oturumda npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve vite derlemeli `npm run test:demo-e2e` çalıştırılamadı. Birim testleri paylaşılan paketlerle (`drizzle-orm` hariç) çalıştı; demo e2e esbuild derlemesiyle yerelde 563/563 geçti (ayrıntı PR'da).
   - Gerçek SerpApi ve gerçek mağaza eşitlemesiyle canlı doğrulama yapılmadı.
+
+## 2026-12-11 · #100 inceleme düzeltmesi (3 bulgu) · PR #101 · Yazan: Claude
+- Ne değişti:
+  - Barkod çakışması (4886598593): Excel'den yeni kart tek `INSERT … SELECT … WHERE barkod boş OR NOT EXISTS (aynı sahipte aynı barkod)` ile açılır. Önizlemeden sonra barkod başka SKU'ya bağlandıysa kart açılmaz, satır "Barkod … (SKU X) kullanılmaya başlandı" çakışmasıyla döner. Aynı planın tekrarı başarılı satırı `repeated` döndürür. Başka kullanıcının barkodu engel değildir. Demo aynı kuralla çalışır.
+  - Kontrol kimliği (4886598605): `MarketCheck.checkRevision` = `market_checks.started_at` (her yazmada kesin artar). `match-market` artık `check` alanı ister; UPDATE kart revizyonu, kontrol kimliği ve toplamı birlikte denetler. Aynı toplamlı yeni teklif (A ₺735 ücretsiz → B ₺715 + ₺20) eski onaya 409 verir; pencere "Piyasa kontrolü yenilendi" uyarısıyla yeniden onay ister.
+  - 409 sonrası özet (4886598620): `refreshed` kümesi yerine istek damgalı `CheckBook` (`mergeRead`, `mergeRow`). Her okuma ve satır yenilemesi başlarken damga alır; kartın özeti yalnız onu getiren istekten sonra başlamış yanıtla değişir. Açılışta geciken GET yeni satır sonucunu ezmez; çakışmadan sonra başlayan GET, kart tekli veya toplu yenilenmiş olsa da güncel özeti getirir. Doğrulanmış teklif kalmadıysa eşitleme kapanır.
+- Şema: Değişiklik yok (kontrol kimliği mevcut `started_at`).
+- Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı. Yeni SQL migration'lı SQLite'ta elle doğrulandı. Demo e2e esbuild derlemesiyle 563/563.
