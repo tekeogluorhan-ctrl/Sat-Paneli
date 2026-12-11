@@ -346,8 +346,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     const card = productId ? s.physical.find(p => p.id === productId) : undefined;
     const target = card && ownCardQuery(card, query) ? card : undefined;
     const text = exampleText(query);
+    // Fiyatı olmayan kayıt (ör. Excel'den yeni açılmış ₺0,00 kart, #100) örnek teklif üretmez.
     const product = text ? channels().flatMap(c => c.products).concat(panel().products)
-      .find(p => exampleText(p.name) === text || !!p.barcode && p.barcode === text) : undefined;
+      .find(p => (p.price ?? 0) > 0 && (exampleText(p.name) === text || !!p.barcode && p.barcode === text)) : undefined;
     const result = product ? exampleMarket({...product, example: true, priceBasis: "net"} as Product, clock()) : null;
     if (!result) return {ok: false, reply: {error: "Bu arama için örnek teklif yok. Örnek katalogdaki bir ürünün adını veya barkodunu arayın.", code: "no_example",
       ...(target ? {check: structuredClone(s.marketChecks.get(target.id) ?? null)} : {})}};

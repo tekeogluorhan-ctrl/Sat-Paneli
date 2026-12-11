@@ -762,7 +762,7 @@
 .offer-list li { padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: #fff; display: grid; gap: 4px; }
 .offer-list li:first-child { border-color: #b9a9f3; }
 .offer-seller { font-weight: 600; overflow-wrap: anywhere; }
-.offer-list dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0; }
+.offer-list dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 4px 10px; margin: 0; }
 .offer-list dt { color: var(--muted); font-size: .72rem; }
 .offer-list dd { margin: 0; white-space: nowrap; }
 .offer-list a { display: inline-flex; align-items: center; gap: 3px; justify-self: start; }

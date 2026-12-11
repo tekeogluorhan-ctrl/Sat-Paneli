@@ -184,8 +184,32 @@ function MatchDialog({card, check, close, confirm}: {card: DirectProduct; check:
 }
 
 /** Toplu yenileme (#100) durumu. Sayılar bu çalıştırmanın satırlarıdır; `failed` satırları önceki sonucunu korur. */
-type Bulk = {status: "confirm"; total: number} | {status: "running" | "done" | "stopped"; total: number; checked: number; found: number; none: number;
+type BulkState = {status: "running" | "done" | "stopped"; total: number; checked: number; found: number; none: number;
   failed: {id: string; name: string; error: string}[]; skipped: number; message: string};
+type Bulk = {status: "confirm"; total: number} | BulkState;
+
+/**
+ * Toplu yenileme döngüsü (#100): kartlar sırayla, birer birer; satış fiyatına yazmaz. Kota, yapılandırma veya oturum
+ * hatasında (`stop`) ya da kullanıcı durdurunca kalan kartlar "sorgulanmadı" sayılır. Başarısız satır önceki sonucunu korur.
+ */
+export async function bulkRefresh<C extends Pick<DirectProduct, "id" | "name">>(cards: C[], refresh: (card: C) => Promise<RefreshOutcome>,
+  stopped: () => boolean, progress: (state: BulkState) => void): Promise<BulkState> {
+  let state: BulkState = {status: "running", total: cards.length, checked: 0, found: 0, none: 0, failed: [], skipped: 0, message: ""};
+  for (let i = 0; i < cards.length; i++) {
+    const rest = cards.length - i;
+    if (stopped()) { state = {...state, skipped: rest, message: "Durduruldu; kalan " + countText(rest) + " ürün sorgulanmadı."}; break; }
+    const card = cards[i], outcome = await refresh(card);
+    if (outcome.kind === "stop") {
+      state = {...state, checked: state.checked + 1, failed: [...state.failed, {id: card.id, name: card.name, error: outcome.error}],
+        skipped: rest - 1, message: outcome.error + " Kalan " + countText(rest - 1) + " ürün sorgulanmadı."};
+      break;
+    }
+    state = {...state, checked: state.checked + 1, found: state.found + (outcome.kind === "found" ? 1 : 0), none: state.none + (outcome.kind === "none" ? 1 : 0),
+      failed: outcome.kind === "failed" ? [...state.failed, {id: card.id, name: card.name, error: outcome.error ?? ""}] : state.failed};
+    progress(state);
+  }
+  return {...state, status: state.message ? "stopped" : "done"};
+}
 
 function BulkPanel({bulk, start, cancel, stop}: {bulk: Bulk; start: () => void; cancel: () => void; stop: () => void}) {
   if (bulk.status === "confirm") return <div className="bulk-refresh" role="group" aria-label="Tümünü yenile onayı">
@@ -280,23 +304,10 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
     if (bulkRun.current) return;
     const run = {stop: false};
     bulkRun.current = run;
-    const list = [...cards];
-    let state = {status: "running" as const, total: list.length, checked: 0, found: 0, none: 0, failed: [] as {id: string; name: string; error: string}[], skipped: 0, message: ""};
-    setBulk(state);
-    for (let i = 0; i < list.length; i++) {
-      if (run.stop) { state = {...state, skipped: list.length - i, message: state.message || "Durduruldu; kalan " + countText(list.length - i) + " ürün sorgulanmadı."}; break; }
-      const outcome = await refreshRow(list[i]);
-      if (outcome.kind === "stop") {
-        state = {...state, checked: state.checked + 1, failed: [...state.failed, {id: list[i].id, name: list[i].name, error: outcome.error}],
-          skipped: list.length - i - 1, message: outcome.error + " Kalan " + countText(list.length - i - 1) + " ürün sorgulanmadı."};
-        break;
-      }
-      state = {...state, checked: state.checked + 1, found: state.found + (outcome.kind === "found" ? 1 : 0), none: state.none + (outcome.kind === "none" ? 1 : 0),
-        failed: outcome.kind === "failed" ? [...state.failed, {id: list[i].id, name: list[i].name, error: outcome.error ?? ""}] : state.failed};
-      if (live.current) setBulk(state);
-    }
+    setBulk({status: "running", total: cards.length, checked: 0, found: 0, none: 0, failed: [], skipped: 0, message: ""});
+    const result = await bulkRefresh([...cards], refreshRow, () => run.stop, state => { if (live.current) setBulk(state); });
     bulkRun.current = null;
-    if (live.current) setBulk({...state, status: state.skipped || state.message ? "stopped" : "done"});
+    if (live.current) setBulk(result);
   }
 
   async function confirmMatch(card: DirectProduct, approved: {total: number; revision: string}) {
