@@ -6,19 +6,25 @@
 // eşitle" (#100) kayıtlı son kontrolün doğrulanmış en düşük toplamını kullanıcı onayıyla kartın satış fiyatı yapar; sunucu
 // tutarı kayıtlı kontrolle yeniden denetler. Tutarlar sunucuda hesaplanır.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ChevronDown, CircleAlert, CircleDollarSign, ExternalLink, Info, ListChecks, RefreshCw, Tags, X } from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, ChevronDown, CircleAlert, CircleDollarSign, ExternalLink, Info, ListChecks, RefreshCw, SlidersHorizontal, Tags, X } from "lucide-react";
 import type { DirectProduct } from "@/lib/commerce/direct-sale";
 import { minor } from "@/lib/commerce/management";
 import { safeLink } from "@/lib/commerce/market";
 import { countText, dateTime, type Product } from "@/lib/commerce/model";
-import { money, parseMinor, type MarketCheck, type MarketOfferLine } from "@/lib/commerce/profit";
+import {
+  defaultTolerance, maxLowerBp, maxUpperBp, money, parseMinor, parsePercentBp, percentText, priceGap, priceReview, toleranceRange, toleranceText,
+  type MarketCheck, type MarketOfferLine, type PriceGap, type PriceTolerance,
+} from "@/lib/commerce/profit";
 import { Pagination, SearchBox } from "./list-controls";
 import type { MarketClient } from "./market-client";
 import { Dialog } from "./panel-ui";
 
 export type PriceCommand = {action: "set-price"; id: string; revision: string; price: number} |
   /** #100: kayıtlı son kontrolün doğrulanmış en düşük kargo dahil toplamı (kuruş); sunucu yeniden denetler. */
-  {action: "match-market"; id: string; revision: string; total: number; check: number};
+  {action: "match-market"; id: string; revision: string; total: number; check: number} |
+  /** #102: kartın özel tolerans aralığı (baz puan); `revision` mevcut özel ayarın revizyonu ya da null. Fiyata yazmaz. */
+  {action: "set-tolerance"; id: string; revision: string | null; lowerBp: number; upperBp: number} |
+  {action: "reset-tolerance"; id: string; revision: string};
 /** Fiyatı kaydeder ve bu yazmanın revizyonunu döner; başka oturumda değişen kartta veya değişen teklifte (409) hata atar. */
 export type SavePrice = (command: PriceCommand) => Promise<string>;
 
@@ -96,6 +102,86 @@ export function matchGate({approved, total, check, revision, checking}: {approve
 /** Teklif detayı bağlantısı: yalnız güvenli https bağlantısı gösterilir. */
 export const offerHref = (link: string | null) => link ? safeLink(link) : null;
 
+/** Kartın etkin toleransı (#102): özel ayar yoksa −%5 / +%5. */
+export const cardTolerance = (card: Pick<DirectProduct, "tolerance">): PriceTolerance =>
+  card.tolerance ? {lowerBp: card.tolerance.lowerBp, upperBp: card.tolerance.upperBp} : defaultTolerance;
+/** Kayıtlı satış fiyatı (geçici giriş değil) ile piyasa özeti farkı ve gözden geçirme durumu (#102). */
+export function cardReview(card: Pick<DirectProduct, "price" | "tolerance">, check: MarketCheck | undefined) {
+  const gap = priceGap(minor(card.price), check), tolerance = cardTolerance(card);
+  return {gap, tolerance, review: priceReview(gap, tolerance)};
+}
+/** Fark metni: "₺24,32 · %5,52 üstünde". */
+export function gapText(gap: PriceGap): string {
+  if (gap.status === "no-price") return "Satış fiyatı girilmemiş; fark hesaplanmadı";
+  if (gap.status === "no-offer") return "Karşılaştırılabilir teklif yok; fark hesaplanmadı";
+  if (gap.status === "equal") return "Piyasa fiyatıyla eşit";
+  return money(gap.diff, "TRY") + " · " + percentText(gap.pctBp) + (gap.status === "above" ? " üstünde" : " altında");
+}
+
+/** Fark, etkin aralık ve gözden geçirme uyarısı (#102): piyasa toplamının hemen altında, detay açmadan görünür. */
+function PriceGapLine({card, check, onEdit}: {card: DirectProduct; check: MarketCheck | undefined; onEdit: () => void}) {
+  const {gap, tolerance, review} = cardReview(card, check);
+  const range = gap.status === "above" || gap.status === "below" || gap.status === "equal" ? toleranceRange(gap.market, tolerance) : null;
+  return <div className="price-gap" data-gap={gap.status} data-review={review}>
+    <span className="price-gap-value">
+      {gap.status === "above" ? <ArrowUpRight size={14} aria-hidden="true"/> : gap.status === "below" ? <ArrowDownRight size={14} aria-hidden="true"/> : null}
+      <span><span className="sr-only">Satış fiyatım piyasa fiyatına göre: </span>{gapText(gap)}</span>
+    </span>
+    <small className="price-range">Aralık {toleranceText(tolerance)} {card.tolerance ? "(özel)" : "(varsayılan)"}
+      {range && <> · {money(range.min, "TRY")}–{money(range.max, "TRY")}</>}</small>
+    {(review === "above" || review === "below") && <p className="price-review" role="note">
+      <AlertTriangle size={14} aria-hidden="true"/><span><b>Fiyatı gözden geçir:</b> {review === "above"
+        ? "satış fiyatı piyasa fiyatının üst sınırının (+" + percentText(tolerance.upperBp) + ") üstünde"
+        : "satış fiyatı piyasa fiyatının alt sınırının (−" + percentText(tolerance.lowerBp) + ") altında"}</span></p>}
+    <button type="button" className="text-btn price-tolerance-edit" onClick={onEdit} aria-label={card.name + " için toleransı düzenle"}>
+      <SlidersHorizontal size={13} aria-hidden="true"/>Toleransı düzenle</button>
+  </div>;
+}
+
+/** Tolerans penceresi (#102): alt ve üst yüzde ayrı; tam sınırlar dahil. Varsayılana dön yalnız bu kartı etkiler. */
+function ToleranceDialog({card, check, save, close}: {card: DirectProduct; check: MarketCheck | undefined; save: SavePrice; close: () => void}) {
+  const start = cardTolerance(card), text = (bp: number) => (bp / 100).toLocaleString("tr-TR", {maximumFractionDigits: 2, useGrouping: false});
+  const [lower, setLower] = useState(text(start.lowerBp)), [upper, setUpper] = useState(text(start.upperBp));
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
+  const lowerBp = parsePercentBp(lower, maxLowerBp), upperBp = parsePercentBp(upper, maxUpperBp);
+  const market = check?.status === "found" && check.total !== null && check.total > 0 ? check.total : null;
+  const preview = market !== null && lowerBp !== null && upperBp !== null ? toleranceRange(market, {lowerBp, upperBp}) : null;
+  async function run(command: PriceCommand) {
+    setBusy(true); setProblem("");
+    try { await save(command); close(); }
+    catch (e) { setProblem(e instanceof Error ? e.message : "Tolerans kaydedilemedi."); }
+    finally { setBusy(false); }
+  }
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (lowerBp === null || upperBp === null) { setProblem("Alt tolerans 0–100, üst tolerans 0–1000 arasında, en çok iki ondalıklı yüzde olmalı (ör. 3 veya 7,5)."); return; }
+    void run({action: "set-tolerance", id: card.id, revision: card.tolerance?.revision ?? null, lowerBp, upperBp});
+  }
+  return <Dialog title="Toleransı düzenle" onClose={close} freeze={busy} className="tolerance-dialog">
+    <p className="dialog-help">{card.name} <span className="mono">· {card.sku}</span></p>
+    <form onSubmit={submit}>
+      <fieldset className="direct-fields" disabled={busy}>
+        <div className="tolerance-fields">
+          <label className="field">Alt tolerans (%)<input inputMode="decimal" value={lower} onChange={e => { setLower(e.target.value); setProblem(""); }}
+            aria-invalid={lowerBp === null || undefined} aria-describedby="tolerance-help"/></label>
+          <label className="field">Üst tolerans (%)<input inputMode="decimal" value={upper} onChange={e => { setUpper(e.target.value); setProblem(""); }}
+            aria-invalid={upperBp === null || undefined} aria-describedby="tolerance-help"/></label>
+        </div>
+        <p id="tolerance-help" className="direct-help">Piyasa fiyatının altında ve üstünde kabul edilen oran; tam sınırlar dahil. Virgül ve nokta eşdeğer, en çok iki ondalık. Özel ayar yoksa −%5 / +%5 geçerlidir. Satış fiyatı değişmez.</p>
+        <p className="tolerance-current" role="status">Etkin aralık: {toleranceText(start)} {card.tolerance ? "(özel)" : "(varsayılan)"}
+          {preview && <> · Yeni aralık {money(preview.min, "TRY")}–{money(preview.max, "TRY")} (piyasa {money(market!, "TRY")})</>}</p>
+        {problem && <p className="inline-error" role="alert">{problem}</p>}
+        <div className="dialog-actions">
+          {card.tolerance && <button type="button" className="btn subtle tolerance-reset" onClick={() => void run({action: "reset-tolerance", id: card.id, revision: card.tolerance!.revision})}>Varsayılana dön</button>}
+          <button type="button" className="btn subtle" onClick={close}>Vazgeç</button>
+          <button type="submit" className="btn primary">{busy ? "Kaydediliyor…" : "Kaydet"}</button>
+        </div>
+      </fieldset>
+    </form>
+  </Dialog>;
+}
+
 type Refresh = {busy: boolean; error: string};
 export type RefreshOutcome = {kind: "found" | "none" | "failed"; error?: string} | {kind: "stop"; error: string};
 
@@ -127,8 +213,8 @@ function OfferDetails({check, name}: {check: MarketCheck; name: string}) {
 }
 
 /** loaded: toplu okuma durumu; okuma bitmeden veya başarısızken kayıtsız kart "Henüz kontrol edilmedi" sayılmaz. */
-function MarketCell({card, check, loaded, refresh, onRefresh, onMatch, saving}: {card: DirectProduct; check: MarketCheck | undefined;
-  loaded: "loading" | "ready" | "error"; refresh: Refresh | undefined; onRefresh: () => void; onMatch: (total: number) => void; saving: boolean}) {
+function MarketCell({card, check, loaded, refresh, onRefresh, onMatch, onTolerance, saving}: {card: DirectProduct; check: MarketCheck | undefined;
+  loaded: "loading" | "ready" | "error"; refresh: Refresh | undefined; onRefresh: () => void; onMatch: (total: number) => void; onTolerance: () => void; saving: boolean}) {
   const target = matchTarget(card, check, !!refresh?.busy || saving);
   return <div className="price-market">
     {!check ? loaded === "ready" ? <span className="insight-muted" data-market="unchecked">Henüz kontrol edilmedi</span>
@@ -138,6 +224,7 @@ function MarketCell({card, check, loaded, refresh, onRefresh, onMatch, saving}: 
         <small>Son kontrol {when(check.checkedAt)}</small></span>
       : <span data-market="none"><b>Doğrulanmış teklif yok</b><small>Son kontrol {when(check.checkedAt)}</small>
         {check.note && <small>{check.note}</small>}</span>}
+    {loaded !== "loading" && <PriceGapLine card={card} check={check} onEdit={onTolerance}/>}
     {refresh?.error && <small className="price-error" role="alert"><CircleAlert size={13} aria-hidden="true"/>Yenileme başarısız: {refresh.error}
       {check && " Önceki sonuç korunuyor."}</small>}
     <div className="price-market-actions">
@@ -288,6 +375,8 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   // Satır başına kayıt hatası (ör. 409 çakışma): hücre yeniden kurulsa da uyarı kaybolmaz.
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [matching, setMatching] = useState<string | null>(null), [matchBusy, setMatchBusy] = useState<string | null>(null);
+  // #102: tolerans penceresinin kartı ve "Sadece tolerans dışındakiler" filtresi (sağlayıcı sorgusu veya fiyat yazımı yok).
+  const [tolerating, setTolerating] = useState<string | null>(null), [outsideOnly, setOutsideOnly] = useState(false);
   const [bulk, setBulk] = useState<Bulk | null>(null);
   // Satır başına en son yenileme isteği: geciken eski yanıt yeni sonucun üzerine yazılmaz (sunucu da aynı kuralı uygular).
   const latest = useRef(new Map<string, number>()), controllers = useRef(new Map<string, AbortController>());
@@ -364,7 +453,11 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
     } finally { if (live.current) setMatchBusy(null); }
   }
 
-  const rows = useMemo(() => cards.filter(c => matchesSearch(c, q)), [cards, q]);
+  // Aramaya uyan bütün kartlar (tüm sayfalar); tolerans dışı sayısı ve filtre kayıtlı fiyat, güncel özet ve aralıkla hesaplanır.
+  const searched = useMemo(() => cards.filter(c => matchesSearch(c, q)), [cards, q]);
+  const outside = useMemo(() => new Set(searched.filter(c => { const r = cardReview(c, checks.get(c.id)).review; return r === "above" || r === "below"; }).map(c => c.id)),
+    [searched, checks]);
+  const rows = useMemo(() => outsideOnly ? searched.filter(c => outside.has(c.id)) : searched, [searched, outside, outsideOnly]);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize)), current = Math.min(page, pages);
   const unlinked = unlinkedSkus(cards, listings);
   const matchCard = matching ? cards.find(c => c.id === matching) : undefined;
@@ -379,6 +472,8 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
     {!cards.length ? <p className="notice info"><Info size={17} aria-hidden="true"/>Fiziki ürün kartı yok. Envanter sekmesinden fiziki ürün ekleyin.</p> : <>
       <div className="price-toolbar">
         <SearchBox q={q} setQ={value => { setQ(value); setPage(1); }} placeholder="Ürün adı, SKU veya barkod ara"/>
+        <button type="button" className="btn subtle price-outside" aria-pressed={outsideOnly} onClick={() => { setOutsideOnly(v => !v); setPage(1); }}>
+          <AlertTriangle size={15} aria-hidden="true"/>Sadece tolerans dışındakiler ({countText(outside.size)})</button>
         <button type="button" className="btn subtle price-bulk" disabled={bulkRunning || bulk?.status === "confirm"}
           onClick={() => setBulk({status: "confirm", total: cards.length})}>
           <RefreshCw size={15} aria-hidden="true" className={bulkRunning ? "spin" : undefined}/>{bulkRunning ? "Yenileniyor…" : "Tümünü yenile"}</button>
@@ -395,12 +490,15 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
             setSaved={text => setSavedRow(s => text ? {id: card.id, text} : s?.id === card.id ? null : s)} problem={problems[card.id] ?? ""}
             setProblem={text => setProblems(p => ({...p, [card.id]: text}))}/></td>
           <td data-label="En düşük piyasa fiyatı"><MarketCell card={card} check={checks.get(card.id)} loaded={load.status} refresh={refresh[card.id]}
-            onRefresh={() => void refreshRow(card)} onMatch={() => setMatching(card.id)} saving={matchBusy === card.id}/></td>
+            onRefresh={() => void refreshRow(card)} onMatch={() => setMatching(card.id)}
+            onTolerance={() => setTolerating(card.id)} saving={matchBusy === card.id}/></td>
         </tr>)}</tbody>
-      </table></div> : <p className="insight-muted">Aramaya uyan ürün yok.</p>}
+      </table></div> : <p className="insight-muted">{outsideOnly ? "Aramaya uyan tolerans dışı ürün yok." : "Aramaya uyan ürün yok."}</p>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
       <p className="insight-hint">Piyasa fiyatı yalnız aynı ürün ve varyantla kesin eşleşen, kargosu bilinen TRY tekliflerinden gelir; kontrol kartın barkoduyla (yoksa ürün adıyla) yapılır. Piyasa Analizi’nde Kendi ürünüm ile yapılan aynı arama da bu kayda yansır. Teklif detaylarını açmak yeni sorgu başlatmaz.</p>
     </>}
+    {tolerating && cards.some(c => c.id === tolerating) && <ToleranceDialog key={tolerating} card={cards.find(c => c.id === tolerating)!}
+      check={checks.get(tolerating)} save={save} close={() => setTolerating(null)}/>}
     {matchCard && <MatchDialog key={matchCard.id} card={matchCard} check={checks.get(matchCard.id)} checking={!!refresh[matchCard.id]?.busy} close={() => setMatching(null)}
       confirm={approved => confirmMatch(matchCard, approved)}/>}
   </section>;

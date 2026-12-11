@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { channels, directProducts, directSales, marketChecks } from "@/db/schema";
+import { channels, directProducts, directSales, marketChecks, priceTolerances } from "@/db/schema";
 import {
   directAccount, directSaleOrder, maxDirectStock,
   type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
@@ -20,8 +20,11 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
         SELECT json_group_array(json_object(
           'id',id,'sku',sku,'name',name,'barcode',barcode,'revision',revision,'countedAt',counted_at,
           'quantity',MAX(0,balance),'shortage',MAX(0,-balance),'price',sale_minor/100.0,'unitCost',cost_minor,
-          'replacementCost',replacement_cost_minor,'replacementAt',replacement_at,'leadDays',lead_days
-        )) FROM (SELECT * FROM physical_stock ORDER BY name)
+          'replacementCost',replacement_cost_minor,'replacementAt',replacement_at,'leadDays',lead_days,
+          'tolerance',json(CASE WHEN tolerance_revision IS NULL THEN NULL
+            ELSE json_object('lowerBp',lower_bp,'upperBp',upper_bp,'revision',tolerance_revision) END)
+        )) FROM (SELECT s.*,t.lower_bp,t.upper_bp,t.revision AS tolerance_revision FROM physical_stock AS s
+          LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id ORDER BY s.name)
       ) AS products, (
         SELECT json_group_array(json_object(
           'channel',channel,'account',account,'id',id,'quantity',available,'linked',physical_id IS NOT NULL
@@ -200,6 +203,43 @@ export async function importStockRows(owner:string,rows:ImportRow[]):Promise<Imp
     else done("conflict",{message:importMessages.skuTaken});
   }
   return results;
+}
+
+/**
+ * Tolerans aralığı (#102): oturum sahibinin fiziki kartına özel alt/üst yüzde. `revision` null ise yalnız özel ayar yokken
+ * eklenir; doluysa yalnız aynı revizyondaki ayar güncellenir. Kart başka kullanıcınınsa 404, eşzamanlı değişiklikte 409.
+ * Satış fiyatı, kart revizyonu, stok ve stok senkronu değişmez. Yazmanın tolerans revizyonunu döner.
+ */
+export async function setPriceTolerance(owner:string,id:string,revision:string|null,lowerBp:number,upperBp:number):Promise<string> {
+  const next=crypto.randomUUID(),now=Date.now(),db=getDb();
+  const saved=revision===null
+    ? await db.get<{revision:string}>(sql`
+        INSERT INTO price_tolerances (owner,physical_product_id,lower_bp,upper_bp,revision,updated_at)
+        SELECT ${owner},${id},${lowerBp},${upperBp},${next},${now}
+        WHERE EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${id})
+        ON CONFLICT DO NOTHING RETURNING revision`)
+    : await db.get<{revision:string}>(sql`
+        UPDATE price_tolerances SET lower_bp=${lowerBp},upper_bp=${upperBp},revision=${next},updated_at=${now}
+        WHERE owner=${owner} AND physical_product_id=${id} AND revision=${revision} RETURNING revision`);
+  if(saved)return saved.revision;
+  await requireCard(owner,id);
+  throw new PanelError("Tolerans başka bir oturumda değişti. Güncel aralığı kontrol edip yeniden kaydedin.",409);
+}
+
+/** Varsayılana dön (#102): yalnız bu kartın aynı revizyondaki özel ayarını siler; silinen revizyonu döner. */
+export async function resetPriceTolerance(owner:string,id:string,revision:string):Promise<string> {
+  const removed=await getDb().delete(priceTolerances)
+    .where(and(eq(priceTolerances.owner,owner),eq(priceTolerances.productId,id),eq(priceTolerances.revision,revision)))
+    .returning({revision:priceTolerances.revision}).get();
+  if(removed)return removed.revision;
+  await requireCard(owner,id);
+  throw new PanelError("Tolerans başka bir oturumda değişti. Güncel aralığı kontrol edip yeniden deneyin.",409);
+}
+
+async function requireCard(owner:string,id:string) {
+  const card=await getDb().select({id:directProducts.id}).from(directProducts)
+    .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id))).get();
+  if(!card)throw new PanelError("Fiziki ürün bulunamadı.",404);
 }
 
 export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {

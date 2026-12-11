@@ -14,6 +14,8 @@ export type DirectProduct = Product & {
   replacementCost?:number|null; replacementAt?:number|null;
   /** Tedarik süresi (#71): gün (1–180); girilmemişse null. */
   leadDays?:number|null;
+  /** Satış fiyatı toleransı (#102): kartın özel alt/üst yüzdesi (baz puan) ve revizyonu; yoksa null (varsayılan −%5 / +%5). */
+  tolerance?:{lowerBp:number; upperBp:number; revision:string}|null;
 };
 export type DirectSaleLineInput = {
   productId:string; units:number; price:number; vatBp:number|null; unitCost:number|null;
@@ -41,6 +43,13 @@ export type DirectCommand =
    * kart revizyonunu, kontrol kimliğini ve tutarı aynı koşullu yazmada karşılaştırır.
    */
   | {action:"match-market"; id:string; revision:string; total:number; check:number}
+  /**
+   * Tolerans aralığı (#102): kartın özel alt/üst yüzdesi (baz puan). `revision`: mevcut özel ayarın revizyonu, özel ayar yoksa
+   * null. Satış fiyatı, stok ve stok senkronu değişmez.
+   */
+  | {action:"set-tolerance"; id:string; revision:string|null; lowerBp:number; upperBp:number}
+  /** Varsayılana dön (#102): yalnız bu kartın özel ayarını siler. */
+  | {action:"reset-tolerance"; id:string; revision:string}
   /** Excel'den stok yükleme (#100): onaylanan planın en çok `importChunk` satırlık parçası. */
   | {action:"import-stock"; rows:ImportRow[]};
 

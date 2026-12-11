@@ -781,3 +781,25 @@
   .price-market { grid-template-columns: minmax(0, 1fr); }
   .offer-details > summary { justify-content: flex-start; }
 }
+
+/* Satış fiyatları (#102): piyasa farkı, etkin aralık ve yüksek kontrastlı gözden geçirme uyarısı. */
+.price-gap { display: grid; justify-items: end; gap: 3px; width: 100%; }
+.price-gap-value { display: inline-flex; align-items: center; gap: 3px; font-weight: 650; font-size: .84rem; color: var(--ink); }
+.price-gap[data-gap="no-price"] .price-gap-value, .price-gap[data-gap="no-offer"] .price-gap-value { font-weight: 500; color: var(--muted); font-size: .78rem; }
+.price-range { color: var(--muted); }
+.price-review { margin: 2px 0 0; display: flex; align-items: flex-start; gap: 6px; padding: 6px 9px; border-radius: 8px; background: #7a1212; color: #fff;
+  border: 2px solid #4a0a0a; font-size: .8rem; line-height: 1.35; text-align: left; max-width: 340px; }
+.price-review b { color: #fff; }
+.price-review svg { flex: none; margin-top: 2px; }
+.price-tolerance-edit { display: inline-flex; align-items: center; gap: 4px; font-size: .78rem; }
+.price-outside[aria-pressed="true"] { background: #7a1212; color: #fff; border-color: #4a0a0a; }
+.tolerance-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tolerance-fields input { width: 100%; }
+.tolerance-current { font-size: .84rem; margin: 6px 0 0; }
+.tolerance-dialog .dialog-actions { flex-wrap: wrap; }
+.tolerance-reset { margin-right: auto; }
+@media (max-width: 640px) {
+  .price-gap { justify-items: start; }
+  .price-review { max-width: none; width: 100%; }
+  .price-toolbar .price-outside { flex: 1 1 100%; justify-content: center; }
+}
