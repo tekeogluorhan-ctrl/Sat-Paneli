@@ -24,6 +24,7 @@ import CommissionsTab from "./commissions/tab";
 import ProfitTab, {type AnalyzeRequest} from "./profit/tab";
 import MarketAnalysis from "./market-analysis";
 import SalePrices, { type SavePrice } from "./sale-prices";
+import type { ImportStock } from "./stock-import";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
 import { useHistory } from "./management/history-data";
 import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
@@ -274,6 +275,22 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const saveSupply:SaveSupply=async command=>writtenRevision(await saveDirectPanel(command));
   /** Satış fiyatım (#98): tek komut; yanıt bu yazmanın revizyonunu taşır. */
   const savePrice:SavePrice=async command=>writtenRevision(await saveDirectPanel(command));
+  /**
+   * Excel'den stok yükleme (#100): planın bir parçası. Yanıt alınamazsa (ağ hatası veya sunucu hatası) parçanın durumu
+   * belirsizdir; istemci aynı planla yeniden dener ve sunucu önceki denemede yazılmış satırı tekrarlamaz. 4xx: parça işlenmedi.
+   */
+  const importStock:ImportStock=async rows=>{
+    if(lock.current)return {kind:"rejected",error:"Başka bir işlem sürüyor. Biraz sonra yeniden deneyin."};
+    lock.current=true;
+    try{
+      let res;
+      try{res=await client.direct.save({action:"import-stock",rows});}
+      catch{return {kind:"unknown",error:"Bağlantı kesildi."};}
+      const reply=res.body;
+      if(res.ok&&reply.panel&&Array.isArray(reply.imported)){applyDirect(reply.panel);return {kind:"done",results:reply.imported};}
+      return {kind:res.status>=500?"unknown":"rejected",error:reply.error??"Stok yüklemesi kaydedilemedi."};
+    }finally{lock.current=false;}
+  };
   async function saveDirectPanel(command:DirectCommand) {
     if(lock.current)throw new Error("Başka bir işlem sürüyor. Biraz sonra tekrar deneyin.");
     lock.current=true;
@@ -328,7 +345,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
     {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}
     {page==="urunler"&&signedIn&&!directProblem&&<ProductTabs tab={productTab}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply} importStock={importStock}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="stok-plani"&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onSupply={saveSupply}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="satis-fiyatlari"&&<SalePrices cards={direct.products} listings={stocked.flatMap(c=>c.products)} market={client.market} save={savePrice}/>}

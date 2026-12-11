@@ -19,6 +19,7 @@ import { channelCommand, commissionCommand, directCommand, expenseCommand, manag
 import { cardMarketQuery, marketCheckOf, ownCardQuery, type MarketCheck, type PriceBasis, type ProfitCommissionBasis, type ProfitRecord, type ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
+import { importMessages, type ImportResult, type ImportRow } from "@/lib/commerce/stock-import";
 import { monthOf, shiftMonth, type CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
@@ -223,7 +224,7 @@ export function demoSeed(start: number) {
   }
   const quiet = physical.find(p => p.sku === "MT-411")!;
   marketChecks.set(quiet.id, {productId: quiet.id, status: "none", checkedAt: start - 26 * 3600000, total: null, price: null,
-    shipping: null, seller: null, link: null, note: null});
+    shipping: null, seller: null, link: null, note: null, offers: []});
   marketStarted.set(quiet.id, start - 26 * 3600000);
   return {start, stores, samples, physical, sales, entries, history, historyEntries, windows, rules, mappings: [] as CategoryMapping[], facts, profits, verified, expenses, payoutTerms, marketChecks, marketStarted,
     sync: {running: false, finishedAt: null, stores: []} as StockSyncStatus};
@@ -357,6 +358,41 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     if (startedAt > prior && (refresh || summary.note === null)) { s.marketChecks.set(target.id, summary); s.marketStarted.set(target.id, startedAt); }
     return {ok: true, reply: structuredClone({result, check: s.marketChecks.get(target.id) ?? null})};
   }
+  /** Örnek mağaza stok eşitlemesi: bağlı ilanlar fiziki adede eşitlenir (üretimdeki SKU eşitleme akışının bellek içi karşılığı). */
+  function syncStores() {
+    const finishedAt = clock();
+    s.sync = {running: false, finishedAt, stores: s.stores.map(c => {
+      let linked = 0, sent = 0;
+      for (const product of c.products) {
+        const {quantity, physical} = available(product);
+        if (!physical || quantity === null) continue;
+        linked++;
+        if (product.quantity !== quantity) { product.quantity = quantity; sent++; }
+      }
+      if (sent) Object.assign(c, {revision: newId(), syncedAt: finishedAt});
+      const detail = sent ? sent + " ilan gönderildi." : linked ? linked + " ilanın stoğu fiziki adetle eşleşiyor." : "Fiziki sayımı girilmiş eşleşen SKU bekleniyor.";
+      return {channel: c.channel, account: c.label, state: sent || linked ? "matched" as const : "waiting" as const, detail, updatedAt: finishedAt};
+    })};
+  }
+  /** Excel'den stok yükleme (#100): üretimdeki `importStockRows` kuralı, bellekte. */
+  function importStock(rows: ImportRow[]): ImportResult[] {
+    return rows.map((r): ImportResult => {
+      const base = {row: r.row, sku: r.sku};
+      if (r.kind === "count") {
+        const p = s.physical.find(x => x.id === r.id);
+        if (!p || p.sku !== r.sku) return {...base, status: "error", message: importMessages.missing};
+        if (p.revision === r.next) return {...base, status: "counted", repeated: true};
+        if (p.revision !== r.revision || balance(p) !== r.balance) return {...base, status: "conflict", message: importMessages.conflict};
+        Object.assign(p, {received: p.received + r.quantity - r.balance, revision: r.next, countedAt: clock()});
+        return {...base, status: "counted"};
+      }
+      const prior = s.physical.find(x => x.id === r.id || x.sku === r.sku);
+      if (prior) return prior.id === r.id && prior.sku === r.sku && prior.name === r.name && prior.barcode === r.barcode
+        ? {...base, status: "created", repeated: true} : {...base, status: "conflict", message: importMessages.skuTaken};
+      s.physical.push({id: r.id, sku: r.sku, name: r.name, barcode: r.barcode, price: 0, unitCost: null, received: r.quantity, countedAt: clock(), revision: newId()});
+      return {...base, status: "created"};
+    });
+  }
   const client: PanelClient = {
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),
@@ -400,7 +436,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         if (!input.success) return reply({error: "Ürün kodu, satış tutarı, tarih veya adet geçersiz."}, 400);
         try {
           const c = input.data;
-          let saleId: string | undefined, revision: string | undefined;
+          let saleId: string | undefined, revision: string | undefined, imported: ImportResult[] | undefined;
           const own = (id: string, revision: string, message: string) => {
             const p = s.physical.find(x => x.id === id && x.revision === revision);
             if (!p) throw new DemoError(409, message);
@@ -424,6 +460,20 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik süresini kontrol edip yeniden kaydedin."), {leadDays: c.leadDays, revision: revision = newId()});
           } else if (c.action === "set-price") {
             Object.assign(own(c.id, c.revision, "Ürün kaydı başka bir oturumda değişti veya bulunamadı. Güncel satış fiyatını kontrol edip yeniden kaydedin."), {price: c.price, revision: revision = newId()});
+          } else if (c.action === "match-market") {
+            // Üretimdeki `matchMarketPrice` kuralı: tutar kayıtlı son kontrolün doğrulanmış toplamı olmalı.
+            const p = s.physical.find(x => x.id === c.id);
+            if (!p) throw new DemoError(404, "Fiziki ürün bulunamadı.");
+            const check = s.marketChecks.get(c.id);
+            if (check?.status !== "found" || check.total !== c.total)
+              throw new DemoError(409, "Piyasa teklifi değişti veya artık doğrulanmış teklif yok. Güncel tutarı kontrol edip yeniden onaylayın.");
+            if (p.revision !== c.revision) throw new DemoError(409, "Ürün kaydı başka bir oturumda değişti. Güncel satış fiyatını kontrol edip yeniden onaylayın.");
+            if (p.price === c.total) throw new DemoError(409, "Satış fiyatı zaten piyasa fiyatına eşit.");
+            Object.assign(p, {price: c.total, revision: revision = newId()});
+          } else if (c.action === "import-stock") {
+            imported = importStock(c.rows);
+            // Üretimde en az bir satır yazılınca SKU eşitlemesi tetiklenir; demoda örnek ilanlar hemen eşitlenir.
+            if (imported.some(r => (r.status === "counted" || r.status === "created") && !r.repeated)) syncStores();
           } else {
             const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
             if (prior) {
@@ -432,28 +482,13 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             } else s.physical.push({id: c.id, sku: c.sku, name: c.name, barcode: c.barcode, price: c.price, unitCost: c.unitCost,
               received: c.quantity, countedAt: clock(), revision: newId()});
           }
-          return reply({panel: panel(), saleId, revision});
+          return reply({panel: panel(), saleId, revision, imported});
         } catch (e) { return failure(e, {status: 503, error: "Kayıt doğrulanamadı. Aynı formu tekrar gönderin."}); }
       },
     },
     stockSync: {
       read: async () => reply(s.sync),
-      async run() {
-        const finishedAt = clock();
-        s.sync = {running: false, finishedAt, stores: s.stores.map(c => {
-          let linked = 0, sent = 0;
-          for (const product of c.products) {
-            const {quantity, physical} = available(product);
-            if (!physical || quantity === null) continue;
-            linked++;
-            if (product.quantity !== quantity) { product.quantity = quantity; sent++; }
-          }
-          if (sent) Object.assign(c, {revision: newId(), syncedAt: finishedAt});
-          const detail = sent ? sent + " ilan gönderildi." : linked ? linked + " ilanın stoğu fiziki adetle eşleşiyor." : "Fiziki sayımı girilmiş eşleşen SKU bekleniyor.";
-          return {channel: c.channel, account: c.label, state: sent || linked ? "matched" as const : "waiting" as const, detail, updatedAt: finishedAt};
-        })};
-        return reply(s.sync);
-      },
+      async run() { syncStores(); return reply(s.sync); },
     },
     async history(range) {
       const start = /^\d{4}-\d{2}-\d{2}$/.test(range.start) ? dateFloor(range.start) : NaN;

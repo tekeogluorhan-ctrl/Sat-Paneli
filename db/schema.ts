@@ -240,6 +240,8 @@ export const marketChecks = sqliteTable("market_checks", {
   seller:text("seller"),
   link:text("link"),
   note:text("note"),
+  /** Teklif detayları (#100): aynı kontrolün doğrulanmış teklifleri (JSON); sütundan önce yazılmış kayıtta NULL. */
+  offers:text("offers",{mode:"json"}),
 }, t=>[
   primaryKey({columns:[t.owner,t.productId]}),
 ]);

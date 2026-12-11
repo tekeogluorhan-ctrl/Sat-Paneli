@@ -1,5 +1,6 @@
 import { recordKey, salesNames, type Connected, type Product, type SalesChannel, type StockSource } from "./model";
 import type { Shipment } from "./management";
+import type { ImportRow } from "./stock-import";
 
 export const directAccount = "İşletme stoğu";
 export const directStock: StockSource = {channel:"manual",account:directAccount};
@@ -33,7 +34,14 @@ export type DirectCommand =
   | {action:"set-replacement"; id:string; revision:string; replacementCost:number|null}
   | {action:"set-lead-time"; id:string; revision:string; leadDays:number|null}
   /** Satış fiyatım (#98): KDV dahil TRY kuruş; yeni fiziki doğrudan satışta varsayılan birim fiyat. */
-  | {action:"set-price"; id:string; revision:string; price:number};
+  | {action:"set-price"; id:string; revision:string; price:number}
+  /**
+   * Piyasa fiyatına eşitle (#100): kartın kayıtlı son piyasa kontrolündeki en düşük doğrulanmış kargo dahil TRY toplamı
+   * (`total`, kuruş) onaylanınca KDV dahil satış fiyatı olur. Sunucu tutarı kayıtlı kontrolle karşılaştırır.
+   */
+  | {action:"match-market"; id:string; revision:string; total:number}
+  /** Excel'den stok yükleme (#100): onaylanan planın en çok `importChunk` satırlık parçası. */
+  | {action:"import-stock"; rows:ImportRow[]};
 
 export type StoreStock = {quantity:number|null; linked:boolean};
 export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>};

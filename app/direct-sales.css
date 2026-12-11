@@ -85,3 +85,38 @@
 .direct-more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: grid; gap: 2px; min-width: 160px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(20, 16, 40, .12); }
 .direct-more-menu .text-btn { justify-content: flex-start; text-align: left; padding: 6px 8px; }
 .direct-inventory-link { display: flex; align-items: center; gap: 6px; }
+
+/* Excel'den stok yükleme (#100): pencere geniş, satırlar dar ekranda tek sütun. */
+.direct-stock-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.import-dialog { width: min(720px, calc(100% - 24px)); }
+.import-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+.import-dialog .direct-help { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.import-preview h3, .import-result h3, .import-sync h3 { font-size: 1rem; margin: 14px 0 8px; }
+.import-counts { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0 0 10px; }
+.import-counts li { padding: 5px 9px; border-radius: 8px; background: var(--soft, #f3f2f8); font-size: .82rem; }
+.import-counts li[data-kind="error"] b { color: #b42318; }
+.import-rows { list-style: none; margin: 0; padding: 0; max-height: 46dvh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.import-row { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--line); font-size: .85rem; }
+.import-row:first-child { border-top: 0; }
+.import-row-no { color: var(--muted); font-size: .76rem; }
+.import-row-product { display: grid; min-width: 0; }
+.import-row-product b, .import-row-product small { overflow-wrap: anywhere; }
+.import-row-product small { color: var(--muted); }
+.import-row-change { text-align: right; white-space: nowrap; }
+.import-row.import-error { background: #fff6f5; }
+.import-row.import-error .import-row-change { color: #b42318; }
+.import-row.import-unchanged { color: var(--muted); }
+.import-problems { grid-column: 1 / -1; margin: 2px 0 0; padding-left: 18px; color: #b42318; font-size: .8rem; }
+.import-result .import-problems { margin: 8px 0; }
+.import-progress { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .86rem; }
+.import-progress progress { flex: 1 1 180px; height: 10px; }
+.import-sync { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
+.import-sync-list { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; font-size: .84rem; }
+.import-sync-list li { display: grid; gap: 2px; }
+.import-result .dialog-actions { flex-wrap: wrap; }
+.import-result .price-saved { display: flex; align-items: center; gap: 5px; margin: 0 auto 0 0; }
+@media (max-width: 640px) {
+  .import-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .import-row-no { grid-column: 1 / -1; }
+  .import-actions .btn { flex: 1 1 100%; justify-content: center; }
+}

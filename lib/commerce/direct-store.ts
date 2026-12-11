@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { channels, directProducts, directSales } from "@/db/schema";
+import { channels, directProducts, directSales, marketChecks } from "@/db/schema";
 import {
   directAccount, directSaleOrder, maxDirectStock,
   type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
@@ -9,6 +9,7 @@ import { dateFloor, istanbulDate } from "./management";
 import { recordKey, type Channel, type Product, type Snapshot } from "./model";
 import { physicalStock, sharedStock } from "./physical-stock";
 import { PanelError } from "./provider-http";
+import { importMessages, type ImportResult, type ImportRow } from "./stock-import";
 
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   const db=getDb();
@@ -118,6 +119,76 @@ export async function setDirectProductPrice(owner:string,id:string,revision:stri
     .returning({revision:directProducts.revision}).get();
   if(!changed)throw new PanelError("Ürün kaydı başka bir oturumda değişti veya bulunamadı. Güncel satış fiyatını kontrol edip yeniden kaydedin.",409);
   return changed.revision;
+}
+
+/**
+ * Piyasa fiyatına eşitle (#100): onaylanan tutar, oturum sahibinin bu kart için kayıtlı son piyasa kontrolündeki
+ * (`found`) en düşük doğrulanmış kargo dahil TRY toplamıyla aynıysa KDV dahil satış fiyatı olur. Kart revizyonu, kontrol
+ * ve tutar tek UPDATE içinde denetlenir: arada teklif veya kart değiştiyse yazılmaz ve neden 409 ile bildirilir. Adet,
+ * stok senkronu, mağaza ilan fiyatları ve kayıtlı satışlar değişmez. Bu yazmanın revizyonunu döner.
+ */
+export async function matchMarketPrice(owner:string,id:string,revision:string,total:number):Promise<string> {
+  const next=crypto.randomUUID();
+  const changed=await getDb().get<{revision:string}>(sql`
+    UPDATE direct_products SET sale_minor=${total},revision=${next}
+    WHERE owner=${owner} AND id=${id} AND revision=${revision} AND sale_minor<>${total}
+      AND EXISTS (SELECT 1 FROM market_checks WHERE owner=${owner} AND physical_product_id=${id}
+        AND status='found' AND total_minor=${total})
+    RETURNING revision
+  `);
+  if(changed)return changed.revision;
+  const db=getDb();
+  const [card,check]=await Promise.all([
+    db.select({revision:directProducts.revision,price:directProducts.price}).from(directProducts)
+      .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id))).get(),
+    db.select({status:marketChecks.status,total:marketChecks.totalMinor}).from(marketChecks)
+      .where(and(eq(marketChecks.owner,owner),eq(marketChecks.productId,id))).get(),
+  ]);
+  if(!card)throw new PanelError("Fiziki ürün bulunamadı.",404);
+  if(check?.status!=="found"||check.total!==total)
+    throw new PanelError("Piyasa teklifi değişti veya artık doğrulanmış teklif yok. Güncel tutarı kontrol edip yeniden onaylayın.",409);
+  if(card.revision!==revision)
+    throw new PanelError("Ürün kaydı başka bir oturumda değişti. Güncel satış fiyatını kontrol edip yeniden onaylayın.",409);
+  throw new PanelError("Satış fiyatı zaten piyasa fiyatına eşit.",409);
+}
+
+/**
+ * Excel'den stok yükleme (#100): planın bir parçası, satır satır. Her satır kendi koşullu yazımıdır; bir satırın çakışması
+ * diğerlerini durdurmaz ve sonuç satır numarasıyla döner.
+ * - count: adet mutlak sayımdır (`countPhysicalStock` ile aynı kural); kart oturum sahibinde, aynı SKU, revizyon ve bakiyede
+ *   olmalıdır. Yeni revizyon plandaki `next`tir: yeniden denemede kart bu revizyondaysa sayım önceki denemede yazılmıştır,
+ *   tekrar uygulanmaz (`repeated`). Fiyat ve alış maliyeti değişmez.
+ * - create: yeni kart plandaki kimlikle açılır (satış fiyatı 0, maliyet boş); aynı kimlikle tekrar gelen satır ikinci kart açmaz.
+ */
+export async function importStockRows(owner:string,rows:ImportRow[]):Promise<ImportResult[]> {
+  const db=getDb(),results:ImportResult[]=[];
+  for(const r of rows){
+    const done=(status:ImportResult["status"],extra:Partial<ImportResult>={})=>results.push({row:r.row,sku:r.sku,status,...extra});
+    if(r.kind==="count"){
+      const changed=await db.get<{id:string}>(sql`
+        WITH ${physicalStock(owner)}
+        UPDATE direct_products SET received_units=received_units+${r.quantity}-${r.balance},revision=${r.next},counted_at=${Date.now()}
+        WHERE owner=${owner} AND id=${r.id} AND sku=${r.sku} AND revision=${r.revision}
+          AND (SELECT balance FROM physical_stock WHERE id=${r.id})=${r.balance}
+        RETURNING id
+      `);
+      if(changed){done("counted");continue;}
+      const now=await db.select({sku:directProducts.sku,revision:directProducts.revision}).from(directProducts)
+        .where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id))).get();
+      if(now?.sku===r.sku&&now.revision===r.next)done("counted",{repeated:true});
+      else if(!now||now.sku!==r.sku)done("error",{message:importMessages.missing});
+      else done("conflict",{message:importMessages.conflict});
+      continue;
+    }
+    const inserted=await db.insert(directProducts).values({id:r.id,sku:r.sku,name:r.name,barcode:r.barcode,price:0,unitCost:null,owner,
+      received:r.quantity,countedAt:Date.now(),revision:crypto.randomUUID()}).onConflictDoNothing().returning({id:directProducts.id}).get();
+    if(inserted){done("created");continue;}
+    const prior=await db.select({sku:directProducts.sku,name:directProducts.name,barcode:directProducts.barcode}).from(directProducts)
+      .where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id))).get();
+    if(prior&&prior.sku===r.sku&&prior.name===r.name&&prior.barcode===r.barcode)done("created",{repeated:true});
+    else done("conflict",{message:importMessages.skuTaken});
+  }
+  return results;
 }
 
 export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {

@@ -1,0 +1,1 @@
+ALTER TABLE `market_checks` ADD `offers` text;

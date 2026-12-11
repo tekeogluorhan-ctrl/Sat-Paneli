@@ -1,24 +1,33 @@
 "use client";
-// Ürünler ve stok › Satış fiyatları (#98). Satır kaynağı fiziki ürün kartıdır (`DirectPanel.products`): fiziki adet, kartın KDV
-// dahil TRY satış fiyatı (`set-price`) ve Piyasa Analizi’nin bu karta yazdığı son kontrol (`market_checks`). Açılış, arama ve
-// sayfa değişimi sağlayıcıya istek göndermez; yalnız satırdaki "Yenile" o ürünü sorgular. Tutarlar sunucuda hesaplanır.
+// Ürünler ve stok › Satış fiyatları (#98, #100). Satır kaynağı fiziki ürün kartıdır (`DirectPanel.products`): fiziki adet,
+// kartın KDV dahil TRY satış fiyatı (`set-price`) ve Piyasa Analizi’nin bu karta yazdığı son kontrol (`market_checks`).
+// Açılış, arama, sayfa değişimi ve teklif detaylarını açmak sağlayıcıya istek göndermez; yalnız satırdaki "Yenile" o ürünü,
+// "Tümünü yenile" (#100) bütün fiziki kartları sırayla sorgular. Toplu yenileme satış fiyatına yazmaz. "Piyasa fiyatına
+// eşitle" (#100) kayıtlı son kontrolün doğrulanmış en düşük toplamını kullanıcı onayıyla kartın satış fiyatı yapar; sunucu
+// tutarı kayıtlı kontrolle yeniden denetler. Tutarlar sunucuda hesaplanır.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { CircleAlert, ExternalLink, Info, RefreshCw, Tags } from "lucide-react";
+import { ChevronDown, CircleAlert, CircleDollarSign, ExternalLink, Info, ListChecks, RefreshCw, Tags, X } from "lucide-react";
 import type { DirectProduct } from "@/lib/commerce/direct-sale";
 import { minor } from "@/lib/commerce/management";
+import { safeLink } from "@/lib/commerce/market";
 import { countText, dateTime, type Product } from "@/lib/commerce/model";
-import { money, parseMinor, type MarketCheck } from "@/lib/commerce/profit";
+import { money, parseMinor, type MarketCheck, type MarketOfferLine } from "@/lib/commerce/profit";
 import { Pagination, SearchBox } from "./list-controls";
 import type { MarketClient } from "./market-client";
+import { Dialog } from "./panel-ui";
 
-export type PriceCommand = {action: "set-price"; id: string; revision: string; price: number};
-/** Fiyatı kaydeder ve bu yazmanın revizyonunu döner; başka oturumda değişen kartta (409) hata atar. */
+export type PriceCommand = {action: "set-price"; id: string; revision: string; price: number} |
+  /** #100: kayıtlı son kontrolün doğrulanmış en düşük kargo dahil toplamı (kuruş); sunucu yeniden denetler. */
+  {action: "match-market"; id: string; revision: string; total: number};
+/** Fiyatı kaydeder ve bu yazmanın revizyonunu döner; başka oturumda değişen kartta veya değişen teklifte (409) hata atar. */
 export type SavePrice = (command: PriceCommand) => Promise<string>;
 
 const pageSize = 12;
 const fold = (s: string) => s.toLocaleLowerCase("tr-TR").normalize("NFC").trim();
 const inputText = (n: number | null) => n === null ? "" : (n / 100).toLocaleString("tr-TR", {minimumFractionDigits: 2, useGrouping: false});
 const when = (t: number) => dateTime(t, {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"});
+/** Toplu yenilemeyi durduran sağlayıcı ve oturum hataları: kalan satırlar sorgulanmaz. */
+const stopCodes = new Set(["quota", "not_configured", "provider_auth", "unauthorized"]);
 
 /** Arama: ürün adı, SKU veya barkod (büyük/küçük harf duyarsız). */
 export function matchesSearch(card: Pick<DirectProduct, "name" | "sku" | "barcode">, q: string) {
@@ -36,26 +45,71 @@ export function priceChange(current: number | null, text: string): {error: strin
   if (price === null || price <= 0) return {error: "Satış fiyatını 799,90 biçiminde girin."};
   return price === current ? null : {price};
 }
+/**
+ * Piyasa fiyatına eşitleme hedefi (#100): yalnız `found` kontrolün en düşük doğrulanmış toplamı. Teklif yoksa, tutar
+ * mevcut fiyata eşitse veya kontrol ya da kayıt sürüyorsa eylem yoktur (null, gerekçesiyle).
+ */
+export function matchTarget(card: Pick<DirectProduct, "price">, check: MarketCheck | undefined, busy: boolean): {total: number} | {reason: string} {
+  if (busy) return {reason: "Kontrol veya kayıt sürüyor."};
+  if (check?.status !== "found" || check.total === null) return {reason: "Doğrulanmış teklif yok."};
+  if (minor(card.price) === check.total) return {reason: "Satış fiyatı piyasa fiyatına eşit."};
+  return {total: check.total};
+}
+/** Teklif detayı bağlantısı: yalnız güvenli https bağlantısı gösterilir. */
+export const offerHref = (link: string | null) => link ? safeLink(link) : null;
 
 type Refresh = {busy: boolean; error: string};
+export type RefreshOutcome = {kind: "found" | "none" | "failed"; error?: string} | {kind: "stop"; error: string};
+
+/** Teklif detayları (#100): kapalıyken içerik (ve bağlantılar) çizilmez; açmak sağlayıcı sorgusu başlatmaz. */
+function OfferDetails({check, name}: {check: MarketCheck; name: string}) {
+  const [open, setOpen] = useState(false);
+  const lines: MarketOfferLine[] | null = check.offers;
+  return <details className="offer-details" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary aria-label={name + " teklif detayları"}>Teklif detayları{lines ? " (" + countText(lines.length) + ")" : ""}<ChevronDown size={13} aria-hidden="true"/></summary>
+    {open && (lines === null
+      ? <p className="insight-muted" data-offers="legacy">Bu kontrol teklif ayrıntıları saklanmadan önce kaydedildi. Ayrıntılar bir sonraki Yenile ile gelir.</p>
+      : !lines.length ? <p className="insight-muted" data-offers="empty">Bu kontrolde aynı ürün ve varyant için kargosu bilinen TRY teklifi yok.</p>
+        : <ol className="offer-list" aria-label={name + " doğrulanmış teklifler, kargo dahil toplama göre"}>
+          {lines.map((o, i) => {
+            const href = offerHref(o.link);
+            return <li key={i} data-total={o.total}>
+              <span className="offer-seller">{o.seller ?? "Satıcı adı yok"}</span>
+              <dl>
+                <div><dt>Ürün bedeli</dt><dd>{money(o.price, "TRY")}</dd></div>
+                <div><dt>Kargo</dt><dd>{o.shipping ? money(o.shipping, "TRY") : "Ücretsiz"}</dd></div>
+                <div><dt>Toplam</dt><dd><b>{money(o.total, "TRY")}</b></dd></div>
+              </dl>
+              {href && <a href={href} target="_blank" rel="noopener noreferrer">İlan<ExternalLink size={12} aria-hidden="true"/>
+                <span className="sr-only"> ({o.seller ?? "satıcı"}, yeni sekmede açılır)</span></a>}
+            </li>;
+          })}
+        </ol>)}
+  </details>;
+}
 
 /** loaded: toplu okuma durumu; okuma bitmeden veya başarısızken kayıtsız kart "Henüz kontrol edilmedi" sayılmaz. */
-function MarketCell({check, loaded, refresh, onRefresh, name}: {check: MarketCheck | undefined; loaded: "loading" | "ready" | "error";
-  refresh: Refresh | undefined; onRefresh: () => void; name: string}) {
+function MarketCell({card, check, loaded, refresh, onRefresh, onMatch, saving}: {card: DirectProduct; check: MarketCheck | undefined;
+  loaded: "loading" | "ready" | "error"; refresh: Refresh | undefined; onRefresh: () => void; onMatch: (total: number) => void; saving: boolean}) {
+  const target = matchTarget(card, check, !!refresh?.busy || saving);
   return <div className="price-market">
     {!check ? loaded === "ready" ? <span className="insight-muted" data-market="unchecked">Henüz kontrol edilmedi</span>
       : <span className="insight-muted" data-market={loaded}>{loaded === "loading" ? "Kayıtlı sonuç okunuyor…" : "Kayıtlı sonuç okunamadı"}</span>
       : check.status === "found" ? <span data-market="found"><strong>{money(check.total!, "TRY")}</strong>
         <small>{check.seller ?? "Satıcı adı yok"}{check.shipping ? " · " + money(check.price!, "TRY") + " + " + money(check.shipping, "TRY") + " kargo" : " · kargo dahil"}</small>
-        <small>Son kontrol {when(check.checkedAt)}</small>
-        {check.link && <a href={check.link} target="_blank" rel="noopener noreferrer">Teklif<ExternalLink size={12} aria-hidden="true"/>
-          <span className="sr-only"> (yeni sekmede açılır)</span></a>}</span>
+        <small>Son kontrol {when(check.checkedAt)}</small></span>
       : <span data-market="none"><b>Doğrulanmış teklif yok</b><small>Son kontrol {when(check.checkedAt)}</small>
         {check.note && <small>{check.note}</small>}</span>}
     {refresh?.error && <small className="price-error" role="alert"><CircleAlert size={13} aria-hidden="true"/>Yenileme başarısız: {refresh.error}
       {check && " Önceki sonuç korunuyor."}</small>}
-    <button type="button" className="btn subtle price-refresh" onClick={onRefresh} disabled={refresh?.busy} aria-label={name + " piyasa fiyatını yenile"}>
-      <RefreshCw size={14} aria-hidden="true" className={refresh?.busy ? "spin" : undefined}/>{refresh?.busy ? "Kontrol ediliyor…" : "Yenile"}</button>
+    <div className="price-market-actions">
+      <button type="button" className="btn subtle price-refresh" onClick={onRefresh} disabled={refresh?.busy} aria-label={card.name + " piyasa fiyatını yenile"}>
+        <RefreshCw size={14} aria-hidden="true" className={refresh?.busy ? "spin" : undefined}/>{refresh?.busy ? "Kontrol ediliyor…" : "Yenile"}</button>
+      {check?.status === "found" && <button type="button" className="btn subtle price-match" disabled={"reason" in target}
+        title={"reason" in target ? target.reason : undefined} aria-label={card.name + " satış fiyatını piyasa fiyatına eşitle"}
+        onClick={() => { if ("total" in target) onMatch(target.total); }}><CircleDollarSign size={14} aria-hidden="true"/>Piyasa fiyatına eşitle</button>}
+    </div>
+    {check && <OfferDetails check={check} name={card.name}/>}
   </div>;
 }
 
@@ -63,8 +117,8 @@ function MarketCell({check, loaded, refresh, onRefresh, name}: {check: MarketChe
  * saved ve problem üst bileşende satır kimliğiyle tutulur: kayıt veya 409 çakışmasından sonra panel yeniden okunup hücre
  * güncel fiyatla yeniden kurulsa da "Kaydedildi" ya da hata uyarısı görünür kalır (#98 inceleme 4873690793).
  */
-function PriceCell({card, save, saved, setSaved, problem, setProblem}: {card: DirectProduct; save: SavePrice; saved: boolean;
-  setSaved: (saved: boolean) => void; problem: string; setProblem: (problem: string) => void}) {
+function PriceCell({card, save, saved, setSaved, problem, setProblem}: {card: DirectProduct; save: SavePrice; saved: string;
+  setSaved: (saved: string) => void; problem: string; setProblem: (problem: string) => void}) {
   const current = minor(card.price);
   const [text, setText] = useState(inputText(current)), [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
@@ -73,19 +127,86 @@ function PriceCell({card, save, saved, setSaved, problem, setProblem}: {card: Di
     const change = priceChange(current, text);
     if (!change) { setProblem(""); return; }
     if ("error" in change) { setProblem(change.error); return; }
-    setBusy(true); setProblem(""); setSaved(false);
-    try { await save({action: "set-price", id: card.id, revision: card.revision, price: change.price}); setSaved(true); }
+    setBusy(true); setProblem(""); setSaved("");
+    try { await save({action: "set-price", id: card.id, revision: card.revision, price: change.price}); setSaved("Kaydedildi"); }
     catch (err) { setProblem(err instanceof Error ? err.message : "Satış fiyatı kaydedilemedi."); }
     finally { setBusy(false); }
   }
   const dirty = text.trim() !== inputText(current);
   return <form className="price-edit" onSubmit={submit}>
     <label><span className="sr-only">{card.name} satış fiyatı (KDV dahil, TRY)</span>
-      <input inputMode="decimal" value={text} onChange={e => { setText(e.target.value); setSaved(false); setProblem(""); }} aria-invalid={!!problem || undefined}/></label>
+      <input inputMode="decimal" value={text} onChange={e => { setText(e.target.value); setSaved(""); setProblem(""); }} aria-invalid={!!problem || undefined}/></label>
     <button type="submit" className="btn primary" disabled={busy || !dirty}>{busy ? "Kaydediliyor…" : "Kaydet"}</button>
     {problem ? <small className="price-error" role="alert">{problem}</small>
-      : saved ? <small className="price-saved" role="status">Kaydedildi</small> : <small className="insight-muted">KDV dahil</small>}
+      : saved ? <small className="price-saved" role="status">{saved}</small> : <small className="insight-muted">KDV dahil</small>}
   </form>;
+}
+
+/**
+ * Piyasa fiyatına eşitleme onayı (#100). Açıldığı andaki tutar ve kart revizyonu onaylanan değerdir; pencere açıkken teklif,
+ * kart revizyonu veya fiyat değişirse yeni tutar gösterilir ve yeniden onay istenir. Sunucu da tutarı kayıtlı kontrolle denetler.
+ */
+function MatchDialog({card, check, close, confirm}: {card: DirectProduct; check: MarketCheck | undefined; close: () => void;
+  confirm: (approved: {total: number; revision: string}) => Promise<void>}) {
+  const live = check?.status === "found" && check.total !== null ? check.total : null;
+  const [approved, setApproved] = useState({total: live, revision: card.revision});
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
+  const changed = approved.total !== live || approved.revision !== card.revision;
+  const current = minor(card.price);
+  async function submit() {
+    if (busy || live === null) return;
+    // Değişiklikten sonraki ilk tıklama yalnız yeni tutarın görüldüğünü onaylar; kayıt ikinci onayla yapılır.
+    if (changed) { setApproved({total: live, revision: card.revision}); setProblem(""); return; }
+    setBusy(true); setProblem("");
+    try { await confirm({total: live, revision: card.revision}); close(); }
+    catch (e) { setProblem(e instanceof Error ? e.message : "Satış fiyatı güncellenemedi."); }
+    finally { setBusy(false); }
+  }
+  return <Dialog title="Piyasa fiyatına eşitle" onClose={close} freeze={busy} className="match-dialog">
+    <p className="dialog-help">{card.name} <span className="mono">· {card.sku}</span></p>
+    {live === null ? <p className="inline-error" role="alert">Bu ürün için artık doğrulanmış piyasa teklifi yok. Yenile ile yeniden kontrol edin.</p> : <>
+      <dl className="match-values">
+        <div><dt>Mevcut satış fiyatı</dt><dd>{current === null ? "Girilmedi" : money(current, "TRY")}</dd></div>
+        <div><dt>Yeni satış fiyatı</dt><dd><b>{money(live, "TRY")}</b>
+          <small>{check!.seller ?? "Satıcı adı yok"} · {check!.shipping ? money(check!.price!, "TRY") + " + " + money(check!.shipping, "TRY") + " kargo" : "kargo dahil"} · Son kontrol {when(check!.checkedAt)}</small></dd></div>
+      </dl>
+      {changed && <p className="notice warning" role="alert"><CircleAlert size={16} aria-hidden="true"/>
+        {approved.total !== live ? `Teklif değişti: yeni tutar ${money(live, "TRY")}.` : "Ürün kaydı başka bir işlemde değişti."} Yeni tutarı onaylayın.</p>}
+      <p className="direct-help">Onaylarsanız fiziki kartın KDV dahil satış fiyatı bu tutar olur ve yeni fiziki doğrudan satışta varsayılan gelir. Mağaza ilan fiyatları, stok ve geçmiş satışlar değişmez.</p>
+    </>}
+    {problem && <p className="inline-error" role="alert">{problem}</p>}
+    <div className="dialog-actions">
+      <button type="button" className="btn subtle" onClick={close} disabled={busy}>Vazgeç</button>
+      {live !== null && <button type="button" className="btn primary" onClick={() => void submit()} disabled={busy || current === live}>
+        {busy ? "Kaydediliyor…" : changed ? "Yeni tutarı gördüm" : "Onayla: " + money(live, "TRY")}</button>}
+    </div>
+  </Dialog>;
+}
+
+/** Toplu yenileme (#100) durumu. Sayılar bu çalıştırmanın satırlarıdır; `failed` satırları önceki sonucunu korur. */
+type Bulk = {status: "confirm"; total: number} | {status: "running" | "done" | "stopped"; total: number; checked: number; found: number; none: number;
+  failed: {id: string; name: string; error: string}[]; skipped: number; message: string};
+
+function BulkPanel({bulk, start, cancel, stop}: {bulk: Bulk; start: () => void; cancel: () => void; stop: () => void}) {
+  if (bulk.status === "confirm") return <div className="bulk-refresh" role="group" aria-label="Tümünü yenile onayı">
+    <p><b>{countText(bulk.total)} fiziki ürünün tamamı</b> arama ve sayfadan bağımsız olarak sırayla kontrol edilir. Her ürün bir piyasa sorgusu kullanır; satış fiyatları değişmez.</p>
+    <div className="dialog-actions"><button type="button" className="btn subtle" onClick={cancel}>Vazgeç</button>
+      <button type="button" className="btn primary" onClick={start}><ListChecks size={15} aria-hidden="true"/> Başlat</button></div>
+  </div>;
+  const processed = bulk.checked + bulk.skipped;
+  return <div className="bulk-refresh" data-bulk={bulk.status}>
+    <p role="status" className="bulk-progress"><progress max={bulk.total} value={processed}/>
+      <span>{bulk.status === "running" ? "Kontrol ediliyor" : bulk.status === "done" ? "Toplu kontrol tamamlandı" : "Toplu kontrol durdu"}: {countText(bulk.checked)} / {countText(bulk.total)} ürün</span></p>
+    <ul className="bulk-counts" role="list">
+      <li data-kind="found"><b>{countText(bulk.found)}</b> teklif bulundu</li>
+      <li data-kind="none"><b>{countText(bulk.none)}</b> uygun teklif yok</li>
+      <li data-kind="failed"><b>{countText(bulk.failed.length)}</b> başarısız</li>
+      {bulk.skipped > 0 && <li data-kind="skipped"><b>{countText(bulk.skipped)}</b> sorgulanmadı</li>}
+    </ul>
+    {bulk.message && <p className="price-error" role="alert"><CircleAlert size={14} aria-hidden="true"/>{bulk.message}</p>}
+    {bulk.failed.length > 0 && <ul className="bulk-failed">{bulk.failed.map(f => <li key={f.id}><b>{f.name}</b>: {f.error} Önceki sonuç korunuyor; satırdaki Yenile ile yeniden deneyin.</li>)}</ul>}
+    {bulk.status === "running" && <button type="button" className="btn subtle" onClick={stop}><X size={13} aria-hidden="true"/> Durdur</button>}
+  </div>;
 }
 
 export default function SalePrices({cards, listings, market, save}: {cards: DirectProduct[]; listings: Product[]; market: MarketClient; save: SavePrice}) {
@@ -93,56 +214,108 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   const [checks, setChecks] = useState<Map<string, MarketCheck>>(new Map());
   const [load, setLoad] = useState<{status: "loading" | "ready"} | {status: "error"; message: string}>({status: "loading"});
   const [refresh, setRefresh] = useState<Record<string, Refresh>>({});
-  // Son kaydedilen satır: kayıttan sonra hücre güncel fiyatla yeniden kurulsa da "Kaydedildi" görünür kalır.
-  const [savedId, setSavedId] = useState<string | null>(null);
+  // Son kaydedilen satır ve iletisi: kayıttan sonra hücre güncel fiyatla yeniden kurulsa da görünür kalır.
+  const [saved, setSavedRow] = useState<{id: string; text: string} | null>(null);
   // Satır başına kayıt hatası (ör. 409 çakışma): hücre yeniden kurulsa da uyarı kaybolmaz.
   const [problems, setProblems] = useState<Record<string, string>>({});
+  const [matching, setMatching] = useState<string | null>(null), [matchBusy, setMatchBusy] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<Bulk | null>(null);
   // Satır başına en son yenileme isteği: geciken eski yanıt yeni sonucun üzerine yazılmaz (sunucu da aynı kuralı uygular).
   const latest = useRef(new Map<string, number>()), controllers = useRef(new Map<string, AbortController>());
+  // Kart başına süren yenileme: aynı kart toplu ve satır yenilemesinde eşzamanlı sorgulanmaz, aynı istek paylaşılır.
+  const inflight = useRef(new Map<string, Promise<RefreshOutcome>>());
+  const bulkRun = useRef<{stop: boolean} | null>(null), live = useRef(true);
   // Bu açılışta satır yenilemesinden özet almış kartlar: toplu okuma bunların üzerine yazmaz. (`checkedAt` sağlayıcının işlem
   // zamanı olabildiğinden sıralama için kullanılmaz.)
   const refreshed = useRef(new Set<string>());
-  useEffect(() => {
-    let live = true;
+  const readChecks = useMemo(() => async () => {
     // Toplu okuma satır bazında birleştirilir: okuma sürerken satır yenilemesi sonuç getirdiyse o korunur, yanıtta olmayan
     // kart silinmez (#98 inceleme 4873690788).
-    market.checks().then(list => {
-      if (!live) return;
-      setChecks(m => {
-        const next = new Map(m);
-        for (const c of list) if (!refreshed.current.has(c.productId)) next.set(c.productId, c);
-        return next;
-      });
-      setLoad({status: "ready"});
-    },
-      (e: unknown) => { if (live) setLoad({status: "error", message: e instanceof Error ? e.message : "Piyasa özetleri yüklenemedi."}); });
-    const pending = controllers.current;
-    return () => { live = false; for (const c of pending.values()) c.abort(); };
+    const list = await market.checks();
+    if (!live.current) return;
+    setChecks(m => {
+      const next = new Map(m);
+      for (const c of list) if (!refreshed.current.has(c.productId)) next.set(c.productId, c);
+      return next;
+    });
   }, [market]);
+  useEffect(() => {
+    live.current = true;
+    readChecks().then(() => { if (live.current) setLoad({status: "ready"}); },
+      (e: unknown) => { if (live.current) setLoad({status: "error", message: e instanceof Error ? e.message : "Piyasa özetleri yüklenemedi."}); });
+    const pending = controllers.current;
+    return () => { live.current = false; if (bulkRun.current) bulkRun.current.stop = true; for (const c of pending.values()) c.abort(); };
+  }, [readChecks]);
 
-  async function refreshRow(card: DirectProduct) {
-    const seq = (latest.current.get(card.id) ?? 0) + 1;
-    latest.current.set(card.id, seq);
-    controllers.current.get(card.id)?.abort();
-    const controller = new AbortController();
-    controllers.current.set(card.id, controller);
-    setRefresh(r => ({...r, [card.id]: {busy: true, error: ""}}));
-    let error = "";
-    try {
-      const {ok, reply} = await market.refresh(card.id, controller.signal);
-      if (latest.current.get(card.id) !== seq) return;
-      if (reply?.check) { refreshed.current.add(card.id); setChecks(m => new Map(m).set(card.id, reply.check!)); }
-      if (!ok) error = reply?.error || "Fiyat arama servisine şu an ulaşılamıyor.";
-    } catch {
-      if (latest.current.get(card.id) !== seq) return;
-      error = "Bağlantınızı kontrol edip yeniden deneyin.";
+  function refreshRow(card: DirectProduct): Promise<RefreshOutcome> {
+    const running = inflight.current.get(card.id);
+    if (running) return running;
+    const work = (async (): Promise<RefreshOutcome> => {
+      const seq = (latest.current.get(card.id) ?? 0) + 1;
+      latest.current.set(card.id, seq);
+      const controller = new AbortController();
+      controllers.current.set(card.id, controller);
+      setRefresh(r => ({...r, [card.id]: {busy: true, error: ""}}));
+      let outcome: RefreshOutcome;
+      try {
+        const {ok, reply} = await market.refresh(card.id, controller.signal);
+        if (reply?.check) { refreshed.current.add(card.id); if (latest.current.get(card.id) === seq) setChecks(m => new Map(m).set(card.id, reply.check!)); }
+        const error = reply?.error || "Fiyat arama servisine şu an ulaşılamıyor.";
+        outcome = ok ? {kind: reply?.check?.status === "found" ? "found" : "none"}
+          : reply?.code && stopCodes.has(reply.code) ? {kind: "stop", error} : {kind: "failed", error};
+      } catch {
+        outcome = {kind: "failed", error: "Bağlantınızı kontrol edip yeniden deneyin."};
+      }
+      if (live.current && latest.current.get(card.id) === seq)
+        setRefresh(r => ({...r, [card.id]: {busy: false, error: outcome.kind === "failed" || outcome.kind === "stop" ? outcome.error ?? "" : ""}}));
+      return outcome;
+    })();
+    inflight.current.set(card.id, work);
+    void work.finally(() => { if (inflight.current.get(card.id) === work) inflight.current.delete(card.id); });
+    return work;
+  }
+
+  /** Tümünü yenile: başlangıçtaki bütün fiziki kartlar sırayla; aynı toplu işlem ikinci kez başlamaz. Fiyata yazmaz. */
+  async function runBulk() {
+    if (bulkRun.current) return;
+    const run = {stop: false};
+    bulkRun.current = run;
+    const list = [...cards];
+    let state = {status: "running" as const, total: list.length, checked: 0, found: 0, none: 0, failed: [] as {id: string; name: string; error: string}[], skipped: 0, message: ""};
+    setBulk(state);
+    for (let i = 0; i < list.length; i++) {
+      if (run.stop) { state = {...state, skipped: list.length - i, message: state.message || "Durduruldu; kalan " + countText(list.length - i) + " ürün sorgulanmadı."}; break; }
+      const outcome = await refreshRow(list[i]);
+      if (outcome.kind === "stop") {
+        state = {...state, checked: state.checked + 1, failed: [...state.failed, {id: list[i].id, name: list[i].name, error: outcome.error}],
+          skipped: list.length - i - 1, message: outcome.error + " Kalan " + countText(list.length - i - 1) + " ürün sorgulanmadı."};
+        break;
+      }
+      state = {...state, checked: state.checked + 1, found: state.found + (outcome.kind === "found" ? 1 : 0), none: state.none + (outcome.kind === "none" ? 1 : 0),
+        failed: outcome.kind === "failed" ? [...state.failed, {id: list[i].id, name: list[i].name, error: outcome.error ?? ""}] : state.failed};
+      if (live.current) setBulk(state);
     }
-    setRefresh(r => ({...r, [card.id]: {busy: false, error}}));
+    bulkRun.current = null;
+    if (live.current) setBulk({...state, status: state.skipped || state.message ? "stopped" : "done"});
+  }
+
+  async function confirmMatch(card: DirectProduct, approved: {total: number; revision: string}) {
+    setMatchBusy(card.id); setProblems(p => ({...p, [card.id]: ""}));
+    try {
+      await save({action: "match-market", id: card.id, revision: approved.revision, total: approved.total});
+      setSavedRow({id: card.id, text: "Piyasa fiyatına eşitlendi"});
+    } catch (e) {
+      // Teklif değiştiyse güncel kontrol okunur; pencere yeni tutarı gösterip yeniden onay ister.
+      await readChecks().catch(() => undefined);
+      throw e;
+    } finally { if (live.current) setMatchBusy(null); }
   }
 
   const rows = useMemo(() => cards.filter(c => matchesSearch(c, q)), [cards, q]);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize)), current = Math.min(page, pages);
   const unlinked = unlinkedSkus(cards, listings);
+  const matchCard = matching ? cards.find(c => c.id === matching) : undefined;
+  const bulkRunning = bulk?.status === "running";
   return <section className="panel insight-table-panel sale-prices" aria-labelledby="satis-fiyatlari-title">
     <div className="insight-head">
       <h2 id="satis-fiyatlari-title"><Tags size={19} aria-hidden="true"/> Satış fiyatları</h2>
@@ -151,7 +324,13 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
     {load.status === "error" && <p className="notice warning" role="alert"><CircleAlert size={17} aria-hidden="true"/>{load.message} Satırdaki Yenile ile ürün bazında kontrol edebilirsiniz.</p>}
     {unlinked > 0 && <p className="insight-hint" data-sale-prices="unlinked"><Info size={13} aria-hidden="true"/> {countText(unlinked)} SKU yalnız mağaza ilanında var; Envanter’de fiziki kartı eklenip SKU eşleşince burada görünür.</p>}
     {!cards.length ? <p className="notice info"><Info size={17} aria-hidden="true"/>Fiziki ürün kartı yok. Envanter sekmesinden fiziki ürün ekleyin.</p> : <>
-      <SearchBox q={q} setQ={value => { setQ(value); setPage(1); }} placeholder="Ürün adı, SKU veya barkod ara"/>
+      <div className="price-toolbar">
+        <SearchBox q={q} setQ={value => { setQ(value); setPage(1); }} placeholder="Ürün adı, SKU veya barkod ara"/>
+        <button type="button" className="btn subtle price-bulk" disabled={bulkRunning || bulk?.status === "confirm"}
+          onClick={() => setBulk({status: "confirm", total: cards.length})}>
+          <RefreshCw size={15} aria-hidden="true" className={bulkRunning ? "spin" : undefined}/>{bulkRunning ? "Yenileniyor…" : "Tümünü yenile"}</button>
+      </div>
+      {bulk && <BulkPanel bulk={bulk} start={() => void runBulk()} cancel={() => setBulk(null)} stop={() => { if (bulkRun.current) bulkRun.current.stop = true; }}/>}
       {rows.length ? <div className="insight-scroll"><table className="insight-table price-table">
         <thead><tr><th scope="col">Ürün / SKU</th><th scope="col">Fiziki stok</th><th scope="col">Satış fiyatım</th><th scope="col">En düşük piyasa fiyatı</th></tr></thead>
         <tbody>{rows.slice((current - 1) * pageSize, current * pageSize).map(card => <tr key={card.id} data-sku={card.sku}>
@@ -159,14 +338,17 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
           <td data-label="Fiziki stok">{card.countedAt === null ? <span className="insight-muted">Sayım bekliyor</span> : <>{countText(card.quantity)} adet</>}
             {card.shortage > 0 && <small className="loss">{countText(card.shortage)} adet eksik</small>}</td>
           {/* Kayıtlı fiyat değişince (kayıt veya panel yenilemesi) giriş güncel fiyatla yeniden kurulur. */}
-          <td data-label="Satış fiyatım"><PriceCell key={card.price ?? "yok"} card={card} save={save} saved={savedId === card.id}
-            setSaved={on => setSavedId(on ? card.id : id => id === card.id ? null : id)} problem={problems[card.id] ?? ""}
+          <td data-label="Satış fiyatım"><PriceCell key={card.price ?? "yok"} card={card} save={save} saved={saved?.id === card.id ? saved.text : ""}
+            setSaved={text => setSavedRow(s => text ? {id: card.id, text} : s?.id === card.id ? null : s)} problem={problems[card.id] ?? ""}
             setProblem={text => setProblems(p => ({...p, [card.id]: text}))}/></td>
-          <td data-label="En düşük piyasa fiyatı"><MarketCell check={checks.get(card.id)} loaded={load.status} refresh={refresh[card.id]} onRefresh={() => void refreshRow(card)} name={card.name}/></td>
+          <td data-label="En düşük piyasa fiyatı"><MarketCell card={card} check={checks.get(card.id)} loaded={load.status} refresh={refresh[card.id]}
+            onRefresh={() => void refreshRow(card)} onMatch={() => setMatching(card.id)} saving={matchBusy === card.id}/></td>
         </tr>)}</tbody>
       </table></div> : <p className="insight-muted">Aramaya uyan ürün yok.</p>}
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
-      <p className="insight-hint">Piyasa fiyatı yalnız aynı ürün ve varyantla kesin eşleşen, kargosu bilinen TRY tekliflerinden gelir; kontrol kartın barkoduyla (yoksa ürün adıyla) yapılır. Piyasa Analizi’nde Kendi ürünüm ile yapılan aynı arama da bu kayda yansır.</p>
+      <p className="insight-hint">Piyasa fiyatı yalnız aynı ürün ve varyantla kesin eşleşen, kargosu bilinen TRY tekliflerinden gelir; kontrol kartın barkoduyla (yoksa ürün adıyla) yapılır. Piyasa Analizi’nde Kendi ürünüm ile yapılan aynı arama da bu kayda yansır. Teklif detaylarını açmak yeni sorgu başlatmaz.</p>
     </>}
+    {matchCard && <MatchDialog key={matchCard.id} card={matchCard} check={checks.get(matchCard.id)} close={() => setMatching(null)}
+      confirm={approved => confirmMatch(matchCard, approved)}/>}
   </section>;
 }
