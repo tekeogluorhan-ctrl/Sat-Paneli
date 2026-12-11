@@ -1526,6 +1526,53 @@ async function run(label, options) {
     tag + "#100 sayfa yenilenince demo başa döner (EV-405 34, yeni kart yok)");
   log(errors.length === 0, tag + "#100 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // #102 Piyasa farkı ve tolerans: EV-405 ₺465 ↔ örnek ₺440,68 → ₺24,32 · %5,52 üstünde; özel aralık, filtre, varsayılana dön.
+  await page.goto(origin + "/#urunler/satis-fiyatlari");
+  await prices.locator("tbody tr").first().waitFor();
+  const row405 = priceRow("EV-405");
+  log(/Karşılaştırılabilir teklif yok/.test(await text(row405.locator(".price-gap"))) && await row405.locator(".price-review").count() === 0,
+    tag + "#102 teklifi olmayan satırda fark ve uyarı yok");
+  const outsideButton = prices.getByRole("button", {name: /Sadece tolerans dışındakiler/});
+  const outsideCount = async () => Number(/\((\d+)\)/.exec(await text(outsideButton))?.[1]);
+  const before102 = await outsideCount();
+  await row405.getByRole("button", {name: /yenile/}).click();
+  await row405.locator("[data-market='found']").waitFor();
+  log(await text(row405.locator(".price-gap-value")) === "Satış fiyatım piyasa fiyatına göre: ₺24,32 · %5,52 üstünde" && await row405.locator(".offer-list").count() === 0
+    && /Fiyatı gözden geçir: satış fiyatı piyasa fiyatının üst sınırının \(\+%5\) üstünde/.test(await text(row405.locator(".price-review"))),
+    tag + "#102 ₺24,32 · %5,52 üstünde ve Fiyatı gözden geçir; detay açmadan " + await text(row405.locator(".price-gap")));
+  log(await outsideCount() === before102 + 1, tag + "#102 tolerans dışı sayısı piyasa sonucu gelince güncellenir (" + before102 + " → " + await outsideCount() + ")");
+  log(/Aralık −%3 \/ \+%10 \(özel\)/.test(await text(priceRow("EV-207").locator(".price-range"))), tag + "#102 EV-207 örnek özel aralığı satırda görünür");
+  await outsideButton.click();
+  const outsideRows = await prices.locator("tbody tr").count();
+  log(await outsideButton.getAttribute("aria-pressed") === "true" && outsideRows === Math.min(12, await outsideCount()) && await prices.locator("tbody .price-review").count() === outsideRows,
+    tag + "#102 filtre yalnız tolerans dışı satırları gösterir (" + outsideRows + ")");
+  await outsideButton.click();
+  // Klavyeyle düzenleme: düğmeye odaklan, Enter; üst toleransı 8 yap; Enter ile kaydet.
+  await row405.getByRole("button", {name: /toleransı düzenle/}).focus();
+  await page.keyboard.press("Enter");
+  const tolDialog = page.locator("dialog.tolerance-dialog");
+  await tolDialog.waitFor();
+  log(/Etkin aralık: −%5 \/ \+%5 \(varsayılan\)/.test(await text(tolDialog)), tag + "#102 pencerede etkin aralık varsayılan");
+  await tolDialog.getByRole("textbox", {name: "Üst tolerans (%)"}).focus();
+  await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type("8");
+  log(/Yeni aralık ₺418,65–₺475,93/.test(await text(tolDialog)), tag + "#102 yeni aralık önizlemesi " + (await text(tolDialog.locator(".tolerance-current"))));
+  await page.keyboard.press("Enter");
+  await tolDialog.waitFor({state: "detached"});
+  log(await row405.locator(".price-review").count() === 0 && /Aralık −%5 \/ \+%8 \(özel\)/.test(await text(row405.locator(".price-range")))
+    && await outsideCount() === before102 && await row405.locator("input").inputValue() === "465,00",
+    tag + "#102 üst %8 kaydedilince uyarı kalkar; satış fiyatı değişmez");
+  await row405.getByRole("button", {name: /toleransı düzenle/}).click();
+  await tolDialog.getByRole("button", {name: "Varsayılana dön"}).click();
+  await tolDialog.waitFor({state: "detached"});
+  log(await row405.locator(".price-review").count() === 1 && /\(varsayılan\)/.test(await text(row405.locator(".price-range")))
+    && /−%3 \/ \+%10 \(özel\)/.test(await text(priceRow("EV-207").locator(".price-range"))), tag + "#102 varsayılana dön yalnız EV-405'i etkiler");
+  await page.screenshot({path: path.join(shotDir, label + "-tolerans.png")});
+  log(await overflow() <= 0, tag + "#102 taşma yok");
+  await page.reload();
+  await prices.locator("tbody tr").first().waitFor();
+  log(/Karşılaştırılabilir teklif yok/.test(await text(priceRow("EV-405").locator(".price-gap"))) && await outsideCount() === before102, tag + "#102 yenilemede demo başa döner");
+  log(errors.length === 0, tag + "#102 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });
