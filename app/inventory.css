@@ -773,8 +773,11 @@
 .match-values small { color: var(--muted); font-size: .78rem; }
 .match-dialog .notice { margin: 8px 0; }
 @media (max-width: 640px) {
+  /* Piyasa hücresi (özet, eylemler, teklif detayları) dar ekranda satırın tam genişliğini kullanır. */
+  .price-table td:last-child { grid-column: 1 / -1; }
   .price-toolbar .price-bulk { flex: 1 1 100%; justify-content: center; }
   .price-market-actions { justify-content: flex-start; }
-  .offer-details { max-width: none; }
+  .offer-details { max-width: none; justify-self: stretch; }
+  .price-market { grid-template-columns: minmax(0, 1fr); }
   .offer-details > summary { justify-content: flex-start; }
 }
