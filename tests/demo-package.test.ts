@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   archiveSourceProblems, checkDemoArchive, checkProductionPackage, demoEntries, hostingJson, hostingName, manifestName, readTar, requiredFiles, sha256,
-  sourceTreeProblems, writeTar,
+  sourceTreeProblems, textProblems, writeTar,
 } from "../scripts/demo-package.mjs";
 
 const demoId = "appgprj_0123456789abcdef0123456789abcdef";
@@ -240,4 +240,14 @@ test("ayrı Sites kaynağı: ağaç incelenen derleme ve üretilen Sites manifes
   assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [...tree, {name: "dist/assets/ek.css", data: Buffer.from("a{}")}]}).some(p => /ek\.css arşivde yok/.test(p)));
   assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: tree.slice(0, 2)}).some(p => /index-abc\.js Sites kaynağında yok/.test(p)));
   assert.ok(archiveSourceProblems({archiveFiles, sourceFiles: [...tree, {name: "notlar.txt", data: Buffer.from("x")}]}).some(p => /yayımlanmayacak dosya: notlar\.txt/.test(p)));
+});
+
+// #100: tarayıcıda üretilen .xlsx şablonu Office Open XML ad alanlarını taşır; bunlara istek gönderilmez. Başka adres reddedilir.
+test("Office Open XML ad alanları izinli; aynı alan adında başka yol ve başka adres reddedilir", () => {
+  const ns = ["http://schemas.openxmlformats.org/package/2006/content-types", "http://schemas.openxmlformats.org/package/2006/relationships",
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+    "http://schemas.openxmlformats.org/spreadsheetml/2006/main"];
+  assert.deepEqual(textProblems("assets/a.js", ns.map(u => `const x="${u}";`).join("")), []);
+  assert.equal(textProblems("assets/a.js", `const x="http://schemas.openxmlformats.org/drawingml/2006/main";`).length, 1);
+  assert.equal(textProblems("assets/a.js", `const x="https://schemas.openxmlformats.org/spreadsheetml/2006/main";`).length, 1);
 });
