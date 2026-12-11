@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compareOffers, serpOffers, type MarketResult } from "../lib/commerce/market";
 import { cardMarketQuery, marketCheckOf, ownCardQuery, safeOfferLink, safeSeller, storedOffers, type MarketCheck } from "../lib/commerce/profit";
-import { bulkRefresh, matchesSearch, matchTarget, offerHref, priceChange, unlinkedSkus, type RefreshOutcome } from "../app/sale-prices";
+import { bulkRefresh, emptyBook, matchesSearch, matchTarget, mergeRead, mergeRow, offerHref, priceChange, unlinkedSkus, type RefreshOutcome } from "../app/sale-prices";
 import { directCommand } from "../lib/commerce/panel-commands";
 import { linkedCard } from "../app/market-analysis";
 import { createDemoBackend } from "../demo/demo-backend";
@@ -327,14 +327,16 @@ test("kayıtlı teklif detayları: eski kayıt açıklamalı (null), hatalı kay
 });
 
 test("piyasa fiyatına eşitle: yalnız doğrulanmış toplam; eşit fiyatta, teklifsiz ve işlem sürerken eylem yok", () => {
-  const found: MarketCheck = {productId: card.id, status: "found", checkedAt: 1, total: 73000, price: 70000, shipping: 3000, seller: "A", link: null, note: null, offers: []};
-  assert.deepEqual(matchTarget({price: 780}, found, false), {total: 73000});
+  const found: MarketCheck = {productId: card.id, status: "found", checkedAt: 1, total: 73000, price: 70000, shipping: 3000, seller: "A", link: null, note: null, offers: [], checkRevision: 42};
+  assert.deepEqual(matchTarget({price: 780}, found, false), {total: 73000, check: 42});
+  assert.ok("reason" in matchTarget({price: 780}, {...found, checkRevision: undefined}, false), "saklanmamış özetle eşitleme yok");
   assert.ok("reason" in matchTarget({price: 730}, found, false));
   assert.ok("reason" in matchTarget({price: 780}, found, true));
   assert.ok("reason" in matchTarget({price: 780}, {...found, status: "none", total: null}, false));
   assert.ok("reason" in matchTarget({price: 780}, undefined, false));
-  assert.equal(directCommand.safeParse({action: "match-market", id: card.id, revision: card.id, total: 0}).success, false);
-  assert.equal(directCommand.safeParse({action: "match-market", id: card.id, revision: card.id, total: 73000, price: 1}).success, false);
+  assert.equal(directCommand.safeParse({action: "match-market", id: card.id, revision: card.id, total: 0, check: 1}).success, false);
+  assert.equal(directCommand.safeParse({action: "match-market", id: card.id, revision: card.id, total: 73000, check: 1, price: 1}).success, false);
+  assert.equal(directCommand.safeParse({action: "match-market", id: card.id, revision: card.id, total: 73000}).success, false, "kontrol kimliği zorunlu");
 });
 
 test("statik demo: piyasa fiyatına eşitleme fiyatı günceller; ilan, stok ve geçmiş satış değişmez; değişen teklif ve revizyon 409", async () => {
@@ -349,29 +351,29 @@ test("statik demo: piyasa fiyatına eşitleme fiyatı günceller; ilan, stok ve 
   assert.ok(check.offers!.every(o => o.link === null), "örnek teklif bağlantısı yok");
   const listings = before.channels.flatMap(c => c.products).filter(p => p.sku === "EV-207").map(p => [p.price, p.quantity]);
   // Onaylanan tutar kayıtlı kontrolle uyuşmazsa (teklif değişti) yazılmaz.
-  const changed = await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: check.total! + 100});
+  const changed = await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: check.total! + 100, check: check.checkRevision!});
   assert.equal(changed.status, 409); assert.match(changed.body.error!, /teklifi değişti/);
-  const stale = await b.client.direct.save({action: "match-market", id: ev.id, revision: "00000000-0000-4000-8000-999999999999", total: check.total!});
+  const stale = await b.client.direct.save({action: "match-market", id: ev.id, revision: "00000000-0000-4000-8000-999999999999", total: check.total!, check: check.checkRevision!});
   assert.equal(stale.status, 409); assert.match(stale.body.error!, /başka bir oturumda/);
-  const ok = await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: check.total!});
+  const ok = await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: check.total!, check: check.checkRevision!});
   assert.equal(ok.ok, true, JSON.stringify(ok.body)); assert.ok(ok.body.revision && ok.body.revision !== ev.revision);
   const after = b.peek(), card2 = after.panel.products.find(p => p.sku === "EV-207")!;
   assert.deepEqual([Math.round(card2.price! * 100), card2.quantity], [check.total, ev.quantity]);
   assert.deepEqual(after.channels.flatMap(c => c.products).filter(p => p.sku === "EV-207").map(p => [p.price, p.quantity]), listings, "mağaza ilanı değişmez");
   assert.deepEqual(after.panel.orders, before.panel.orders, "geçmiş satışlar değişmez");
-  const again = await b.client.direct.save({action: "match-market", id: ev.id, revision: card2.revision, total: check.total!});
+  const again = await b.client.direct.save({action: "match-market", id: ev.id, revision: card2.revision, total: check.total!, check: check.checkRevision!});
   assert.equal(again.status, 409); assert.match(again.body.error!, /zaten/);
   // Teklifi olmayan kartta eşitleme yok.
   const quiet = after.panel.products.find(p => p.sku === "MT-411")!;
-  assert.equal((await b.client.direct.save({action: "match-market", id: quiet.id, revision: quiet.revision, total: 1000})).status, 409);
+  assert.equal((await b.client.direct.save({action: "match-market", id: quiet.id, revision: quiet.revision, total: 1000, check: 1})).status, 409);
   // Yeni kontrol başka tutar getirince eski tutarla onay reddedilir, yeni tutarla yazılır.
   const raised = await b.client.direct.save({action: "set-price", id: ev.id, revision: card2.revision, price: 99900});
   now += 60_000;
   const refreshed = (await b.client.market.refresh(ev.id, new AbortController().signal)).reply!.check!;
   assert.notEqual(refreshed.total, check.total, "örnek yenileme başka mağaza ilanından türer");
-  const old = await b.client.direct.save({action: "match-market", id: ev.id, revision: raised.body.revision!, total: check.total!});
+  const old = await b.client.direct.save({action: "match-market", id: ev.id, revision: raised.body.revision!, total: check.total!, check: check.checkRevision!});
   assert.equal(old.status, 409);
-  const fresh = await b.client.direct.save({action: "match-market", id: ev.id, revision: raised.body.revision!, total: refreshed.total!});
+  const fresh = await b.client.direct.save({action: "match-market", id: ev.id, revision: raised.body.revision!, total: refreshed.total!, check: refreshed.checkRevision!});
   assert.equal(fresh.ok, true);
   assert.equal(Math.round(b.peek().panel.products.find(p => p.sku === "EV-207")!.price! * 100), refreshed.total);
 });
@@ -414,4 +416,64 @@ test("toplu yenileme: sırayla tek tek; başarısız satır sayılır ve sürer;
   assert.deepEqual([halted.status, halted.checked, halted.skipped], ["stopped", 2, 3]);
   const all = await bulkRefresh(cards, async () => ({kind: "none"}), () => false, () => undefined);
   assert.deepEqual([all.status, all.checked, all.none, all.skipped], ["done", 5, 5, 0]);
+});
+
+// ── #100 inceleme düzeltmeleri ──────────────────────────────────────────────────────────────────────────────────────
+// 4886598605: aynı toplamlı yeni kontrol (ör. A ₺735 ücretsiz → B ₺715 + ₺20) eski onayı geçersiz kılar.
+test("statik demo: onay kontrol kimliğine bağlı; aynı toplamlı yeni kontrolde eski onay 409, yeni kimlikle yazılır", async () => {
+  const start = Date.UTC(2026, 11, 11, 9);
+  let now = start;
+  const b = createDemoBackend(start, () => now);
+  const ev = b.peek().panel.products.find(p => p.sku === "EV-104")!;
+  now += 60_000;
+  const first = (await b.client.market.refresh(ev.id, new AbortController().signal)).reply!.check!;
+  // İkinci oturum aynı kartı yeniler: teklif aynı toplamla gelir ama kontrol yenidir.
+  now += 60_000;
+  const second = (await b.client.market.refresh(ev.id, new AbortController().signal)).reply!.check!;
+  assert.equal(second.total, first.total); assert.notEqual(second.checkRevision, first.checkRevision);
+  const old = await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: first.total!, check: first.checkRevision!});
+  assert.equal(old.status, 409); assert.match(old.body.error!, /teklifi değişti/);
+  assert.equal(b.peek().panel.products.find(p => p.sku === "EV-104")!.price, ev.price, "eski onay yazmaz");
+  const listed = (await b.client.market.checks()).find(c => c.productId === ev.id)!;
+  assert.equal(listed.checkRevision, second.checkRevision, "toplu okuma kimliği taşır");
+  const ok = await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: second.total!, check: second.checkRevision!});
+  assert.equal(ok.ok, true, JSON.stringify(ok.body));
+});
+
+// 4886598620: tekli/toplu yenileme → ikinci oturumda teklif değişir → ilk oturumda onay 409 → güncel özet gelir.
+test("özet defteri: geciken açılış okuması satır sonucunu ezmez; çakışmadan sonra başlayan okuma yenilenmiş kartı da günceller", async () => {
+  const start = Date.UTC(2026, 11, 11, 9);
+  let now = start, clock = 0;
+  const b = createDemoBackend(start, () => now);
+  const ev = b.peek().panel.products.find(p => p.sku === "EV-104")!, other = b.peek().panel.products.find(p => p.sku === "MT-132")!;
+  let book = emptyBook();
+  // Açılış okuması başlar ama yanıtı gecikir.
+  const openingStamp = ++clock, opening = await b.client.market.checks();
+  // İlk oturum satırı (veya toplu yenileme aynı yolu kullanır) yeniler.
+  now += 60_000;
+  const rowStamp = ++clock, row = (await b.client.market.refresh(ev.id, new AbortController().signal)).reply!.check!;
+  book = mergeRow(book, row, rowStamp);
+  book = mergeRead(book, opening, openingStamp);
+  assert.equal(book.checks.get(ev.id)!.checkRevision, row.checkRevision, "geciken açılış okuması yeni satır sonucunu ezmez");
+  assert.ok(book.checks.has(other.id), "diğer kartlar açılış okumasından gelir");
+  // İkinci oturum aynı kartı yeniler.
+  now += 60_000;
+  const newer = (await b.client.market.refresh(ev.id, new AbortController().signal)).reply!.check!;
+  // İlk oturum ekrandaki özetle onaylar: 409.
+  const shown = book.checks.get(ev.id)!;
+  const conflict = await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: shown.total!, check: shown.checkRevision!});
+  assert.equal(conflict.status, 409);
+  // Çakışmadan sonra başlayan okuma kartın güncel özetini uygular; yeni kimlikle onay yazılır.
+  const afterStamp = ++clock;
+  book = mergeRead(book, await b.client.market.checks(), afterStamp);
+  const fresh = book.checks.get(ev.id)!;
+  assert.equal(fresh.checkRevision, newer.checkRevision);
+  assert.deepEqual(matchTarget({price: ev.price}, fresh, false), {total: newer.total, check: newer.checkRevision});
+  assert.equal((await b.client.direct.save({action: "match-market", id: ev.id, revision: ev.revision, total: fresh.total!, check: fresh.checkRevision!})).ok, true);
+  // Doğrulanmış teklif kalmadıysa (ikinci oturumda "none") okunan özet eşitlemeyi kapatır.
+  const none = {...fresh, status: "none" as const, total: null, price: null, shipping: null, seller: null, checkRevision: fresh.checkRevision! + 1};
+  book = mergeRead(book, [none], ++clock);
+  assert.ok("reason" in matchTarget({price: 1}, book.checks.get(ev.id), false));
+  // Okumadan önce başlamış geç satır yanıtı da daha yeni okumayı ezmez.
+  assert.equal(mergeRow(book, fresh, afterStamp).checks.get(ev.id)!.status, "none");
 });

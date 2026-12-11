@@ -955,26 +955,47 @@ try {
     assert.ok(!offerRow.offers.includes(serpApiKey)&&!offerRow.offers.includes("Kargosuz")&&!offerRow.offers.includes("Set"));
     assert.deepEqual((await market(rival)).result,{checks:[]},"başka kullanıcının teklifleri görünmez");
     // Eşitleme: yanlış tutar ve başka kullanıcı yazamaz; onaylanan tutar kartın fiyatı olur; geçmiş satış değişmez.
-    const beforeMatch=await read(seller);
-    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:72900})).status,409);
-    assert.equal((await direct(rival,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:73000})).status,404);
-    const matchedReply=await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:73000});
+    const beforeMatch=await read(seller), shown=detailed.checkRevision;
+    assert.ok(Number.isSafeInteger(shown),"özet kontrol kimliğini taşır");
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:73000})).status,400,"kontrol kimliği zorunlu");
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:72900,check:shown})).status,409);
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:73000,check:shown-1})).status,409,"başka kontrol");
+    assert.equal((await direct(rival,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:73000,check:shown})).status,404);
+    const matchedReply=await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:73000,check:shown});
     assert.equal(matchedReply.status,200,JSON.stringify(matchedReply.result));
     const afterMatch=await read(seller);
     assert.deepEqual([afterMatch.price,afterMatch.quantity,matchedReply.result.revision],[730,beforeMatch.quantity,afterMatch.revision]);
     assert.equal((await direct(seller)).result.panel.orders.find(o=>o.id===sale.id).lines[0].shippedValue,77990,"geçmiş satış değişmez");
-    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:afterMatch.revision,total:73000})).status,409,"zaten eşit");
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:afterMatch.revision,total:73000,check:shown})).status,409,"zaten eşit");
     // Teklif değişirse eski tutarla onay reddedilir; eski revizyonla da yazılmaz. Satır yenilemesi fiyatı değiştirmez.
     ev207.rows=[{source:"Mağaza A",price:"₺690,00",extracted_price:690,delivery:"+₺30,00 kargo"}];
-    assert.equal((await market(seller,{productId:card.id})).result.check.total,72000);
+    await new Promise(r=>setTimeout(r,5)); // started_at milisaniyesi her yazmada artmalı
+    const lower=(await market(seller,{productId:card.id})).result.check;
+    assert.equal(lower.total,72000);
     assert.equal((await read(seller)).price,730,"yenileme satış fiyatına yazmaz");
-    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:afterMatch.revision,total:73000})).status,409);
-    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:72000})).status,409);
-    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:afterMatch.revision,total:72000})).status,200);
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:afterMatch.revision,total:73000,check:shown})).status,409);
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:beforeMatch.revision,total:72000,check:lower.checkRevision})).status,409);
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:afterMatch.revision,total:72000,check:lower.checkRevision})).status,200);
+    // İnceleme 4886598605: Mağaza A ₺735 ücretsiz kargo → ikinci oturumda Mağaza B ₺715 + ₺20; toplam aynı, eski onay 409.
+    ev207.rows=[{source:"Mağaza A",price:"₺735,00",extracted_price:735,delivery:"Ücretsiz kargo"}];
+    await new Promise(r=>setTimeout(r,5)); // started_at milisaniyesi her yazmada artmalı
+    const sameA=(await market(seller,{productId:card.id})).result.check;
+    ev207.rows=[{source:"Mağaza B",price:"₺715,00",extracted_price:715,delivery:"+₺20,00 kargo"}];
+    await new Promise(r=>setTimeout(r,5)); // started_at milisaniyesi her yazmada artmalı
+    const sameB=(await market(seller,{productId:card.id})).result.check;
+    assert.deepEqual([sameA.total,sameB.total,sameB.seller],[73500,73500,"Mağaza B"]);
+    assert.ok(sameB.checkRevision>sameA.checkRevision);
+    const beforeSame=await read(seller);
+    const staleSame=await direct(seller,{action:"match-market",id:card.id,revision:beforeSame.revision,total:73500,check:sameA.checkRevision});
+    assert.equal(staleSame.status,409,JSON.stringify(staleSame.result));
+    assert.equal((await read(seller)).price,720,"eski onay fiyatı yazmaz");
+    assert.equal((await market(seller)).result.checks.find(c=>c.productId===card.id).checkRevision,sameB.checkRevision,"409 sonrası okuma yeni kontrolü verir");
+    assert.equal((await direct(seller,{action:"match-market",id:card.id,revision:beforeSame.revision,total:73500,check:sameB.checkRevision})).status,200);
+    assert.equal((await read(seller)).price,735);
     // Sütundan önce yazılmış kayıt: özet görünür, detay null.
     await db.prepare("UPDATE market_checks SET offers=NULL WHERE owner=? AND physical_product_id=?").bind(seller,card.id).run();
     const legacy=(await market(seller)).result.checks.find(c=>c.productId===card.id);
-    assert.deepEqual([legacy.total,legacy.offers],[72000,null]);
+    assert.deepEqual([legacy.total,legacy.offers],[73500,null]);
 
     // #100 Excel'den stok yükleme: mutlak sayım, revizyon, yeniden denemede tekrar yok, yeni kart tek, başka kullanıcı yok.
     const counted=await read(seller), next=crypto.randomUUID(), newId=crypto.randomUUID();
@@ -984,7 +1005,7 @@ try {
     assert.equal(imported.status,200,JSON.stringify(imported.result));
     assert.deepEqual(imported.result.imported.map(r=>[r.row,r.status,!!r.repeated]),[[2,"counted",false],[3,"created",false]]);
     const afterImport=await read(seller);
-    assert.deepEqual([afterImport.quantity,afterImport.price,afterImport.unitCost,afterImport.revision],[30,720,counted.unitCost,next]);
+    assert.deepEqual([afterImport.quantity,afterImport.price,afterImport.unitCost,afterImport.revision],[30,735,counted.unitCost,next]);
     const fresh=(await direct(seller)).result.panel.products.find(p=>p.sku==="YN-100");
     assert.deepEqual([fresh.id,fresh.barcode,fresh.quantity,fresh.price,fresh.unitCost],[newId,"0012345678905",0,0,null]);
     const again=await direct(seller,{action:"import-stock",rows:plan});
@@ -999,6 +1020,21 @@ try {
     assert.deepEqual(taken.result.imported.map(r=>r.status),["conflict"]);
     assert.equal((await read(seller)).quantity,30);
     assert.equal((await direct(seller,{action:"import-stock",rows:[...plan,{...plan[0],row:9}]})).status,400,"aynı parçada tekrar eden SKU");
+    // İnceleme 4886598593: önizlemeden sonra barkod aynı kullanıcının başka SKU'suna bağlandıysa yeni kart açılmaz; satır
+    // sonucu çakışmadır. Aynı planın tekrarı önceki başarılı satırı yinelemez. Başka kullanıcının barkodu engel değildir.
+    const lateRows=[{row:5,kind:"create",id:crypto.randomUUID(),sku:"YN-500",name:"Geç kart",barcode:"0012345678936",quantity:2},
+      {row:6,kind:"create",id:crypto.randomUUID(),sku:"YN-501",name:"Diğer",barcode:"0012345678943",quantity:1}];
+    assert.equal((await direct(seller,{action:"add-product",id:crypto.randomUUID(),sku:"BASKA-500",name:"Başka oturum",barcode:"0012345678936",quantity:1,price:100,unitCost:null})).status,200);
+    assert.equal((await direct(rival,{action:"add-product",id:crypto.randomUUID(),sku:"RAKIP-501",name:"Rakip",barcode:"0012345678943",quantity:1,price:100,unitCost:null})).status,200);
+    const lateReply=await direct(seller,{action:"import-stock",rows:lateRows});
+    assert.equal(lateReply.status,200,JSON.stringify(lateReply.result));
+    assert.deepEqual(lateReply.result.imported.map(r=>[r.row,r.status]),[[5,"conflict"],[6,"created"]]);
+    assert.match(lateReply.result.imported[0].message,/SKU BASKA-500/);
+    const lateAgain=await direct(seller,{action:"import-stock",rows:lateRows});
+    assert.deepEqual(lateAgain.result.imported.map(r=>[r.status,!!r.repeated]),[["conflict",false],["created",true]]);
+    const sellerCards=(await direct(seller)).result.panel.products;
+    assert.equal(sellerCards.filter(p=>p.barcode==="0012345678936").length,1,"aynı barkoda ikinci kart yok");
+    assert.deepEqual([sellerCards.some(p=>p.sku==="YN-500"),sellerCards.filter(p=>p.sku==="YN-501").length],[false,1]);
   }
 
   console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100)");

@@ -341,6 +341,11 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
    * Örnek piyasa araması (ağ yok). Teklifler aynı SKU'lu örnek mağaza ilanının fiyatından türetilir; "Satış fiyatım"
    * düzenlemesi örnek piyasa toplamını değiştirmez. productId verilip sorgu kartın kendi barkodu veya adıysa özet yazılır.
    */
+  /** Saklanan özet ve kimliği (üretimdeki `started_at`, #100 inceleme 4886598605). */
+  const savedCheck = (id: string): MarketCheck | null => {
+    const c = s.marketChecks.get(id);
+    return c ? {...c, checkRevision: s.marketStarted.get(id)} : null;
+  };
   function marketSearch(query: string, productId?: string, refresh = false) {
     const startedAt = clock();
     const card = productId ? s.physical.find(p => p.id === productId) : undefined;
@@ -351,13 +356,13 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       .find(p => (p.price ?? 0) > 0 && (exampleText(p.name) === text || !!p.barcode && p.barcode === text)) : undefined;
     const result = product ? exampleMarket({...product, example: true, priceBasis: "net"} as Product, clock()) : null;
     if (!result) return {ok: false, reply: {error: "Bu arama için örnek teklif yok. Örnek katalogdaki bir ürünün adını veya barkodunu arayın.", code: "no_example",
-      ...(target ? {check: structuredClone(s.marketChecks.get(target.id) ?? null)} : {})}};
+      ...(target ? {check: structuredClone(savedCheck(target.id))} : {})}};
     if (!target) return {ok: true, reply: structuredClone({result})};
     const prior = s.marketStarted.get(target.id) ?? -Infinity;
     // Üretimdeki kural: satır yenilemesi her sonucu, Kendi ürünüm araması yalnız doğrulanmış bağla yazar.
     const summary = marketCheckOf(target, result);
     if (startedAt > prior && (refresh || summary.note === null)) { s.marketChecks.set(target.id, summary); s.marketStarted.set(target.id, startedAt); }
-    return {ok: true, reply: structuredClone({result, check: s.marketChecks.get(target.id) ?? null})};
+    return {ok: true, reply: structuredClone({result, check: savedCheck(target.id)})};
   }
   /** Örnek mağaza stok eşitlemesi: bağlı ilanlar fiziki adede eşitlenir (üretimdeki SKU eşitleme akışının bellek içi karşılığı). */
   function syncStores() {
@@ -390,6 +395,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       const prior = s.physical.find(x => x.id === r.id || x.sku === r.sku);
       if (prior) return prior.id === r.id && prior.sku === r.sku && prior.name === r.name && prior.barcode === r.barcode
         ? {...base, status: "created", repeated: true} : {...base, status: "conflict", message: importMessages.skuTaken};
+      // Üretimdeki tek INSERT kuralı: barkod önizlemeden sonra başka karta bağlandıysa kart açılmaz (#100 inceleme 4886598593).
+      const holder = r.barcode ? s.physical.find(x => x.barcode === r.barcode) : undefined;
+      if (holder) return {...base, status: "conflict", message: importMessages.barcodeTaken(holder.sku)};
       s.physical.push({id: r.id, sku: r.sku, name: r.name, barcode: r.barcode, price: 0, unitCost: null, received: r.quantity, countedAt: clock(), revision: newId()});
       return {...base, status: "created"};
     });
@@ -465,8 +473,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             // Üretimdeki `matchMarketPrice` kuralı: tutar kayıtlı son kontrolün doğrulanmış toplamı olmalı.
             const p = s.physical.find(x => x.id === c.id);
             if (!p) throw new DemoError(404, "Fiziki ürün bulunamadı.");
-            const check = s.marketChecks.get(c.id);
-            if (check?.status !== "found" || check.total !== c.total)
+            const check = savedCheck(c.id);
+            if (check?.status !== "found" || check.total !== c.total || check.checkRevision !== c.check)
               throw new DemoError(409, "Piyasa teklifi değişti veya artık doğrulanmış teklif yok. Güncel tutarı kontrol edip yeniden onaylayın.");
             if (p.revision !== c.revision) throw new DemoError(409, "Ürün kaydı başka bir oturumda değişti. Güncel satış fiyatını kontrol edip yeniden onaylayın.");
             if (p.price === c.total) throw new DemoError(409, "Satış fiyatı zaten piyasa fiyatına eşit.");
@@ -660,7 +668,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         if (!query) return {ok: false, reply: {error: "Bu ürünün barkodu veya adı piyasa araması için uygun değil.", code: "invalid_query"}};
         return marketSearch(query.query, productId, true);
       },
-      checks: async () => structuredClone([...s.marketChecks.values()].filter(c => s.physical.some(p => p.id === c.productId))),
+      checks: async () => structuredClone([...s.marketChecks.keys()].filter(id => s.physical.some(p => p.id === id)).map(id => savedCheck(id)!)),
       records: async () => structuredClone(s.profits),
     },
     // Hakediş örnek dosyası (#50): örnek Trendyol siparişlerinden tek paketli üçüne bağlanır (temsili; kişisel veri yok).

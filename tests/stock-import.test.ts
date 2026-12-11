@@ -205,3 +205,22 @@ test("statik demo: önizlemeden sonra stok veya kart değişirse satır işlenme
   assert.deepEqual(lateReply.body.imported!.map(r => r.status), ["conflict"]);
   assert.equal(b.peek().panel.products.filter(p => p.sku === "YN-300").length, 1);
 });
+
+// 4886598593: önizlemeden sonra barkod başka SKU'ya bağlanırsa yeni kart açılmaz; aynı planın tekrarı önceki başarılı kaydı yinelemez.
+test("statik demo: önizlemeden sonra barkodu başka karta bağlanan yeni SKU açılmaz; plan tekrarı başarılı satırı yinelemez", async () => {
+  const b = open(), cards = b.peek().panel.products;
+  const file = writeXlsx({sheet: "Stok", rows: [[...head], ["YN-400", "Yeni kase", "0012345678912", 3], ["YN-401", "Yeni tabak", "0012345678929", 2]], textColumns: [0, 2], widths: [10, 10, 10, 10]});
+  const plan = importPlan(previewImport(await lines(file), cards), uuid);
+  assert.deepEqual(plan.map(r => r.kind), ["create", "create"]);
+  // Başka oturum önizlemeden sonra aynı barkodla farklı SKU'lu kart açar.
+  assert.equal((await b.client.direct.save({action: "add-product", id: uuid(), sku: "BASKA-1", name: "Başka", barcode: "0012345678912", quantity: 1, price: 100, unitCost: null})).ok, true);
+  const reply = await b.client.direct.save({action: "import-stock", rows: plan});
+  assert.deepEqual(reply.body.imported!.map(r => [r.row, r.status]), [[2, "conflict"], [3, "created"]]);
+  assert.match(reply.body.imported![0].message!, /Barkod önizlemeden sonra başka bir kartta \(SKU BASKA-1\)/);
+  const again = await b.client.direct.save({action: "import-stock", rows: plan});
+  assert.deepEqual(again.body.imported!.map(r => [r.status, !!r.repeated]), [["conflict", false], ["created", true]]);
+  const after = b.peek().panel.products;
+  assert.equal(after.filter(p => p.barcode === "0012345678912").length, 1, "aynı barkoda ikinci kart yok");
+  assert.equal(after.filter(p => p.sku === "YN-400").length, 0);
+  assert.equal(after.filter(p => p.sku === "YN-401").length, 1);
+});

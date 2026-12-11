@@ -10,7 +10,7 @@ type Row = typeof marketChecks.$inferSelect;
 const toCheck = (r: Row): MarketCheck => ({productId: r.productId, status: r.status, checkedAt: r.checkedAt,
   total: r.totalMinor, price: r.priceMinor, shipping: r.shippingMinor, seller: r.seller, link: r.link, note: r.note,
   // #100: aynı kontrolün teklif detayları; sütun eklenmeden önce yazılmış kayıtta null.
-  offers: storedOffers(r.offers)});
+  offers: storedOffers(r.offers), checkRevision: r.startedAt});
 
 /** Oturum sahibinin hâlâ var olan fiziki kartlarına ait bütün özetler (toplu okuma; sağlayıcıya istek yok). */
 export async function readMarketChecks(owner: string): Promise<MarketCheck[]> {

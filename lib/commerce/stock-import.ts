@@ -179,4 +179,5 @@ export const importMessages = {
   missing: "Kart bulunamadı veya SKU değişti; işlenmedi.",
   skuTaken: "Bu SKU önizlemeden sonra başka bir kartta açıldı; işlenmedi.",
   limit: "Adet stok sınırını aşıyor; işlenmedi.",
+  barcodeTaken: (sku: string) => `Barkod önizlemeden sonra başka bir kartta (SKU ${sku}) kullanılmaya başlandı; yeni kart açılmadı.`,
 } as const;

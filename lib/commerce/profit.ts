@@ -273,6 +273,11 @@ export type MarketCheck = {
    * `maxOfferLines`). `null`: kayıt teklif ayrıntıları saklanmadan önce yazılmıştır (yeni kontrolde dolar).
    */
   offers: MarketOfferLine[] | null;
+  /**
+   * Kontrolün kimliği (#100 inceleme 4886598605): kaydın yazıldığı sunucu anı (`started_at`). Her yazmada kesin artar; aynı
+   * toplamlı farklı teklif de yeni kimlik alır. Piyasa fiyatına eşitleme onayı bu kimliğe bağlanır. Saklanmamış özette yok.
+   */
+  checkRevision?: number;
 };
 /** Teklif detayı satırı (#100): arındırılmış satıcı adı ve ürün bağlantısı; tutarlar TRY kuruş. */
 export type MarketOfferLine = {seller: string | null; price: number; shipping: number; total: number; link: string | null};

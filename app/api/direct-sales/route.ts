@@ -42,7 +42,7 @@ export async function POST(request:Request) {
     else if(input.action==="set-replacement")revision=await setReplacementCost(owner,input.id,input.revision,input.replacementCost);
     else if(input.action==="set-lead-time")revision=await setLeadTime(owner,input.id,input.revision,input.leadDays);
     else if(input.action==="set-price")revision=await setDirectProductPrice(owner,input.id,input.revision,input.price);
-    else if(input.action==="match-market")revision=await matchMarketPrice(owner,input.id,input.revision,input.total);
+    else if(input.action==="match-market")revision=await matchMarketPrice(owner,input.id,input.revision,input.total,input.check);
     else if(input.action==="import-stock")imported=await importStockRows(owner,input.rows);
     else await addDirectProduct(owner,input);
     // Maliyet, tedarik ve satış fiyatı güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.

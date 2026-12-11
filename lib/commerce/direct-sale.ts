@@ -37,9 +37,10 @@ export type DirectCommand =
   | {action:"set-price"; id:string; revision:string; price:number}
   /**
    * Piyasa fiyatına eşitle (#100): kartın kayıtlı son piyasa kontrolündeki en düşük doğrulanmış kargo dahil TRY toplamı
-   * (`total`, kuruş) onaylanınca KDV dahil satış fiyatı olur. Sunucu tutarı kayıtlı kontrolle karşılaştırır.
+   * (`total`, kuruş) onaylanınca KDV dahil satış fiyatı olur. `check`: onaylanan kontrolün kimliği (`checkRevision`); sunucu
+   * kart revizyonunu, kontrol kimliğini ve tutarı aynı koşullu yazmada karşılaştırır.
    */
-  | {action:"match-market"; id:string; revision:string; total:number}
+  | {action:"match-market"; id:string; revision:string; total:number; check:number}
   /** Excel'den stok yükleme (#100): onaylanan planın en çok `importChunk` satırlık parçası. */
   | {action:"import-stock"; rows:ImportRow[]};
 

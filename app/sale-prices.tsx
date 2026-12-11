@@ -18,7 +18,7 @@ import { Dialog } from "./panel-ui";
 
 export type PriceCommand = {action: "set-price"; id: string; revision: string; price: number} |
   /** #100: kayıtlı son kontrolün doğrulanmış en düşük kargo dahil toplamı (kuruş); sunucu yeniden denetler. */
-  {action: "match-market"; id: string; revision: string; total: number};
+  {action: "match-market"; id: string; revision: string; total: number; check: number};
 /** Fiyatı kaydeder ve bu yazmanın revizyonunu döner; başka oturumda değişen kartta veya değişen teklifte (409) hata atar. */
 export type SavePrice = (command: PriceCommand) => Promise<string>;
 
@@ -49,11 +49,30 @@ export function priceChange(current: number | null, text: string): {error: strin
  * Piyasa fiyatına eşitleme hedefi (#100): yalnız `found` kontrolün en düşük doğrulanmış toplamı. Teklif yoksa, tutar
  * mevcut fiyata eşitse veya kontrol ya da kayıt sürüyorsa eylem yoktur (null, gerekçesiyle).
  */
-export function matchTarget(card: Pick<DirectProduct, "price">, check: MarketCheck | undefined, busy: boolean): {total: number} | {reason: string} {
+export function matchTarget(card: Pick<DirectProduct, "price">, check: MarketCheck | undefined, busy: boolean): {total: number; check: number} | {reason: string} {
   if (busy) return {reason: "Kontrol veya kayıt sürüyor."};
-  if (check?.status !== "found" || check.total === null) return {reason: "Doğrulanmış teklif yok."};
+  if (check?.status !== "found" || check.total === null || check.checkRevision === undefined) return {reason: "Doğrulanmış teklif yok."};
   if (minor(card.price) === check.total) return {reason: "Satış fiyatı piyasa fiyatına eşit."};
-  return {total: check.total};
+  return {total: check.total, check: check.checkRevision};
+}
+
+/**
+ * Ekrandaki piyasa özetleri ve her kartın özetinin hangi isteğin başladığı andan geldiği (`from`). Toplu okuma (GET) ve
+ * satır yenilemesi başlarken artan bir damga alır; yanıt, kartın mevcut özetini getiren istekten sonra başlamışsa uygulanır.
+ * Böylece açılışta geciken GET yeni satır sonucunu ezmez (#98 inceleme 4873690788), ama eşitleme çakışmasından sonra
+ * başlatılan GET, kart daha önce tekli veya toplu yenilenmiş olsa da güncel özeti getirir (#100 inceleme 4886598620).
+ * Yanıtta olmayan kartın özeti silinmez.
+ */
+export type CheckBook = {checks: Map<string, MarketCheck>; from: Map<string, number>};
+export const emptyBook = (): CheckBook => ({checks: new Map(), from: new Map()});
+export function mergeRead(book: CheckBook, list: MarketCheck[], stamp: number): CheckBook {
+  const checks = new Map(book.checks), from = new Map(book.from);
+  for (const c of list) if (stamp > (from.get(c.productId) ?? -Infinity)) { checks.set(c.productId, c); from.set(c.productId, stamp); }
+  return {checks, from};
+}
+export function mergeRow(book: CheckBook, check: MarketCheck, stamp: number): CheckBook {
+  if (stamp < (book.from.get(check.productId) ?? -Infinity)) return book;
+  return {checks: new Map(book.checks).set(check.productId, check), from: new Map(book.from).set(check.productId, stamp)};
 }
 /** Teklif detayı bağlantısı: yalnız güvenli https bağlantısı gösterilir. */
 export const offerHref = (link: string | null) => link ? safeLink(link) : null;
@@ -147,18 +166,19 @@ function PriceCell({card, save, saved, setSaved, problem, setProblem}: {card: Di
  * kart revizyonu veya fiyat değişirse yeni tutar gösterilir ve yeniden onay istenir. Sunucu da tutarı kayıtlı kontrolle denetler.
  */
 function MatchDialog({card, check, close, confirm}: {card: DirectProduct; check: MarketCheck | undefined; close: () => void;
-  confirm: (approved: {total: number; revision: string}) => Promise<void>}) {
-  const live = check?.status === "found" && check.total !== null ? check.total : null;
-  const [approved, setApproved] = useState({total: live, revision: card.revision});
+  confirm: (approved: {total: number; revision: string; check: number}) => Promise<void>}) {
+  const found = check?.status === "found" && check.total !== null && check.checkRevision !== undefined;
+  const live = found ? check!.total! : null, liveCheck = found ? check!.checkRevision! : null;
+  const [approved, setApproved] = useState({total: live, check: liveCheck, revision: card.revision});
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
-  const changed = approved.total !== live || approved.revision !== card.revision;
+  const changed = approved.total !== live || approved.check !== liveCheck || approved.revision !== card.revision;
   const current = minor(card.price);
   async function submit() {
-    if (busy || live === null) return;
-    // Değişiklikten sonraki ilk tıklama yalnız yeni tutarın görüldüğünü onaylar; kayıt ikinci onayla yapılır.
-    if (changed) { setApproved({total: live, revision: card.revision}); setProblem(""); return; }
+    if (busy || live === null || liveCheck === null) return;
+    // Değişiklikten sonraki ilk tıklama yalnız yeni teklifin görüldüğünü onaylar; kayıt ikinci onayla yapılır.
+    if (changed) { setApproved({total: live, check: liveCheck, revision: card.revision}); setProblem(""); return; }
     setBusy(true); setProblem("");
-    try { await confirm({total: live, revision: card.revision}); close(); }
+    try { await confirm({total: live, revision: card.revision, check: liveCheck}); close(); }
     catch (e) { setProblem(e instanceof Error ? e.message : "Satış fiyatı güncellenemedi."); }
     finally { setBusy(false); }
   }
@@ -171,14 +191,15 @@ function MatchDialog({card, check, close, confirm}: {card: DirectProduct; check:
           <small>{check!.seller ?? "Satıcı adı yok"} · {check!.shipping ? money(check!.price!, "TRY") + " + " + money(check!.shipping, "TRY") + " kargo" : "kargo dahil"} · Son kontrol {when(check!.checkedAt)}</small></dd></div>
       </dl>
       {changed && <p className="notice warning" role="alert"><CircleAlert size={16} aria-hidden="true"/>
-        {approved.total !== live ? `Teklif değişti: yeni tutar ${money(live, "TRY")}.` : "Ürün kaydı başka bir işlemde değişti."} Yeni tutarı onaylayın.</p>}
+        {approved.total !== live ? `Teklif değişti: yeni tutar ${money(live, "TRY")}.` : approved.check !== liveCheck
+          ? "Piyasa kontrolü yenilendi; tutar aynı olsa da teklif değişmiş olabilir." : "Ürün kaydı başka bir işlemde değişti."} Yeni teklifi onaylayın.</p>}
       <p className="direct-help">Onaylarsanız fiziki kartın KDV dahil satış fiyatı bu tutar olur ve yeni fiziki doğrudan satışta varsayılan gelir. Mağaza ilan fiyatları, stok ve geçmiş satışlar değişmez.</p>
     </>}
     {problem && <p className="inline-error" role="alert">{problem}</p>}
     <div className="dialog-actions">
       <button type="button" className="btn subtle" onClick={close} disabled={busy}>Vazgeç</button>
       {live !== null && <button type="button" className="btn primary" onClick={() => void submit()} disabled={busy || current === live}>
-        {busy ? "Kaydediliyor…" : changed ? "Yeni tutarı gördüm" : "Onayla: " + money(live, "TRY")}</button>}
+        {busy ? "Kaydediliyor…" : changed ? "Yeni teklifi gördüm" : "Onayla: " + money(live, "TRY")}</button>}
     </div>
   </Dialog>;
 }
@@ -235,7 +256,8 @@ function BulkPanel({bulk, start, cancel, stop}: {bulk: Bulk; start: () => void; 
 
 export default function SalePrices({cards, listings, market, save}: {cards: DirectProduct[]; listings: Product[]; market: MarketClient; save: SavePrice}) {
   const [q, setQ] = useState(""), [page, setPage] = useState(1);
-  const [checks, setChecks] = useState<Map<string, MarketCheck>>(new Map());
+  const [book, setBook] = useState<CheckBook>(emptyBook);
+  const checks = book.checks;
   const [load, setLoad] = useState<{status: "loading" | "ready"} | {status: "error"; message: string}>({status: "loading"});
   const [refresh, setRefresh] = useState<Record<string, Refresh>>({});
   // Son kaydedilen satır ve iletisi: kayıttan sonra hücre güncel fiyatla yeniden kurulsa da görünür kalır.
@@ -249,19 +271,14 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   // Kart başına süren yenileme: aynı kart toplu ve satır yenilemesinde eşzamanlı sorgulanmaz, aynı istek paylaşılır.
   const inflight = useRef(new Map<string, Promise<RefreshOutcome>>());
   const bulkRun = useRef<{stop: boolean} | null>(null), live = useRef(true);
-  // Bu açılışta satır yenilemesinden özet almış kartlar: toplu okuma bunların üzerine yazmaz. (`checkedAt` sağlayıcının işlem
-  // zamanı olabildiğinden sıralama için kullanılmaz.)
-  const refreshed = useRef(new Set<string>());
+  // İstek damgası (`CheckBook`): toplu okuma ve satır yenilemesi başlarken artar. (`checkedAt` sağlayıcının işlem zamanı
+  // olabildiğinden sıralama için kullanılmaz.)
+  const clock = useRef(0);
   const readChecks = useMemo(() => async () => {
-    // Toplu okuma satır bazında birleştirilir: okuma sürerken satır yenilemesi sonuç getirdiyse o korunur, yanıtta olmayan
-    // kart silinmez (#98 inceleme 4873690788).
+    const stamp = ++clock.current;
     const list = await market.checks();
     if (!live.current) return;
-    setChecks(m => {
-      const next = new Map(m);
-      for (const c of list) if (!refreshed.current.has(c.productId)) next.set(c.productId, c);
-      return next;
-    });
+    setBook(b => mergeRead(b, list, stamp));
   }, [market]);
   useEffect(() => {
     live.current = true;
@@ -275,7 +292,7 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
     const running = inflight.current.get(card.id);
     if (running) return running;
     const work = (async (): Promise<RefreshOutcome> => {
-      const seq = (latest.current.get(card.id) ?? 0) + 1;
+      const seq = (latest.current.get(card.id) ?? 0) + 1, stamp = ++clock.current;
       latest.current.set(card.id, seq);
       const controller = new AbortController();
       controllers.current.set(card.id, controller);
@@ -283,7 +300,7 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
       let outcome: RefreshOutcome;
       try {
         const {ok, reply} = await market.refresh(card.id, controller.signal);
-        if (reply?.check) { refreshed.current.add(card.id); if (latest.current.get(card.id) === seq) setChecks(m => new Map(m).set(card.id, reply.check!)); }
+        if (reply?.check && live.current) setBook(b => mergeRow(b, reply.check!, stamp));
         const error = reply?.error || "Fiyat arama servisine şu an ulaşılamıyor.";
         outcome = ok ? {kind: reply?.check?.status === "found" ? "found" : "none"}
           : reply?.code && stopCodes.has(reply.code) ? {kind: "stop", error} : {kind: "failed", error};
@@ -310,13 +327,14 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
     if (live.current) setBulk(result);
   }
 
-  async function confirmMatch(card: DirectProduct, approved: {total: number; revision: string}) {
+  async function confirmMatch(card: DirectProduct, approved: {total: number; revision: string; check: number}) {
     setMatchBusy(card.id); setProblems(p => ({...p, [card.id]: ""}));
     try {
-      await save({action: "match-market", id: card.id, revision: approved.revision, total: approved.total});
+      await save({action: "match-market", id: card.id, revision: approved.revision, total: approved.total, check: approved.check});
       setSavedRow({id: card.id, text: "Piyasa fiyatına eşitlendi"});
     } catch (e) {
-      // Teklif değiştiyse güncel kontrol okunur; pencere yeni tutarı gösterip yeniden onay ister.
+      // Teklif değiştiyse güncel kontrol okunur (bu okuma çakışmadan sonra başladığı için kartın önceki satır yenilemesini de
+      // geçer); pencere yeni teklifi gösterip yeniden onay ister ya da doğrulanmış teklif kalmadıysa eşitlemeyi kapatır.
       await readChecks().catch(() => undefined);
       throw e;
     } finally { if (live.current) setMatchBusy(null); }

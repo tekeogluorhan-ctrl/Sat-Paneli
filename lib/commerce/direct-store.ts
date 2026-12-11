@@ -123,30 +123,31 @@ export async function setDirectProductPrice(owner:string,id:string,revision:stri
 
 /**
  * Piyasa fiyatına eşitle (#100): onaylanan tutar, oturum sahibinin bu kart için kayıtlı son piyasa kontrolündeki
- * (`found`) en düşük doğrulanmış kargo dahil TRY toplamıyla aynıysa KDV dahil satış fiyatı olur. Kart revizyonu, kontrol
- * ve tutar tek UPDATE içinde denetlenir: arada teklif veya kart değiştiyse yazılmaz ve neden 409 ile bildirilir. Adet,
- * stok senkronu, mağaza ilan fiyatları ve kayıtlı satışlar değişmez. Bu yazmanın revizyonunu döner.
+ * (`found`) en düşük doğrulanmış kargo dahil TRY toplamıyla aynıysa KDV dahil satış fiyatı olur. Kart revizyonu, ekranda
+ * onaylanan kontrolün kimliği (`started_at`, #100 inceleme 4886598605) ve tutar tek UPDATE içinde denetlenir: arada teklif
+ * (toplam aynı kalsa da) veya kart değiştiyse yazılmaz ve neden 409 ile bildirilir. Adet, stok senkronu, mağaza ilan
+ * fiyatları ve kayıtlı satışlar değişmez. Bu yazmanın revizyonunu döner.
  */
-export async function matchMarketPrice(owner:string,id:string,revision:string,total:number):Promise<string> {
+export async function matchMarketPrice(owner:string,id:string,revision:string,total:number,check:number):Promise<string> {
   const next=crypto.randomUUID();
   const changed=await getDb().get<{revision:string}>(sql`
     UPDATE direct_products SET sale_minor=${total},revision=${next}
     WHERE owner=${owner} AND id=${id} AND revision=${revision} AND sale_minor<>${total}
       AND EXISTS (SELECT 1 FROM market_checks WHERE owner=${owner} AND physical_product_id=${id}
-        AND status='found' AND total_minor=${total})
+        AND status='found' AND total_minor=${total} AND started_at=${check})
     RETURNING revision
   `);
   if(changed)return changed.revision;
   const db=getDb();
-  const [card,check]=await Promise.all([
+  const [card,saved]=await Promise.all([
     db.select({revision:directProducts.revision,price:directProducts.price}).from(directProducts)
       .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id))).get(),
-    db.select({status:marketChecks.status,total:marketChecks.totalMinor}).from(marketChecks)
+    db.select({status:marketChecks.status,total:marketChecks.totalMinor,startedAt:marketChecks.startedAt}).from(marketChecks)
       .where(and(eq(marketChecks.owner,owner),eq(marketChecks.productId,id))).get(),
   ]);
   if(!card)throw new PanelError("Fiziki ürün bulunamadı.",404);
-  if(check?.status!=="found"||check.total!==total)
-    throw new PanelError("Piyasa teklifi değişti veya artık doğrulanmış teklif yok. Güncel tutarı kontrol edip yeniden onaylayın.",409);
+  if(saved?.status!=="found"||saved.total!==total||saved.startedAt!==check)
+    throw new PanelError("Piyasa teklifi değişti veya artık doğrulanmış teklif yok. Güncel teklifi kontrol edip yeniden onaylayın.",409);
   if(card.revision!==revision)
     throw new PanelError("Ürün kaydı başka bir oturumda değişti. Güncel satış fiyatını kontrol edip yeniden onaylayın.",409);
   throw new PanelError("Satış fiyatı zaten piyasa fiyatına eşit.",409);
@@ -159,6 +160,8 @@ export async function matchMarketPrice(owner:string,id:string,revision:string,to
  *   olmalıdır. Yeni revizyon plandaki `next`tir: yeniden denemede kart bu revizyondaysa sayım önceki denemede yazılmıştır,
  *   tekrar uygulanmaz (`repeated`). Fiyat ve alış maliyeti değişmez.
  * - create: yeni kart plandaki kimlikle açılır (satış fiyatı 0, maliyet boş); aynı kimlikle tekrar gelen satır ikinci kart açmaz.
+ *   Barkod doluysa oturum sahibinin başka kartında aynı barkod olmadığı aynı INSERT içinde denetlenir (#100 inceleme 4886598593):
+ *   önizlemeden sonra barkod başka SKU'ya bağlandıysa kart açılmaz, satır `conflict` döner.
  */
 export async function importStockRows(owner:string,rows:ImportRow[]):Promise<ImportResult[]> {
   const db=getDb(),results:ImportResult[]=[];
@@ -180,12 +183,20 @@ export async function importStockRows(owner:string,rows:ImportRow[]):Promise<Imp
       else done("conflict",{message:importMessages.conflict});
       continue;
     }
-    const inserted=await db.insert(directProducts).values({id:r.id,sku:r.sku,name:r.name,barcode:r.barcode,price:0,unitCost:null,owner,
-      received:r.quantity,countedAt:Date.now(),revision:crypto.randomUUID()}).onConflictDoNothing().returning({id:directProducts.id}).get();
+    const inserted=await db.get<{id:string}>(sql`
+      INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor)
+      SELECT ${owner},${r.id},${crypto.randomUUID()},${r.sku},${r.name},${r.barcode},${r.quantity},${Date.now()},0,NULL
+      WHERE ${r.barcode}='' OR NOT EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND barcode=${r.barcode})
+      ON CONFLICT DO NOTHING
+      RETURNING id
+    `);
     if(inserted){done("created");continue;}
     const prior=await db.select({sku:directProducts.sku,name:directProducts.name,barcode:directProducts.barcode}).from(directProducts)
       .where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id))).get();
-    if(prior&&prior.sku===r.sku&&prior.name===r.name&&prior.barcode===r.barcode)done("created",{repeated:true});
+    if(prior&&prior.sku===r.sku&&prior.name===r.name&&prior.barcode===r.barcode){done("created",{repeated:true});continue;}
+    const holder=r.barcode?await db.select({sku:directProducts.sku}).from(directProducts)
+      .where(and(eq(directProducts.owner,owner),eq(directProducts.barcode,r.barcode))).get():undefined;
+    if(holder&&holder.sku!==r.sku)done("conflict",{message:importMessages.barcodeTaken(holder.sku)});
     else done("conflict",{message:importMessages.skuTaken});
   }
   return results;

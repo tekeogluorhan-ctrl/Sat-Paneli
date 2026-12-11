@@ -32,7 +32,7 @@ export const directCommand=z.discriminatedUnion("action",[
   // Satış fiyatım (#98): KDV dahil TRY kuruş; adet, stok senkronu, ilan fiyatı ve eski satışlar değişmez.
   z.object({action:z.literal("set-price"),id:uuid,revision:uuid,price:directAmount}).strict(),
   // Piyasa fiyatına eşitle (#100): onaylanan tutar sunucuda kayıtlı son kontrolle karşılaştırılır.
-  z.object({action:z.literal("match-market"),id:uuid,revision:uuid,total:directAmount.min(1)}).strict(),
+  z.object({action:z.literal("match-market"),id:uuid,revision:uuid,total:directAmount.min(1),check:z.number().int().nonnegative().safe()}).strict(),
   // Excel'den stok yükleme (#100): satır numarası dosyadaki satırdır; aynı parçada SKU, kart ve satır tekrarlanmaz.
   z.object({action:z.literal("import-stock"),rows:z.array(z.discriminatedUnion("kind",[
     z.object({row:importRowNumber,kind:z.literal("count"),id:uuid,sku:importSku,revision:uuid,balance:z.number().int().safe(),
