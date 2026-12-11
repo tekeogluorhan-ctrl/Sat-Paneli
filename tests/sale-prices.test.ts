@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compareOffers, serpOffers, type MarketResult } from "../lib/commerce/market";
 import { cardMarketQuery, marketCheckOf, ownCardQuery, safeOfferLink, safeSeller, storedOffers, type MarketCheck } from "../lib/commerce/profit";
-import { bulkRefresh, emptyBook, matchesSearch, matchTarget, mergeRead, mergeRow, offerHref, priceChange, unlinkedSkus, type RefreshOutcome } from "../app/sale-prices";
+import { bulkRefresh, emptyBook, matchesSearch, matchGate, matchTarget, mergeRead, mergeRow, offerHref, priceChange, unlinkedSkus, type RefreshOutcome } from "../app/sale-prices";
 import { directCommand } from "../lib/commerce/panel-commands";
 import { linkedCard } from "../app/market-analysis";
 import { createDemoBackend } from "../demo/demo-backend";
@@ -476,4 +476,36 @@ test("özet defteri: geciken açılış okuması satır sonucunu ezmez; çakış
   assert.ok("reason" in matchTarget({price: 1}, book.checks.get(ev.id), false));
   // Okumadan önce başlamış geç satır yanıtı da daha yeni okumayı ezmez.
   assert.equal(mergeRow(book, fresh, afterStamp).checks.get(ev.id)!.status, "none");
+});
+
+// 4886739197: sıra kayıt kimliğiyle. B'nin toplu yenilemesi (POST) sürerken başka karttaki 409 sonrası GET B'nin eski ₺730
+// kaydını okur; POST ardından ₺750'lik yeni kayıtla dönünce ekranda yeni kayıt kalır. Ters sırada da eski kayıt yeniyi ezmez.
+test("özet defteri: daha erken başlayan POST'un yeni kaydı sonra başlayan GET'in eski kaydına üstün; eski GET yeniyi ezmez", () => {
+  const base: MarketCheck = {productId: "B", status: "found", checkedAt: 1, total: 73000, price: 73000, shipping: 0, seller: "A", link: null, note: null, offers: [], checkRevision: 100};
+  const old730 = base, new750 = {...base, total: 75000, price: 75000, checkRevision: 200};
+  let book = mergeRead(emptyBook(), [old730], 1);
+  const postStamp = 2, getStamp = 3;                       // B'nin POST'u önce başlar, 409 sonrası GET sonra
+  book = mergeRead(book, [old730], getStamp);              // GET, POST yazmadan önce eski kaydı okur
+  book = mergeRow(book, new750, postStamp);                // POST yeni kayıtla döner (damgası küçük)
+  assert.equal(book.checks.get("B")!.total, 75000, "daha yeni kayıt ekranda");
+  book = mergeRead(book, [old730], 4);                     // daha geç başlayıp gecikmeli dönen GET eski kaydı taşırsa
+  assert.equal(book.checks.get("B")!.total, 75000, "eski kayıt yeniyi ezmez");
+  // Ters sıra: POST önce döner, sonra geciken açılış GET'i eski kaydı getirir.
+  let other = mergeRow(emptyBook(), new750, 5);
+  other = mergeRead(other, [old730], 1);
+  assert.equal(other.checks.get("B")!.checkRevision, 200);
+  // Kimliksiz özette damga kuralı sürer.
+  const bare = {...base, checkRevision: undefined};
+  assert.equal(mergeRead(mergeRow(emptyBook(), bare, 5), [{...bare, total: 1}], 4).checks.get("B")!.total, 73000);
+});
+
+// 4886739201: açık pencere → toplu yenileme ürüne ulaşır → onay engellenir → yeni teklif gelince yeniden onay.
+test("eşitleme penceresi: kart sorgulanırken onay kapalı; yeni teklif gelince yeniden onay, aynı kimlikte hazır", () => {
+  const approved = {total: 73000, check: 100, revision: "r1"};
+  assert.equal(matchGate({approved, total: 73000, check: 100, revision: "r1", checking: false}), "ready");
+  assert.equal(matchGate({approved, total: 73000, check: 100, revision: "r1", checking: true}), "checking", "toplu yenileme ürüne ulaştı");
+  assert.equal(matchGate({approved, total: 75000, check: 200, revision: "r1", checking: false}), "changed", "yeni teklif");
+  assert.equal(matchGate({approved, total: 73000, check: 200, revision: "r1", checking: false}), "changed", "aynı toplam, yeni kontrol");
+  assert.equal(matchGate({approved: {...approved, total: 75000, check: 200}, total: 75000, check: 200, revision: "r1", checking: false}), "ready");
+  assert.equal(matchGate({approved, total: null, check: null, revision: "r1", checking: true}), "none", "teklif kalmadı");
 });

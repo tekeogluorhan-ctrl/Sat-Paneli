@@ -57,22 +57,41 @@ export function matchTarget(card: Pick<DirectProduct, "price">, check: MarketChe
 }
 
 /**
- * Ekrandaki piyasa özetleri ve her kartın özetinin hangi isteğin başladığı andan geldiği (`from`). Toplu okuma (GET) ve
- * satır yenilemesi başlarken artan bir damga alır; yanıt, kartın mevcut özetini getiren istekten sonra başlamışsa uygulanır.
- * Böylece açılışta geciken GET yeni satır sonucunu ezmez (#98 inceleme 4873690788), ama eşitleme çakışmasından sonra
- * başlatılan GET, kart daha önce tekli veya toplu yenilenmiş olsa da güncel özeti getirir (#100 inceleme 4886598620).
- * Yanıtta olmayan kartın özeti silinmez.
+ * Ekrandaki piyasa özetleri. Sıra önce sunucudaki kaydın kimliğiyle (`checkRevision`, yazıldıkça artan `started_at`) belirlenir
+ * (#100 inceleme 4886739197): daha yeni kayıt, onu getiren istek ne zaman başlamış olursa olsun uygulanır; daha eski kayıt
+ * hiçbir zaman yeni kaydın yerine geçmez. Böylece açılışta geciken GET yeni satır sonucunu ezmez (#98 inceleme 4873690788),
+ * çakışmadan sonra başlatılan GET daha önce yenilenmiş kartın güncel özetini getirir (#100 inceleme 4886598620) ve bu GET'ten
+ * önce başlamış ama daha yeni kaydı yazan POST'un sonucu da ekrana yansır. Kimliği olmayan özette istek başlangıç damgası
+ * (`from`) kullanılır. Yanıtta olmayan kartın özeti silinmez.
  */
 export type CheckBook = {checks: Map<string, MarketCheck>; from: Map<string, number>};
 export const emptyBook = (): CheckBook => ({checks: new Map(), from: new Map()});
+function accepts(book: CheckBook, c: MarketCheck, stamp: number, sameStamp: boolean) {
+  const prior = book.checks.get(c.productId), from = book.from.get(c.productId) ?? -Infinity;
+  if (prior?.checkRevision !== undefined && c.checkRevision !== undefined && prior.checkRevision !== c.checkRevision)
+    return c.checkRevision > prior.checkRevision;
+  return sameStamp ? stamp >= from : stamp > from;
+}
 export function mergeRead(book: CheckBook, list: MarketCheck[], stamp: number): CheckBook {
   const checks = new Map(book.checks), from = new Map(book.from);
-  for (const c of list) if (stamp > (from.get(c.productId) ?? -Infinity)) { checks.set(c.productId, c); from.set(c.productId, stamp); }
+  for (const c of list) if (accepts({checks, from}, c, stamp, false)) { checks.set(c.productId, c); from.set(c.productId, Math.max(stamp, from.get(c.productId) ?? -Infinity)); }
   return {checks, from};
 }
 export function mergeRow(book: CheckBook, check: MarketCheck, stamp: number): CheckBook {
-  if (stamp < (book.from.get(check.productId) ?? -Infinity)) return book;
-  return {checks: new Map(book.checks).set(check.productId, check), from: new Map(book.from).set(check.productId, stamp)};
+  if (!accepts(book, check, stamp, true)) return book;
+  return {checks: new Map(book.checks).set(check.productId, check), from: new Map(book.from).set(check.productId, Math.max(stamp, book.from.get(check.productId) ?? -Infinity))};
+}
+
+/**
+ * Eşitleme penceresinin durumu (#100 inceleme 4886739201). none: doğrulanmış teklif yok; checking: kartın piyasa sorgusu
+ * (tekli veya toplu yenileme) sürüyor, onay ve kayıt kapalı; changed: açıldığından beri teklif, kontrol kimliği veya kart
+ * revizyonu değişti, yeni teklif görülüp yeniden onaylanmalı; ready: gösterilen teklif onaylanabilir.
+ */
+export function matchGate({approved, total, check, revision, checking}: {approved: {total: number | null; check: number | null; revision: string};
+  total: number | null; check: number | null; revision: string; checking: boolean}): "none" | "checking" | "changed" | "ready" {
+  if (total === null || check === null) return "none";
+  if (checking) return "checking";
+  return approved.total !== total || approved.check !== check || approved.revision !== revision ? "changed" : "ready";
 }
 /** Teklif detayı bağlantısı: yalnız güvenli https bağlantısı gösterilir. */
 export const offerHref = (link: string | null) => link ? safeLink(link) : null;
@@ -165,16 +184,18 @@ function PriceCell({card, save, saved, setSaved, problem, setProblem}: {card: Di
  * Piyasa fiyatına eşitleme onayı (#100). Açıldığı andaki tutar ve kart revizyonu onaylanan değerdir; pencere açıkken teklif,
  * kart revizyonu veya fiyat değişirse yeni tutar gösterilir ve yeniden onay istenir. Sunucu da tutarı kayıtlı kontrolle denetler.
  */
-function MatchDialog({card, check, close, confirm}: {card: DirectProduct; check: MarketCheck | undefined; close: () => void;
+function MatchDialog({card, check, checking, close, confirm}: {card: DirectProduct; check: MarketCheck | undefined; checking: boolean; close: () => void;
   confirm: (approved: {total: number; revision: string; check: number}) => Promise<void>}) {
   const found = check?.status === "found" && check.total !== null && check.checkRevision !== undefined;
   const live = found ? check!.total! : null, liveCheck = found ? check!.checkRevision! : null;
   const [approved, setApproved] = useState({total: live, check: liveCheck, revision: card.revision});
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
-  const changed = approved.total !== live || approved.check !== liveCheck || approved.revision !== card.revision;
+  const gate = matchGate({approved, total: live, check: liveCheck, revision: card.revision, checking});
+  const changed = gate === "changed";
   const current = minor(card.price);
   async function submit() {
-    if (busy || live === null || liveCheck === null) return;
+    // Kartın piyasa sorgusu sürerken kayıt gönderilmez; sonuç gelince yeni teklif yeniden onaylanır.
+    if (busy || gate === "none" || gate === "checking" || live === null || liveCheck === null) return;
     // Değişiklikten sonraki ilk tıklama yalnız yeni teklifin görüldüğünü onaylar; kayıt ikinci onayla yapılır.
     if (changed) { setApproved({total: live, check: liveCheck, revision: card.revision}); setProblem(""); return; }
     setBusy(true); setProblem("");
@@ -190,6 +211,8 @@ function MatchDialog({card, check, close, confirm}: {card: DirectProduct; check:
         <div><dt>Yeni satış fiyatı</dt><dd><b>{money(live, "TRY")}</b>
           <small>{check!.seller ?? "Satıcı adı yok"} · {check!.shipping ? money(check!.price!, "TRY") + " + " + money(check!.shipping, "TRY") + " kargo" : "kargo dahil"} · Son kontrol {when(check!.checkedAt)}</small></dd></div>
       </dl>
+      {gate === "checking" && <p className="notice warning" role="status"><RefreshCw size={16} aria-hidden="true" className="spin"/>
+        Bu ürünün piyasa kontrolü sürüyor. Sonuç gelince güncel teklif gösterilir ve yeniden onay istenir.</p>}
       {changed && <p className="notice warning" role="alert"><CircleAlert size={16} aria-hidden="true"/>
         {approved.total !== live ? `Teklif değişti: yeni tutar ${money(live, "TRY")}.` : approved.check !== liveCheck
           ? "Piyasa kontrolü yenilendi; tutar aynı olsa da teklif değişmiş olabilir." : "Ürün kaydı başka bir işlemde değişti."} Yeni teklifi onaylayın.</p>}
@@ -198,8 +221,8 @@ function MatchDialog({card, check, close, confirm}: {card: DirectProduct; check:
     {problem && <p className="inline-error" role="alert">{problem}</p>}
     <div className="dialog-actions">
       <button type="button" className="btn subtle" onClick={close} disabled={busy}>Vazgeç</button>
-      {live !== null && <button type="button" className="btn primary" onClick={() => void submit()} disabled={busy || current === live}>
-        {busy ? "Kaydediliyor…" : changed ? "Yeni teklifi gördüm" : "Onayla: " + money(live, "TRY")}</button>}
+      {live !== null && <button type="button" className="btn primary" onClick={() => void submit()} disabled={busy || gate === "checking" || current === live}>
+        {busy ? "Kaydediliyor…" : gate === "checking" ? "Kontrol sürüyor…" : changed ? "Yeni teklifi gördüm" : "Onayla: " + money(live, "TRY")}</button>}
     </div>
   </Dialog>;
 }
@@ -328,6 +351,7 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
   }
 
   async function confirmMatch(card: DirectProduct, approved: {total: number; revision: string; check: number}) {
+    if (inflight.current.has(card.id)) throw new Error("Bu ürünün piyasa kontrolü sürüyor. Sonuç gelince güncel teklifi yeniden onaylayın.");
     setMatchBusy(card.id); setProblems(p => ({...p, [card.id]: ""}));
     try {
       await save({action: "match-market", id: card.id, revision: approved.revision, total: approved.total, check: approved.check});
@@ -377,7 +401,7 @@ export default function SalePrices({cards, listings, market, save}: {cards: Dire
       <Pagination page={current} setPage={setPage} total={rows.length} size={pageSize}/>
       <p className="insight-hint">Piyasa fiyatı yalnız aynı ürün ve varyantla kesin eşleşen, kargosu bilinen TRY tekliflerinden gelir; kontrol kartın barkoduyla (yoksa ürün adıyla) yapılır. Piyasa Analizi’nde Kendi ürünüm ile yapılan aynı arama da bu kayda yansır. Teklif detaylarını açmak yeni sorgu başlatmaz.</p>
     </>}
-    {matchCard && <MatchDialog key={matchCard.id} card={matchCard} check={checks.get(matchCard.id)} close={() => setMatching(null)}
+    {matchCard && <MatchDialog key={matchCard.id} card={matchCard} check={checks.get(matchCard.id)} checking={!!refresh[matchCard.id]?.busy} close={() => setMatching(null)}
       confirm={approved => confirmMatch(matchCard, approved)}/>}
   </section>;
 }
