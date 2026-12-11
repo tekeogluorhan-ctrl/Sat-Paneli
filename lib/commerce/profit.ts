@@ -831,9 +831,8 @@ export function parsePercentBp(input: string, max: number): number | null {
 export const percentText = (bp: number) => "%" + (bp / 100).toLocaleString("tr-TR", {minimumFractionDigits: bp % 100 ? 2 : 0, maximumFractionDigits: 2});
 export const toleranceText = (t: PriceTolerance) => "−" + percentText(t.lowerBp) + " / +" + percentText(t.upperBp);
 
-export type PriceGap =
-  | {status: "no-price" | "no-offer"}
-  | {status: "equal" | "above" | "below"; price: number; market: number; diff: number; pctBp: number};
+export type GapAmounts = {price: number; market: number; diff: number; pctBp: number};
+export type PriceGap = {status: "no-price"} | {status: "no-offer"} | ({status: "equal"} & GapAmounts) | ({status: "above"} & GapAmounts) | ({status: "below"} & GapAmounts);
 
 /** Kayıtlı fiyat (kuruş) ile piyasa özeti karşılaştırması. Fiyat yoksa veya ≤ 0, teklif yoksa ya da toplam ≤ 0 ise fark yok. */
 export function priceGap(price: number | null, check: Pick<MarketCheck, "status" | "total"> | undefined): PriceGap {
@@ -842,7 +841,8 @@ export function priceGap(price: number | null, check: Pick<MarketCheck, "status"
   const market = check.total, diff = Math.abs(price - market);
   // |fark| / piyasa × 10.000, en yakın baz puana (yarım yukarı); tam sayı aritmetiği.
   const pctBp = Number((BigInt(diff) * BigInt(20_000) + BigInt(market)) / BigInt(2 * market));
-  return {status: price === market ? "equal" : price > market ? "above" : "below", price, market, diff, pctBp};
+  const amounts: GapAmounts = {price, market, diff, pctBp};
+  return price === market ? {status: "equal", ...amounts} : price > market ? {status: "above", ...amounts} : {status: "below", ...amounts};
 }
 
 /** Tolerans aralığı (kuruş, tam sınırlar dahil) yalnız gösterim içindir; denetim `priceReview` ile yuvarlamasız yapılır. */
