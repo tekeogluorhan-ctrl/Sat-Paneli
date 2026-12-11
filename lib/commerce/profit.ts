@@ -245,11 +245,15 @@ function uniqueBy(offers: Offer[], amount: (o: Offer) => number) {
   return [...unique.values()];
 }
 
+const exactOffers = (result: MarketInput) => result.offers.filter(o => o.match === "exact" && o.currency === result.currency && o.price !== null
+  && (o.group === "verified" || o.group === "missing-shipping"));
+/** Kargo dahil toplamı doğrulanmış benzersiz teklifler (sağlayıcı sırasıyla). */
+const deliveryOffers = (result: MarketInput) => uniqueBy(exactOffers(result).filter(o => o.group === "verified" && o.total !== null), o => o.total!);
+
 export function marketStats(result: MarketInput): MarketStats {
-  const exact = result.offers.filter(o => o.match === "exact" && o.currency === result.currency && o.price !== null
-    && (o.group === "verified" || o.group === "missing-shipping"));
+  const exact = exactOffers(result);
   const listing = uniqueBy(exact, o => o.price!);
-  const delivery = uniqueBy(exact.filter(o => o.group === "verified" && o.total !== null), o => o.total!);
+  const delivery = deliveryOffers(result);
   const best = delivery.reduce<Offer | null>((a, o) => !a || o.total! < a.total! ? o : a, null);
   return {currency: result.currency, checkedAt: result.checkedAt,
     listing: stat(listing.map(o => o.price!)), delivery: stat(delivery.map(o => o.total!)),
@@ -264,7 +268,20 @@ export function marketStats(result: MarketInput): MarketStats {
 export type MarketCheck = {
   productId: string; status: "found" | "none"; checkedAt: number;
   total: number | null; price: number | null; shipping: number | null; seller: string | null; link: string | null; note: string | null;
+  /**
+   * Teklif detayları (#100): aynı kontrolün doğrulanmış teklifleri, kargo dahil toplama göre ucuzdan pahalıya (en çok
+   * `maxOfferLines`). `null`: kayıt teklif ayrıntıları saklanmadan önce yazılmıştır (yeni kontrolde dolar).
+   */
+  offers: MarketOfferLine[] | null;
+  /**
+   * Kontrolün kimliği (#100 inceleme 4886598605): kaydın yazıldığı sunucu anı (`started_at`). Her yazmada kesin artar; aynı
+   * toplamlı farklı teklif de yeni kimlik alır. Piyasa fiyatına eşitleme onayı bu kimliğe bağlanır. Saklanmamış özette yok.
+   */
+  checkRevision?: number;
 };
+/** Teklif detayı satırı (#100): arındırılmış satıcı adı ve ürün bağlantısı; tutarlar TRY kuruş. */
+export type MarketOfferLine = {seller: string | null; price: number; shipping: number; total: number; link: string | null};
+export const maxOfferLines = 20;
 export type MarketCard = {name: string; barcode: string};
 
 /** Kartın kendi piyasa sorgusu: geçerli barkod (8–14 hane) varsa barkod, yoksa Piyasa Analizi'ndeki gibi ürün adı. */
@@ -349,16 +366,39 @@ export function safeOfferLink(raw: string | null): string | null {
  * bağlantı kişisel veri ve kimlik bilgisinden arındırılır (`safeSeller`, `safeOfferLink`).
  */
 export function marketCheckOf(card: MarketCard & {id: string}, result: MarketResult): MarketCheck {
-  const base = {productId: card.id, checkedAt: result.checkedAt, total: null, price: null, shipping: null, seller: null, link: null};
+  const base = {productId: card.id, checkedAt: result.checkedAt, total: null, price: null, shipping: null, seller: null, link: null, offers: []};
   const own: MarketResult = {...result, ...compareOffers(result.query, result.kind, result.offers, card)};
   const linkReason = listingLink(card, own);
   if (linkReason) return {...base, status: "none", note: linkReason};
   if (own.modelCheck !== "verified") return {...base, status: "none", note: "Ürün eşleşmesi belirsiz: model kodu veya barkod tekliflerde doğrulanamadı."};
+  // Teklif detayları (#100): özetle aynı küme (aynı ürün ve varyant, kargosu bilinen TRY), toplam artan; eşitlikte sağlayıcı
+  // sırası. İlk satır özetin en düşük toplamıdır.
+  const offers = deliveryOffers(own).sort((a, b) => a.total! - b.total!).slice(0, maxOfferLines).map((o): MarketOfferLine =>
+    ({seller: safeSeller(o.store), price: o.price!, shipping: o.total! - o.price!, total: o.total!, link: offerLink(o)}));
   const best = marketStats(own).reference;
   if (!best) return {...base, status: "none", note: null};
   const offer = own.offers.find(o => o.id === best.id)!;
   return {...base, status: "found", total: best.total, price: best.price, shipping: best.shipping, seller: safeSeller(best.store),
-    link: safeOfferLink(offer.links.merchant) ?? safeOfferLink(offer.links.google), note: null};
+    link: offerLink(offer), note: null, offers};
+}
+const offerLink = (o: Pick<Offer, "links">) => safeOfferLink(o.links.merchant) ?? safeOfferLink(o.links.google);
+
+/**
+ * Kayıttan okunan teklif detayları (#100): yalnız beklenen alanlar, geçerli kuruş tutarları ve yeniden arındırılmış
+ * bağlantılar; toplam artan sırada. Geçersiz kayıt `null` (ayrıntı yok) sayılır.
+ */
+export function storedOffers(raw: unknown): MarketOfferLine[] | null {
+  if (!Array.isArray(raw)) return null;
+  const amount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  const lines: MarketOfferLine[] = [];
+  for (const item of raw.slice(0, maxOfferLines)) {
+    const o = item && typeof item === "object" ? item as Record<string, unknown> : null;
+    const price = amount(o?.price), shipping = amount(o?.shipping), total = amount(o?.total);
+    if (price === null || shipping === null || total === null || price + shipping !== total) return null;
+    lines.push({seller: typeof o!.seller === "string" ? safeSeller(o!.seller) : null, price, shipping, total,
+      link: typeof o!.link === "string" ? safeOfferLink(o!.link) : null});
+  }
+  return lines.sort((a, b) => a.total - b.total);
 }
 
 /**

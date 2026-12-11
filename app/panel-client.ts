@@ -16,6 +16,7 @@ import type { OrderProfitReport } from "@/lib/commerce/order-profit";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
+import type { ImportResult } from "@/lib/commerce/stock-import";
 import type { MarketClient } from "./market-client";
 import type { ScenarioData } from "./stock-scenario";
 
@@ -24,7 +25,8 @@ export type ChannelReply = {channels?: Connected[]; panel?: DirectPanel; signedI
 export type ChannelCommand = {action: "connect"; channel: Channel; values: Credentials} |
   {action: "sync" | "disconnect"; channel: Channel; account: string; revision: string};
 /** `revision`: tedarik yazmasının (set-replacement, set-lead-time) kendi ürettiği ürün revizyonu (#86 inceleme). */
-export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; error?: string};
+/** `imported` (#100): Excel stok yüklemesinin satır sonuçları. */
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; error?: string};
 export type ManagementReply = {entries?: ReportEntry[]; entry?: ReportEntry; amount?: number; commissions?: CommissionResult[];
   revisions?: Record<string, string>; error?: string} & Partial<OrderProfitReport>;
 /** Dönemler (#52): kalıcı geçmiş + son aktarım, salt okunur. */

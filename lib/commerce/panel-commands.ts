@@ -2,6 +2,7 @@
 // demonun bellek içi çalışma alanı (`demo/demo-backend.ts`) aynı kuralları kullanır. Sunucu veya ağ kodu içermez.
 import { z } from "zod";
 import { maxDirectLines, maxDirectStock } from "./direct-sale";
+import { importChunk } from "./stock-import";
 import { expenseCategoryIds, monthPattern } from "./expenses";
 import { maxPayoutDays } from "./payout";
 import { channelIds, salesChannelIds, startOfDay } from "./model";
@@ -15,6 +16,10 @@ export const channelCommand = z.object({action:z.enum(["connect","sync","disconn
 const uuid=z.string().uuid();
 const directAmount=z.number().int().nonnegative().max(maxMoney);
 const directUnits=z.number().int().min(1).max(maxUnits);
+const noControls=(s:string)=>!/[\u0000-\u001f\u007f]/.test(s);
+const importRowNumber=z.number().int().min(2).max(1_048_576);
+const importSku=z.string().trim().min(1).max(150).refine(noControls);
+const importQuantity=z.number().int().nonnegative().max(maxDirectStock);
 export const directCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("add-product"),id:uuid,sku:z.string().trim().min(1).max(150),
     name:z.string().trim().min(1).max(180),barcode:z.string().trim().max(100),
@@ -26,6 +31,15 @@ export const directCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("set-lead-time"),id:uuid,revision:uuid,leadDays:z.number().int().min(1).max(180).nullable()}).strict(),
   // Satış fiyatım (#98): KDV dahil TRY kuruş; adet, stok senkronu, ilan fiyatı ve eski satışlar değişmez.
   z.object({action:z.literal("set-price"),id:uuid,revision:uuid,price:directAmount}).strict(),
+  // Piyasa fiyatına eşitle (#100): onaylanan tutar sunucuda kayıtlı son kontrolle karşılaştırılır.
+  z.object({action:z.literal("match-market"),id:uuid,revision:uuid,total:directAmount.min(1),check:z.number().int().nonnegative().safe()}).strict(),
+  // Excel'den stok yükleme (#100): satır numarası dosyadaki satırdır; aynı parçada SKU, kart ve satır tekrarlanmaz.
+  z.object({action:z.literal("import-stock"),rows:z.array(z.discriminatedUnion("kind",[
+    z.object({row:importRowNumber,kind:z.literal("count"),id:uuid,sku:importSku,revision:uuid,balance:z.number().int().safe(),
+      quantity:importQuantity,next:uuid}).strict(),
+    z.object({row:importRowNumber,kind:z.literal("create"),id:uuid,sku:importSku,name:z.string().trim().min(1).max(180).refine(noControls),
+      barcode:z.string().trim().max(100).refine(noControls),quantity:importQuantity}).strict(),
+  ])).min(1).max(importChunk).refine(rows=>["sku","id","row"].every(key=>new Set(rows.map(r=>r[key as "sku"])).size===rows.length))}).strict(),
   z.object({action:z.literal("count-stock"),id:uuid,revision:uuid,balance:z.number().int().safe(),
     quantity:z.number().int().nonnegative().max(maxDirectStock)}).strict(),
   z.object({action:z.literal("sell"),id:uuid,

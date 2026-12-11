@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { addDirectProduct, addDirectStock, countPhysicalStock, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
+import { addDirectProduct, addDirectStock, countPhysicalStock, importStockRows, matchMarketPrice, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
+import type { ImportResult } from "@/lib/commerce/stock-import";
 import { directCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
 import { triggerStockSync } from "@/lib/commerce/stock-sync";
@@ -32,7 +33,7 @@ export async function POST(request:Request) {
   }catch{return json({error:"Ürün kodu, satış tutarı, tarih veya adet geçersiz."},400);}
   const owner=user.userId;
   try{
-    let saleId:string|undefined,revision:string|undefined;
+    let saleId:string|undefined,revision:string|undefined,imported:ImportResult[]|undefined;
     if(input.action==="sell")saleId=await recordDirectSale(owner,input);
     else if(input.action==="add-stock")await addDirectStock(owner,input.id,input.revision,input.units);
     else if(input.action==="count-stock")await countPhysicalStock(owner,input.id,input.revision,input.balance,input.quantity);
@@ -41,10 +42,14 @@ export async function POST(request:Request) {
     else if(input.action==="set-replacement")revision=await setReplacementCost(owner,input.id,input.revision,input.replacementCost);
     else if(input.action==="set-lead-time")revision=await setLeadTime(owner,input.id,input.revision,input.leadDays);
     else if(input.action==="set-price")revision=await setDirectProductPrice(owner,input.id,input.revision,input.price);
+    else if(input.action==="match-market")revision=await matchMarketPrice(owner,input.id,input.revision,input.total,input.check);
+    else if(input.action==="import-stock")imported=await importStockRows(owner,input.rows);
     else await addDirectProduct(owner,input);
     // Maliyet, tedarik ve satış fiyatı güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.
-    if(input.action!=="set-cost"&&input.action!=="set-replacement"&&input.action!=="set-lead-time"&&input.action!=="set-price")triggerStockSync(owner);
-    return json({panel:await readDirectPanel(owner),saleId,revision});
+    // Excel sayımı (#100) yalnız en az bir satır yazıldıysa bağlı ilanları mevcut SKU eşitleme akışına alır.
+    const priceOnly=input.action==="set-cost"||input.action==="set-replacement"||input.action==="set-lead-time"||input.action==="set-price"||input.action==="match-market";
+    if(input.action==="import-stock"?imported!.some(r=>(r.status==="counted"||r.status==="created")&&!r.repeated):!priceOnly)triggerStockSync(owner);
+    return json({panel:await readDirectPanel(owner),saleId,revision,imported});
   }catch(e){
     if(e instanceof PanelError)return json({error:e.message},e.status);
     return json({error:"Kayıt doğrulanamadı. Aynı formu tekrar gönderin."},503);

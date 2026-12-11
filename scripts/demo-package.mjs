@@ -21,10 +21,15 @@ export const forbiddenText = [
   "/api/", "/mcp", "signin-with-chatgpt", "signout-with-chatgpt", "oai-authenticated", "cloudflare:", "env.DB",
   "SERPAPI", "CHANNEL_VAULT", "PANEL_OWNER", "chatgpt.site", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon",
 ];
-/** Pakette kalabilecek tek mutlak adresler: istek yapılmayan XML ad alanları ve React hata iletisi öneki. */
+/**
+ * Pakette kalabilecek tek mutlak adresler: istek yapılmayan XML ad alanları ve React hata iletisi öneki. Office Open XML
+ * ad alanları (#100) tarayıcıda üretilen .xlsx stok şablonunun içindeki tanımlardır; bu adreslere istek gönderilmez.
+ */
 export const allowedUrls = new Set([
   "http://www.w3.org/1998/Math/MathML", "http://www.w3.org/1999/xlink", "http://www.w3.org/2000/svg",
   "http://www.w3.org/XML/1998/namespace", "https://react.dev/errors/",
+  "http://schemas.openxmlformats.org/package/2006/content-types", "http://schemas.openxmlformats.org/package/2006/relationships",
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
 ]);
 
 export const sha256 = (data) => createHash("sha256").update(data).digest("hex");

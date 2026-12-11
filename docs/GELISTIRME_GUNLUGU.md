@@ -934,3 +934,32 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Kartın bilinen paket adedi, kapasitesi, ürün durumu ve ölçüleri doğrulanmadan teklif, kartta eksik olan varyant ölçüsünü belirlemek için kullanılmaz. Ölçüsü yazılmamış tekli termos kartında farklı boydaki altılı set, ₺749'luk tekli teklifi elemez.
 - Ekran boyutu varyant ölçüsü olduğunda, boyutu yazılmamış teklif en düşük özet fiyatına alınmaz. Uygun teklifler farklı ekran boyutlarına işaret ediyorsa ölçüsüz kartta doğrulanmış fiyat oluşmaz. Genel Piyasa Analizi aynı referans kuralını kullanır.
 - Şema değişikliği yok.
+
+## 2026-12-11 · #100 Excel'den fiziki stok yükleme ve Satış fiyatları toplu piyasa işlemleri · PR #101 · Yazan: Claude
+- Ne değişti:
+  - Envanter → Fiziki envanter: **Excel'den stok yükle**. Tarayıcıda üretilen .xlsx şablonu (mevcut kartlar ve adetleri), bağımlılıksız .xlsx okuyucu (`lib/commerce/xlsx.ts`), satır numaralı önizleme (yeni kart, adet değişecek, değişmeyen, hatalı) ve onayla 20 satırlık parçalarla `import-stock`. Adet mutlak sayım; mevcut kartın fiyatı, maliyeti ve dosyada olmayan kart değişmez. Yazılan satır varsa SKU stok eşitlemesi tetiklenir, sonuç penceresi mağaza bazında eşitleme durumunu gösterir.
+  - Satış fiyatları: **Tümünü yenile** (bütün fiziki kartlar sırayla, ilerleme, başarısız/kota/durdur, fiyata yazmaz), **Piyasa fiyatına eşitle** (`match-market`; sunucu tutarı kayıtlı `found` kontrolle tek UPDATE'te denetler, değişen teklif veya revizyonda 409 ve yeniden onay) ve kapalı **Teklif detayları** (aynı kontrolün doğrulanmış teklifleri, kargo dahil toplam artan; bağlantı yalnız açıkken).
+  - `market_checks.offers` sütunu; `marketCheckOf` detayları özetle aynı kümeden yazar, `storedOffers` okurken yeniden denetler. Özet hücresindeki "Teklif" bağlantısı detaylara taşındı.
+  - Statik demo aynı ekranlar ve kurallarla bellekte; yükleme sonrası örnek ilanlar eşitlenir. Demo yayın kapısına .xlsx şablonunun Office Open XML ad alanları eklendi (istek yapılmaz).
+- Mimari kararlar / yeni kurallar: `MIMARI.md` → "Excel'den stok yükleme ve Satış fiyatları toplu işlemleri (#100)". Yeniden denemede sayım tekrarı, planın istemcide ürettiği `next` revizyonuyla önlenir (yeni tablo yok).
+- Şema: `drizzle/0015_market_offers.sql` (`ALTER TABLE market_checks ADD offers text`). drizzle-kit bu oturumda kurulamadığı için SQL ve `0015_snapshot.json` 0014'ten elle üretildi; `npm run db:generate` ile fark çıkmadığı doğrulanmalı.
+- Dikkat / açık kalan:
+  - Canlı D1'e migration 0015 uygulanmalı (operatör). Uygulanmadan yeni kod `offers` sütununa yazamaz.
+  - Bu oturumda npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve vite derlemeli `npm run test:demo-e2e` çalıştırılamadı. Birim testleri paylaşılan paketlerle (`drizzle-orm` hariç) çalıştı; demo e2e esbuild derlemesiyle yerelde 563/563 geçti (ayrıntı PR'da).
+  - Gerçek SerpApi ve gerçek mağaza eşitlemesiyle canlı doğrulama yapılmadı.
+
+## 2026-12-11 · #100 inceleme düzeltmesi (3 bulgu) · PR #101 · Yazan: Claude
+- Ne değişti:
+  - Barkod çakışması (4886598593): Excel'den yeni kart tek `INSERT … SELECT … WHERE barkod boş OR NOT EXISTS (aynı sahipte aynı barkod)` ile açılır. Önizlemeden sonra barkod başka SKU'ya bağlandıysa kart açılmaz, satır "Barkod … (SKU X) kullanılmaya başlandı" çakışmasıyla döner. Aynı planın tekrarı başarılı satırı `repeated` döndürür. Başka kullanıcının barkodu engel değildir. Demo aynı kuralla çalışır.
+  - Kontrol kimliği (4886598605): `MarketCheck.checkRevision` = `market_checks.started_at` (her yazmada kesin artar). `match-market` artık `check` alanı ister; UPDATE kart revizyonu, kontrol kimliği ve toplamı birlikte denetler. Aynı toplamlı yeni teklif (A ₺735 ücretsiz → B ₺715 + ₺20) eski onaya 409 verir; pencere "Piyasa kontrolü yenilendi" uyarısıyla yeniden onay ister.
+  - 409 sonrası özet (4886598620): `refreshed` kümesi yerine istek damgalı `CheckBook` (`mergeRead`, `mergeRow`). Her okuma ve satır yenilemesi başlarken damga alır; kartın özeti yalnız onu getiren istekten sonra başlamış yanıtla değişir. Açılışta geciken GET yeni satır sonucunu ezmez; çakışmadan sonra başlayan GET, kart tekli veya toplu yenilenmiş olsa da güncel özeti getirir. Doğrulanmış teklif kalmadıysa eşitleme kapanır.
+- Şema: Değişiklik yok (kontrol kimliği mevcut `started_at`).
+- Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı. Yeni SQL migration'lı SQLite'ta elle doğrulandı. Demo e2e esbuild derlemesiyle 563/563.
+
+## 2026-12-11 · #100 inceleme düzeltmesi, 2. tur (2 bulgu) · PR #101 · Yazan: Claude
+- Ne değişti:
+  - Özet sırası (4886739197): `CheckBook` önce sunucu kaydının kimliğine (`checkRevision`) bakar. Daha yeni kayıt, onu getiren istek ne zaman başlamış olursa olsun uygulanır; eski kayıt yeniyi ezmez. İstek başlangıç damgası yalnız kimliği olmayan özette kullanılır. B'nin toplu POST'u sürerken başka karttaki 409 sonrası GET'in okuduğu eski ₺730, POST'un ₺750'lik yeni kaydını artık ezmez.
+  - Eşitleme penceresi (4886739201): `matchGate`. Kartın tekli veya toplu piyasa sorgusu sürerken Onayla kapalıdır ("Kontrol sürüyor…"). `submit` ve `confirmMatch` sorgu sürerken kayıt göndermez. Sonuç gelince yeni teklif gösterilir; değişen kontrol için yeniden onay istenir.
+- Şema: Değişiklik yok.
+- Doğrulama: Birim testleri, gerçek `SalePrices` bileşeniyle yerel Chromium düzeneği (iki akış; önceki head'de başarısız, yeni head'de geçti) ve esbuild derlemeli demo e2e 563/563.
+- Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı.

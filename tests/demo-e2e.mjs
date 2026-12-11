@@ -35,6 +35,30 @@ const results = [];
 const log = (ok, message) => results.push((ok ? "PASS " : "FAIL ") + message);
 const shotDir = process.env.DEMO_E2E_SHOTS || mkdtempSync(path.join(tmpdir(), "demo-e2e-shots-"));
 
+// #100: Excel'den stok yükleme için küçük .xlsx (sıkıştırmasız ZIP, satır içi metin; SKU ve barkod metin hücresi).
+const crcTable = Array.from({length: 256}, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function stockXlsx(rows) {
+  const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const cell = (v, c, r) => { const ref = "ABCD"[c] + (r + 1); return v === null ? "" : typeof v === "number" ? `<c r="${ref}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`; };
+  const sheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, c, r)).join("")}</row>`).join("")}</sheetData></worksheet>`;
+  const files = [["[Content_Types].xml", "<Types/>"], ["xl/workbook.xml", `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Stok" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`], ["xl/worksheets/sheet1.xml", sheet]];
+  const parts = [], dir = [];
+  let offset = 0;
+  for (const [name, xml] of files) {
+    const data = Buffer.from(xml), n = Buffer.from(name), sum = crc(data);
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(sum, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(n.length, 26);
+    const head = Buffer.alloc(46); head.writeUInt32LE(0x02014b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(20, 6); head.writeUInt32LE(sum, 16); head.writeUInt32LE(data.length, 20); head.writeUInt32LE(data.length, 24); head.writeUInt16LE(n.length, 28); head.writeUInt32LE(offset, 42);
+    parts.push(local, n, data); dir.push(head, n); offset += 30 + n.length + data.length;
+  }
+  const central = Buffer.concat(dir), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(central.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, central, end]);
+}
+const stockFile = stockXlsx([["SKU", "Ürün adı", "Barkod", "Fiziki stok adedi"], ["EV-405", null, null, 30], ["YN-100", "Yeni bardak", "0012345678905", 0],
+  ["MT-132", null, null, 5], ["MT-132", null, null, 6], ["EV-207", null, null, -1]]);
+
 // ── 1. Derleme ve son arşiv (belgelerdeki paketleme komutu) ───────────────────────────────────────────────────
 execFileSync(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "build", "--config", "vite.demo.config.ts", "--logLevel", "warn"], {cwd: root, stdio: "inherit"});
 const commit = execFileSync("git", ["rev-parse", "HEAD"], {cwd: root, encoding: "utf8"}).trim();
@@ -1420,6 +1444,87 @@ async function run(label, options) {
   const defaultPrice = await page.getByRole("textbox", {name: /Birim satış/}).inputValue();
   log(/^779,90?$/.test(defaultPrice), tag + "yeni fiziki doğrudan satışta varsayılan birim fiyat ₺779,90 (" + defaultPrice + ")");
   log(errors.length === 0, tag + "Satış fiyatları akışında hata yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // #100: Excel'den stok yükleme, Tümünü yenile, Teklif detayları ve Piyasa fiyatına eşitle. Yenileme demoyu başa döndürür (EV-405 34).
+  await page.reload();
+  await h1("dogrudan-satis").waitFor();
+  await productTab("Envanter", "#urunler");
+  await page.getByRole("button", {name: "Excel’den stok yükle"}).click();
+  const importDialog = page.locator("dialog.import-dialog");
+  await importDialog.waitFor();
+  const [template] = await Promise.all([page.waitForEvent("download"), importDialog.getByRole("button", {name: /Şablonu indir/}).click()]);
+  const templateBytes = readFileSync(await template.path());
+  log(template.suggestedFilename() === "fiziki-stok-sablonu.xlsx" && templateBytes.subarray(0, 2).toString() === "PK" && templateBytes.includes(Buffer.from("Fiziki stok adedi")),
+    tag + "#100 .xlsx şablonu indirilir (" + template.suggestedFilename() + ", " + templateBytes.length + " bayt)");
+  await importDialog.locator("input[type=file]").setInputFiles({name: "sayim.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: stockFile});
+  await importDialog.locator(".import-preview").waitFor();
+  const importCounts = await text(importDialog.locator(".import-preview .import-counts"));
+  log(/1 yeni kart.*1 adedi değişecek.*0 değişmeyecek.*3 hatalı/.test(importCounts), tag + "#100 önizleme: eklenecek, değişecek, değişmeyen, hatalı " + importCounts);
+  log(/EV-405.*34 → 30/.test(await text(importDialog.locator("[data-row='2']"))) && /0012345678905.*Yeni · 0 adet/.test(await text(importDialog.locator("[data-row='3']"))),
+    tag + "#100 EV-405 34 → 30; yeni SKU, baştaki sıfırlı barkod ve 0 adet");
+  log(/birden çok satırda \(4, 5\. satır\)/.test(await text(importDialog.locator("[data-row='4']"))) && /negatif/.test(await text(importDialog.locator("[data-row='6']"))),
+    tag + "#100 tekrarlanan SKU ve negatif adet satır numarasıyla işaretlenir");
+  log(await overflow() <= 0, tag + "#100 önizleme taşma yok");
+  await importDialog.getByRole("button", {name: /Onayla ve 2 satırı kaydet/}).click();
+  await importDialog.getByRole("heading", {name: "Yükleme tamamlandı"}).waitFor();
+  log(/1 sayım kaydedildi.*1 kart eklendi.*0 işlenmedi/.test(await text(importDialog.locator(".import-result .import-counts"))), tag + "#100 onaydan sonra 1 sayım, 1 yeni kart");
+  await importDialog.locator(".import-sync-list li").first().waitFor();
+  log(/Trendyol · Örnek mağaza.*Eşitlendi/.test(await text(importDialog.locator(".import-sync"))), tag + "#100 bağlı ilanlar stok eşitleme akışında; durum görünür");
+  await page.screenshot({path: path.join(shotDir, label + "-stok-yukleme.png")});
+  await importDialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+  await importDialog.waitFor({state: "detached"});
+  log(/30 adet/.test(await text(page.locator(".direct-stock-list li", {hasText: "EV-405"}))) || /30 adet/.test(await text(page.locator(".direct-stock-list li").first())),
+    tag + "#100 fiziki envanterde EV-405 30 adet");
+
+  await productTab("Satış fiyatları", "#urunler/satis-fiyatlari");
+  await prices.locator("tbody tr").first().waitFor();
+  const inputs = () => prices.locator("tbody input").evaluateAll(els => els.map(e => e.value));
+  await priceSearch.fill("EV-207");
+  const shownPrices = await inputs();
+  await prices.getByRole("button", {name: "Tümünü yenile"}).click();
+  log(/13 fiziki ürünün tamamı/.test(await text(prices.locator(".bulk-refresh"))), tag + "#100 Tümünü yenile başlamadan 13 kartı (iki sayfa) kapsadığını gösterir");
+  await prices.getByRole("button", {name: "Başlat"}).click();
+  await prices.locator(".bulk-refresh[data-bulk='done']").waitFor({timeout: 30_000});
+  const bulkText = await text(prices.locator(".bulk-refresh"));
+  log(/13 \/ 13 ürün.*12 teklif bulundu.*1 başarısız.*Yeni bardak/.test(bulkText), tag + "#100 arama filtresi açıkken bütün kartlar sırayla; hata satır adıyla " + bulkText.slice(0, 160));
+  log(JSON.stringify(await inputs()) === JSON.stringify(shownPrices), tag + "#100 toplu yenileme satış fiyatlarını değiştirmez");
+  await priceSearch.fill("YN-100");
+  const newRow = priceRow("YN-100");
+  log(/Yenileme başarısız/.test(await text(newRow.locator(".price-market"))) && await newRow.getByRole("button", {name: /yenile/}).isEnabled(),
+    tag + "#100 başarısız satır hatası ve satırdan yeniden deneme görünür");
+  await priceSearch.fill("EV-207");
+  log(await cupRow.locator(".offer-list").count() === 0 && await cupRow.locator(".price-market a").count() === 0, tag + "#100 Teklif detayları kapalıyken liste ve bağlantı yok");
+  await cupRow.locator("details.offer-details > summary").click();
+  await cupRow.locator(".offer-list li").first().waitFor();
+  const offerTotals = await cupRow.locator(".offer-list li").evaluateAll(els => els.map(e => Number(e.getAttribute("data-total"))));
+  const cupTotal = await text(cupRow.locator("[data-market='found'] strong"));
+  log(offerTotals.length >= 2 && offerTotals.every((v, i) => !i || offerTotals[i - 1] <= v) && (await text(cupRow.locator(".offer-list li").first())).includes(cupTotal)
+    && /Ürün bedeli.*Kargo.*Toplam/.test(await text(cupRow.locator(".offer-list li").first())) && await cupRow.locator(".offer-list a").count() === 0,
+    tag + "#100 detaylar kargo dahil toplam artan; satıcı, ürün bedeli, kargo, toplam; örnek teklifte bağlantı yok " + offerTotals.join(","));
+  await page.screenshot({path: path.join(shotDir, label + "-teklif-detaylari.png")});
+  await cupRow.getByRole("button", {name: /piyasa fiyatına eşitle/}).click();
+  const matchDialog = page.locator("dialog.match-dialog");
+  await matchDialog.waitFor();
+  const matchText = await text(matchDialog);
+  log(matchText.includes("Mevcut satış fiyatı") && matchText.includes(cupTotal) && /ilan fiyatları.*geçmiş satışlar değişmez/.test(matchText), tag + "#100 eşitleme penceresi eski ve yeni fiyatı gösterir " + cupTotal);
+  await matchDialog.getByRole("button", {name: /^Onayla/}).click();
+  await matchDialog.waitFor({state: "detached"});
+  await cupRow.locator(".price-saved").waitFor();
+  const matched = await cupRow.locator("input").inputValue();
+  log(cupTotal.replace(/[₺\s.]/g, "") === matched && await cupRow.getByRole("button", {name: /piyasa fiyatına eşitle/}).isDisabled(),
+    tag + "#100 onayla satış fiyatı " + matched + "; eşit fiyatta eylem kapalı");
+  log(await overflow() <= 0, tag + "#100 Satış fiyatları taşma yok");
+  await open("dogrudan-satis");
+  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
+  await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
+  log(await page.getByRole("textbox", {name: /Birim satış/}).inputValue() === matched, tag + "#100 yeni fiziki doğrudan satışta varsayılan fiyat " + matched);
+  await page.reload();
+  await page.goto(origin + "/#urunler");
+  await page.locator(".direct-stock-list li").first().waitFor();
+  await page.getByRole("textbox", {name: "Fiziki envanterde ara"}).fill("EV-405");
+  log(/34 adet/.test(await text(page.locator(".direct-stock-list li").first())) && !(await page.locator(".direct-stock-list").textContent()).includes("YN-100"),
+    tag + "#100 sayfa yenilenince demo başa döner (EV-405 34, yeni kart yok)");
+  log(errors.length === 0, tag + "#100 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];

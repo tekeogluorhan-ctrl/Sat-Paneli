@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { Banknote, Boxes, ChevronDown, CircleCheck, Plus, Store, Trash2 } from "lucide-react";
+import { Banknote, Boxes, ChevronDown, CircleCheck, FileSpreadsheet, Plus, Store, Trash2 } from "lucide-react";
 import {
   directStock, maxDirectLines, maxDirectStock, stockSourceName,
   type DirectCommand, type DirectPanel, type DirectProduct, type DirectSaleLineInput,
@@ -12,6 +12,7 @@ import { inputMinor, maxUnits, money, parseMinor, percent } from "@/lib/commerce
 import { minorText } from "@/lib/commerce/inventory";
 import { Dialog } from "./panel-ui";
 import { SupplyDialog, type SaveSupply } from "./supply-dialog";
+import { StockImportDialog, type ImportStock } from "./stock-import";
 import { Pagination, SearchBox } from "./records";
 
 type Save = (command:DirectCommand)=>Promise<Order|undefined>;
@@ -221,9 +222,12 @@ function CostDialog({product,close,save}:{product:DirectProduct;close:()=>void;s
   </Dialog>;
 }
 
-export function PhysicalInventory({products,connections,save,saveSupply}:{products:DirectProduct[];connections:Connected[];save:Save;
+export function PhysicalInventory({products,connections,save,saveSupply,importStock}:{products:DirectProduct[];connections:Connected[];save:Save;
   /** Tedarik bilgisi (#86): tedarik fiyatı ve süresi tek pencereden. */
-  saveSupply:SaveSupply}) {
+  saveSupply:SaveSupply;
+  /** Excel'den stok yükleme (#100): onaylanan planın bir parçasını yazar. */
+  importStock:ImportStock}) {
+  const [importing,setImporting]=useState(false);
   const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
   const [costing,setCosting]=useState<DirectProduct|null>(null);
   const [replacing,setReplacing]=useState<DirectProduct|null>(null);
@@ -237,7 +241,10 @@ export function PhysicalInventory({products,connections,save,saveSupply}:{produc
   return <section className="panel direct-panel direct-stock" aria-labelledby="direct-stock-title">
     <div className="direct-stock-heading">
       <div className="section-inline"><span className="section-icon"><Boxes size={19}/></span><h2 id="direct-stock-title">Fiziki envanter</h2></div>
-      <button className="btn subtle" type="button" onClick={()=>setEditing({counting:false})}><Plus size={16}/> Ürün ekle</button>
+      <div className="direct-stock-buttons">
+        <button className="btn subtle" type="button" onClick={()=>setImporting(true)}><FileSpreadsheet size={16} aria-hidden="true"/> Excel’den stok yükle</button>
+        <button className="btn subtle" type="button" onClick={()=>setEditing({counting:false})}><Plus size={16}/> Ürün ekle</button>
+      </div>
     </div>
     <p className="direct-help">Mağaza SKU’sunu fiziki envanterde kullanın. Doğrudan satışlar ve mağaza siparişleri bu adedi düşürür.</p>
     {products.length>=5&&<SearchBox q={query} setQ={value=>{setQuery(value);setPage(1);}} placeholder="Fiziki envanterde ara"/>}
@@ -274,6 +281,7 @@ export function PhysicalInventory({products,connections,save,saveSupply}:{produc
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
     {costing&&<CostDialog product={costing} close={()=>setCosting(null)} save={save}/>}
     {replacing&&<SupplyDialog item={replacing} close={()=>setReplacing(null)} save={saveSupply}/>}
+    {importing&&<StockImportDialog cards={products} close={()=>setImporting(false)} importStock={importStock}/>}
   </section>;
 }
 
