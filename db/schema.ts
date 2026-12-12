@@ -1,4 +1,5 @@
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { channelIds, salesChannelIds } from "../lib/commerce/model";
 import type { DirectSaleLine } from "../lib/commerce/direct-sale";
 import { expenseCategoryIds } from "../lib/commerce/expenses";
@@ -152,6 +153,71 @@ export const shopStockSales = sqliteTable("shop_stock_sales", {
   primaryKey({columns:[t.owner,t.channel,t.account,t.orderNumber,t.productId]}),
   index("shop_stock_sales_product").on(t.owner,t.productId),
 ]);
+
+/**
+ * Fiziki stok bakiyesi (#112): oturum sahibi + fiziki ürün başına tek havuz. Doğrudan satış ve bütün pazaryerleri aynı
+ * havuzu kullanır. `value_minor` kalan stokun kesin toplam değeridir (KDV hariç TRY, kanonik kuruş metni; bilinmiyorsa
+ * NULL); görünen ortalama bundan türetilir. `cost_state`: known | unknown (maliyetsiz açılış, açık, belirsiz artı sayım) |
+ * review (geç gelen çıkış kronolojik düzeltme bekliyor). Her stok yazması `revision` ile koşullanır ve hareket defteriyle
+ * aynı D1 batch'inde yazılır. `cutover_at`: bu kart için yeni tek yazıcının etkinleştiği an (açılış).
+ */
+export const stockBalances = sqliteTable("stock_balances", {
+  owner:text("owner").notNull(),
+  productId:text("product_id").notNull(),
+  units:integer("units").notNull(),
+  value:text("value_minor"),
+  costState:text("cost_state",{enum:["known","unknown","review"]}).notNull(),
+  revision:text("revision").notNull(),
+  seq:integer("seq").notNull(),
+  cutoverAt:integer("cutover_at").notNull(),
+  valuedSince:integer("valued_since"),
+}, t=>[primaryKey({columns:[t.owner,t.productId]})]);
+
+/**
+ * Değişmez stok hareket defteri (#112). Giriş, çıkış (satış tahsisi), sayım farkı, fiziki dönüş, stok kaybı, değer
+ * mutabakatı ve maliyet düzeltmesi. `units`/`value_minor` havuza etkidir (işaretli; değer bilinmiyorsa NULL). Çıkışta
+ * `cost_minor` satılan miktara ayrılan maliyettir; `cost_state` final | pending | review. `lines` doğrudan satışta aynı
+ * çıkışın satırlara bölünmüş tutarlarıdır. `op_key` tekrar güvenliği sağlar (aynı işlem ikinci hareket yazmaz).
+ */
+export const stockMovements = sqliteTable("stock_movements", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  productId:text("product_id").notNull(),
+  seq:integer("seq").notNull(),
+  kind:text("kind",{enum:["opening","receipt","sale","count","return","loss","revalue","cost-fix"]}).notNull(),
+  occurredAt:integer("occurred_at").notNull(),
+  recordedAt:integer("recorded_at").notNull(),
+  units:integer("units").notNull(),
+  value:text("value_minor"),
+  cost:text("cost_minor"),
+  costState:text("cost_state",{enum:["final","pending","review"]}),
+  reason:text("reason"),
+  sourceType:text("source_type").notNull(),
+  sourceChannel:text("source_channel"),
+  sourceAccount:text("source_account"),
+  sourceRef:text("source_ref"),
+  lines:text("lines"),
+  reverses:text("reverses"),
+  opKey:text("op_key").notNull(),
+  requestHash:text("request_hash").notNull(),
+  unitsAfter:integer("units_after").notNull(),
+  valueAfter:text("value_after"),
+  stateAfter:text("state_after").notNull(),
+  note:text("note"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("stock_movements_seq").on(t.owner,t.productId,t.seq),
+  uniqueIndex("stock_movements_op").on(t.owner,t.opKey),
+  index("stock_movements_source").on(t.owner,t.sourceType,t.sourceRef),
+]);
+
+/**
+ * Atomik stok yazma koruması (#112): batch'in ilk ifadesi beklenen bütün bakiye revizyonlarını denetler; tutmazsa CHECK
+ * ihlali bütün batch'i geri alır (sıfır satır güncelleyen sessiz yazma olmaz). Satır kalıcı değildir; aynı batch siler.
+ */
+export const stockWriteGuard = sqliteTable("stock_write_guard", {
+  ok:integer("ok").notNull(),
+}, t=>[check("stock_write_guard_ok",sql`${t.ok} = 1`)]);
 
 export const stockSyncRuns = sqliteTable("stock_sync_runs", {
   owner:text("owner").primaryKey(),
