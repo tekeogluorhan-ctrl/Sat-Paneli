@@ -284,7 +284,9 @@ export function ReturnStockDialog({allocation, close, save}: {allocation: StockA
 }
 
 /** Sipariş detayındaki stok bölümü: satılan malın maliyeti, kaynağı, hareket bağlantısı ve depoya dönüş. */
-export function OrderStock({channel, account, number, saleId}: {channel: string; account: string; number: string; saleId?: string}): ReactNode {
+export function OrderStock({channel, account, number, saleId, onLeave}: {channel: string; account: string; number: string; saleId?: string;
+  /** Stok hareketlerine geçmeden önce sipariş penceresini kapatır (pencereler üst üste açılmaz). */
+  onLeave?: () => void}): ReactNode {
   const links = useStockLinks();
   const [returning, setReturning] = useState<StockAllocation | null>(null);
   if (!links?.summary) return null;
@@ -299,7 +301,7 @@ export function OrderStock({channel, account, number, saleId}: {channel: string;
         {(a.returnedUnits > 0 || a.lostUnits > 0) && <small>{a.returnedUnits ? countText(a.returnedUnits) + " adet depoya döndü (" + kurusText(a.returnedCost) + ")" : ""}
           {a.lostUnits ? (a.returnedUnits ? " · " : "") + countText(a.lostUnits) + " adet stok kaybı (" + kurusText(a.lostCost) + ")" : ""}</small>}</div>
       <div className="order-stock-actions">
-        <button className="text-btn" type="button" onClick={() => links.openMovements(a.productId)}>Stok hareketleri</button>
+        <button className="text-btn" type="button" onClick={() => { onLeave?.(); links.openMovements(a.productId); }}>Stok hareketleri</button>
         {a.source === "shop" && links.client && a.units - a.returnedUnits - a.lostUnits > 0 &&
           <button className="text-btn" type="button" onClick={() => setReturning(a)}>Depoya dönüş</button>}
       </div></li>)}</ul>

@@ -196,6 +196,6 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment,canc
       <p className="detail-footnote">{totals.note&&totals.note+" "}
         Satıcı giderleri ve net kâr KDV hariçtir ve Yönetim Raporu’ndaki doğrulanmış kayıtlardan hesaplanır.</p>
     </section>
-    <OrderStock channel={o.channel} account={o.account??""} number={o.number} saleId={direct?o.id:undefined}/>
+    <OrderStock channel={o.channel} account={o.account??""} number={o.number} saleId={direct?o.id:undefined} onLeave={close}/>
     <div className="dialog-actions"><button className="btn primary" type="button" onClick={close}>Kapat</button></div></Dialog>;
 }
