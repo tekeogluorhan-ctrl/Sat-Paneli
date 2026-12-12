@@ -1723,8 +1723,9 @@ try {
       assert.deepEqual([(await legacyUnits(gap))[g][0],(await ledger(g)).units],[15,10],"inceleme bulgusu: yeniden çalıştırma tek başına defteri ilerletmez");
       // Yeni kod ilk okumada (ve her yazmadan önce) eski sürüm farkını deftere aktarır.
       let gp=(await direct(gap)).result.panel;
-      assert.deepEqual([gp.products.find(x=>x.id===g).quantity,(await ledger(g)).units,(await ledger(g)).v],[15,15,"900000"],"eski +5 eski birim maliyetle girer");
-      assert.equal(gp.products.find(x=>x.id===g).stock.legacyOpening,true,"eski kayıttan türetilen değer doğrulama bekler");
+      // İnceleme 4899834672: alış tutarı bilinmeyen eski +5 adet olarak aktarılır; değer bilinmez, havuz mutabakat bekler.
+      assert.deepEqual([gp.products.find(x=>x.id===g).quantity,(await ledger(g)).units,(await ledger(g)).v,gp.products.find(x=>x.id===g).stock.costState],
+        [15,15,null,"unknown"],"eski +5 adet aktarılır, değer bekler");
       await parity(gap);
       const moves1=(await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?").bind(gap).first()).n;
       await direct(gap);
@@ -1738,7 +1739,8 @@ try {
       gp=(await direct(gap)).result.panel;
       await parity(gap);
       const gs=gp.stock.allocations;
-      assert.ok(gs.find(x=>x.ref===oldS)?.state==="final","eski sürüm satışı tahsisli çıkış aldı (form maliyeti 0,01 kullanılmadı): "+gs.find(x=>x.ref===oldS)?.cost);
+      const oldAlloc=gs.find(x=>x.ref===oldS);
+      assert.deepEqual([oldAlloc?.units,oldAlloc?.state,oldAlloc?.reason],[2,"pending","unknown-cost"],"eski sürüm satışı çıkış aldı; havuz mutabakat beklediğinden maliyet bekler (form maliyeti 0,01 kullanılmaz)");
       assert.equal(gs.find(x=>x.ref===newSale).returnedUnits,3,"eski sürümün iptali orijinal maliyetle döndü");
       assert.equal(gs.find(x=>x.source==="shop"&&x.productId===g).units,4,"eski sürümün pazaryeri tüketimi tahsis aldı");
       assert.deepEqual([gp.products.find(x=>x.id===g).quantity,gp.products.find(x=>x.id===g2).quantity],[15-3+3-2-4,4-1-1]);
@@ -1747,6 +1749,74 @@ try {
       assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?").bind(gap).first()).n,moves2,"yeniden yayında tek aktarım");
       // Yeni pazaryeri aktarımı eski sürümün kaydettiği adedi ikinci kez düşmez.
       assert.equal((await db.prepare("SELECT ledger_units AS l FROM shop_stock_sales WHERE owner=? AND order_number='O-9' AND product_id=?").bind(gap,g).first()).l,4);
+    }
+
+    // ── İnceleme 6314526203 ─────────────────────────────────────────────────────────────────────────────────────────────
+    {
+      const rep="wac-repeat",x=crypto.randomUUID(),now=Date.now();
+      const units=async()=>{const l=(await legacyUnits(rep))[x];return {legacy:l[0],ledger:l[1]};};
+      const oldAdd=n=>db.prepare("UPDATE direct_products SET received_units=received_units+?,revision=? WHERE owner=? AND id=?").bind(n,crypto.randomUUID(),rep,x).run();
+      await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(rep,x,crypto.randomUUID(),"REP","REP","",10,now-86_400_000,1000,60000).run();
+      for(const statement of migration)await db.prepare(statement).run();
+      // 1) 4899834667: 10 → 15 → 10 → 15; her değişimden sonra aktarım; her değişim ayrı hareket, tekrarlar ek hareket yok.
+      const steps=[];
+      for(const n of [5,-5,5]){
+        await oldAdd(n);
+        assert.equal((await direct(rep)).status,200);
+        const count=(await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=? AND source_type='legacy-sync'").bind(rep).first()).n;
+        await direct(rep);await direct(rep);
+        assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=? AND source_type='legacy-sync'").bind(rep).first()).n,count,"art arda aktarım ek hareket yok");
+        steps.push({...(await units()),moves:count});
+      }
+      assert.deepEqual(steps,[{legacy:15,ledger:15,moves:1},{legacy:10,ledger:10,moves:2},{legacy:15,ledger:15,moves:3}],"her değişim ayrı işlenir: "+JSON.stringify(steps));
+      const repMark=(await db.prepare("SELECT received_mark AS m FROM stock_balances WHERE owner=? AND product_id=?").bind(rep,x).first()).m;
+      assert.equal(repMark,15);
+      // Kalıcı çakışma: aktarım tamamlanamazsa panel ve mağaza stok eşitlemesi eski defteri güncel kabul etmez.
+      await oldAdd(3);
+      const nextSeq=(await db.prepare("SELECT seq FROM stock_balances WHERE owner=? AND product_id=?").bind(rep,x).first()).seq;
+      await db.prepare("INSERT INTO stock_movements (owner,id,product_id,seq,kind,occurred_at,recorded_at,units,source_type,op_key,request_hash,units_after,state_after) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(rep,crypto.randomUUID(),"qa-blocker",1,"opening",now,now,0,"migration","legacy-received:"+x+":"+nextSeq,"",0,"known").run();
+      const blocked=await direct(rep);
+      assert.equal(blocked.status,503,"aktarım tamamlanamayınca panel eski bakiyeyi göstermez: "+JSON.stringify(blocked.result).slice(0,120));
+      const writesBefore=stockWrites.length;
+      const sync=await stockJob(rep,{});
+      assert.equal(sync.status,503,"mağaza stok eşitlemesi eski defterle çalışmaz: "+JSON.stringify(sync.result));
+      assert.equal(stockWrites.length,writesBefore,"mağazaya adet yazılmadı");
+      assert.equal((await direct(rep,{action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:[{productId:x,units:1,price:1000,vatBp:0}]})).status,503,
+        "aktarım tamamlanmadan stok yazılmaz");
+      assert.deepEqual(await units(),{legacy:18,ledger:15});
+      await db.prepare("DELETE FROM stock_movements WHERE owner=? AND product_id='qa-blocker'").bind(rep).run();
+      assert.equal((await direct(rep)).status,200);
+      assert.deepEqual(await units(),{legacy:18,ledger:18},"engel kalkınca aktarım tamamlanır");
+      await parity(rep);
+
+      // 2) 4899834672: 10 adet / 6.000 TL açılış + belgesiz eski +5 → 15 adet, maliyet bekler; belgeli mutabakattan sonra yeni satış
+      //    doğrulanan stok değerinden hesaplanır.
+      const val="wac-value",y=crypto.randomUUID();
+      await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(val,y,crypto.randomUUID(),"VAL","VAL","",10,now-86_400_000,1000,60000).run();
+      for(const statement of migration)await db.prepare(statement).run();
+      assert.deepEqual(await db.prepare("SELECT units,value_minor AS v,cost_state AS st FROM stock_balances WHERE owner=? AND product_id=?").bind(val,y).first(),{units:10,v:"600000",st:"known"});
+      await db.prepare("UPDATE direct_products SET received_units=received_units+5,revision=? WHERE owner=? AND id=?").bind(crypto.randomUUID(),val,y).run();
+      let vc=(await direct(val)).result.panel.products.find(p=>p.id===y);
+      assert.deepEqual([vc.quantity,vc.stock.value,vc.stock.costState,vc.unitCost],[15,null,"unknown",null],"15 adet görünür; maliyet mutabakat bekler");
+      const pendingSale=crypto.randomUUID();
+      const sold1=await direct(val,{action:"sell",id:pendingSale,source:physical,currency:"TRY",date,lines:[{productId:y,units:1,price:100000,vatBp:0}]});
+      assert.equal(sold1.status,200);
+      const pa=sold1.result.panel.stock.allocations.find(a=>a.ref===pendingSale);
+      assert.deepEqual([pa.state,pa.cost,pa.reason],["pending",null,"unknown-cost"],"mutabakata kadar yeni siparişin maliyeti bekler");
+      vc=sold1.result.panel.products.find(p=>p.id===y);
+      // Belgeli mutabakat: kalan 14 adet, eski 10 × 600 + yeni 5 × 800 faturası → 4.000 + 6.000... örnek: 14 adet = 9.800,00 TL.
+      const reval=await direct(val,{action:"revalue-stock",id:y,revision:vc.stock.revision,value:"980000",note:"Alış faturası A-55 ile mutabakat"});
+      assert.equal(reval.status,200,JSON.stringify(reval.result));
+      const verifiedSale=crypto.randomUUID();
+      const sold2=await direct(val,{action:"sell",id:verifiedSale,source:physical,currency:"TRY",date,lines:[{productId:y,units:2,price:100000,vatBp:0}]});
+      const va=sold2.result.panel.stock.allocations.find(a=>a.ref===verifiedSale);
+      assert.deepEqual([va.state,va.cost],["final","140000"],"mutabakat sonrası maliyet doğrulanan değerden: 2 × 9.800/14 = 1.400 TL");
+      assert.equal(sold2.result.panel.stock.allocations.find(a=>a.ref===pendingSale).state,"pending","mutabakattan önceki satış açık kalır");
+      assert.deepEqual([sold2.result.panel.products.find(p=>p.id===y).quantity,sold2.result.panel.products.find(p=>p.id===y).stock.value],[12,"840000"]);
+      await parity(val);
     }
   }
 

@@ -584,8 +584,10 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
     - satış → tahsisli çıkış;
     - iptal → orijinal maliyetle dönüş veya kayıp;
     - pazaryeri tüketimi → fark çıkışı;
-    - alım/sayım → eski birim maliyetle "doğrulanmalı" giriş veya sayım farkı.
+    - alım/sayım → adet artışı değeri bilinmeden giriş (havuz belgeli değer mutabakatına kadar maliyet bekler) veya sayım farkı.
   - Aktarım aynı `op_key`'leri kullanır, tek yazıcıyla atomiktir ve tekrar etmez. Sonuçta eski hesap ile defter mutabıktır.
+  - Eski alım/sayım farkının işlem kimliği kartın kalıcı defter sırasından türer (inceleme 4899834667). Tekrarlanan aynı miktar değişimleri (10 → 15 → 10 → 15) ayrı hareket alır.
+  - Aktarım tamamlanamazsa (`PanelError` 503) panel okuması, stok yazmaları ve mağaza stok eşitlemesi eski defteri güncel kabul etmez.
   - `physicalStock` bakiyeyi defterden okur; eski tüketim ikinci kez düşülmez. `received_units` ve `cost_minor` geri dönüşte eski hesabın defterle aynı adedi vermesi için güncel tutulur.
   - Eski satış ve iptal kayıtları ile geçiş öncesi rapor maliyetleri korunur.
 - **Demo:** `demo-backend.ts` aynı `StockPlan` kurallarını bellekte uygular. Pazaryeri tüketimi demoda modellenmez.

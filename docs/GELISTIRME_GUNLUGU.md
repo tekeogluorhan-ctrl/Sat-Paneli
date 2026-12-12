@@ -1139,3 +1139,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - 10 → migration → eski +5 → yeniden çalıştırma → yeni kod: eski hesap = defter = 15.
   - Geri dönüşte eski satış, iptal, sayım ve pazaryeri yazımları yeniden yayında bir kez aktarıldı.
 - Kontroller (0062755): `npm test` 425/425, `npx tsc --noEmit`, `npm run build`, `npm run test:api`, `npm run test:panel-e2e` 62/62, `npm run test:demo-e2e` 655/655, `drizzle-kit generate` (fark yok).
+
+## 2026-12-12 · #112 ikinci inceleme turu (PR #113, inceleme 6314526203)
+
+- Eski sürüm alım/sayım farkının işlem kimliği artık kartın kalıcı defter sırasından türüyor (`legacy-received:<kart>:<seq>`). 10 → 15 → 10 → 15'te her değişim ayrı hareket alıyor; eski hesap ve defter 15; art arda aktarım ek hareket yazmıyor.
+- Aktarım üç denemede tamamlanamazsa 503 dönüyor; panel okuması, stok yazması ve mağaza stok eşitlemesi eski defteri kullanmıyor (4899834667).
+  - Deney: eski anahtarla test üçüncü adımda kırıldı.
+- Eski sürümün alış tutarı bilinmeyen artışı adet olarak aktarılıyor, değer bilinmiyor ve havuz değer mutabakatı bekliyor (4899834672).
+  - 10 / 6.000 + belgesiz 5 → 15 adet, maliyet bekler. Aradaki satış beklemede kalıyor.
+  - Belgeli mutabakat (14 adet = 9.800 TL) sonrası 2 adetlik satış 1.400 TL.
+- Kontroller: aşağıdaki PR kontrol tablosunda.

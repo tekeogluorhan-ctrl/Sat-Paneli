@@ -11,6 +11,7 @@ import { env } from "cloudflare:workers";
 import { sql, type SQL } from "drizzle-orm";
 import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
 import { getD1 } from "@/db";
+import { PanelError } from "./provider-http";
 import { averageCost, parseMoney } from "./stock-ledger";
 import { StockConflict, StockPlan, type StockBalance, type StockMovement } from "./stock-plan";
 import { stockSummary, type StockSummary } from "./stock-view";
@@ -245,6 +246,9 @@ export async function reconcileLegacy(owner: string) {
     try { if (!await reconcileOnce(owner)) return; }
     catch (e) { if (!(e instanceof StockConflict || e instanceof StockReplay)) throw e; }
   }
+  // İnceleme 4899834667: aktarım tamamlanamadıysa eski defter güncel kabul edilmez. Panel okuması ve mağaza stok eşitlemesi
+  // (quantities → ensureBalances) hata alır; mağazaya adet yazılmaz, panel eski bakiyeyi göstermez.
+  throw new PanelError("Fiziki stok defteri eski sürüm kayıtlarıyla eşitlenemedi. Biraz sonra yeniden deneyin.", 503);
 }
 async function reconcileOnce(owner: string): Promise<boolean> {
   const d1 = getD1();
@@ -347,9 +351,13 @@ async function reconcileOnce(owner: string): Promise<boolean> {
   // 4) Eski sürümün alım/sayım farkı.
   for (const r of received) {
     if (!balances.has(r.id)) continue;
-    const delta = r.received - r.mark, key = "legacy-received:" + r.id + ":" + r.mark + ":" + r.received;
-    const note = JSON.stringify({legacy: 1, legacyWrite: "received", from: r.mark, to: r.received, unitCost: r.cost});
-    if (delta > 0) plan.receipt(r.id, delta, r.cost === null ? null : BigInt(delta) * BigInt(r.cost), {type: "legacy-sync"}, key, {note});
+    // İnceleme 4899834667: işlem kimliği miktar çiftinden değil, kartın kalıcı defter sırasından türer. Her commit sırayı artırdığından
+    // 10 → 15 → 10 → 15 gibi tekrarlanan değişimlerin her biri ayrı hareket alır; aynı durumun yeniden denenmesi aynı anahtarı üretir.
+    const delta = r.received - r.mark, key = "legacy-received:" + r.id + ":" + balances.get(r.id)!.seq;
+    const note = JSON.stringify({legacyWrite: "received", from: r.mark, to: r.received});
+    // İnceleme 4899834672: eski sürümün artışı alış tutarı taşımaz; adet aktarılır, değer bilinmez ve havuz belgeli değer
+    // mutabakatına kadar maliyet bekler (karttaki önceki birim maliyetle kesin değer yazılmaz).
+    if (delta > 0) plan.receipt(r.id, delta, null, {type: "legacy-sync"}, key, {note});
     else plan.count(r.id, plan.units(r.id) + delta, {type: "legacy-sync"}, key);
     receivedDelta.set(r.id, delta);
     conditions.push(sql`EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${r.id} AND received_units=${r.received})`);
