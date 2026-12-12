@@ -1,4 +1,19 @@
-:root{color-scheme:light;--ink:#242337;--muted:#64657a;--line:#e4e4ed;--bg:#f6f6fa;--surface:#fff;--purple:#5841ba;--lav:#efecfc;--rail:#23213d;--lime:#d1f895;--radius:16px;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-size:16px}
+/* DESIGN.md tokenları (#110). Eski adlar (--purple, --lav, --bg, --lime, --radius) diğer CSS dosyaları için takma ad olarak kalır. */
+:root{color-scheme:light;
+  --primary:#5841ba;--primary-hover:#48339f;--primary-tint:#efecfc;--primary-line:#beb0e9;--focus:#9578f0;--accent:#d1f895;
+  --rail:#23213d;--rail-raised:#2e2c49;--rail-active:#413d5c;--rail-text:#d5d2e4;--rail-muted:#b4b1c9;--rail-line:#424053;
+  --chart-dark-bg:#2b274b;--chart-dark-line:#352f57;--chart-dark-bar:#a99cea;--chart-dark-text:#d5cde3;--chart-dark-muted:#c6bfd9;
+  --canvas:#f6f6fa;--surface:#fff;--surface-sunken:#faf9fc;--line:#e4e4ed;--line-strong:#d9d7e4;--line-input:#85849a;
+  --ink:#242337;--ink-2:#464559;--muted:#64657a;
+  --success:#2d6a3c;--success-bg:#e9f3e4;--success-line:#cfe8d8;--warning:#79551e;--warning-bg:#fcf1da;--warning-line:#f0dcae;
+  --danger:#b42318;--danger-bg:#fdecea;--danger-line:#efc4c4;--info:#3f5a95;--info-bg:#e9effa;--neutral-bg:#f1eff5;
+  --chart-1:#5841ba;--chart-2:#0e7c86;--chart-3:#b86e00;--chart-4:#c0396b;--chart-5:#2f6bd8;--chart-6:#5f7d1e;--chart-other:#8a8a9e;
+  --rounded-sm:6px;--rounded-md:10px;--rounded-lg:16px;--rounded-pill:999px;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px;--space-8:32px;--space-10:40px;--space-12:48px;
+  --elevation-card:0 1px 2px #18172d0a;--elevation-popover:0 8px 24px #18172d1f;--elevation-dialog:0 16px 48px #18172d33;
+  --focus-ring:var(--focus);
+  --purple:var(--primary);--lav:var(--primary-tint);--bg:var(--canvas);--lime:var(--accent);--radius:var(--rounded-lg);
+  font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-size:16px}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit}
