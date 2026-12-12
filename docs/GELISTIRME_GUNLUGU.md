@@ -1019,3 +1019,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Dikkat / açık kalan:
   - npm kayıt defterine erişim yine yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.
   - Shopify sipariş listesi sorgusuna gönderi alanı eklendi. Canlı mağazada ilk yenilemede sorgu maliyeti ve izin kontrol edilmeli.
+
+## 2026-12-12 · #104 inceleme düzeltmesi, 2. tur (3 bulgu) · PR #105 · Yazan: Claude
+- Ne değişti:
+  - Canlı Shopify takibi (4897700342): aynı fulfillment kimliği aktarımda ve canlı ayrıntıda varsa canlı takip numarası ve firma esas alınır. Sonradan eklenen veya değişen takip gösterilir ve eksik sayılmaz. Elle girilmiş panel kaydı değişmez.
+  - Altıncı gönderi (4897700344): Shopify aktarımı 6 gönderi ister, ilk 5'ini saklar ve fazlasını `shipmentsMore` ile işaretler. Bilinen gönderilerde eksik yoksa liste "Takip kısmen doğrulandı" gösterir; tamam izlenimi vermez. Detay canlı veriyle bütün gönderileri gösterir.
+  - PDF fixture (4897700339): Worker testindeki PDF işareti ASCII'dir (Latin-1 dışı karakter PDF dizesine yazılmaz). Geri okunan baytların yüklenenle aynı olduğu doğrulanır. Doğrudan satış PDF'i, yetkisiz erişim ve paket silme adımları korundu.
+- Düzeltme commit'i: `18a4643c6655b4210d9b38df051c1610cc76dd2d`.
+- Şema: değişiklik yok.
+- Doğrulama: birim 385/386 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), `fulfillment.test.ts` 13/13, esbuild derlemeli demo e2e 617/617.
+- Dikkat: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.
