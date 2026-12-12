@@ -1077,3 +1077,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - `sale-cancel.test.ts`: `cancelSyncView` sonucu tek değişkende, `kind` ile daraltılıyor (TS2339).
 - "Eşitlendi" yalnız her ilgili ilanın hem fiziki hem mağaza adedi doğrulanmış ve eşitse. Eksik/null stok, bağlı olmayan ilan, boş mağaza adedi ve başarısız stok okuması "bekliyor" + yeniden deneme; birim testi eklendi.
 - Kontroller: birim 397/398 (`history.test.ts` yalnız `drizzle-orm` eksikliği), `sale-cancel.test.ts` 12/12, demo e2e (esbuild) 635/635. `tsc` yalnız kısmi (değişen dosyalarda yeni hata yok). `build`, `test:api`, `db:generate` npm kapalı olduğu için çalışmadı.
+
+## 2026-12-12 · #106 dördüncü inceleme turu (PR #107, inceleme 6312572586)
+
+- `sale-cancel.test.ts`: dört `cancelSyncView` çağrısı stok argümanıyla (TS2554).
+- İptal ekranı "Eşitlendi" için fiziki stok ve mağaza verisinin birlikte okunup uygulanmasını istiyor (`reloadVerifiedStock`); diğer `reloadStock` tüketicileri değişmedi. Akış `lib/commerce/cancel-sync-flow.ts`'e (`reloadPanelStock`, `CancelSyncTracker`) taşındı; yeni sonuç önce "doğrulanıyor", gecikmiş stok yanıtında beklemede.
+- Testler gerçek yenileme akışıyla: direct-sales 503 + channels 200 (önbellek 10/10, güncel fiziki 12) → bekliyor + yeniden deneme, sonra Eşitlendi; geciken stok yanıtı → "checking", yanıt gelince Eşitlendi.
+- Kontroller: birim 399/400 (`history.test.ts` yalnız `drizzle-orm` eksikliği), `sale-cancel.test.ts` 14/14, demo e2e (esbuild) 635/635; kısmi `tsc` önceki commit'teki dört TS2554'ü yakalıyor, bu turda yok. `build`, `test:api`, `db:generate` npm kapalı olduğu için çalışmadı.
