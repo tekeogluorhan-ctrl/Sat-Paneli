@@ -388,3 +388,10 @@ td small{display:block;font-size:.77rem;color:var(--muted);margin-top:3px}
   .phone-more a{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 10px;border-radius:8px;color:var(--ink);font-size:.9rem}
   .phone-more a.active{background:var(--line);font-weight:600}
 }
+/* #110 inceleme: telefonda dönem seçeneği, para birimi ve ana eylem için gerçek dokunma alanı ≥44×44 px (DESIGN.md). */
+@media(max-width:640px){
+  .segmented{padding:1px;gap:2px;min-height:0}
+  .segmented button{min-height:44px;padding:0 var(--space-3)}
+  .select select{height:44px}
+  .main-cta{min-height:44px}
+}

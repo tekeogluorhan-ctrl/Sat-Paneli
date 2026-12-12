@@ -207,7 +207,8 @@ tokenlarla çizilir (aşağıda).
 
 ### Formlar
 - Dönem seçici: dış kap `neutral-bg` zemin + 1px `line-input`; seçili seçenek `surface` zemin, 1px `line-input` çizgi,
-  `primary` metin ve 650 kalınlık (seçim yalnız renkle verilmez). Seçenekler en az 32px yüksek; kap ile birlikte ≥40px.
+  `primary` metin ve 650 kalınlık (seçim yalnız renkle verilmez). Masaüstünde seçenekler en az 32px, kap ≥40px; telefonda (≤640px) her seçenek, para birimi
+  seçimi ve sayfa ana eylemi gerçek dokunma alanı olarak ≥44×44px ve birbiriyle çakışmaz.
 - Etiket girdinin üstünde (`ui` boyutu); yardım ve hata metni altında (`small`). Hata metni `danger` rengi + simge.
 - Girdi, arama kutusu, seçim kutusu, filtre düğmesi, dönem seçicinin dış kabı ve onay kutusu `rounded.md` (onay kutusu
   `rounded.sm`), 1px `line-input` çizgi. Bu çizgi düzenlenebilir
