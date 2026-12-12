@@ -60,7 +60,6 @@
 .direct-stock-list small, .direct-receipt-lines small { color: var(--muted); font-size: .8rem; }
 .direct-stock .paging { padding-inline: 0; }
 .channel-mark.manual { background: #eee9fa; color: #5b45a4; }
-.share-track span.manual { background: #6452bb; }
 @media (max-width: 1040px) {
   .direct-grid { grid-template-columns: 1fr; }
 }
