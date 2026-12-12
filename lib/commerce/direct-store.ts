@@ -1,5 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
-import { getDb } from "@/db";
+import { and, eq, sql, type SQL } from "drizzle-orm";
+import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
+import { getD1, getDb } from "@/db";
 import { channels, directProducts, directSaleCancellations, directSales, marketChecks, priceTolerances } from "@/db/schema";
 import {
   checkCancelReason, directAccount, directSaleOrder, maxDirectStock,
@@ -17,15 +18,19 @@ import { importMessages, type ImportResult, type ImportRow } from "./stock-impor
  * "iptal + eski adet" üretmez). Satışlar satır satır döner; geçmiş tek bir metin alanına toplanmadığı için D1'in satır/değer
  * başına 2 MB sınırı toplam geçmişi sınırlamaz.
  */
+const dialect=new SQLiteAsyncDialect();
 type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:string; countedAt:number|null; quantity:number; shortage:number;
   price:number; unitCost:number|null; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null};
 type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
 type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
   reason:string|null; cancelledAt:number|null; restock:0|1|null};
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
-  const db=getDb();
-  const [productRows,storeRows,saleRows]=await db.batch([
-    db.all<ProductRow>(sql`
+  // Parametreli `db.all(sql…)` Drizzle D1 batch'inde desteklenmez (SQLiteRaw'da stmt yok, #106 inceleme 4898218472).
+  // Üç sorgu native D1 prepare/bind/batch ile tek işlemde (aynı görünüm) çalışır; satışlar satır bazında döner.
+  const d1=getD1();
+  const statement=(query:SQL)=>{const {sql:text,params}=dialect.sqlToQuery(query);return d1.prepare(text).bind(...params);};
+  const [productResult,storeResult,saleResult]=await d1.batch([
+    statement(sql`
       WITH ${physicalStock(owner)}
       SELECT s.id,s.sku,s.name,s.barcode,s.revision,s.counted_at AS countedAt,MAX(0,s.balance) AS quantity,MAX(0,-s.balance) AS shortage,
         s.sale_minor/100.0 AS price,s.cost_minor AS unitCost,s.replacement_cost_minor AS replacementCost,s.replacement_at AS replacementAt,
@@ -35,11 +40,11 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id
       ORDER BY s.name
     `),
-    db.all<StoreRow>(sql`
+    statement(sql`
       WITH ${sharedStock(owner)}
       SELECT channel,account,id,available AS quantity,physical_id IS NOT NULL AS linked FROM store_stock
     `),
-    db.all<SaleRow>(sql`
+    statement(sql`
       SELECT d.id,d.source_channel AS sourceChannel,d.source_account AS sourceAccount,d.currency,d.sold_at AS at,d.lines,
         c.reason,c.cancelled_at AS cancelledAt,c.restock
       FROM direct_sales AS d
@@ -47,6 +52,8 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       WHERE d.owner=${owner} ORDER BY d.sold_at DESC, d.id DESC
     `),
   ]);
+  const productRows=productResult.results as ProductRow[], storeRows=storeResult.results as StoreRow[];
+  const saleRows=saleResult.results as SaleRow[];
   const products=productRows.map(({tolerance,...row})=>({...row,tolerance:tolerance?JSON.parse(tolerance) as DirectProduct["tolerance"]:null}));
   const stores=storeRows;
   const sales:DirectSaleRecord[]=saleRows.map(row=>({id:row.id,sourceChannel:row.sourceChannel,sourceAccount:row.sourceAccount,

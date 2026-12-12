@@ -93,7 +93,16 @@ export function CancelSyncStatus({order, connections, storeStock, onSynced, clos
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const seen = useRef<number | null | undefined>(undefined);
-  const view = cancelSyncView(order, connections, status, storeStock);
+  // Güncel stok okuması başarısızsa "Eşitlendi" verilmez; okuma her turda yeniden denenir (#106 inceleme 4898218480).
+  const [stockOk, setStockOk] = useState(true);
+  const stockFailed = useRef(false);
+  const refreshStock = async () => {
+    let ok = false;
+    try { ok = (await onSynced?.()) !== false; } catch { ok = false; }
+    stockFailed.current = !ok; setStockOk(ok);
+    return ok;
+  };
+  const view = cancelSyncView(order, connections, status, storeStock, stockOk && !!onSynced);
   const needed = view.kind === "stores";
   const settled = view.kind === "stores" && view.complete;
   useEffect(() => {
@@ -105,7 +114,10 @@ export function CancelSyncStatus({order, connections, storeStock, onSynced, clos
         if (controller.signal.aborted) return;
         if (reply.ok) {
           // İlk okumada ve yeni bir çalışma bittiğinde mağaza adetleri yeniden okunur ("Eşitlendi" doğrulanmış güncel adetle verilir).
-          if (seen.current === undefined || seen.current !== reply.body.finishedAt) { seen.current = reply.body.finishedAt; void onSynced?.(); }
+          // Önceki stok okuması başarısızsa da yeniden okunur.
+          if (seen.current === undefined || seen.current !== reply.body.finishedAt || stockFailed.current) {
+            seen.current = reply.body.finishedAt; void refreshStock();
+          }
           setStatus(reply.body);
           setError("");
         } else setError(reply.body.error ?? "Eşitleme durumu okunamadı.");
@@ -123,7 +135,7 @@ export function CancelSyncStatus({order, connections, storeStock, onSynced, clos
       const reply = await client.stockSync.run();
       if (!reply.ok) { setError(reply.body.error ?? "Eşitleme başlatılamadı."); return; }
       setStatus(reply.body);
-      await onSynced?.();
+      if (!await refreshStock()) setError("Güncel stok okunamadı; mağaza adedi doğrulanamadı. Durum yeniden okunacak.");
     } catch { setError("Eşitleme başlatılamadı. Bağlantınızı kontrol edin."); }
     finally { setBusy(false); }
   };
@@ -143,6 +155,7 @@ export function CancelSyncStatus({order, connections, storeStock, onSynced, clos
     </li>)}</ul>
     {view.running && <p className="detail-empty" role="status">Eşitleme sürüyor; durum birkaç saniye içinde güncellenir.</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
+    {!stockOk && <p className="inline-error" role="alert" data-cancel-sync-stock="failed">Güncel stok okunamadı; "Eşitlendi" doğrulanana kadar gösterilmez.</p>}
     <div className="fulfill-actions">
       {view.retry && <button className="btn subtle" type="button" disabled={busy} onClick={() => void retry()}>
         <RefreshCw size={15} aria-hidden="true" className={busy ? "spin" : undefined}/> {busy ? "Eşitleniyor…" : "Eşitlemeyi yeniden dene"}</button>}

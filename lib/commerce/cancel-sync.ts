@@ -32,11 +32,15 @@ export const cancelSyncNames: Record<CancelSyncState, string> = {
  * bağlı ilanın mağazanın son bildirdiği adedi (`connections` anlık görüntüsü) panelin güncel fiziki adedine
  * (`storeStock`) eşit olmalıdır; değilse durum "bekliyor"dur ve yeniden deneme sunulur.
  *
+ * Doğrulanamayan adet "Eşitlendi" sayılmaz (#106 inceleme 4898218480): güncel stok okuması başarısızsa (`stockVerified`
+ * false), stok görünümü yoksa, ilanın stok satırı eksikse, ilan fiziki ürüne bağlı değilse veya fiziki ya da mağaza adedi
+ * boşsa durum "bekliyor" kalır; okuma döngüsü sürer ve yeniden deneme açıktır.
+ *
  * Mağaza işlemi `pending` iken çalışma durmuşsa (#106 inceleme 4898178001) `check` açıktır: mevcut eşitleme akışı
  * kayıtlı batch'i kontrol eder; aynı güncellemeyi yeniden göndermez.
  */
 export function cancelSyncView(order: Pick<Order, "cancellation">, connections: Pick<Connected, "channel" | "label" | "products">[],
-  status: StockSyncStatus | null, storeStock: DirectPanel["storeStock"] = {}): CancelSyncView {
+  status: StockSyncStatus | null, storeStock: DirectPanel["storeStock"] | null | undefined, stockVerified = true): CancelSyncView {
   const cancellation = order.cancellation;
   if (!cancellation?.restock) return {kind: "not-needed"};
   const skus = new Set(cancellation.lines.map(l => l.sku).filter(Boolean));
@@ -49,15 +53,25 @@ export function cancelSyncView(order: Pick<Order, "cancellation">, connections: 
       : s.state === "error" ? "failed" : "waiting";
     let detail = s.detail || null;
     if (state === "done") {
-      const gaps = c.products.filter(p => skus.has(p.sku)).flatMap(p => {
-        const item = storeStock[recordKey({channel: c.channel, account: c.label, id: p.id})];
-        const reported = p.reportedQuantity ?? p.quantity;
-        return item?.linked && item.quantity !== null && reported !== item.quantity ? [{reported, physical: item.quantity}] : [];
-      });
-      if (gaps.length) {
+      if (!stockVerified || !storeStock) {
         state = "waiting";
-        detail = "Mağazada " + gaps.map(g => g.reported ?? "—").join(", ") + " adet, fiziki stok " + gaps.map(g => g.physical).join(", ") +
-          " adet. İptal sonrası adet henüz mağazaya yazılmadı.";
+        detail = "Güncel stok okunamadı; mağaza adedi doğrulanamadı.";
+      } else {
+        const unverified: string[] = [], gaps: {reported: number; physical: number}[] = [];
+        for (const p of c.products.filter(p => skus.has(p.sku))) {
+          const item = storeStock[recordKey({channel: c.channel, account: c.label, id: p.id})];
+          const reported = p.reportedQuantity !== undefined ? p.reportedQuantity : p.quantity;
+          if (!item || !item.linked || item.quantity === null || reported === null || reported === undefined) unverified.push(p.sku);
+          else if (reported !== item.quantity) gaps.push({reported, physical: item.quantity});
+        }
+        if (gaps.length) {
+          state = "waiting";
+          detail = "Mağazada " + gaps.map(g => g.reported).join(", ") + " adet, fiziki stok " + gaps.map(g => g.physical).join(", ") +
+            " adet. İptal sonrası adet henüz mağazaya yazılmadı.";
+        } else if (unverified.length) {
+          state = "waiting";
+          detail = "Mağaza veya fiziki adet doğrulanamadı (" + [...new Set(unverified)].join(", ") + ").";
+        }
       }
     }
     return {channel: c.channel, account: c.label, state, detail, updatedAt: s.updatedAt};
