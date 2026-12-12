@@ -1070,3 +1070,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - "Eşitlendi" doğrulanmış güncel adede bağlandı: geç gelen `matched` ile mağaza 8, fiziki 10 ise durum "bekliyor" ve yeniden deneme açık (birim regresyonu).
 - `pending` + durmuş çalışmada "Mağaza durumunu kontrol et"; Worker testi yeniden deneme ve kontrol turlarında mağaza başına tek gönderimi doğruluyor.
 - Kontroller: birim 396/397 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), `sale-cancel.test.ts` 11/11, esbuild derlemeli demo e2e 635/635. npm kayıt defteri kapalı olduğundan `tsc`, `build`, `test:api`, `db:generate` burada çalışmadı.
+
+## 2026-12-12 · #106 üçüncü inceleme turu (PR #107, inceleme 6312522361)
+
+- `readDirectPanel`: parametreli `db.all(sql…)` Drizzle batch'inden çıkarıldı; üç sorgu native D1 `prepare/bind/batch` ile tek işlemde (aynı görünüm) çalışıyor, satışlar satır bazında. `db/index.ts`'e `getD1()` eklendi.
+- `sale-cancel.test.ts`: `cancelSyncView` sonucu tek değişkende, `kind` ile daraltılıyor (TS2339).
+- "Eşitlendi" yalnız her ilgili ilanın hem fiziki hem mağaza adedi doğrulanmış ve eşitse. Eksik/null stok, bağlı olmayan ilan, boş mağaza adedi ve başarısız stok okuması "bekliyor" + yeniden deneme; birim testi eklendi.
+- Kontroller: birim 397/398 (`history.test.ts` yalnız `drizzle-orm` eksikliği), `sale-cancel.test.ts` 12/12, demo e2e (esbuild) 635/635. `tsc` yalnız kısmi (değişen dosyalarda yeni hata yok). `build`, `test:api`, `db:generate` npm kapalı olduğu için çalışmadı.
