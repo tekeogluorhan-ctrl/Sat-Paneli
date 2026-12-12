@@ -2,6 +2,7 @@
 // Kalıcı sipariş geçmişi okuması (#52). Dönemler ve diğer karar görünümleri geçmişi bu kancayla okur: istek salt
 // okunurdur (komisyon sabitlenmez, mağazaya istek gitmez). En son başlatılan istek kazanır; yanıt panelin elindeki
 // mağaza aktarımlarıyla aynı değilse tutarlar gösterilmez ve mağaza listesi değişince yeniden okunur.
+import { stockReportEntries } from "@/lib/commerce/stock-view";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commissionKey, type CommissionResult } from "@/lib/commerce/commission";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
@@ -20,7 +21,7 @@ type Loaded = {orders: Shipment[]; windows: CoverageWindow[]; partial: boolean; 
   revisions: Record<string, string>; range: string};
 
 /** Aralığın geçmişini okur ve doğrudan satışlarla birlikte Satış Satırları hesabına verir. `range` null ise okumaz. */
-export function useHistory(client: PanelClient, range: Period | null, connections: Connected[], direct: Pick<DirectPanel, "orders" | "products">): HistoryState {
+export function useHistory(client: PanelClient, range: Period | null, connections: Connected[], direct: Pick<DirectPanel, "orders" | "products" | "stock">): HistoryState {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failure, setFailure] = useState<{range: string; message: string} | null>(null);
   const key = range ? istanbulDate(range.start) + "/" + istanbulDate(range.end - day) : "";
@@ -48,8 +49,10 @@ export function useHistory(client: PanelClient, range: Period | null, connection
     const byLine = new Map(loaded.commissions.map(r => [r.key, r]));
     const manual = direct.orders.filter(o => o.at >= start && o.at < end);
     return salesLineReport({shipments: [...loaded.orders, ...manual], products: [...connections.flatMap(c => c.products), ...direct.products],
-      entries: loaded.entries, commission: (s, l) => byLine.get(commissionKey(s, l))});
-  }, [loaded, key, connections, direct.orders, direct.products]);
+      // #112: dönem raporu da fiziki stok tahsislerini kullanır (Siparişler ve Kârlılıkla aynı satır maliyeti).
+      entries: direct.stock ? [...loaded.entries, ...stockReportEntries(direct.stock, new Map(direct.products.map(p => [p.id, p.sku])))] : loaded.entries,
+      commission: (s, l) => byLine.get(commissionKey(s, l))});
+  }, [loaded, key, connections, direct.orders, direct.products, direct.stock]);
   if (!key) return {status: "idle"};
   if (failure?.range === key) return {status: "error", message: failure.message};
   if (!loaded || !report || !revisionsMatch(connections, loaded.revisions)) return {status: "loading"};

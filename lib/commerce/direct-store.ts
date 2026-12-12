@@ -577,7 +577,7 @@ export async function resolveStock(owner:string,id:string,revision:string,openin
     throw new PanelError("Hareketler bilinen tutarla yeniden hesaplanamıyor (maliyetsiz açılış, stok açığı veya kaynağı belirsiz artı sayım). "+
       "Açılış değerini girin veya önce değer mutabakatı yapın.",422);
   if(!pending.length&&balance.costState==="known")throw new PanelError("Doğrulama bekleyen tahsis yok.",422);
-  const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID());
+  const plan=new StockPlan(new Map([[id,balance]]),Date.now(),()=>crypto.randomUUID());
   const src={type:"review" as const};
   for(const x of simulation.exits)if(x.state!=="final"&&x.simulated!==null)
     plan.costFix(id,x.id,x.simulated,src,"fix:"+revision+":"+x.id,note);

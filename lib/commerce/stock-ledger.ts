@@ -96,6 +96,8 @@ export function applyReceipt(pool: Pool, units: bigint, value: bigint | null): P
  * Adet değişmez; yalnız pozitif adette yapılır. Geç çıkışı bekleyen (`review`) havuz kronolojik düzeltmeyle çözülür.
  */
 export function applyRevalue(pool: Pool, value: bigint): Pool {
+  // Sıfır adette yalnız sıfır değer (kronolojik düzeltmenin temiz kapanışı); eksi adet önce sayımla düzeltilir.
+  if (pool.units === BigInt(0) && value === BigInt(0)) return emptyPool();
   if (pool.units <= BigInt(0)) throw new Error("Değer mutabakatı için pozitif fiziki adet gerekir");
   if (value < BigInt(0)) throw new Error("Stok değeri negatif olamaz");
   return {units: pool.units, value, state: "known"};

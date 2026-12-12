@@ -9,6 +9,7 @@ import { ChannelMark, ChannelName, StatusTag, saveCsv, type OrderFilter } from "
 import { DetailRequestError, NetProfit, OrderDetailView, cancelledSaleLabel, type FulfillmentSlots, type OrderPartInfo } from "./order-detail-view";
 import { CancelSyncStatus, SaleCancel, type CancelSaleCommand } from "./sale-cancel";
 import type { DirectPanel } from "@/lib/commerce/direct-sale";
+import { useStockEntries } from "./stock-ledger-ui";
 import { FulfillmentMarks, InvoiceEditor, ShippingEditor, hasPanelCargo, useFulfillment, type FulfillmentStore } from "./fulfillment";
 import { orderSiblings, targetKey, fulfillmentTarget } from "@/lib/commerce/fulfillment";
 import { Pagination, SearchBox } from "./list-controls";
@@ -58,6 +59,7 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
   const [attempt,setAttempt]=useState(0);
   // Fatura ve kargo kayıtları (#104): örnek hesapta tutulmaz.
   const records=useFulfillment(client.fulfillment,!demo);
+  const stockEntries=useStockEntries();
   const byOrder=useMemo(()=>{
     const map=new Map<string,Order[]>();
     for(const o of orders){const key=targetKey(fulfillmentTarget(o));map.set(key,[...(map.get(key)??[]),o]);}
@@ -89,12 +91,12 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
     return report&&revision&&report.revisions[key]===revision?report:null;
   };
   const netProfit=(order:Order)=>{
-    if(order.channel==="manual")return directOrderProfit(order);
+    if(order.channel==="manual")return directOrderProfit(order,stockEntries);
     if(demo)return exampleOrderProfit(order);
     return reportFor(order)?.profits[orderProfitKey(order)] ?? initialOrderProfit(order);
   };
   const sellerCharges=(order:Order):OrderCharges|undefined=>{
-    if(order.channel==="manual")return directOrderCharges(order);
+    if(order.channel==="manual")return directOrderCharges(order,stockEntries);
     if(demo)return undefined;
     const report=reportFor(order);
     return report?report.charges?.[orderProfitKey(order)]??{sellerShipping:null,commission:null}:undefined;

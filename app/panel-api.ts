@@ -16,7 +16,9 @@ async function call<T>(path: string, {body, signal, method}: {body?: unknown; si
 
 export const panelApi: PanelClient = {
   channels: {list: () => call("/api/channels"), act: command => call("/api/channels", {body: command})},
-  direct: {read: () => call("/api/direct-sales"), save: command => call("/api/direct-sales", {body: command})},
+  direct: {read: () => call("/api/direct-sales"), save: command => call("/api/direct-sales", {body: command}),
+    movements: (productId, before) => call("/api/direct-sales?" + new URLSearchParams({movements: productId, ...(before === null ? {} : {before: String(before)})})),
+    simulate: (productId, opening) => call("/api/direct-sales?" + new URLSearchParams({simulate: productId, ...(opening === null ? {} : {opening})}))},
   stockSync: {read: signal => call("/api/stock-sync", {signal}), run: () => call("/api/stock-sync", {method: "POST"})},
   management: ({view, body, signal}) => call(view ? "/api/management?view=" + view : "/api/management", {body, signal}),
   history: (range, signal) => call("/api/management?" + new URLSearchParams({view: "history", ...range}), {signal}),

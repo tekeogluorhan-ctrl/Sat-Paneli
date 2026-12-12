@@ -19,6 +19,7 @@ import { OrderDetail, Orders, Recent } from "./records";
 import { Inventory } from "./inventory";
 import type { ScenarioSource } from "./stock-scenario";
 import DirectSales, { PhysicalInventory } from "./direct-sales";
+import { MovementsDialog, StockChangedError, StockLinksContext, type StockLinks } from "./stock-ledger-ui";
 import { Channels, type ConnectionAction, type ConnectOptions } from "./channel-settings";
 import ManagementTab, { type ManagementTarget } from "./management/tab";
 import CommissionsTab from "./commissions/tab";
@@ -294,7 +295,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       const res=await client.direct.save(command);
       const reply=res.body;
       if(!res.ok||!reply.panel){
-        if(res.status===409)await reloadStock();
+        if(res.status===409){
+          if(reply.panel)applyDirect(reply.panel);else await reloadStock();
+          // Stok önizlemesi değişti (#112): pencere güncel bakiyeyle yeniden onay ister.
+          if(reply.current)throw new StockChangedError(reply.error??"Stok değişti.",reply.current);
+        }
         throw new Error(reply.error??"Kayıt doğrulanamadı. Aynı formu tekrar gönderin.");
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
@@ -302,13 +307,29 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision};
     }finally{lock.current=false;}
   }
+  // Stok hareketi ↔ sipariş bağlantıları (#112): hareketler penceresi, siparişten karta ve karttan siparişe.
+  const [movementsFor,setMovementsFor]=useState<string|null>(null);
+  const stockLinks=useMemo<StockLinks>(()=>({summary:direct.stock,products:direct.products,
+    client:signedIn?{save:saveDirectPanel,
+      movements:client.direct.movements?async(id,before)=>{const r=await client.direct.movements!(id,before);
+        if(!r.ok||!r.body.items)throw new Error(r.body.error??"Hareketler yüklenemedi.");return {items:r.body.items,next:r.body.next??null};}:undefined,
+      simulate:client.direct.simulate?async(id,opening)=>{const r=await client.direct.simulate!(id,opening);
+        if(!r.ok||!r.body.exits)throw new Error(r.body.error??"Önizleme alınamadı.");return r.body;}:undefined}:null,
+    openMovements:id=>setMovementsFor(id),
+    openOrder:(channel,account,ref)=>{
+      const found=data.orders.find(o=>channel==="manual"?o.channel==="manual"&&o.id===ref:o.channel===channel&&o.account===account&&o.number===ref);
+      if(found){setMovementsFor(null);setDetail(found);}
+    }}),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- saveDirectPanel her çizimde aynı kilitle çalışır
+  [direct,signedIn,client,data.orders]);
+  const movementsProduct=movementsFor?direct.products.find(p=>p.id===movementsFor):undefined;
   // Açık detay güncel kaydı gösterir (#106: iptal sonrası aynı pencerede durum güncellenir).
   const shownDetail=detail&&(data.orders.find(o=>o.channel===detail.channel&&o.account===detail.account&&o.id===detail.id)??detail);
   const dated=page==="siparisler"||page==="ozet";
   const loadFailed=!!initialProblem;
   const freshness=connected.length?Math.min(...connected.map(r=>r.syncedAt)):0;
   const hasError=connected.some(r=>r.error);
-  return <PanelClientProvider value={client}><div className={sandbox?"shell demo-shell":"shell"}><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label={siteName+" ana sayfa"}><Brand/></a>
+  return <PanelClientProvider value={client}><StockLinksContext.Provider value={stockLinks}><div className={sandbox?"shell demo-shell":"shell"}><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label={siteName+" ana sayfa"}><Brand/></a>
     <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{nav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
     <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{page==="karlilik"?"Çalışma alanım":demo||sandbox?"Örnek mağaza":"Mağazalarım"}</strong><small>{page==="karlilik"?"Ürün analizleri":demo||sandbox?"Demo çalışma alanı":connected.length?connected.length+" bağlı mağaza":"İşletme stoğu"}</small></div></div></div></aside>
     <nav className="phone-nav" aria-label="Telefon menüsü" onKeyDown={e=>{if(e.key==="Escape"&&moreOpen){setMoreOpen(false);moreButton.current?.focus();}}}>
@@ -364,5 +385,6 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} signInUrl={channelSignInUrl} options={connect} formError={problem} clearError={()=>setProblem("")} reloadStock={async()=>{await reloadStock();}}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{shownDetail&&<OrderDetail o={shownDetail} remote={!demo&&!!client.orderDetail} close={()=>setDetail(null)} example={demo} siblings={rows}
-      cancelSale={demo?undefined:saveDirectPanel} connections={connected} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}</div></PanelClientProvider>;
+      cancelSale={demo?undefined:saveDirectPanel} connections={connected} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
+    {movementsProduct&&<MovementsDialog product={movementsProduct} close={()=>setMovementsFor(null)}/>}</div></StockLinksContext.Provider></PanelClientProvider>;
 }

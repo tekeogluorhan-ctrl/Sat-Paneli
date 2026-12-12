@@ -14,10 +14,11 @@ import { Dialog } from "./panel-ui";
 import { SupplyDialog, type SaveSupply } from "./supply-dialog";
 import { StockImportDialog, type ImportStock } from "./stock-import";
 import { Pagination, SearchBox } from "./records";
+import { MovementsDialog, parseKurus, ResolveDialog, RevalueDialog, StockFigures, StockReceiptDialog } from "./stock-ledger-ui";
 
 type Save = (command:DirectCommand)=>Promise<Order|undefined>;
-type Draft = {key:number; productId:string; units:string; price:string; vat:string; cost:string};
-const blank=(key:number):Draft=>({key,productId:"",units:"1",price:"",vat:"",cost:""});
+type Draft = {key:number; productId:string; units:string; price:string; vat:string};
+const blank=(key:number):Draft=>({key,productId:"",units:"1",price:"",vat:""});
 const match=(product:Product,query:string)=>[product.name,product.sku,product.barcode].join(" ")
   .toLocaleLowerCase("tr").includes(query.trim().toLocaleLowerCase("tr"));
 
@@ -43,9 +44,7 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
   }
   function pickProduct(row:Draft,id:string) {
     const product=byId.get(id), price=minor(product?.price??null);
-    const productCost=panel.products.find(p=>shop.source.channel==="manual"&&p.id===id)?.unitCost;
-    update(row.key,{productId:id,units:"1",price:price===null?"":inputMinor(price),
-      cost:productCost==null?"":inputMinor(productCost)});
+    update(row.key,{productId:id,units:"1",price:price===null?"":inputMinor(price)});
   }
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,10 +59,10 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
           throw new Error(p.name+" için girilen adedi ve mevcut stoğu kontrol edin.");
         if(price===null)throw new Error(p.name+" için birim satış fiyatını girin.");
         const vatBp=row.vat.trim()?parseMinor(row.vat):null;
-        const unitCost=row.cost.trim()?parseMinor(row.cost):null;
-        if((row.vat.trim()&&vatBp===null)||(vatBp!==null&&vatBp>10_000)||(row.cost.trim()&&unitCost===null))
-          throw new Error(p.name+" için KDV oranını ve birim maliyeti kontrol edin.");
-        return {productId:p.id,units,price,vatBp,unitCost};
+        if((row.vat.trim()&&vatBp===null)||(vatBp!==null&&vatBp>10_000))
+          throw new Error(p.name+" için KDV oranını kontrol edin.");
+        // #112: satış maliyeti sunucuda fiziki stok ortalamasından ayrılır; formda maliyet alanı yoktur.
+        return {productId:p.id,units,price,vatBp};
       });
       if(new Set(lines.map(line=>line.productId)).size!==lines.length)
         throw new Error("Aynı ürünü tek satırda girin.");
@@ -121,10 +120,9 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
                     required onChange={e=>update(row.key,{price:e.target.value})}/></label>
                   <label className="field">KDV oranı %<input inputMode="decimal" value={row.vat} placeholder="İsteğe bağlı"
                     onChange={e=>update(row.key,{vat:e.target.value})}/></label>
-                  <label className="field">Birim maliyet<input inputMode="decimal" value={row.cost} placeholder="İsteğe bağlı"
-                    onChange={e=>update(row.key,{cost:e.target.value})}/></label>
                 </div>
-                {product&&<p className="direct-help">{product.quantity===null?"Stok bilinmiyor":"Kullanılabilir stok "+countText(product.quantity)+" adet"}</p>}
+                {product&&<p className="direct-help">{product.quantity===null?"Stok bilinmiyor":"Kullanılabilir stok "+countText(product.quantity)+" adet"}
+                  {" · Satılan malın maliyeti kayıtta fiziki stok ortalamasından ayrılır."}</p>}
               </div>;
             })}
           </div>
@@ -142,7 +140,7 @@ function SaleForm({panel,connections,today,save,viewReceipt}:{
 
 function StockDialog({product,counting,close,save}:{product?:DirectProduct;counting:boolean;close:()=>void;save:Save}) {
   const [error,setError]=useState(""),[saving,setSaving]=useState(false);
-  const requestId=useRef<string>(null),revision=useRef(product?.revision),lock=useRef(false);
+  const requestId=useRef<string>(null),lock=useRef(false);
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if(lock.current)return;
@@ -150,28 +148,28 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
     const get=(field:string)=>String(form.get(field)??"").trim();
     const units=Number(get("quantity"));
     setError("");
-    const addingStock=!!product&&!counting;
-    if(!Number.isSafeInteger(units)||units<(addingStock?1:0)||units>(addingStock?maxUnits:maxDirectStock)){
+    if(!Number.isSafeInteger(units)||units<0||units>maxDirectStock){
       setError("Geçerli bir stok adedi girin.");return;
     }
     lock.current=true;setSaving(true);
     try{
-      if(product&&counting)await save({action:"count-stock",id:product.id,revision:product.revision,
+      if(product&&counting)await save({action:"count-stock",id:product.id,revision:product.stock?.revision??product.revision,
         balance:product.quantity-product.shortage,quantity:units});
-      else if(product&&revision.current)await save({action:"add-stock",id:product.id,revision:revision.current,units});
       else{
-        const price=parseMinor(get("price")),unitCost=get("cost")?parseMinor(get("cost")):null;
-        if(!get("name")||!get("sku")||price===null||(get("cost")&&unitCost===null))
-          throw new Error("Ürün adını, kodunu ve geçerli satış fiyatını girin.");
+        const price=parseMinor(get("price")),totalCost=get("cost")?parseKurus(get("cost")):null;
+        if(!get("name")||!get("sku")||price===null)throw new Error("Ürün adını, kodunu ve geçerli satış fiyatını girin.");
+        // #112: ilk stoklu kartta toplam alış maliyeti zorunlu; açıkça 0,00 girilebilir. Adetsiz kart maliyetsiz açılır.
+        if(get("cost")&&totalCost===null)throw new Error("Toplam alış maliyetini 6.000,00 biçiminde girin.");
+        if(units>0&&totalCost===null)throw new Error("Başlangıç adedi için toplam alış maliyetini (KDV hariç, TL) girin; ücretsiz girişte 0,00 yazın.");
         requestId.current??=crypto.randomUUID();
         await save({action:"add-product",id:requestId.current,name:get("name"),sku:get("sku"),
-          barcode:get("barcode"),quantity:units,price,unitCost});
+          barcode:get("barcode"),quantity:units,price,totalCost:units>0?totalCost:null});
       }
       close();
     }catch(e){setError(e instanceof Error?e.message:"Stok kaydedilemedi.");}
     finally{lock.current=false;setSaving(false);}
   }
-  const dialogTitle=product?(counting?"Fiziki sayımı kaydet":"Fiziki stoğa adet ekle"):"Fiziki envantere ürün ekle";
+  const dialogTitle=product?"Fiziki sayımı kaydet":"Fiziki envantere ürün ekle";
   return <Dialog title={dialogTitle} onClose={close} freeze={saving}>
     <form onSubmit={submit}>
       <fieldset className="direct-fields" disabled={saving}>
@@ -180,40 +178,12 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
           <label className="field">Ürün kodu (SKU)<input name="sku" required maxLength={150}/></label>
           <label className="field">Barkod<input name="barcode" inputMode="numeric" maxLength={100}/></label>
           <label className="field">Birim satış fiyatı (TRY)<input name="price" inputMode="decimal" required/></label>
-          <label className="field">Birim alış maliyeti (KDV hariç, TRY)<input name="cost" inputMode="decimal"/></label>
         </>}
-        <label className="field">{counting?"Sayılan fiziki adet":product?"Eklenecek adet":"Başlangıçtaki fiziki adet"}
-          <input name="quantity" type="number" min={product&&!counting?1:0}
-            max={product&&!counting?maxUnits:maxDirectStock} step={1} defaultValue={counting?product?.quantity:product?1:0} required/></label>
-        <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
-          <button className="btn primary" type="submit">{saving?"Kaydediliyor…":"Kaydet"}</button></div>
-      </fieldset>
-      {error&&<p className="inline-error" role="alert">{error}</p>}
-    </form>
-  </Dialog>;
-}
-
-/** Önceden açılmış fiziki ürünün birim alış maliyetini düzenler; adet ve mağaza stoku değişmez (#26). */
-function CostDialog({product,close,save}:{product:DirectProduct;close:()=>void;save:Save}) {
-  const [error,setError]=useState(""),[saving,setSaving]=useState(false),lock=useRef(false);
-  async function submit(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if(lock.current)return;
-    const text=String(new FormData(event.currentTarget).get("cost")??"").trim();
-    const unitCost=text?parseMinor(text):null;
-    if(text&&unitCost===null){setError("Birim alış maliyetini 600,00 biçiminde girin veya alanı boşaltın.");return;}
-    lock.current=true;setSaving(true);setError("");
-    try{await save({action:"set-cost",id:product.id,revision:product.revision,unitCost});close();}
-    catch(e){setError(e instanceof Error?e.message:"Maliyet kaydedilemedi.");}
-    finally{lock.current=false;setSaving(false);}
-  }
-  return <Dialog title="Birim alış maliyetini düzenle" onClose={close} freeze={saving}>
-    <form onSubmit={submit}>
-      <fieldset className="direct-fields" disabled={saving}>
-        <p className="dialog-help">{product.name} · {product.sku} · Mevcut stok {countText(product.quantity)} adet</p>
-        <label className="field">Birim alış maliyeti (KDV hariç, TRY)
-          <input name="cost" inputMode="decimal" defaultValue={product.unitCost===null?"":(product.unitCost/100).toLocaleString("tr-TR",{minimumFractionDigits:2,useGrouping:false})}/></label>
-        <p className="dialog-help">Son kaydedilen maliyet elde kalan bütün adede uygulanır. Kayıtlı satışların maliyeti, adet ve mağaza fiyatı değişmez.</p>
+        <label className="field">{counting?"Sayılan fiziki adet":"Başlangıçtaki fiziki adet"}
+          <input name="quantity" type="number" min={0} max={maxDirectStock} step={1} defaultValue={counting?product?.quantity:0} required/></label>
+        {!product&&<label className="field">Bu adedin toplam alış maliyeti (KDV hariç, TL)<input name="cost" inputMode="decimal" placeholder="Adet varsa zorunlu"/></label>}
+        {counting&&<p className="dialog-help">Azalan adet işlem anındaki ortalama maliyetle stok farkına çıkar. Artan adedin kaynağı ve değeri bilinmediği için
+          stok değeri “Maliyet bekliyor” olur; değer mutabakatıyla tamamlayın.</p>}
         <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
           <button className="btn primary" type="submit">{saving?"Kaydediliyor…":"Kaydet"}</button></div>
       </fieldset>
@@ -229,7 +199,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
   importStock:ImportStock}) {
   const [importing,setImporting]=useState(false);
   const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
-  const [costing,setCosting]=useState<DirectProduct|null>(null);
+  const [stockDialog,setStockDialog]=useState<{product:DirectProduct;kind:"receipt"|"revalue"|"movements"|"resolve"}|null>(null);
   const [replacing,setReplacing]=useState<DirectProduct|null>(null);
   const [query,setQuery]=useState(""),[page,setPage]=useState(1);
   const matches=products.filter(product=>match(product,query));
@@ -253,8 +223,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
         <small>{countText(listings.get(product.sku)??0)} bağlı ilan</small>
         {product.shortage>0&&<small className="negative-amount">{countText(product.shortage)} adet stok açığı</small>}
         {product.countedAt===null&&<small>Mağaza düşümü için fiziki sayımı kaydedin.</small>}
-        <small>Birim alış maliyeti {product.unitCost===null?"girilmedi":money(product.unitCost,"TRY")+" (KDV hariç)"}
-          {product.unitCost!==null&&product.countedAt!==null&&" · Fiziki değer "+minorText(BigInt(product.quantity)*BigInt(product.unitCost))}</small>
+        <StockFigures product={product}/>
         {product.leadDays!=null&&<small>Tedarik süresi {countText(product.leadDays)} gün</small>}
         {product.replacementCost!=null&&<small>Güncel tedarik fiyatı {money(product.replacementCost,"TRY")}
           {product.unitCost?" ("+(product.replacementCost>product.unitCost?"+":"")+percent(100*(product.replacementCost-product.unitCost)/product.unitCost)+")":""}
@@ -262,15 +231,19 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
       </div>
       <div className="direct-stock-actions"><b>{countText(product.quantity)} adet</b>
         <button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
-          onClick={()=>setEditing({product,counting:false})}>Stok ekle</button>
+          onClick={()=>setStockDialog({product,kind:"receipt"})}>Stok ekle</button>
         {/* #86: seyrek işler "Diğer" menüsünde; menü bir düğmeye basınca kapanır. */}
         <details className="direct-more" onClick={e=>{if((e.target as HTMLElement).closest("button"))(e.currentTarget as HTMLDetailsElement).open=false;}}>
           <summary aria-label={product.name+" için diğer işlemler"}>Diğer <ChevronDown size={14} aria-hidden="true"/></summary>
           <div className="direct-more-menu">
             <button className="text-btn" type="button" aria-label={product.name+" için fiziki sayımı kaydet"}
               onClick={()=>setEditing({product,counting:true})}>Sayım gir</button>
-            <button className="text-btn" type="button" aria-label={product.name+" için birim alış maliyetini düzenle"}
-              onClick={()=>setCosting(product)}>Maliyeti düzenle</button>
+            <button className="text-btn" type="button" aria-label={product.name+" için stok hareketlerini göster"}
+              onClick={()=>setStockDialog({product,kind:"movements"})}>Stok hareketleri</button>
+            {product.quantity>0&&product.stock?.costState!=="review"&&<button className="text-btn" type="button" aria-label={product.name+" için değer mutabakatı"}
+              onClick={()=>setStockDialog({product,kind:"revalue"})}>Değer mutabakatı</button>}
+            <button className="text-btn" type="button" aria-label={product.name+" için kronolojik maliyet düzeltmesi"}
+              onClick={()=>setStockDialog({product,kind:"resolve"})}>Kronolojik düzeltme</button>
             <button className="text-btn" type="button" aria-label={product.name+" için tedarik bilgisini düzenle"}
               onClick={()=>setReplacing(product)}>Tedarik bilgisi</button>
           </div>
@@ -279,7 +252,10 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
     </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Ürünlerinizi ve saydığınız başlangıç adetlerini ekleyin."}</p>}
     <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
-    {costing&&<CostDialog product={costing} close={()=>setCosting(null)} save={save}/>}
+    {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
+    {stockDialog?.kind==="revalue"&&<RevalueDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
+    {stockDialog?.kind==="movements"&&<MovementsDialog product={stockDialog.product} close={()=>setStockDialog(null)}/>}
+    {stockDialog?.kind==="resolve"&&<ResolveDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
     {replacing&&<SupplyDialog item={replacing} close={()=>setReplacing(null)} save={saveSupply}/>}
     {importing&&<StockImportDialog cards={products} close={()=>setImporting(false)} importStock={importStock}/>}
   </section>;

@@ -7,6 +7,7 @@ import { commissionKey, commissionReview, commissionSnapshot, sampleCommissionRu
 import { dateFloor, lineKey, managementDemo, reportRows, type ReportEntry, type SalesLine, type Shipment } from "./management";
 import { day, startOfDay, storeKey, type Connected, type Product, type SalesChannel, type Status } from "./model";
 import type { DirectPanel } from "./direct-sale";
+import { stockReportEntries } from "./stock-view";
 import { initialOrderProfit } from "./order-profit";
 
 export type LineState = "sale" | "partial" | "returned" | "cancelled" | "pending";
@@ -304,12 +305,14 @@ export function cockpitSummary(report: SalesLineReport, scope: CockpitScope): Co
  * hesapta sunucunun satır sonuçlarından, örnek hesapta örnek kurallardan gelir. İki ekran da bu girdiyi kullanır.
  */
 export function panelReportInput({demo, now, connections, direct, entries, commissions}: {
-  demo: boolean; now: number; connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products">;
+  demo: boolean; now: number; connections: Connected[]; direct: Pick<DirectPanel, "orders" | "products" | "stock">;
   entries: ReportEntry[]; commissions: CommissionResult[];
 }): SalesLineInput & {byLine: Map<string, CommissionResult>} {
   const data = demo ? managementDemo(now) : {
     shipments: [...connections.flatMap(c => c.orders.map(o => ({...o, account: c.label}))), ...direct.orders],
-    products: [...connections.flatMap(c => c.products), ...direct.products], entries,
+    products: [...connections.flatMap(c => c.products), ...direct.products],
+    // #112: fiziki stok tahsisleri satır maliyetinin kaynağıdır (Siparişler ve Satış satırlarıyla aynı tutar).
+    entries: direct.stock ? [...entries, ...stockReportEntries(direct.stock, new Map(direct.products.map(p => [p.id, p.sku])))] : entries,
   };
   const byLine = demo ? sampleCommissionMap(data.shipments) : new Map(commissions.map(r => [r.key, r]));
   return {...data, byLine, commission: (s, l) => byLine.get(commissionKey(s, l))};
