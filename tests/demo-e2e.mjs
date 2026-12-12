@@ -587,13 +587,20 @@ async function run(label, options) {
     const href = await link.getAttribute("href");
     log(/^blob:/.test(href ?? "") && /Fatura tamam/.test(await text(invoice.locator("h3"))) && /örnek fatura\.pdf/.test(await text(invoice.locator(".fulfill-file"))),
       tag + "#104 örnek PDF bellekte (blob), numara korunur: Fatura tamam");
-    const [viewer] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
-    await viewer.waitForLoadState().catch(() => undefined);
-    log(viewer.url() === href, tag + "#104 PDF'yi aç yeni sekmede bellekteki belgeyi açar");
-    await viewer.close();
+    // Başsız Chromium PDF'i görüntülemek yerine indirir: bağlantının açtığı belge indirme olarak okunur ve yüklenenle karşılaştırılır.
+    const openedPdf = async (url) => {
+      const viewer = await page.context().newPage();
+      const [download] = await Promise.all([viewer.waitForEvent("download", {timeout: 10_000}).catch(() => null), viewer.goto(url).catch(() => undefined)]);
+      let body = "";
+      if (download) for await (const chunk of await download.createReadStream()) body += chunk;
+      await viewer.close();
+      return body;
+    };
+    log(await link.getAttribute("target") === "_blank" && await openedPdf(href) === pdf.toString(), tag + "#104 PDF'yi aç yeni sekmede bellekteki belgeyi açar");
     await invoice.getByLabel("PDF'yi değiştir").setInputFiles({name: "sahte.pdf", mimeType: "application/pdf", buffer: Buffer.from("<html>sahte</html>")});
     const refused = await text(invoice.getByRole("alert"));
-    log(/Belge kaydedilmedi/.test(refused) && /Önceki belge korunuyor ve açılabilir/.test(refused) && await link.getAttribute("href") === href,
+    log(/Belge kaydedilmedi/.test(refused) && /Önceki belge korunuyor ve açılabilir/.test(refused) && await link.getAttribute("href") === href
+      && await openedPdf(href) === pdf.toString(),
       tag + "#104 başarısız değiştirme: önceki PDF açılabilir kalır — " + refused);
     // Paketler: iki kanal paketi ayrı kayıt; ikinci pakete ayrı firma ve takip numarası.
     const shipping = dialog.locator("[data-fulfillment='shipping']");
