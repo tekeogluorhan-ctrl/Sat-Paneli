@@ -1090,3 +1090,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - `CancelSyncTracker`: aynı `finishedAt` ile gelen yoklama, sürmekte olan stok doğrulamasını geçersiz saymıyor; yeni istek açmadan onun sonucunu bekliyor. Yeni eşitleme sonucu yeni doğrulama başlatıyor (eski yanıt yok sayılıyor); doğrulama yokken başarısız okuma aynı sonuç için yeniden deneniyor. Yeniden deneme de aynı kuralı kullanıyor.
 - Regresyonlar (`sale-cancel.test.ts`): ilk stok isteği sürerken aynı `finishedAt` ile ikinci yoklama → tek istek, ilk başarılı yanıtta Eşitlendi (eski kodda düşüyor); aynı sonuçla başarısız okumanın yeniden denenmesi; gerçekten yeni sonuçta eski başarılı/başarısız yanıtın yeni doğrulamayı ezmemesi.
 - Kontroller: `npm test` 407/407, `npx tsc --noEmit`, `npm run build`, `npm run test:api`, `npm run test:demo-e2e`, `npm run db:generate` (şema değişikliği yok) geçti.
+
+## 2026-12-12 · Panel tasarım dili (DESIGN.md)
+
+- Depo köküne `DESIGN.md` eklendi: mevcut kimlik (mor, lime, koyu menü, Inter) korunarak adlandırılmış renkler, durum renkleri, ayrı 6 renkli grafik paleti, 8 basamaklı yazı ölçeği, 4px boşluk ölçeği, 4 köşe yuvarlaklığı, bileşen ve erişilebilirlik kuralları. Metin renkleri WCAG AA (en düşük 5,29:1), grafik renkleri ≥3:1.
+- Kurallar VoltAgent/awesome-design-md (MIT) analizlerinden: mercury, stripe, intercom, linear.app; mixpanel'den yalnız genel fikir. Marka rengi, yazı tipi veya metin kopyalanmadı.
+- `CLAUDE.md`: arayüz değişikliklerinde DESIGN.md değerlerini kullanma kuralı. CSS ve bileşenler değişmedi; değerlerin taşınması ayrı işlerde.
+- Kontrol: `npm test` 407/407.
