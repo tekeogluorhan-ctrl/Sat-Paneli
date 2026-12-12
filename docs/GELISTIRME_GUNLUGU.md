@@ -1105,3 +1105,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Grafik: bitişik dilimler arasında 2px `surface` ayraç (her seri rengiyle ≥3,38:1) veya görünür ad + değer etiketi; seri renklerinde saydamlık yasak (`chart-other` %60 → 1,94:1, %35 → 1,45:1). Karşılaştırma dönemi tam opak kesikli çizgi veya konturlu boş çubuk.
 - Boşluk: tablo hücresi dikey dolgusu 12px, durum etiketi 4×8px; bileşen istisnası yok. Çizgi kalınlıkları için `stroke` listesi (1/2/3/3px) eklendi.
 - Ölçümler WCAG 2.x göreli parlaklık formülüyle yapıldı. CSS, bileşen ve migration dosyaları değişmedi.
+
+## 2026-12-12 · #110 Panel CSS uygulaması (PR #111)
+
+- `DESIGN.md`: koyu Günlük satışlar grafiği ayrı tokenlarla (`chart-dark-*`, düz zemin, seçili gün `accent` + görünür tarih/tutar), sabit kanal renkleri ve 2px `surface` ayraç, `info` durumu, masaüstü sol menü / mobil alt menü yerleşimi, iki sütunlu göstergeler, mobil yoğunluk ve dönem seçici kuralları.
+- `app/globals.css` sırasıyla: `:root`'a bütün DESIGN.md tokenları (eski `--purple`, `--lav`, `--bg`, `--lime`, `--radius` takma ad); ortak kontrollerde `line-input` sınırı (arama, seçim, alan, sipariş filtresi, dönem seçici), bağlama göre `--focus-ring` (koyu yüzeyde `accent`, nötr/tint zeminde `primary`), düğme/kart/durum etiketi tokenları (iptal nötr); Satış özetinde düz koyu grafik, kanal payı grafik paleti ve okunmayan gri metinlerin `muted`'a alınması (Son aktarım 4,37:1 → 5,29:1).
+- Yatay taşma 1280/1440/360/390 px'de Satış özeti, Siparişler, Ürünler'de 0. Sayfa yüksekliği farkı en çok Siparişler 360 px'de +29 px (durum etiketi 4×8 dolgu). 32 yeni renk çifti ölçüldü, hepsi eşiği geçiyor.
+- Bilinen farklar: Hepsiburada kanal payı turuncu yerine `chart-4` (Trendyol'dan ayrılıyor); grafik gradyanı kaldırıldı. Ürünler/Doğrudan satış ekranlarının kendi girdi sınırları ve yazı boyutları sonraki işte.
+- Kontroller: `npm test` 407/407, `npx tsc --noEmit`, `npm run build`, `npm run test:demo-e2e` 635/635 geçti.
