@@ -747,9 +747,10 @@ async function run(label, options) {
     const sync = fpDialog.locator("[data-cancel-sync]");
     await sync.locator("li").first().waitFor();
     const syncText = await text(sync);
-    log(/Yerel iptal kaydedildi ve kalıcıdır/.test(syncText) && !/henüz çalışmadı|başarısız/.test(syncText)
+    const syncStates = await sync.locator("li").evaluateAll(items => items.map(i => i.getAttribute("data-state")));
+    log(/Yerel iptal kaydedildi ve kalıcıdır/.test(syncText) && syncStates.length > 0 && syncStates.every(st => st === "done" || st === "waiting")
       && await sync.getByRole("link", {name: "Bağlantılar'da eşitleme durumu"}).count() === 1,
-      tag + "#106 mağaza eşitlemesi yerel iptalden ayrı ve bu iptalden sonraki durumla: " + syncText.slice(0, 160));
+      tag + "#106 mağaza eşitlemesi yerel iptalden ayrı ve bu iptalden sonraki durumla: " + JSON.stringify(syncStates));
     log(await fp.evaluate(() => { const d = document.querySelector("dialog[open]"); return d ? d.scrollWidth - d.clientWidth : 0; }) <= 0,
       tag + "#106 detay yatay taşmadan okunur");
     await fp.screenshot({path: path.join(shotDir, label + "-satis-iptali.png")});
