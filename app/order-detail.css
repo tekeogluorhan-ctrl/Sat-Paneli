@@ -85,7 +85,7 @@
 .danger-btn{color:#a12424;border-color:#e6b3b3}
 .btn.danger-btn:not(.subtle){background:#b42323;border-color:#b42323;color:#fff}
 .btn.danger-btn:disabled{opacity:.55}
-.cancel-lines{margin:0;padding-left:18px}
+.cancel-lines{margin:0;padding:0;list-style:none}
 .cancel-lines li{margin:2px 0;overflow-wrap:anywhere}
 .cancel-form textarea{width:100%;resize:vertical;font:inherit;padding:8px 10px;border:1px solid var(--line,#d8d4e8);border-radius:8px}
 .cancel-stock{border:0;margin:8px 0;padding:0;display:grid;gap:8px}

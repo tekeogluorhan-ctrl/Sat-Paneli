@@ -1029,3 +1029,21 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: değişiklik yok.
 - Doğrulama: birim 385/386 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), `fulfillment.test.ts` 13/13, esbuild derlemeli demo e2e 617/617.
 - Dikkat: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.
+
+## 2026-12-12 · #106 Doğrudan satış iptali, stok geri dönüşü ve rapor düzeltmesi · PR #107 · Yazan: Claude
+- Ne değişti:
+  - Sipariş detayına doğrudan satışlar için **Satışı iptal et** eklendi. İptal nedeni zorunlu; iki stok seçeneğinden biri açıkça seçilir. İptal edilen satış listede **İptal edildi** olarak kalır, detayda neden, zaman, stok kararı, orijinal kalemler ve tutar görünür.
+  - D1 `direct_sale_cancellations` (migration 0018): satış başına tek, atomik iptal kaydı. Aynı içerikli tekrar `repeated`, farklı içerik 409.
+  - Fiziki stok: stoğa dönüşlü iptal satışın tüketimini `physicalStock` hesabından çıkarır. Bütün kalemlerin orijinal fiziki bağı aynı yazmada doğrulanır; bağ çözülemezse hiçbir kalem eklenmez (422). Stok eşitlemesi yalnız stoğa dönüşte tetiklenir.
+  - Rapor: iptal edilen satış aktif ciro, KDV, maliyet, net kâr, satış adedi ve talep ölçümlerine girmez (sıfırlanmış satırlar, `reportRows` dışlaması).
+  - #104 kayıtları: iptal sonrası fatura/kargo yazımı, değişikliği ve silme koşullu SQL ile reddedilir. PDF ve önceki kayıtlar sahibine açık kalır; R2 yükleme/iptal yarışında yeni nesne kayda bağlanmaz.
+  - Demo aynı akışı bellekte çalıştırır.
+- Mimari kararlar: `MIMARI.md` → "Doğrudan satış iptali (#106)".
+- Şema: `drizzle/0018_direct_sale_cancellations.sql`. drizzle-kit kurulamadığı için SQL ve snapshot elle üretildi; `npm run db:generate` ile fark çıkmadığı doğrulanmalı.
+- Doğrulama:
+  - Birim 392/393 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), yeni `sale-cancel.test.ts` 7/7.
+  - Esbuild derlemeli demo e2e 633/633 (#106 adımları × 1280/360 px).
+  - İptal ve stok SQL'i ile fatura/kargo kilidi SQLite'ta elle denendi (10 → 8 → 10 / 8, bağsız eski kayıt, tekrar).
+- Dikkat / açık kalan:
+  - npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` çalıştırılamadı. Worker/D1/R2 senaryoları yazıldı ama koşturulmadı.
+  - Canlı D1'e 0018 uygulanmalı.
