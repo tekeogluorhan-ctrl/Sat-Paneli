@@ -22,7 +22,8 @@ colors:
   surface: "#ffffff"          # kart, tablo, iletişim kutusu
   surface-sunken: "#faf9fc"   # kart içi bölüm, tablo başlığı, boş durum
   line: "#e4e4ed"             # ince çizgi (kart, tablo satırı)
-  line-strong: "#d9d7e4"      # girdi kenarlığı, ayraç
+  line-strong: "#d9d7e4"      # ayraç, ikincil düğme çizgisi (süs; bileşeni tek başına tanıtmaz)
+  line-input: "#85849a"       # girdi, seçim kutusu, onay kutusu kenarlığı (≥3:1)
   # Metin
   ink: "#242337"              # başlık ve gövde
   ink-2: "#464559"            # ikincil vurgu, tablo hücresi
@@ -60,6 +61,7 @@ typography:
     metric:  {size: "1.75rem",   weight: 700, tracking: "-0.03em", line: 1.1} # gösterge sayısı
 spacing: {1: 4px, 2: 8px, 3: 12px, 4: 16px, 5: 20px, 6: 24px, 8: 32px, 10: 40px, 12: 48px}
 rounded: {sm: 6px, md: 10px, lg: 16px, pill: 999px}
+stroke: {hairline: 1px, separator: 2px, focus: 3px, focus-offset: 3px}  # çizgi kalınlıkları; boşluk değildir
 elevation:
   card: "0 1px 2px #18172d0a"
   popover: "0 8px 24px #18172d1f"
@@ -80,7 +82,7 @@ hemen okunur** olmalı. Görsel ilgi süsten değil; net hiyerarşiden, hizalı 
 - **Tek ana eylem.** Bir görünümde yalnız bir dolu `primary` düğme olur. Diğer eylemler yumuşak (tint) veya çizgisiz düğmedir.
 - **Rakamlar hizalı.** Para, adet, yüzde içeren her hücre ve gösterge eşit genişlikte rakamla yazılır ve sağa hizalanır.
 - **Renk anlam taşır.** Yeşil iyi, sarı dikkat, kırmızı sorun demektir; bu renkler süs için kullanılmaz. Grafikler ayrı paletle çizilir.
-- **Az çeşit, çok tutarlılık.** 8 yazı boyutu, 4 köşe yuvarlaklığı, 4px tabanlı boşluk ölçeği.
+- **Az çeşit, çok tutarlılık.** 8 yazı boyutu, 4 köşe yuvarlaklığı, 4px tabanlı boşluk ölçeği, 4 çizgi kalınlığı.
 
 ## Renkler
 
@@ -110,7 +112,16 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 ### Grafik paleti
 - Seriler `chart-1` … `chart-6` sırasıyla atanır; aynı kanal/mağaza her grafikte aynı rengi alır (sıra kanal listesine göre sabit).
 - Altıdan fazla seri varsa en büyük beşi gösterilir, kalanlar `chart-other` ile "Diğer" olur.
-- Karşılaştırma dönemi (geçen ay vb.) `chart-other` ile kesikli çizgi veya açık çubuk olarak çizilir.
+- Karşılaştırma dönemi (geçen ay vb.) `chart-other` ile tam opaklıkta çizilir: çizgi grafikte 2px kesikli çizgi, çubuk
+  grafikte `surface` dolgulu, 2px `chart-other` konturlu boş çubuk. Seri renkleri **saydamlık veya soluklaştırma ile
+  kullanılmaz**: `chart-other` %60 opaklıkta beyazda 1,94:1, %35'te 1,45:1 kalır ve 3:1'i geçmez.
+- **Bitişik seriler.** Seri renkleri zeminde 3:1'i geçer ama birbirine karşı geçmez (ör. `chart-4`/`chart-5` 1,04:1).
+  Bu yüzden yığılmış çubuk, yığılmış alan ve pasta/halka grafikte bitişik her dilim arasında grafiğin zemin renginde
+  (`surface`) `stroke.separator` (2px) ayraç bırakılır; ayraç her seri renginden en az 3:1 ayrılır. Ayraç
+  kullanılamıyorsa her dilim görünür ad ve değer etiketiyle (veya grafiğin yanındaki aynı bilgiyi veren tabloyla)
+  ayırt edilir. Renk tek başına seriyi tanıtmaz: lejant her zaman görünür ve sırası grafikle aynıdır.
+- Çizgi grafikte seriler yalnız renkle değil, çizgi sonundaki etiketle veya lejantla da ayrılır; üzerine gelme durumunda
+  diğer serileri soluklaştırmak yerine seçili seri kalınlaştırılır (2px → 3px).
 - Grafik renkleri arayüz zemininde, düğmede veya durum etiketinde kullanılmaz; durum renkleri de seri rengi olmaz.
 
 ## Yazı
@@ -125,6 +136,7 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 ## Yerleşim
 
 - Boşluklar yalnız `spacing` ölçeğinden: kart içi dolgu 16–20px, kartlar arası 16px, bölümler arası 24–32px.
+  Bileşen istisnası yoktur; çizgi, ayraç ve odak halkası kalınlıkları `stroke` listesinden gelir.
 - İçerik en fazla 1560px genişlik; masaüstünde sol menü 218px.
 - Sayfa düzeni: başlık + kısa açıklama → dönem/filtre satırı → göstergeler → ayrıntı (tablo/grafik).
 - Göstergeler masaüstünde 4'lü, tablette 2'li, telefonda tek sütun ızgara.
@@ -142,7 +154,7 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 
 ### Düğmeler
 - **Ana** (`primary` zemin, beyaz metin): görünümde tek. Örn. "Satış ekle", "Kaydet".
-- **İkincil** (`surface` zemin, `line-strong` çizgi, `ink-2` metin; üzerine gelince `primary-tint`).
+- **İkincil** (`surface` zemin, `line-strong` çizgi, `ink-2` metin; üzerine gelince `primary-tint`). Düğmeyi metni tanıtır; çizgi süstür.
 - **Tehlikeli** (`danger` zemin, beyaz metin): yalnız geri alınamaz işlemin onay adımında.
 - Yükseklik en az 40px (dokunmatikte 44px). Simge + metin arası 8px. Devre dışı düğme %48 opaklık.
 
@@ -152,12 +164,12 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 - Tıklanabilir gösterge üzerine gelince `primary-line` çizgi alır; yukarı kayma en fazla 2px.
 
 ### Tablolar
-- Hücre dolgusu 12px yatay, 10px dikey; satır yüksekliği en az 44px.
+- Hücre dolgusu 12px yatay, 12px dikey (`spacing.3`); satır yüksekliği en az 44px.
 - Sayı sütunları sağa, metin sütunları sola hizalı; toplam satırı üst çizgiyle ayrılır ve kalın.
 - Boş tabloda başlık kalır, altında boş durum gösterilir.
 
 ### Durum etiketi
-- `small` boyut, `rounded.sm`, 4px × 9px dolgu, durumun `-bg` zemini ve metin rengi. Gerekirse önde 12px simge.
+- `small` boyut, `rounded.sm`, 4px dikey × 8px yatay dolgu (`spacing.1` × `spacing.2`), durumun `-bg` zemini ve metin rengi. Gerekirse önde 12px simge.
 
 ### Bildirim (notice)
 - Sayfa veya kart içinde tam genişlik; durum zemini + simge + tek cümle + varsa tek eylem bağlantısı.
@@ -167,12 +179,21 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 
 ### Formlar
 - Etiket girdinin üstünde (`ui` boyutu); yardım ve hata metni altında (`small`). Hata metni `danger` rengi + simge.
-- Girdi `rounded.md`, `line-strong` çizgi, odakta `focus` halkası.
+- Girdi, seçim kutusu ve onay kutusu `rounded.md` (onay kutusu `rounded.sm`), 1px `line-input` çizgi. Bu çizgi düzenlenebilir
+  alanı tanıtan gerekli göstergedir: `surface` 3,64:1, `surface-sunken` 3,47:1, `canvas` 3,38:1, `primary-tint` 3,14:1.
+  Girdi `line-strong` veya `line` ile çizilmez (beyazda 1,42:1). Hatalı girdide çizgi `danger`. Odakta odak halkası (aşağıda).
 
 ## Erişilebilirlik ve okunabilirlik
 
-- Metin kontrastı en az 4.5:1, grafik ve simge en az 3:1 (bu paletteki tüm metin çiftleri AA'yı geçer).
-- Klavye odağı her zaman görünür: 3px `focus` halkası, 3px boşluk.
+- Metin kontrastı en az 4.5:1, gerekli grafik, simge ve bileşen sınırı en az 3:1. Bu dosyada tarif edilen metin çiftlerinin
+  en düşükleri: `muted`/`primary-tint` 4,91:1, `rail-muted`/`rail-active` 4,92:1, `muted`/`neutral-bg` 5,00:1,
+  `muted`/`canvas` 5,29:1. Yeni bir metin/zemin eşleşmesi eklenirse önce kontrastı ölçülür.
+- Klavye odağı her zaman görünür: `stroke.focus` (3px) halka, `stroke.focus-offset` (3px) boşluk. Halka, öğenin
+  arkasındaki zeminle en az 3:1 ayrılmalıdır; rengi zemine göre seçilir:
+  - `canvas`, `surface`, `surface-sunken` üzerinde `focus` (3,13–3,37:1).
+  - `primary-tint`, `neutral-bg` ve durum zeminleri (`-bg`) üzerinde `primary` (6,28–6,50:1); `focus` burada 2,90–3,01:1 kalır.
+  - Sol menüde (`rail`, `rail-raised`, `rail-active`) `accent` (8,59–12,95:1).
+  - Dolu `primary` düğmede halka 3px boşlukla dışarıda, sayfa zemininde durur; zemin kuralı aynen uygulanır.
 - Dokunma hedefi en az 44×44px; 360px genişlikte yatay kaydırma olmaz (tablolar hariç, kendi içinde kayar).
 - Hareket kısa ve işlevsel (≤150ms); `prefers-reduced-motion` açıksa kayma ve geçişler kapanır.
 - Sayılar Türkçe biçimde: `1.234,56 ₺`, tarih `12.12.2026`.
@@ -197,7 +218,9 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 
 Bugünkü CSS'te 245 farklı renk kodu, 45 yazı boyutu ve 14 köşe yuvarlaklığı var. Bu dosya eklendiğinde mevcut CSS
 değişmez. Değerler ayrı işlerde, ekran ekran bu ölçeğe taşınır (`:root` değişkenleri → ortak bileşenler → ekranlar).
-Her taşıma görsel olarak eşdeğer olmalı ve demo e2e ile 1280/360px'de denetlenmelidir.
+Her taşıma görsel olarak eşdeğer olmalı ve demo e2e ile 1280/360px'de denetlenmelidir. Bilinen bilinçli farklar:
+tablo hücresi dikey dolgusu 10px → 12px (tek satırlık satır 44px alt sınırda kaldığı için yükseklik değişmez), durum
+etiketi yatay dolgusu 9px → 8px, girdi kenarlığı `line-strong` → `line-input` (erişilebilirlik düzeltmesi).
 
 ## Kaynaklar
 

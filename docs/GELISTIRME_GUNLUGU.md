@@ -1093,7 +1093,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 ## 2026-12-12 · Panel tasarım dili (DESIGN.md)
 
-- Depo köküne `DESIGN.md` eklendi: mevcut kimlik (mor, lime, koyu menü, Inter) korunarak adlandırılmış renkler, durum renkleri, ayrı 6 renkli grafik paleti, 8 basamaklı yazı ölçeği, 4px boşluk ölçeği, 4 köşe yuvarlaklığı, bileşen ve erişilebilirlik kuralları. Metin renkleri WCAG AA (en düşük 5,29:1), grafik renkleri ≥3:1.
+- Depo köküne `DESIGN.md` eklendi: mevcut kimlik (mor, lime, koyu menü, Inter) korunarak adlandırılmış renkler, durum renkleri, ayrı 6 renkli grafik paleti, 8 basamaklı yazı ölçeği, 4px boşluk ölçeği, 4 köşe yuvarlaklığı, bileşen ve erişilebilirlik kuralları. Metin renkleri WCAG AA; tarif edilen çiftlerin en düşükleri `muted`/`primary-tint` 4,91:1, `rail-muted`/`rail-active` 4,92:1, `muted`/`neutral-bg` 5,00:1, `muted`/`canvas` 5,29:1 (ilk sürümdeki "en düşük 5,29:1" yalnız `muted`/`canvas` için geçerliydi). Grafik renkleri açık zeminlerde ≥3:1.
 - Kurallar VoltAgent/awesome-design-md (MIT) analizlerinden: mercury, stripe, intercom, linear.app; mixpanel'den yalnız genel fikir. Marka rengi, yazı tipi veya metin kopyalanmadı.
 - `CLAUDE.md`: arayüz değişikliklerinde DESIGN.md değerlerini kullanma kuralı. CSS ve bileşenler değişmedi; değerlerin taşınması ayrı işlerde.
 - Kontrol: `npm test` 407/407.
+
+## 2026-12-12 · #108 ilk inceleme turu (PR #109, inceleme 6313222039)
+
+- Girdi sınırı: yeni `line-input` (`#85849a`) tokenı; `surface` 3,64:1, `surface-sunken` 3,47:1, `canvas` 3,38:1, `primary-tint` 3,14:1. `line-strong` (beyazda 1,42:1) yalnız süs çizgisi olarak kaldı.
+- Odak halkası zemine göre: açık zeminlerde `focus` (3,13–3,37:1), `primary-tint`/`neutral-bg`/durum zeminlerinde `primary` (6,28–6,50:1), sol menüde `accent` (8,59–12,95:1).
+- Grafik: bitişik dilimler arasında 2px `surface` ayraç (her seri rengiyle ≥3,38:1) veya görünür ad + değer etiketi; seri renklerinde saydamlık yasak (`chart-other` %60 → 1,94:1, %35 → 1,45:1). Karşılaştırma dönemi tam opak kesikli çizgi veya konturlu boş çubuk.
+- Boşluk: tablo hücresi dikey dolgusu 12px, durum etiketi 4×8px; bileşen istisnası yok. Çizgi kalınlıkları için `stroke` listesi (1/2/3/3px) eklendi.
+- Ölçümler WCAG 2.x göreli parlaklık formülüyle yapıldı. CSS, bileşen ve migration dosyaları değişmedi.
