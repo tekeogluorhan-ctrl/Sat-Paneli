@@ -331,10 +331,14 @@ async function reconcileOnce(owner: string): Promise<boolean> {
   ]);
   const received = receivedRes.results as {id: string; received: number; mark: number}[];
   const shop = shopRes.results as {channel: string; account: string; orderNumber: string; productId: string; units: number; ledger: number}[];
-  const sales = salesRes.results as LegacySale[];
+  // İnceleme 4900313010: eski adet farkları çıkışlardan önce aktarılır. Farkların hepsi bu geçişe sığmadıysa eski çıkışlar
+  // (satış, iptal, pazaryeri) sonraki geçişe kalır; belgesiz artışı henüz defterde olmayan kartta satış kesin maliyet almaz.
+  const exitsReady = received.length < LEGACY_PASS;
+  const sales = exitsReady ? salesRes.results as LegacySale[] : [];
   // İptaller, satış dilimi bitince işlenir: iptal edilen eski satışın çıkışı önce deftere girer (sıra korunur).
-  const cancels = sales.length < LEGACY_PASS ? cancelsRes.results as LegacyCancel[] : [];
-  if (!received.length && !shop.length && !sales.length && !cancelsRes.results.length) return false;
+  const cancels = exitsReady && sales.length < LEGACY_PASS ? cancelsRes.results as LegacyCancel[] : [];
+  const shopRows = exitsReady ? shop : [];
+  if (!received.length && !shop.length && !salesRes.results.length && !cancelsRes.results.length) return false;
   await testPause("legacy_reconcile");
   const marks = new Map((marksRes.results as MarkRow[]).map(m => [m.productId, m]));
   const fingerprint = fingerprintRes.results[0] as MarkFingerprint;
@@ -352,6 +356,26 @@ async function reconcileOnce(owner: string): Promise<boolean> {
   for (const m of moves) if (m.kind === "sale" && m.sourceType === "direct-sale")
     exitFor.set(m.sourceRef + "|" + m.productId, {id: m.id, units: -m.units, cost: parseMoney(fixes.get(m.id) ?? (m.costState === "final" ? m.cost : null))});
   const cancelled = new Set(moves.filter(m => m.sourceType === "cancel").map(m => m.sourceRef + "|" + m.productId));
+  // 0/4) Eski sürümün alım/sayım farkı: artış çıkışlardan önce, azalış sonra.
+  const legacyReceived = (r: {id: string; received: number; mark: number}) => {
+    if (!balances.has(r.id)) return;
+    // İnceleme 4899834667: işlem kimliği miktar çiftinden değil, kartın kalıcı defter sırasından türer. Her commit sırayı artırdığından
+    // 10 → 15 → 10 → 15 gibi tekrarlanan değişimlerin her biri ayrı hareket alır; aynı durumun yeniden denenmesi aynı anahtarı üretir.
+    const delta = r.received - r.mark, key = "legacy-received:" + r.id + ":" + balances.get(r.id)!.seq;
+    const note = JSON.stringify({legacyWrite: "received", from: r.mark, to: r.received});
+    // İnceleme 4899834672: eski sürümün artışı alış tutarı taşımaz; adet aktarılır, değer bilinmez ve havuz belgeli değer
+    // mutabakatına kadar maliyet bekler (karttaki önceki birim maliyetle kesin değer yazılmaz).
+    // İnceleme 4900313010: artışın gerçek tarihi bilinmez. Hareket, kartın son maliyet hareketinin tarihiyle yazılır; böylece aynı
+    // aralıktaki eski satış "geç satış" sayılmaz, havuz değeri bilinmediği için "Maliyet bekliyor" olur. Daha önce kesinleşmiş
+    // tahsislere dokunulmaz.
+    if (delta > 0) plan.receipt(r.id, delta, null, {type: "legacy-sync"}, key, {note, occurredAt: balances.get(r.id)!.lastCostAt || undefined});
+    else plan.count(r.id, plan.units(r.id) + delta, {type: "legacy-sync"}, key);
+    receivedDelta.set(r.id, delta);
+    // İnceleme 4899978386: kaynak değer ve kaynak işareti okunduğu gibi olmalı (başka istek aynı farkı işlediyse geri alınır).
+    conditions.push(sql`EXISTS (SELECT 1 FROM direct_products AS p JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id
+      WHERE p.owner=${owner} AND p.id=${r.id} AND p.received_units=${r.received} AND b.received_mark=${r.mark})`);
+  };
+  for (const r of received) if (r.received > r.mark) legacyReceived(r);
   // 1) Eski sürümün doğrudan satışları (olay tarihi sırasıyla).
   for (const sale of [...sales].sort((a, b) => a.at - b.at || a.rid - b.rid)) {
     const lines = JSON.parse(sale.lines) as SaleLine[];
@@ -391,7 +415,7 @@ async function reconcileOnce(owner: string): Promise<boolean> {
   }
   // 3) Eski sürümün pazaryeri tüketimi (yalnız fark; sipariş tarihi aktarımdan, yoksa kayıt anı).
   const snapshots = new Map<string, Map<string, number>>();
-  for (const row of shop) {
+  for (const row of shopRows) {
     const storeKey = row.channel + "|" + row.account;
     if (!snapshots.has(storeKey)) {
       const ch = await statement(sql`SELECT snapshot FROM channels WHERE owner=${owner} AND channel=${row.channel} AND label=${row.account}`).first<{snapshot: string}>();
@@ -409,22 +433,7 @@ async function reconcileOnce(owner: string): Promise<boolean> {
     after.push(statement(sql`UPDATE shop_stock_sales SET ledger_units=${row.units} WHERE owner=${owner} AND channel=${row.channel}
       AND account=${row.account} AND order_number=${row.orderNumber} AND product_id=${row.productId}`));
   }
-  // 4) Eski sürümün alım/sayım farkı.
-  for (const r of received) {
-    if (!balances.has(r.id)) continue;
-    // İnceleme 4899834667: işlem kimliği miktar çiftinden değil, kartın kalıcı defter sırasından türer. Her commit sırayı artırdığından
-    // 10 → 15 → 10 → 15 gibi tekrarlanan değişimlerin her biri ayrı hareket alır; aynı durumun yeniden denenmesi aynı anahtarı üretir.
-    const delta = r.received - r.mark, key = "legacy-received:" + r.id + ":" + balances.get(r.id)!.seq;
-    const note = JSON.stringify({legacyWrite: "received", from: r.mark, to: r.received});
-    // İnceleme 4899834672: eski sürümün artışı alış tutarı taşımaz; adet aktarılır, değer bilinmez ve havuz belgeli değer
-    // mutabakatına kadar maliyet bekler (karttaki önceki birim maliyetle kesin değer yazılmaz).
-    if (delta > 0) plan.receipt(r.id, delta, null, {type: "legacy-sync"}, key, {note});
-    else plan.count(r.id, plan.units(r.id) + delta, {type: "legacy-sync"}, key);
-    receivedDelta.set(r.id, delta);
-    // İnceleme 4899978386: kaynak değer ve kaynak işareti okunduğu gibi olmalı (başka istek aynı farkı işlediyse geri alınır).
-    conditions.push(sql`EXISTS (SELECT 1 FROM direct_products AS p JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id
-      WHERE p.owner=${owner} AND p.id=${r.id} AND p.received_units=${r.received} AND b.received_mark=${r.mark})`);
-  }
+  for (const r of received) if (r.received < r.mark) legacyReceived(r);
   // Satış/iptal işaretleri: yalnız bu geçişte işlenen en büyük rowid'e kadar (aynı batch'te).
   const maxSale = Math.max(0, ...sales.map(x => x.rid)), maxCancel = Math.max(0, ...cancels.map(c => c.rid));
   if (maxSale || maxCancel)

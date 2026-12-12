@@ -595,6 +595,9 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
     - Aktarım her geçişte tür başına en çok 25 kaydı (rowid/kimlik sırasıyla) işler. Okuma sorguları kimlik listesi bağlamaz, alt sorgu kullanır.
     - İşaretler yalnız işlenen kayıtlara kadar ve bakiye/hareketlerle aynı batch'te ilerler. İptaller satış dilimi bittikten sonra işlenir.
     - `commitStock` koruma koşullarını sınıra göre birden çok koruma ifadesine böler; hepsi aynı işlemdedir. `readBalances` kimlik listesini sorguya bağlamaz.
+  - **Belgesiz artış ve eski çıkış aynı aralıkta (inceleme 4900313010):** pozitif eski adet farkı, aynı geçişteki eski çıkışlardan (satış, iptal, pazaryeri) önce aktarılır; azalış sonra.
+    - Artışın gerçek tarihi bilinmediğinden hareket kartın son maliyet hareketinin tarihiyle yazılır. Eski satış "geç satış" sayılmaz; havuz değeri bilinmediğinden çıkış "Maliyet bekliyor" olur.
+    - Alım farkları tek geçişe sığmazsa eski çıkışlar farklar bitene kadar sonraki geçişlere kalır. Önceden kesinleşmiş tahsislere dokunulmaz.
   - `physicalStock` bakiyeyi defterden okur; eski tüketim ikinci kez düşülmez. `received_units` ve `cost_minor` geri dönüşte eski hesabın defterle aynı adedi vermesi için güncel tutulur.
   - Eski satış ve iptal kayıtları ile geçiş öncesi rapor maliyetleri korunur.
 - **Demo:** `demo-backend.ts` aynı `StockPlan` kurallarını bellekte uygular. Pazaryeri tüketimi demoda modellenmez.

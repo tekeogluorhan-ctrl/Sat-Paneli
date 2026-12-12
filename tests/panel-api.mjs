@@ -1898,6 +1898,47 @@ try {
       const wide=await direct(bulk,{action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:cards.map(id=>({productId:id,units:1,price:1000,vatBp:0}))});
       assert.equal(wide.status,200,JSON.stringify(wide.result).slice(0,200));
       await parity(bulk);
+
+      // ── İnceleme 6315048280 (4900313010): belgesiz eski artış ve eski satış aynı aralıkta, ilk yeni okumadan önce birlikte yazılır.
+      //    Satış belgelenmiş stoktan önce gerçekleştiği doğrulanamadığından maliyeti bekler; önceden kesinleşmiş tahsis değişmez.
+      const alloc=(panel,pred)=>{const a=panel.stock.allocations.find(pred);return a&&[a.units,a.state,a.reason,a.cost];};
+      // a) Elden satış: 10 adet / 6.000 TL → eski +5 (tutar yok) → eski 2 adet satış → ilk okuma: 13 adet, satış maliyeti bekler.
+      const mix="wac-mix",m=crypto.randomUUID(),mixSale=crypto.randomUUID();
+      await oldProduct(mix,m,"MIX",10).run();
+      for(const statement of migration)await db.prepare(statement).run();
+      await db.batch([oldAdd(mix,m,5),oldSale(mix,mixSale,m,2,Date.now())]);
+      const mixPanel=(await direct(mix)).result.panel;
+      assert.equal(mixPanel.products.find(p=>p.id===m).quantity,13,"kalan 13 adet");
+      assert.deepEqual(alloc(mixPanel,a=>a.ref===mixSale),[2,"pending","unknown-cost",null],"eski satış maliyeti bekler (1.200 TL kesinleşmez)");
+      assert.equal(await count(mix,"cost_state='final'"),0,"hiçbir eski çıkış kesinleşmedi");
+      await parity(mix);
+      // b) Önceden kesinleşmiş yeni sürüm tahsisi + pazaryeri: yeni satış 1 (600 TL, kesin) → eski +5 ve eski pazaryeri 2 adet →
+      //    ilk okuma: 12 adet; pazaryeri tahsisi bekler, yeni satış 600 TL kesin kalır.
+      const mixShop="wac-mix-shop",n=crypto.randomUUID(),earlier=crypto.randomUUID();
+      await oldProduct(mixShop,n,"MIX-S",10).run();
+      for(const statement of migration)await db.prepare(statement).run();
+      const first=await direct(mixShop,{action:"sell",id:earlier,source:physical,currency:"TRY",date,lines:[{productId:n,units:1,price:1000,vatBp:0}]});
+      assert.deepEqual(alloc(first.result.panel,a=>a.ref===earlier),[1,"final",null,"60000"]);
+      await db.batch([oldAdd(mixShop,n,5),oldShop(mixShop,"MS-1",n,2)]);
+      const msPanel=(await direct(mixShop)).result.panel;
+      assert.equal(msPanel.products.find(p=>p.id===n).quantity,12);
+      assert.deepEqual(alloc(msPanel,a=>a.source==="shop"&&a.productId===n),[2,"pending","unknown-cost",null],"pazaryeri satışı maliyeti bekler");
+      assert.deepEqual(alloc(msPanel,a=>a.ref===earlier),[1,"final",null,"60000"],"önceden kesinleşmiş tahsis korunur");
+      await parity(mixShop);
+      // c) Birden çok 25'lik dilim: 30 kartta eski +5 (alım farkları iki geçiş sürer) ve 60 eski satış (üç satış dilimi).
+      const slices="wac-mix-slices",sc=Array.from({length:30},()=>crypto.randomUUID()),ss=sc.flatMap(id=>[[crypto.randomUUID(),id],[crypto.randomUUID(),id]]);
+      await db.batch(sc.map((id,i)=>oldProduct(slices,id,"SL-"+i,10)));
+      for(const statement of migration)await db.prepare(statement).run();
+      await db.batch([...sc.map(id=>oldAdd(slices,id,5)),...ss.map(([sale,id],i)=>oldSale(slices,sale,id,1,Date.now()+i))]);
+      const slPanel=(await direct(slices)).result.panel;
+      assert.ok(sc.every(id=>slPanel.products.find(p=>p.id===id).quantity===13),"her kart 13 adet");
+      const slAllocs=ss.map(([sale])=>alloc(slPanel,a=>a.ref===sale));
+      assert.ok(slAllocs.every(a=>JSON.stringify(a)===JSON.stringify([1,"pending","unknown-cost",null])),"60 eski satışın hepsi maliyet bekler: "+JSON.stringify(slAllocs.find(a=>a?.[1]!=="pending")));
+      assert.deepEqual([await count(slices,"kind='sale'"),await count(slices,"source_type='legacy-sync'"),await count(slices,"cost_state IN ('final','review')")],[60,30,0]);
+      await parity(slices);
+      const slTotal=await count(slices,"1");
+      await direct(slices);
+      assert.equal(await count(slices,"1"),slTotal,"tekrar aktarım ek hareket yazmaz");
     }
   }
 

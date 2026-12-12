@@ -1161,3 +1161,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - 105 eski satış, 30 iptal, 30 pazaryeri satırı ve 17 kart farkı kayıpsız ve tekrar güvenli aktarıldı. 17 satırlı satış da geçti.
   - Engellenen ikinci dilimde işaret yalnız işlenen 25 satışa kadar ilerledi.
 - Kontroller: PR kontrol tablosunda.
+
+## 2026-12-12 · #112 dördüncü inceleme turu (PR #113, inceleme 6315048280)
+
+- Belgesiz eski artış ve eski satış aynı aralıkta (4900313010): pozitif eski adet farkı artık eski çıkışlardan önce aktarılıyor; hareket tarihi kartın son maliyet hareketi.
+  - 10 / 6.000 → eski +5 → eski 2 adet satış → ilk okuma: 13 adet, satış "Maliyet bekliyor" (önceden kesin 1.200 TL yazılıyordu).
+  - Pazaryeri: önceden kesinleşmiş yeni satış (600 TL) değişmedi; eski pazaryeri çıkışı bekliyor.
+  - 30 kart farkı ve 60 eski satış (birden çok 25'lik dilim): hepsi bekliyor, kesin veya inceleme tahsisi yok.
+  - Deney: ad85887 koduyla test 2 adet / kesin 1.200 TL üretti.
+- Kontroller: PR kontrol tablosunda.
