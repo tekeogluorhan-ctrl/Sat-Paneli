@@ -168,7 +168,8 @@ const sourceLabel = (m: StockMovement) => {
   if (m.sourceType === "direct-sale" || m.sourceType === "cancel") return "Doğrudan satış " + (m.sourceRef ? "DS-" + m.sourceRef.replaceAll("-", "").slice(0, 12).toUpperCase() : "");
   if (m.sourceType === "shop-order" || m.sourceType === "stock-return")
     return (salesNames[m.sourceChannel as SalesChannel] ?? m.sourceChannel) + " · " + (m.sourceAccount ?? "") + " · " + (m.sourceRef ?? "");
-  return {migration: "Eski kayıttan açılış", form: "Panel", excel: "Excel", reconcile: "Mutabakat", review: "Kronolojik düzeltme"}[m.sourceType] ?? m.sourceType;
+  return ({migration: "Eski kayıttan açılış", form: "Panel", excel: "Excel", reconcile: "Mutabakat", review: "Kronolojik düzeltme",
+    "legacy-sync": "Eski sürüm yazımı (deftere aktarıldı)"} as Record<string, string>)[m.sourceType] ?? m.sourceType;
 };
 
 /** Kartın stok hareketleri (yeniden eskiye, sayfalı); satış satırından siparişe gidilir. */

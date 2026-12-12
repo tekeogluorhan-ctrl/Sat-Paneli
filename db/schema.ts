@@ -149,6 +149,8 @@ export const shopStockSales = sqliteTable("shop_stock_sales", {
   orderNumber:text("order_number").notNull(),
   productId:text("product_id").notNull(),
   units:integer("units").notNull(),
+  /** #112: stok defterine aktarılmış adet. Eski sürümün yazdığı fark (`units` > `ledger_units`) yeni kodda deftere aktarılır. */
+  ledgerUnits:integer("ledger_units"),
 }, t=>[
   primaryKey({columns:[t.owner,t.channel,t.account,t.orderNumber,t.productId]}),
   index("shop_stock_sales_product").on(t.owner,t.productId),
@@ -171,6 +173,14 @@ export const stockBalances = sqliteTable("stock_balances", {
   seq:integer("seq").notNull(),
   cutoverAt:integer("cutover_at").notNull(),
   valuedSince:integer("valued_since"),
+  /**
+   * Eski sürüm yazımlarının kesim işaretleri (#112 inceleme 4899727151): deftere aktarılmış `received_units`, ve defterin
+   * kapsadığı en büyük `direct_sales` / `direct_sale_cancellations` rowid'i. Migration ile yayın arasında veya geri dönüşte
+   * eski sürümün yazdığı alım/sayım, satış, iptal ve pazaryeri tüketimi bu işaretlerle bulunup deftere aktarılır.
+   */
+  receivedMark:integer("received_mark").notNull().default(0),
+  directMark:integer("direct_mark").notNull().default(0),
+  cancelMark:integer("cancel_mark").notNull().default(0),
 }, t=>[primaryKey({columns:[t.owner,t.productId]})]);
 
 /**

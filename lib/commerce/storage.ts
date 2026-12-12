@@ -43,19 +43,24 @@ async function saveShopImport(owner:string, channel:Channel, account:string, sna
   channelCondition:ReturnType<typeof sql>, channelWrite:(db:ReturnType<typeof getDb>)=>Statement[]) {
   const db=getDb();
   for(let attempt=0;;attempt++){
-    const [cards,booked,balances]=await Promise.all([
+    // Önce eski sürüm yazımları deftere aktarılır (readBalances → ensureBalances); tüketim farkı deftere aktarılmış adetten hesaplanır.
+    const balances=await readBalances(owner);
+    const [cards,booked]=await Promise.all([
       db.select({id:directProducts.id,sku:directProducts.sku,countedAt:directProducts.countedAt}).from(directProducts).where(eq(directProducts.owner,owner)),
-      db.select({orderNumber:shopStockSales.orderNumber,productId:shopStockSales.productId,units:shopStockSales.units}).from(shopStockSales)
+      db.select({orderNumber:shopStockSales.orderNumber,productId:shopStockSales.productId,units:sql<number>`COALESCE(${shopStockSales.ledgerUnits},0)`}).from(shopStockSales)
         .where(and(eq(shopStockSales.owner,owner),eq(shopStockSales.channel,channel),eq(shopStockSales.account,account))),
-      readBalances(owner),
     ]);
     const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID());
     const bookings=planShopSales(plan,channel,account,snapshot,cards,new Map(booked.map(b=>[JSON.stringify([b.orderNumber,b.productId]),b.units])));
-    const after=bookings.map(b=>statement(sql`INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units)
-      VALUES (${owner},${channel},${account},${b.orderNumber},${b.productId},${b.units})
-      ON CONFLICT DO UPDATE SET units=MAX(shop_stock_sales.units,excluded.units)`));
+    const after=bookings.map(b=>statement(sql`INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units,ledger_units)
+      VALUES (${owner},${channel},${account},${b.orderNumber},${b.productId},${b.units},${b.units})
+      ON CONFLICT DO UPDATE SET units=MAX(shop_stock_sales.units,excluded.units),
+        ledger_units=MAX(COALESCE(shop_stock_sales.ledger_units,0),excluded.ledger_units)`));
+    // Planlanan farkın tabanı (deftere aktarılmış adet) yazmaya kadar değişmemiş olmalı.
+    const unchanged=bookings.map(b=>sql`COALESCE((SELECT ledger_units FROM shop_stock_sales WHERE owner=${owner} AND channel=${channel}
+      AND account=${account} AND order_number=${b.orderNumber} AND product_id=${b.productId}),0)=${booked.find(x=>x.orderNumber===b.orderNumber&&x.productId===b.productId)?.units??0}`);
     try{
-      await commitStock(owner,plan,{conditions:[channelCondition],before:channelWrite(db),after});
+      await commitStock(owner,plan,{conditions:[channelCondition,...unchanged],before:channelWrite(db),after});
       return;
     }catch(e){
       if(e instanceof StockConflict&&attempt<2){

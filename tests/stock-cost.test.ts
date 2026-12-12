@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createDemoBackend } from "../demo/demo-backend";
 import { applySharedStock, directAccount, type DirectPanel } from "../lib/commerce/direct-sale";
-import { istanbulDate, reportRows, type ReportEntry, type Shipment } from "../lib/commerce/management";
+import { istanbulDate, reportRows, totals, type ReportEntry, type Shipment } from "../lib/commerce/management";
 import { calculateOrderCharges, calculateOrderProfits, directOrderCharges, directOrderProfit, orderProfitKey } from "../lib/commerce/order-profit";
 import { panelReportInput, salesLineReport } from "../lib/commerce/sales-lines";
 import { planShopSales } from "../lib/commerce/physical-stock";
@@ -263,4 +263,47 @@ test("iade payı ve depoya dönüşsüz iade: dönen + kaybedilen tahsis adedini
   assert.throws(() => allocationShare({...a, returnedUnits: 3}, 1));
   assert.equal(allocationShare({...a, cost: null as never}, 1), null);
   assert.deepEqual(emptyPool().units, BigInt(0));
+});
+
+test("kısmi iade (inceleme 4899727141): ilk çıkış 2 adet / 1.200 TL, net satış 1 adet → kalan maliyet 600 TL; üç ekran aynı", () => {
+  const plan = new StockPlan(new Map([["P", {...newBalance("P", 0, "r"), lastCostAt: 0}]]), 10, () => crypto.randomUUID());
+  plan.receipt("P", 10, BigInt(600_000), {type: "form"}, "r", {occurredAt: 1});
+  plan.exit("P", 2, 5, {type: "shop-order", channel: "trendyol", account: "M", ref: "TY-R"}, "s");
+  assert.equal(plan.movements[1].cost, "120000");
+  // Müşteri 1 adedi iade etti; satıcı depoya dönmeyen ürünü stok kaybına yazar (1 adet × 600).
+  const summary0 = stockSummary(plan.movements, new Map([["P", "S"]]));
+  const share = allocationShare(summary0.allocations[0], 1)!;
+  plan.loss("P", 1, share, {type: "stock-return", channel: "trendyol", account: "M", ref: "TY-R"}, "l", summary0.allocations[0].movements[0]);
+  const summary = stockSummary(plan.movements, new Map([["P", "S"]]));
+  assert.deepEqual([summary.loss.total, summary.allocations[0].lostUnits], ["60000", 1]);
+  const entries: ReportEntry[] = [...stockReportEntries(summary, new Map([["P", "S"]])),
+    {channel: "trendyol", account: "M", currency: "TRY", kind: "freight", key: "pkg-r", effective: 0, amount: 10_000, source: "Fatura", revision: "f"}];
+  // İlk fiziki çıkış 2 (stockUnits), iade sonrası net 1 adet ve 1.000 TL net satış.
+  const order: Shipment = {id: "pkg-r", number: "TY-R", channel: "trendyol", account: "M", at: 5, status: "delivered", currency: "TRY", amount: 1200, raw: "",
+    title: "", sku: "S", lines: [{id: "l1", sku: "S", name: "", ordered: 2, units: 1, stockUnits: 2, sales: 100_000, shippedValue: 120_000}]};
+  const rows = reportRows([order], [], entries);
+  assert.deepEqual(rows.map(r => [r.cost, r.costSource.kind, r.unitCost]), [[60_000, "stock", 60_000]], "Kârlılık: kalan 600 TL");
+  const commission = [{key: JSON.stringify(["trendyol", "M", "TRY", "pkg-r", "l1"]), amount: 10_000, source: "verified" as const, shipment: order, line: order.lines![0]}];
+  const key = orderProfitKey(order);
+  assert.equal(calculateOrderProfits([order], [], entries, commission as never)[key].amount, 100_000 - 60_000 - 10_000 - 10_000, "Siparişler: net kâr 200 TL");
+  assert.equal(calculateOrderCharges([order], [], entries, commission as never)[key].goodsCost, 60_000);
+  const lines = salesLineReport({shipments: [order], products: [], entries, commission: () => commission[0] as never});
+  assert.deepEqual(lines.rows.map(r => [r.cost, r.profit]), [[60_000, 20_000]], "Satış satırları aynı tutar");
+  // Stok kaybı satır kârına ikinci kez girmez: kayıp 600 yalnız stok kaybında; satır maliyeti kalan 600.
+  assert.equal(totals(rows).cost + Number(summary.loss.total), 120_000, "1.200 TL bir kez: 600 satış maliyeti + 600 stok kaybı");
+  // Kuruş mutabakatı: 3 adet / 10,00 TL tek pakette net 2 adet → 6,67 TL (yukarı yuvarlama); iki pakette paylar toplamı korunur.
+  const p3 = new StockPlan(new Map([["Q", {...newBalance("Q", 0, "r"), lastCostAt: 0}]]), 10, () => crypto.randomUUID());
+  p3.receipt("Q", 3, BigInt(1_000), {type: "form"}, "r", {occurredAt: 1});
+  p3.exit("Q", 3, 5, {type: "shop-order", channel: "trendyol", account: "M", ref: "TY-K"}, "s");
+  const e3 = stockReportEntries(stockSummary(p3.movements, new Map([["Q", "K"]])), new Map([["Q", "K"]]));
+  const pkg = (id: string, stock: number, net: number): Shipment => ({id, number: "TY-K", channel: "trendyol", account: "M", at: 5, status: "delivered", currency: "TRY",
+    amount: 1, raw: "", title: "", sku: "K", lines: [{id: "l", sku: "K", name: "", ordered: stock, units: net, stockUnits: stock, sales: 100 * net, shippedValue: 100 * stock}]});
+  assert.deepEqual(reportRows([pkg("a", 3, 2)], [], e3).map(r => r.cost), [667]);
+  assert.deepEqual(reportRows([pkg("a", 1, 1), pkg("b", 2, 2)], [], e3).map(r => r.cost), [333, 667]);
+  assert.deepEqual(reportRows([pkg("a", 1, 0), pkg("b", 2, 1)], [], e3).map(r => r.cost), [0, 334], "paket payı 667 → net 1/2 = 333,5 → 334");
+  // Eksik paket koruması: ilk çıkış kapsamı tahsisle eşleşmezse satır maliyeti bekler.
+  assert.deepEqual(reportRows([pkg("b", 2, 1)], [], e3).map(r => [r.cost, r.costSource.reason]), [[null, "package"]]);
+  // Tam iade (pakette stockUnits 0, ordered korunur): kapsam sipariş adedinden; net 0 → maliyet 0.
+  const full = {...pkg("a", 3, 0), status: "returned" as const, lines: [{id: "l", sku: "K", name: "", ordered: 3, units: 0, stockUnits: 0, sales: 0, shippedValue: 300}]};
+  assert.deepEqual(reportRows([full], [], e3).map(r => r.cost), [0]);
 });

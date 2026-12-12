@@ -75,7 +75,10 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
     if(e.kind==="stock")stock.set(stockKey(e.channel,e.account,e.key),e);
     else if(e.kind==="stock-cutover")cutover.set(e.key,e.effective);
   }
-  const shopShares=new Map<string,{entry:ReportEntry;rows:{at:string;units:number|null}[];costs?:Map<string,number>|null}>();
+  // Fiziki çıkış kapsamı (#112 inceleme 4899727141): ilk düşümün adedi (`stockUnits`; iade/iptalde sıfırlanırsa sipariş adedi)
+  // iade sonrası net adetten ayrıdır. Tahsis bu kapsamla paketlere bölünür; satıra net adedin orijinal payı düşer.
+  const exitScope=(l:SalesLine)=>l.stockUnits!=null&&l.stockUnits>0?l.stockUnits:l.ordered;
+  const shopShares=new Map<string,{entry:ReportEntry;rows:{at:string;units:number|null;net:number|null}[];costs?:Map<string,number|null>|null}>();
   if(stock.size)for(const s of shipments){
     if(s.channel==="manual"||s.status==="pending"||s.status==="cancelled")continue;
     for(const l of s.lines??[]){
@@ -83,7 +86,7 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
       const entry=key?stock.get(key):undefined;
       if(!key||!entry)continue;
       const group=shopShares.get(key)??{entry,rows:[]};
-      group.rows.push({at:lineKey(s.id,l.id),units:l.units});shopShares.set(key,group);
+      group.rows.push({at:lineKey(s.id,l.id),units:exitScope(l),net:l.units});shopShares.set(key,group);
     }
   }
   for(const group of shopShares.values()){
@@ -92,7 +95,9 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
     if(!meta||meta.state!=="final"||units.some(u=>u===null)||units.reduce<number>((a,b)=>a+b!,0)!==meta.units){group.costs=null;continue;}
     group.rows.sort((a,b)=>a.at<b.at?-1:a.at>b.at?1:0);
     const parts=splitAmount(BigInt(group.entry.amount),group.rows.map(r=>BigInt(r.units!)));
-    group.costs=new Map(group.rows.map((r,i)=>[r.at,Number(parts[i])]));
+    // Net adet çıkış kapsamını aşamaz; tam net adette satırın bütün payı, kısmi iadede orijinal payın net oranı (kuruşa).
+    group.costs=new Map(group.rows.map((r,i)=>[r.at,r.net===null||r.net<0||r.net>r.units!?null
+      :r.net===r.units?Number(parts[i]):r.net===0?0:Number(divideRound(parts[i]*BigInt(r.net),BigInt(r.units!)))]));
   }
   const rows:ReportRow[]=[];
   for(const s of shipments) {

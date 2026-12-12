@@ -14,7 +14,8 @@ import { importMessages, type ImportResult, type ImportRow } from "./stock-impor
 import { averageCost, moneyText, parseMoney } from "./stock-ledger";
 import { newBalance, poolOf, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
 import {
-  commitStock, ensureBalances, readBalances, readMovementsBy, readStockSummary, statement as nativeStatement, StockReplay,
+  allocationOpenCondition, commitStock, ensureBalances, readBalances, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
+  StockReplay, testPause,
 } from "./stock-store";
 import { allocationShare, simulateMovements } from "./stock-view";
 
@@ -28,7 +29,7 @@ const dialect=new SQLiteAsyncDialect();
 type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:string; countedAt:number|null; quantity:number; shortage:number;
   price:number; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null;
   units:number|null; stockValue:string|null; costState:StockBalance["costState"]|null; stockRevision:string|null; cutoverAt:number|null;
-  valuedSince:number|null; openingNote:string|null; openingConfirmed:0|1};
+  valuedSince:number|null; legacyPending:0|1};
 type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
 type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
   reason:string|null; cancelledAt:number|null; restock:0|1|null};
@@ -46,12 +47,14 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
         s.lead_days AS leadDays,CASE WHEN t.revision IS NULL THEN NULL
           ELSE json_object('lowerBp',t.lower_bp,'upperBp',t.upper_bp,'revision',t.revision) END AS tolerance,
         b.units,b.value_minor AS stockValue,b.cost_state AS costState,b.revision AS stockRevision,b.cutover_at AS cutoverAt,
-        b.valued_since AS valuedSince,o.note AS openingNote,
-        EXISTS (SELECT 1 FROM stock_movements AS r WHERE r.owner=${owner} AND r.product_id=s.id AND r.kind='revalue') AS openingConfirmed
+        b.valued_since AS valuedSince,
+        -- Eski kayıttan türetilmiş değer (açılış veya eski sürüm alımı) sonraki bir değer mutabakatıyla doğrulanmadıysa işaretlenir.
+        EXISTS (SELECT 1 FROM stock_movements AS m WHERE m.owner=${owner} AND m.product_id=s.id AND m.note LIKE '%"legacy":1%'
+          AND m.value_minor IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stock_movements AS r WHERE r.owner=m.owner AND r.product_id=m.product_id
+            AND r.kind='revalue' AND r.seq>m.seq)) AS legacyPending
       FROM physical_stock AS s
       LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id
       LEFT JOIN stock_balances AS b ON b.owner=${owner} AND b.product_id=s.id
-      LEFT JOIN stock_movements AS o ON o.owner=${owner} AND o.product_id=s.id AND o.op_key='opening:'||s.id
       ORDER BY s.name
     `),
     statement(sql`
@@ -68,13 +71,13 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   ]);
   const productRows=productResult.results as ProductRow[], storeRows=storeResult.results as StoreRow[];
   const saleRows=saleResult.results as SaleRow[];
-  const products=productRows.map(({tolerance,openingNote,openingConfirmed,units,stockValue,costState,stockRevision,cutoverAt,valuedSince,...row})=>{
+  const products=productRows.map(({tolerance,legacyPending,units,stockValue,costState,stockRevision,cutoverAt,valuedSince,...row})=>{
     const pool=costState?poolOf({units:units??row.quantity-row.shortage,value:stockValue,costState}):null;
     const average=pool?averageCost(pool):null;
     return {...row,tolerance:tolerance?JSON.parse(tolerance) as DirectProduct["tolerance"]:null,
       unitCost:average===null||average>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(average),
       stock:{value:costState==="known"?stockValue:null,costState:costState??"unknown",revision:stockRevision??"",cutoverAt,valuedSince,
-        legacyOpening:!!openingNote?.includes('"legacy":1')&&!openingConfirmed&&(units??0)>0&&costState==="known"}};
+        legacyOpening:!!legacyPending&&(units??0)>0&&costState==="known"}};
   });
   const stores=storeRows;
   const sales:DirectSaleRecord[]=saleRows.map(row=>({id:row.id,sourceChannel:row.sourceChannel,sourceAccount:row.sourceAccount,
@@ -119,7 +122,7 @@ export async function addDirectProduct(owner:string,input:DirectProductInput) {
   if(quantity>0)plan.receipt(id,quantity,parseMoney(totalCost),{type:"form"},"create:"+id,{kind:"opening",note:"Kart açılışı"});
   const db=getDb();
   try{
-    await commitStock(owner,plan,{inserted:new Set([id]),before:[nativeStatement(sql`
+    await commitStock(owner,plan,{inserted:new Set([id]),receivedDelta:new Map([[id,quantity]]),before:[nativeStatement(sql`
       INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor)
       VALUES (${owner},${id},${crypto.randomUUID()},${sku},${name},${barcode},${quantity},${now},${price},NULL)`)]});
     return;
@@ -165,7 +168,7 @@ export async function addDirectStock(owner:string,id:string,revision:string,requ
   const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID(),hash);
   plan.receipt(id,units,parseMoney(totalCost),{type:"form"},opKey);
   try{
-    await commitStock(owner,plan,{after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
+    await commitStock(owner,plan,{receivedDelta:new Map([[id,units]]),after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
       WHERE owner=${owner} AND id=${id}`)]});
   }catch(e){
     if(e instanceof StockReplay&&await prior())return;
@@ -287,7 +290,7 @@ export async function importStockRows(owner:string,rows:ImportRow[]):Promise<Imp
         done("counted");continue;
       }
       try{
-        await commitStock(owner,plan,{conditions:[sql`EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${r.id} AND sku=${r.sku})`],
+        await commitStock(owner,plan,{receivedDelta:new Map([[r.id,r.quantity-r.balance]]),conditions:[sql`EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${r.id} AND sku=${r.sku})`],
           after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${r.quantity-r.balance},counted_at=${now},
             revision=${r.next} WHERE owner=${owner} AND id=${r.id}`)]});
         done("counted");
@@ -301,7 +304,7 @@ export async function importStockRows(owner:string,rows:ImportRow[]):Promise<Imp
     const now=Date.now(),plan=new StockPlan(new Map([[r.id,newBalance(r.id,now,"")]]),now,()=>crypto.randomUUID());
     if(r.quantity>0)plan.receipt(r.id,r.quantity,null,{type:"excel"},"create:"+r.id,{kind:"opening",note:"Excel'den kart açılışı; maliyet bekliyor"});
     try{
-      await commitStock(owner,plan,{inserted:new Set([r.id]),
+      await commitStock(owner,plan,{inserted:new Set([r.id]),receivedDelta:new Map([[r.id,r.quantity]]),
         conditions:[sql`${r.barcode}='' OR NOT EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND barcode=${r.barcode})`],
         before:[nativeStatement(sql`INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor)
           VALUES (${owner},${r.id},${crypto.randomUUID()},${r.sku},${r.name},${r.barcode},${r.quantity},${now},0,NULL)`)]});
@@ -368,7 +371,7 @@ export async function countPhysicalStock(owner:string,id:string,revision:string,
   const now=Date.now(),plan=new StockPlan(balances,now,()=>crypto.randomUUID());
   plan.count(id,quantity,{type:"form"},"count:"+revision);
   try{
-    await commitStock(owner,plan,{conditions:[sql`EXISTS (SELECT 1 FROM stock_balances WHERE owner=${owner} AND product_id=${id} AND revision=${revision})`],
+    await commitStock(owner,plan,{receivedDelta:new Map([[id,quantity-balance]]),conditions:[sql`EXISTS (SELECT 1 FROM stock_balances WHERE owner=${owner} AND product_id=${id} AND revision=${revision})`],
       after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${quantity-balance},counted_at=${now},revision=${crypto.randomUUID()}
         WHERE owner=${owner} AND id=${id}`)]});
   }catch(e){
@@ -534,26 +537,30 @@ export async function returnStock(owner:string,allocation:string,requestId:strin
   };
   if(await prior())return;
   for(let attempt=0;;attempt++){
-    const products=await getDb().select({id:directProducts.id,sku:directProducts.sku}).from(directProducts).where(eq(directProducts.owner,owner));
-    const summary=await readStockSummary(owner,new Map(products.map(p=>[p.id,p.sku])));
+    // #112 inceleme 4899727145: tahsis özeti (açık adet) ve beklenen bakiye revizyonu aynı D1 görünümünden okunur.
+    const {summary,balances}=await readStockView(owner);
     const a=summary.allocations.find(x=>x.key===allocation);
     if(!a)throw new PanelError("Stok tahsisi bulunamadı.",404);
     if(a.source==="direct")throw new PanelError("Doğrudan satışın stok dönüşü iptal işlemiyle yapılır.",422);
     const open=a.units-a.returnedUnits-a.lostUnits;
     if(units>open)throw new PanelError("Dönüş adedi tahsisin açık adedini ("+open+") aşıyor.",422);
     const cost=allocationShare(a,units);
-    const balances=await readBalances(owner,[a.productId]);
-    const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID(),hash);
+    const plan=new StockPlan(new Map([[a.productId,balances.get(a.productId)!]]),Date.now(),()=>crypto.randomUUID(),hash);
     const src={type:"stock-return" as const,channel:a.channel,account:a.account,ref:a.ref};
     if(sellable)plan.restore(a.productId,units,cost,src,opKey,a.movements[0],note);
     else plan.loss(a.productId,units,cost,src,opKey,a.movements[0],JSON.stringify({lostUnits:units,note}));
+    await testPause("return_stock");
     try{
-      await commitStock(owner,plan,{after:sellable?[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
+      await commitStock(owner,plan,{receivedDelta:sellable?new Map([[a.productId,units]]):undefined,
+        // Yazma içinde de: dönen + kaybedilen adet tahsis adedini aşmaz (eşzamanlı kabulde ikinci hareket geri alınır).
+        postConditions:[allocationOpenCondition(owner,a)],
+        after:sellable?[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
         WHERE owner=${owner} AND id=${a.productId}`)]:[]});
       return;
     }catch(e){
       if(e instanceof StockReplay&&await prior())return;
       if(e instanceof StockConflict&&attempt<2)continue;
+      if(e instanceof StockConflict)throw new PanelError("Depo dönüşü başka bir işlemde değişti. Güncel açık adedi kontrol edin.",409);
       throw e;
     }
   }

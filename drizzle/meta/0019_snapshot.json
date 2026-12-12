@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5bceee42-9532-4b0e-9b1f-1bfe1db87207",
+  "id": "900f2c18-5a59-4134-b845-01e88a2ca609",
   "prevId": "132624c7-463e-4a84-b5d0-fbd9573b78af",
   "tables": {
     "business_expenses": {
@@ -1720,6 +1720,13 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "ledger_units": {
+          "name": "ledger_units",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -1813,6 +1820,30 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "received_mark": {
+          "name": "received_mark",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "direct_mark": {
+          "name": "direct_mark",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "cancel_mark": {
+          "name": "cancel_mark",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         }
       },
       "indexes": {},

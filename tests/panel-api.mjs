@@ -55,7 +55,9 @@ const mf = new Miniflare({
   modulesRoot:root,
   compatibilityDate: "2026-05-15",
   compatibilityFlags: ["nodejs_compat"],
-  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",PANEL_STOCK_JOB_TOKEN:"test-stock-job",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64"),SERPAPI_API_KEY:serpApiKey},
+  bindings: {PANEL_OWNER_EMAIL:panelOwnerEmail,PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",PANEL_STOCK_JOB_TOKEN:"test-stock-job",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64"),SERPAPI_API_KEY:serpApiKey,
+    // #112 inceleme: yalnız testte; isteği okumadan sonra bekleterek eşzamanlı sıralamayı zorlar (üretimde bağlama yok).
+    PANEL_TEST_HOOKS:"1"},
   outboundService: async request=>{
     if(new URL(request.url).hostname==="serpapi.com"){
       const url=new URL(request.url), q=url.searchParams.get("q");
@@ -1659,8 +1661,9 @@ try {
       db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?)").bind(legacyUser,"trendyol","9","O-1",lp,2),
       db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?)").bind(legacyUser,"trendyol","9","O-2",lr,3),
     ]);
-    const migration=(await readFile("drizzle/0019_stock_ledger.sql","utf8")).split("--> statement-breakpoint").map(x=>x.trim()).filter(x=>x.startsWith("--")||x.includes("INSERT INTO"))
-      .filter(x=>x.includes("INSERT INTO"));
+    // 0019'un yeniden çalıştırılabilir açılış kısmı (şema ifadeleri hariç: pazaryeri işareti, bakiye ve açılış hareketi).
+    const migration=(await readFile("drizzle/0019_stock_ledger.sql","utf8")).split("--> statement-breakpoint").map(x=>x.trim())
+      .filter(x=>x&&!/^(CREATE|ALTER)\b/.test(x));
     for(let run=0;run<2;run++)for(const statement of migration)await db.prepare(statement).run();
     const opened=(await db.prepare("SELECT b.product_id AS id,b.units,b.value_minor AS v,b.cost_state AS st,(SELECT COUNT(*) FROM stock_movements m WHERE m.owner=b.owner AND m.product_id=b.product_id) AS n FROM stock_balances b WHERE owner=? ORDER BY 1")
       .bind(legacyUser).all()).results;
@@ -1671,6 +1674,80 @@ try {
     const lpCard=legacyPanel.products.find(x=>x.id===lp);
     assert.deepEqual([lpCard.quantity,lpCard.unitCost,lpCard.stock.legacyOpening],[7,60000,true],"Eski kayıttan açılış doğrulama bekler");
     assert.deepEqual([legacyPanel.products.find(x=>x.id===lr).shortage,legacyPanel.products.find(x=>x.id===lr).stock.costState],[2,"unknown"]);
+
+    // ── İnceleme 4899727145: depoya dönüşte son 1 açık adedin eşzamanlı kabulü (farklı istek kimlikleri). A okur ve bekletilir,
+    // B aynı adedi kabul edip yazar, A eski özetle devam eder: yalnız tek dönüş/kayıp hareketi oluşmalı.
+    {
+      const pauseUser="wac-pause",pc={...product,id:crypto.randomUUID(),sku:"WAC-P"};
+      assert.equal((await direct(pauseUser,pc)).status,200);
+      shopFixtures.set("4501",{quantity:10,orders:[{...shopOrder("pkg-p"),orderNumber:"TY-P",lines:[{lineId:"1",stockCode:"WAC-P",quantity:1,lineUnitPrice:1200,vatRate:20}]}]});
+      assert.equal((await api(pauseUser,{action:"connect",channel:"trendyol",values:{account:"4501",key:"k",secret:"s"}},origin,"channels")).status,200);
+      const key=(await direct(pauseUser)).result.panel.stock.allocations.find(a=>a.source==="shop").key;
+      await db.prepare("CREATE TABLE IF NOT EXISTS qa_pause (point TEXT PRIMARY KEY, state TEXT NOT NULL)").run();
+      await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES ('return_stock','armed')").run();
+      const a=direct(pauseUser,{action:"return-stock",allocation:key,requestId:crypto.randomUUID(),units:1,sellable:true,note:"İade A"});
+      for(let i=0;i<500&&(await db.prepare("SELECT state FROM qa_pause WHERE point='return_stock'").first()).state!=="held";i++)await new Promise(r=>setTimeout(r,10));
+      assert.equal((await db.prepare("SELECT state FROM qa_pause WHERE point='return_stock'").first()).state,"held","A okudu ve bekliyor");
+      const b=await direct(pauseUser,{action:"return-stock",allocation:key,requestId:crypto.randomUUID(),units:1,sellable:false,note:"İade B"});
+      assert.equal(b.status,200,JSON.stringify(b.result));
+      await db.prepare("UPDATE qa_pause SET state='released' WHERE point='return_stock'").run();
+      const aDone=await a;
+      assert.ok([409,422].includes(aDone.status),"A eski özetle yazamaz: "+aDone.status+" "+JSON.stringify(aDone.result));
+      const returns=(await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=? AND kind IN ('return','loss')").bind(pauseUser).first()).n;
+      assert.equal(returns,1,"son 1 adet için tek dönüş/kayıp hareketi");
+      const pPanel=(await direct(pauseUser)).result.panel;
+      assert.deepEqual([pPanel.stock.allocations[0].returnedUnits,pPanel.stock.allocations[0].lostUnits,pPanel.products[0].quantity],[0,1,9]);
+      await db.prepare("DROP TABLE qa_pause").run();
+      await parity(pauseUser);
+    }
+
+    // ── İnceleme 4899727151: migration ile yayın arasında eski sürüm yazımları. 10 adet → migration → eski sürüm +5 →
+    // açılış ifadeleri yeniden → yeni kod: eski hesap ve defter 15'te mutabık. Ardından geri dönüş: yeni kod yazdıktan sonra
+    // eski sürüm satış/iptal/sayım/pazaryeri tüketimi yazar; yeniden yayında hepsi deftere bir kez aktarılır.
+    {
+      const gap="wac-gap",g=crypto.randomUUID(),g2=crypto.randomUUID(),now=Date.now();
+      const oldInsertProduct=(id,sku,received,cost)=>db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(gap,id,crypto.randomUUID(),sku,sku,"",received,now-86_400_000,1000,cost);
+      const oldAddStock=(id,units)=>db.prepare("UPDATE direct_products SET received_units=received_units+?,revision=? WHERE owner=? AND id=?").bind(units,crypto.randomUUID(),gap,id);
+      const oldSale=(saleId,id,units,cost,at=now)=>db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(gap,saleId,"old","manual","İşletme stoğu","TRY",at,JSON.stringify([{productId:id,physicalProductId:id,units,price:1000,vatBp:0,unitCost:cost,name:"x",sku:"GAP",barcode:""}]));
+      const oldCancel=(saleId,restock)=>db.prepare("INSERT INTO direct_sale_cancellations (owner,sale_id,reason,restock,cancelled_at) VALUES (?,?,?,?,?)").bind(gap,saleId,"Eski iptal",restock?1:0,Date.now());
+      const oldShop=(order,id,units)=>db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?) ON CONFLICT(owner,channel,account,order_number,product_id) DO UPDATE SET units=MAX(units,excluded.units)")
+        .bind(gap,"trendyol","9",order,id,units);
+      const ledger=async id=>(await db.prepare("SELECT units,value_minor AS v FROM stock_balances WHERE owner=? AND product_id=?").bind(gap,id).first());
+      await db.batch([oldInsertProduct(g,"GAP",10,60000),oldInsertProduct(g2,"GAP-2",4,null)]);
+      for(const statement of migration)await db.prepare(statement).run();
+      assert.deepEqual(await ledger(g),{units:10,v:"600000"},"migration açılışı 10");
+      await oldAddStock(g,5).run();
+      for(const statement of migration)await db.prepare(statement).run();
+      assert.deepEqual([(await legacyUnits(gap))[g][0],(await ledger(g)).units],[15,10],"inceleme bulgusu: yeniden çalıştırma tek başına defteri ilerletmez");
+      // Yeni kod ilk okumada (ve her yazmadan önce) eski sürüm farkını deftere aktarır.
+      let gp=(await direct(gap)).result.panel;
+      assert.deepEqual([gp.products.find(x=>x.id===g).quantity,(await ledger(g)).units,(await ledger(g)).v],[15,15,"900000"],"eski +5 eski birim maliyetle girer");
+      assert.equal(gp.products.find(x=>x.id===g).stock.legacyOpening,true,"eski kayıttan türetilen değer doğrulama bekler");
+      await parity(gap);
+      const moves1=(await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?").bind(gap).first()).n;
+      await direct(gap);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?").bind(gap).first()).n,moves1,"aktarım tekrar etmez");
+      // Yeni kod yazar (satış), sonra geri dönüş: eski sürüm satış, iptal (yeni ve eski satış), sayım ve pazaryeri tüketimi yazar.
+      const newSale=crypto.randomUUID();
+      assert.equal((await direct(gap,{action:"sell",id:newSale,source:physical,currency:"TRY",date,lines:[{productId:g,units:3,price:1000,vatBp:0}]})).status,200);
+      const oldS=crypto.randomUUID();
+      await db.batch([oldSale(oldS,g,2,1,Date.now()),oldCancel(newSale,true),oldShop("O-9",g,4),oldShop("O-9",g2,1),oldAddStock(g2,-1)]);
+      assert.notDeepEqual((await legacyUnits(gap))[g][0],(await ledger(g)).units,"geri dönüşte defter geride");
+      gp=(await direct(gap)).result.panel;
+      await parity(gap);
+      const gs=gp.stock.allocations;
+      assert.ok(gs.find(x=>x.ref===oldS)?.state==="final","eski sürüm satışı tahsisli çıkış aldı (form maliyeti 0,01 kullanılmadı): "+gs.find(x=>x.ref===oldS)?.cost);
+      assert.equal(gs.find(x=>x.ref===newSale).returnedUnits,3,"eski sürümün iptali orijinal maliyetle döndü");
+      assert.equal(gs.find(x=>x.source==="shop"&&x.productId===g).units,4,"eski sürümün pazaryeri tüketimi tahsis aldı");
+      assert.deepEqual([gp.products.find(x=>x.id===g).quantity,gp.products.find(x=>x.id===g2).quantity],[15-3+3-2-4,4-1-1]);
+      const moves2=(await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?").bind(gap).first()).n;
+      await direct(gap);await direct(gap);
+      assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?").bind(gap).first()).n,moves2,"yeniden yayında tek aktarım");
+      // Yeni pazaryeri aktarımı eski sürümün kaydettiği adedi ikinci kez düşmez.
+      assert.equal((await db.prepare("SELECT ledger_units AS l FROM shop_stock_sales WHERE owner=? AND order_number='O-9' AND product_id=?").bind(gap,g).first()).l,4);
+    }
   }
 
   console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104), direct sale cancellation (#106), weighted average stock cost ledger (#112)");
