@@ -1,8 +1,8 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { channels, directProducts, directSales, marketChecks, priceTolerances } from "@/db/schema";
+import { channels, directProducts, directSaleCancellations, directSales, marketChecks, priceTolerances } from "@/db/schema";
 import {
-  directAccount, directSaleOrder, maxDirectStock,
+  checkCancelReason, directAccount, directSaleOrder, maxDirectStock,
   type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
 } from "./direct-sale";
 import { dateFloor, istanbulDate } from "./management";
@@ -31,7 +31,11 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
         )) FROM store_stock
       ) AS stores
     `),
-    db.select().from(directSales).where(eq(directSales.owner,owner)).orderBy(desc(directSales.at),desc(directSales.id)).all(),
+    db.select({sale:directSales,cancellation:directSaleCancellations}).from(directSales)
+      .leftJoin(directSaleCancellations,and(eq(directSaleCancellations.owner,directSales.owner),eq(directSaleCancellations.saleId,directSales.id)))
+      .where(eq(directSales.owner,owner)).orderBy(desc(directSales.at),desc(directSales.id)).all()
+      .then(rows=>rows.map(({sale,cancellation})=>({...sale,cancellation:cancellation
+        ?{reason:cancellation.reason,at:cancellation.cancelledAt,restock:cancellation.restock}:null}))),
   ]);
   const products=JSON.parse(inventory?.products??"[]") as Omit<DirectProduct,"channel"|"account"|"currency">[];
   const stores=JSON.parse(inventory?.stores??"[]") as {
@@ -39,7 +43,8 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   }[];
   const used=new Map<string,number>();
   for(const sale of sales){
-    if(sale.sourceChannel==="manual")continue;
+    // Stoğa dönüşlü iptal (#106) mağaza düşümünü de geri alır.
+    if(sale.sourceChannel==="manual"||sale.cancellation?.restock)continue;
     for(const line of sale.lines){
       const key=recordKey({channel:sale.sourceChannel,account:sale.sourceAccount,id:line.productId});
       used.set(key,(used.get(key)??0)+line.units);
@@ -316,3 +321,50 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
   if(result||replay(await priorSale()))return id;
   throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
 }
+
+/**
+ * Satışı iptal et (#106). Oturum sahibinin satışına tek iptal kaydı yazar (INSERT … SELECT … ON CONFLICT DO NOTHING):
+ * - Stoğa dönüşte bütün kalemlerin orijinal fiziki ürün bağı aynı yazmada doğrulanır (`physicalProductId`; eski fiziki
+ *   kaynaklı kayıtta `productId`). Bağı çözülemeyen veya artık bulunmayan kalem varsa kayıt yazılmaz (kısmi artış yok);
+ *   SKU veya bağlı mağaza üzerinden tahmin yapılmaz. Stok, iptal kaydının kendisinden türer (`physicalStock`), ayrı adet
+ *   yazımı yoktur: aynı satış ikinci kez stoğa eklenemez.
+ * - Aynı neden ve stok kararıyla tekrar `repeated` döner; farklı içerikle tekrar ilk kaydı değiştirmez (409).
+ * - Başka kullanıcının veya olmayan satış 404.
+ * Satışın orijinal kaydı ve satırları değişmez; özgün satış isteğinin tekrarı iptali geri almaz.
+ */
+export async function cancelDirectSale(owner:string,id:string,rawReason:string,restock:boolean):Promise<{repeated:boolean}> {
+  const checked=checkCancelReason(rawReason);
+  if(checked.error!==undefined)throw new PanelError(checked.error,400);
+  const reason=checked.value,db=getDb();
+  const resolvable=restock?sql`AND NOT EXISTS (
+      SELECT 1 FROM json_each(sale.lines) AS line
+      WHERE NOT EXISTS (SELECT 1 FROM direct_products AS p WHERE p.owner=sale.owner AND p.id=COALESCE(
+        json_extract(line.value,'$.physicalProductId'),
+        CASE WHEN sale.source_channel='manual' THEN json_extract(line.value,'$.productId') END)))`:sql``;
+  const saved=await db.get<{id:string}>(sql`
+    INSERT INTO direct_sale_cancellations (owner,sale_id,reason,restock,cancelled_at)
+    SELECT ${owner},${id},${reason},${restock?1:0},${Date.now()} FROM direct_sales AS sale
+    WHERE sale.owner=${owner} AND sale.id=${id} ${resolvable}
+    ON CONFLICT DO NOTHING
+    RETURNING sale_id AS id
+  `);
+  if(saved)return {repeated:false};
+  const prior=await db.select().from(directSaleCancellations)
+    .where(and(eq(directSaleCancellations.owner,owner),eq(directSaleCancellations.saleId,id))).get();
+  if(prior){
+    if(prior.reason===reason&&prior.restock===restock)return {repeated:true};
+    throw new PanelError("Bu satış daha önce "+(prior.restock?"stoğa geri eklenerek":"stoğa geri eklenmeden")+
+      " iptal edildi. Kayıtlı iptal değiştirilmedi; güncel durumu kontrol edin.",409);
+  }
+  const sale=await db.select({id:directSales.id}).from(directSales).where(and(eq(directSales.owner,owner),eq(directSales.id,id))).get();
+  if(!sale)throw new PanelError("Satış bulunamadı.",404);
+  throw new PanelError("Satıştaki bazı ürünlerin fiziki stok bağı doğrulanamadı; stoğa hiçbir kalem eklenmedi. "+
+    "Satışı “Stoğa geri ekleme” seçeneğiyle iptal edebilir veya fiziki envanteri kontrol edebilirsiniz.",422);
+}
+
+/** İptal edilmiş doğrudan satış mı (#106, fatura/kargo yazma koruması için). */
+export async function directSaleCancelled(owner:string,id:string):Promise<boolean> {
+  return !!await getDb().select({id:directSaleCancellations.saleId}).from(directSaleCancellations)
+    .where(and(eq(directSaleCancellations.owner,owner),eq(directSaleCancellations.saleId,id))).get();
+}
+

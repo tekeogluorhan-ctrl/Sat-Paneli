@@ -103,6 +103,28 @@ function supersede(db: ReturnType<typeof getDb>, t: FulfillmentTarget & {channel
     ne(dispatchJobs.recordRevision, next), written));
 }
 const isStore = (t: FulfillmentTarget): t is FulfillmentTarget & {channel: Channel} => t.channel !== "manual";
+
+// ── İptal edilen doğrudan satış (#106) ─────────────────────────────────────────────────────────────────────────
+// Kayıtlar ve PDF sahibine okunur kalır; yazma, değiştirme ve silme reddedilir. Koşul her yazma deyiminin içindedir: iptalden
+// önce açılmış form veya iptalle yarışan R2 yüklemesi, iptal yazıldıktan sonra kayda bağlanamaz.
+export const cancelledSaleMessage = "Satış iptal edildi; fatura ve kargo kayıtları değiştirilemez. PDF ve önceki kayıtlar açılabilir.";
+const openGuard = (owner: string, t: FulfillmentTarget) => t.channel === "manual"
+  ? sql`NOT EXISTS (SELECT 1 FROM direct_sale_cancellations WHERE owner=${owner} AND sale_id=${t.order})` : sql`1=1`;
+async function saleCancelled(owner: string, t: FulfillmentTarget) {
+  return t.channel === "manual" && !!await getDb().get(sql`SELECT 1 AS x FROM direct_sale_cancellations WHERE owner=${owner} AND sale_id=${t.order}`);
+}
+async function assertOpen(owner: string, t: FulfillmentTarget) {
+  if (await saleCancelled(owner, t)) throw new PanelError(cancelledSaleMessage, 409);
+}
+/** Koşullu yazma uygulanmadıysa nedeni: iptal edilmiş satış veya revizyon çakışması. */
+async function refusal(owner: string, t: FulfillmentTarget) {
+  return await saleCancelled(owner, t) ? new PanelError(cancelledSaleMessage, 409) : conflict();
+}
+type InvoiceValues = {number: string | null; fileKey: string | null; fileName: string | null; fileSize: number | null; fileAt: number | null;
+  revision: string; updatedAt: number};
+const insertInvoice = (db: ReturnType<typeof getDb>, owner: string, t: FulfillmentTarget, v: InvoiceValues) =>
+  db.insert(orderInvoices).select(sql`SELECT ${owner},${t.channel},${t.account},${t.order},${v.number},${v.fileKey},${v.fileName},${v.fileSize},
+    ${v.fileAt},${v.revision},${v.updatedAt} WHERE ${openGuard(owner, t)}`).onConflictDoNothing().returning({revision: orderInvoices.revision});
 const invoiceWritten = (owner: string, t: FulfillmentTarget, next: string) => sql`EXISTS (SELECT 1 FROM order_invoices WHERE owner=${owner}
   AND channel=${t.channel} AND account=${t.account} AND order_ref=${t.order} AND revision=${next})`;
 
@@ -111,13 +133,13 @@ export async function saveInvoiceNumber(owner: string, c: Command<"set-invoice-n
   if (checked.error !== undefined) throw new PanelError(checked.error, 400);
   await requireOrder(owner, c);
   const db = getDb(), next = crypto.randomUUID(), now = Date.now(), t = {channel: c.channel, account: c.account, order: c.order};
+  await assertOpen(owner, t);
   const write = c.revision === null
-    ? db.insert(orderInvoices).values({owner, channel: c.channel, account: c.account, orderRef: c.order, number: checked.value, revision: next, updatedAt: now})
-      .onConflictDoNothing().returning({revision: orderInvoices.revision})
+    ? insertInvoice(db, owner, t, {number: checked.value, fileKey: null, fileName: null, fileSize: null, fileAt: null, revision: next, updatedAt: now})
     : db.update(orderInvoices).set({number: checked.value, revision: next, updatedAt: now})
-      .where(and(invoiceKey(owner, t), eq(orderInvoices.revision, c.revision))).returning({revision: orderInvoices.revision});
+      .where(and(invoiceKey(owner, t), eq(orderInvoices.revision, c.revision), openGuard(owner, t))).returning({revision: orderInvoices.revision});
   const [saved] = isStore(t) ? await db.batch([write, supersede(db, t, owner, "invoice", "", next, invoiceWritten(owner, t, next))]) : [await write];
-  if (!saved.length) throw conflict();
+  if (!saved.length) throw await refusal(owner, t);
 }
 
 export async function savePackage(owner: string, c: Command<"save-package">) {
@@ -128,21 +150,23 @@ export async function savePackage(owner: string, c: Command<"save-package">) {
   const db = getDb(), t = {channel: c.channel, account: c.account, order: c.order};
   const id = c.id ?? "pn:" + crypto.randomUUID(), source = id.startsWith("ch:") ? "channel" as const : "panel" as const;
   await requireOrder(owner, t, {id, create: c.revision === null});
+  await assertOpen(owner, t);
   if (c.id === null) {
     const count = await db.get<{n: number}>(sql`SELECT COUNT(*) AS n FROM order_packages WHERE owner=${owner} AND channel=${t.channel}
       AND account=${t.account} AND order_ref=${t.order} AND source='panel'`);
     if ((count?.n ?? 0) >= maxPanelPackages) throw new PanelError("Bir siparişe en çok " + maxPanelPackages + " panel paketi eklenebilir.", 422);
   }
   const next = crypto.randomUUID(), now = Date.now(), fields = {...checked.value, revision: next, updatedAt: now};
+  const v = checked.value;
   const write = c.revision === null
-    ? db.insert(orderPackages).values({owner, channel: c.channel, account: c.account, orderRef: c.order, packageRef: id, source, ...fields})
-      .onConflictDoNothing().returning({revision: orderPackages.revision})
-    : db.update(orderPackages).set(fields).where(and(packageKey(owner, t, id), eq(orderPackages.revision, c.revision)))
+    ? db.insert(orderPackages).select(sql`SELECT ${owner},${t.channel},${t.account},${t.order},${id},${source},${v.delivery},${v.carrier},
+        ${v.tracking},${next},${now} WHERE ${openGuard(owner, t)}`).onConflictDoNothing().returning({revision: orderPackages.revision})
+    : db.update(orderPackages).set(fields).where(and(packageKey(owner, t, id), eq(orderPackages.revision, c.revision), openGuard(owner, t)))
       .returning({revision: orderPackages.revision});
   const written = sql`EXISTS (SELECT 1 FROM order_packages WHERE owner=${owner} AND channel=${t.channel} AND account=${t.account}
     AND order_ref=${t.order} AND package_ref=${id} AND revision=${next})`;
   const [saved] = isStore(t) ? await db.batch([write, supersede(db, t, owner, "tracking", id, next, written)]) : [await write];
-  if (!saved.length) throw conflict();
+  if (!saved.length) throw await refusal(owner, t);
   return id;
 }
 
@@ -150,12 +174,13 @@ export async function removePackage(owner: string, c: Command<"remove-package">)
   if (!isPanelPackage(c.id)) throw new PanelError("Kanal paketi kaldırılamaz.", 400);
   const db = getDb(), t = {channel: c.channel, account: c.account, order: c.order};
   await requireOrder(owner, t, {id: c.id, create: false});
-  const remove = db.delete(orderPackages).where(and(packageKey(owner, t, c.id), eq(orderPackages.revision, c.revision)))
+  await assertOpen(owner, t);
+  const remove = db.delete(orderPackages).where(and(packageKey(owner, t, c.id), eq(orderPackages.revision, c.revision), openGuard(owner, t)))
     .returning({revision: orderPackages.revision});
   const gone = sql`NOT EXISTS (SELECT 1 FROM order_packages WHERE owner=${owner} AND channel=${t.channel} AND account=${t.account}
     AND order_ref=${t.order} AND package_ref=${c.id})`;
   const [removed] = isStore(t) ? await db.batch([remove, supersede(db, t, owner, "tracking", c.id, "", gone)]) : [await remove];
-  if (!removed.length) throw conflict();
+  if (!removed.length) throw await refusal(owner, t);
 }
 
 /**
@@ -208,6 +233,7 @@ export async function saveInvoiceFile(owner: string, t: FulfillmentTarget, revis
   if (problem) throw new PanelError(problem, bytes.length > maxPdfBytes ? 413 : 400);
   const store = bucket();
   await requireOrder(owner, t);
+  await assertOpen(owner, t);
   const db = getDb(), fileName = safeFileName(name), key = "invoices/" + crypto.randomUUID() + ".pdf";
   const holds = (k: string) => sql`EXISTS (SELECT 1 FROM order_invoices WHERE owner=${owner} AND channel=${t.channel}
     AND account=${t.account} AND order_ref=${t.order} AND file_key=${k})`;
@@ -227,11 +253,11 @@ export async function saveInvoiceFile(owner: string, t: FulfillmentTarget, revis
         if (!prior) return null;
         previous = prior.fileKey;
       }
+      // İptal (#106) R2 yüklemesinden sonra araya girdiyse koşul yazmayı engeller; yeni nesne `release` ile temizlenir.
       const write = revision === null
-        ? db.insert(orderInvoices).values({owner, channel: t.channel, account: t.account, orderRef: t.order, ...file, revision: next, updatedAt: now})
-          .onConflictDoNothing().returning({revision: orderInvoices.revision})
+        ? insertInvoice(db, owner, t, {number: null, ...file, revision: next, updatedAt: now})
         : db.update(orderInvoices).set({...file, revision: next, updatedAt: now})
-          .where(and(invoiceKey(owner, t), eq(orderInvoices.revision, revision))).returning({revision: orderInvoices.revision});
+          .where(and(invoiceKey(owner, t), eq(orderInvoices.revision, revision), openGuard(owner, t))).returning({revision: orderInvoices.revision});
       const statements = [];
       // Yeni anahtar kayda bağlandıysa "temizlenecek" listesinden çıkar; önceki anahtar listeye girer (aynı batch).
       statements.push(db.delete(invoiceFileCleanup).where(and(eq(invoiceFileCleanup.key, k), holds(k))));
@@ -244,7 +270,7 @@ export async function saveInvoiceFile(owner: string, t: FulfillmentTarget, revis
     release: forget,
     retire: forget,
   });
-  if (result === "conflict") throw conflict();
+  if (result === "conflict") throw await refusal(owner, t);
 }
 
 /** Fatura PDF'i: her erişimde sipariş sahipliği yeniden doğrulanır; kalıcı açık bağlantı üretilmez. */

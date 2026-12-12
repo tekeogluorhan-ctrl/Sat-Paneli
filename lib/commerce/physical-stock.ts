@@ -3,6 +3,10 @@ import { getDb } from "@/db";
 import { shopStockSales } from "@/db/schema";
 import { type Channel, type Snapshot } from "./model";
 
+/**
+ * Fiziki bakiye: `received_units - direct_usage - shop_usage`. Doğrudan satış tüketimi satırın `physicalProductId` değeriyle
+ * (eski fiziki kaynaklı kayıtlarda `productId`) bağlanır. Stoğa dönüşlü iptal edilmiş satış (#106) tüketime girmez.
+ */
 export function physicalStock(owner: string) {
   return sql`
     direct_usage AS (
@@ -12,6 +16,9 @@ export function physicalStock(owner: string) {
       ) AS product_id, SUM(json_extract(line.value,'$.units')) AS units
       FROM direct_sales AS sale, json_each(sale.lines) AS line
       WHERE sale.owner=${owner}
+        -- Stoğa dönüşlü iptal (#106) satışın fiziki tüketimini geri alır; stoğa dönüşsüz iptal tüketimi korur.
+        AND NOT EXISTS (SELECT 1 FROM direct_sale_cancellations AS c
+          WHERE c.owner=sale.owner AND c.sale_id=sale.id AND c.restock=1)
       GROUP BY 1
     ),
     shop_usage AS (

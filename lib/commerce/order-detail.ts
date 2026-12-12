@@ -36,6 +36,8 @@ export type OrderDetailData = {
   packagesShared: boolean; packages: DetailPackage[];
   customer: string | null; delivery: DetailAddress | null; invoice: DetailAddress | null;
   totals: DetailTotals; notes: string[]; handover: boolean;
+  /** İptal edilen doğrudan satış (#106): teslimat kartı ve aktif gönderim denetimleri gösterilmez. */
+  cancelled?: boolean;
 };
 type OrderRef = Pick<Order, "number" | "currency"> & Partial<Pick<Order, "at" | "customerShipping">>;
 
@@ -365,6 +367,17 @@ export function n11OrderDetail(content: unknown[], order: OrderRef): OrderDetail
 /** Liste özetinden veya doğrudan satıştan, kanal çağrısı yapmadan oluşturulan ayrıntı. */
 export function summaryOrderDetail(order: Order): OrderDetailData {
   const direct = order.channel === "manual";
+  // İptal edilen doğrudan satış (#106): orijinal kalemler ve tutar tarihçeden; teslimat/gönderim kartı yok.
+  if (direct && order.cancellation) {
+    const lines: DetailLine[] = order.cancellation.lines.map(l => ({id: l.id, name: l.name, variant: null, sku: l.sku, barcode: null,
+      quantity: l.units, unitPrice: l.units && l.gross % l.units === 0 ? l.gross / l.units : null, total: l.gross, status: null}));
+    return {
+      number: order.number, currency: order.currency, lines, packagesShared: false, packages: [],
+      customer: null, delivery: null, invoice: null, scopeIds: [],
+      totals: {products: order.cancellation.gross, discount: null, tax: null, customerShipping: 0, total: order.cancellation.gross},
+      notes: [], linesPartial: false, handover: false, cancelled: true,
+    };
+  }
   const known: DetailLine[] = (order.lines ?? []).map(l => {
     const total = direct ? l.shippedValue : null;
     return {id: l.id, name: l.name, variant: null, sku: l.sku, barcode: l.barcode ?? null, quantity: l.ordered,

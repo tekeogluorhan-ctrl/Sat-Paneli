@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { addDirectProduct, addDirectStock, countPhysicalStock, importStockRows, matchMarketPrice, resetPriceTolerance, setPriceTolerance, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
+import { addDirectProduct, addDirectStock, cancelDirectSale, countPhysicalStock, importStockRows, matchMarketPrice, resetPriceTolerance, setPriceTolerance, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
 import type { ImportResult } from "@/lib/commerce/stock-import";
 import { directCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
@@ -33,8 +33,16 @@ export async function POST(request:Request) {
   }catch{return json({error:"Ürün kodu, satış tutarı, tarih veya adet geçersiz."},400);}
   const owner=user.userId;
   try{
-    let saleId:string|undefined,revision:string|undefined,imported:ImportResult[]|undefined;
+    let saleId:string|undefined,revision:string|undefined,imported:ImportResult[]|undefined,repeated:boolean|undefined;
     if(input.action==="sell")saleId=await recordDirectSale(owner,input);
+    // Satışı iptal et (#106): stok eşitlemesi yalnız stoğa dönüşte tetiklenir (bakiye iptal kaydından türer; tekrar adedi
+    // ikinci kez eklemez, eşitleme güncel bakiyeyi yazar). Stoğa dönüşsüz iptal mağaza stoğunu değiştirmez.
+    else if(input.action==="cancel-sale"){
+      repeated=(await cancelDirectSale(owner,input.id,input.reason,input.restock)).repeated;
+      saleId=input.id;
+      if(input.restock)triggerStockSync(owner);
+      return json({panel:await readDirectPanel(owner),saleId,repeated});
+    }
     else if(input.action==="add-stock")await addDirectStock(owner,input.id,input.revision,input.units);
     else if(input.action==="count-stock")await countPhysicalStock(owner,input.id,input.revision,input.balance,input.quantity);
     else if(input.action==="set-cost")await setDirectProductCost(owner,input.id,input.revision,input.unitCost);
@@ -54,6 +62,9 @@ export async function POST(request:Request) {
     if(input.action==="import-stock"?imported!.some(r=>(r.status==="counted"||r.status==="created")&&!r.repeated):!priceOnly)triggerStockSync(owner);
     return json({panel:await readDirectPanel(owner),saleId,revision,imported});
   }catch(e){
+    // İptal çakışmasında (#106) güncel iptal panelle birlikte döner.
+    if(e instanceof PanelError&&input.action==="cancel-sale"&&e.status===409)
+      return json({error:e.message,panel:await readDirectPanel(owner).catch(()=>undefined)},409);
     if(e instanceof PanelError)return json({error:e.message},e.status);
     return json({error:"Kayıt doğrulanamadı. Aynı formu tekrar gönderin."},503);
   }

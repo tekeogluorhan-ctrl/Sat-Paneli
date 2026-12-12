@@ -73,7 +73,12 @@ export class DetailRequestError extends Error {}
  * `replacesHandover`: doğrudan satışta kullanıcı panel paketi eklediyse varsayılan "Elden teslim" kartı gösterilmez.
  */
 export type FulfillmentSlots = {invoice: ReactNode; shipping: (live: ChannelPackage[] | undefined) => ReactNode; replacesHandover?: boolean};
-export function OrderDetailView({o,close,net,charges,parts,load,fulfillment}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];load?:DetailLoader;fulfillment?:FulfillmentSlots}) {
+/** İptal edilen doğrudan satışın listede ve detayda görünen durumu (#106). */
+export const cancelledSaleLabel="İptal edildi";
+/**
+ * `cancel`: doğrudan satışta "Satışı iptal et" bölümü (#106; ekran `app/sale-cancel.tsx`). Pazaryeri siparişinde verilmez.
+ */
+export function OrderDetailView({o,close,net,charges,parts,load,fulfillment,cancel}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];load?:DetailLoader;fulfillment?:FulfillmentSlots;cancel?:ReactNode}) {
   const direct=o.channel==="manual";
   const live=!!load&&!direct&&!!o.account;
   const key=recordKey(o);
@@ -112,7 +117,7 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment}:{o:
   // Shopify gönderileri (#104 inceleme): canlı ayrıntıdaki gerçek fulfillment kimlikleri takip düzenleyicisine verilir.
   const liveShipments=o.channel==="shopify"&&current?.detail?current.detail.packages.map(p=>({id:p.id,tracking:p.trackingNumber,carrier:p.carrier})):undefined;
   return <Dialog title={"Sipariş detayı · "+o.number} onClose={close} className="order-detail-dialog">
-    <div className="detail-banner"><ChannelName channel={o.channel}/><StatusTag status={o.status}/></div>
+    <div className="detail-banner"><ChannelName channel={o.channel}/><StatusTag status={o.status} label={o.cancellation?cancelledSaleLabel:undefined}/></div>
     <dl className="details">
       <dt>Sipariş numarası</dt><dd className="mono">{o.number}</dd>
       <dt>Kanal</dt><dd>{salesNames[o.channel]}</dd>
@@ -120,6 +125,17 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment}:{o:
       <dt>Sipariş tarihi</dt><dd>{dateTime(o.at,{dateStyle:"long",timeStyle:"short"})}</dd>
       {o.raw&&!direct&&<><dt>Kanalın bildirdiği durum</dt><dd>{o.raw}</dd></>}
     </dl>
+    {o.cancellation&&<section className="order-detail-section sale-cancelled" aria-labelledby="order-detail-cancelled" data-sale-cancelled="">
+      <h3 id="order-detail-cancelled">Satış iptal edildi</h3>
+      <dl className="details">
+        <dt>İptal zamanı</dt><dd>{dateTime(o.cancellation.at,{dateStyle:"long",timeStyle:"short"})}</dd>
+        <dt>İptal nedeni</dt><dd className="cancel-reason">{o.cancellation.reason}</dd>
+        <dt>Stok kararı</dt><dd>{o.cancellation.restock?"Ürünler stoğa geri eklendi":"Stoğa geri eklenmedi"}</dd>
+        <dt>Orijinal tutar</dt><dd>{money(o.cancellation.gross,o.currency)}</dd>
+      </dl>
+      <p className="detail-footnote">İptal edilen satış aktif ciroya, net kâra ve satılan adede dahil edilmez. Orijinal tarih, kalemler ve tutar tarihçe olarak korunur.</p>
+    </section>}
+    {cancel}
     {pending&&<p className="order-detail-status" role="status"><RefreshCw className="spin" size={15} aria-hidden="true"/>Kanal ayrıntıları yükleniyor…</p>}
     {failed&&<div className="inline-error order-detail-error" role="alert"><span>{current?.error}</span>
       <button className="text-btn" type="button" onClick={()=>{setFeed(null);setAttempt(n=>n+1);}}>Tekrar dene</button>
@@ -140,8 +156,9 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment}:{o:
 
     {fulfillment?.invoice}
 
-    <section className="order-detail-section" aria-labelledby="order-detail-packages"><h3 id="order-detail-packages">{detail.handover?"Teslimat":"Paketler ve kargo"}</h3>
-      {detail.handover?fulfillment?.replacesHandover?null:<div className="package-card"><div className="package-head"><strong>Elden teslim</strong><span className="status-tag s-delivered">{states.delivered}</span></div>
+    <section className="order-detail-section" aria-labelledby="order-detail-packages"><h3 id="order-detail-packages">{detail.handover||detail.cancelled?"Teslimat":"Paketler ve kargo"}</h3>
+      {detail.cancelled?<p className="detail-empty">Satış iptal edildi; teslimat ve gönderim işlemleri kapalı. Önceki kargo kayıtları aşağıda değiştirilemez olarak durur.</p>
+        :detail.handover?fulfillment?.replacesHandover?null:<div className="package-card"><div className="package-head"><strong>Elden teslim</strong><span className="status-tag s-delivered">{states.delivered}</span></div>
           <p className="detail-empty">Ürünler müşteriye elden teslim edildi; kargo kaydı yok.</p></div>
         :!detail.packagesShared?<p className="detail-empty">{pending?"Paket ve kargo bilgisi yükleniyor…":failed?"Paket ve kargo bilgisi şu an alınamadı.":"Kanal bu sipariş için paket veya kargo bilgisi paylaşmıyor."}</p>
         :!detail.packages.length?<p className="detail-empty">Kargo henüz oluşmadı. Paket hazırlandığında takip bilgisi burada görünür.</p>

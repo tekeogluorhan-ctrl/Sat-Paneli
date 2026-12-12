@@ -51,7 +51,12 @@ export type DirectCommand =
   /** Varsayılana dön (#102): yalnız bu kartın özel ayarını siler. */
   | {action:"reset-tolerance"; id:string; revision:string}
   /** Excel'den stok yükleme (#100): onaylanan planın en çok `importChunk` satırlık parçası. */
-  | {action:"import-stock"; rows:ImportRow[]};
+  | {action:"import-stock"; rows:ImportRow[]}
+  /**
+   * Satışı iptal et (#106): zorunlu neden ve kullanıcının açıkça seçtiği stok kararı (`restock`: true → bütün kalemler
+   * stoğa geri eklenir; false → stok değişmez). Satış başına tek iptal; aynı içerikli tekrar güncel sonucu döner.
+   */
+  | {action:"cancel-sale"; id:string; reason:string; restock:boolean};
 
 export type StoreStock = {quantity:number|null; linked:boolean};
 export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>};
@@ -75,22 +80,45 @@ export function netDirectSale(gross:number, vatBp:number|null):number|null {
   return Number((BigInt(gross)*BigInt(10_000)+divisor/BigInt(2))/divisor);
 }
 
+/** Doğrudan satış iptali (#106): neden, sunucu zamanı ve stok kararı. */
+export type DirectSaleCancellation = {reason:string; at:number; restock:boolean};
 /** Kayıtlı doğrudan satışın sipariş görünümü (#48'de direct-store.ts'ten ayrıldı; panel ve statik demo ortak). */
-export type DirectSaleRecord = {id:string; sourceChannel:SalesChannel; sourceAccount:string; currency:string; at:number; lines:DirectSaleLine[]};
+export type DirectSaleRecord = {id:string; sourceChannel:SalesChannel; sourceAccount:string; currency:string; at:number; lines:DirectSaleLine[];
+  cancellation?:DirectSaleCancellation|null};
+export const directSaleNumber = (id:string) => "DS-"+id.replaceAll("-","").slice(0,12).toUpperCase();
+/** İptal nedeni: boşluklar sadeleşir; 3–300 karakter, denetim karakteri yok. */
+export function checkCancelReason(raw:string):{value:string;error?:undefined}|{value?:undefined;error:string} {
+  const value=raw.normalize("NFC").replace(/\s+/g," ").trim();
+  if(value.length<3)return {error:"İptal nedenini yazın (en az 3 karakter)."};
+  if(value.length>300)return {error:"İptal nedeni en çok 300 karakter olabilir."};
+  return {value};
+}
+/**
+ * Sipariş görünümü. İptal edilen satış (#106) `cancelled` durumundadır ve pazaryeri iptal kuralıyla aynı biçimde aktif adet,
+ * satış, talep ve stok alanlarını sıfırlar; orijinal tarih, tutar (`amount`) ve kalemler `cancellation` içinde tarihçe olarak
+ * kalır. Böylece aktif ciro, KDV, maliyet, net kâr ve talep ölçümlerine sızmaz.
+ */
 export function directSaleOrder(sale:DirectSaleRecord):Shipment {
   const source={channel:sale.sourceChannel,account:sale.sourceAccount};
+  const cancelled=sale.cancellation??null;
   const lines=sale.lines.map(line=>{
     const gross=line.price*line.units;
-    return {
+    return cancelled ? {
+      id:line.productId,variant:line.productId,name:line.name,sku:line.sku,barcode:line.barcode,
+      ordered:0,units:0,stockUnits:0,shippedValue:0,unitCost:line.unitCost,sales:0,currency:sale.currency,
+    } : {
       id:line.productId,variant:line.productId,name:line.name,sku:line.sku,barcode:line.barcode,
       ordered:line.units,units:line.units,shippedValue:gross,unitCost:line.unitCost,
       sales:netDirectSale(gross,line.vatBp),currency:sale.currency,
     };
   });
+  const gross=sale.lines.reduce((sum,line)=>sum+line.price*line.units,0);
   return {
-    id:sale.id,number:"DS-"+sale.id.replaceAll("-","").slice(0,12).toUpperCase(),channel:"manual",
-    account:stockSourceName(source),stockSource:source,at:sale.at,status:"delivered",
-    currency:sale.currency,amount:lines.reduce((sum,line)=>sum+line.shippedValue,0)/100,
-    raw:"Elden teslim",title:lines[0].name,sku:lines[0].sku,lines,customerShipping:0,
+    id:sale.id,number:directSaleNumber(sale.id),channel:"manual",
+    account:stockSourceName(source),stockSource:source,at:sale.at,status:cancelled?"cancelled":"delivered",
+    currency:sale.currency,amount:gross/100,
+    raw:cancelled?"İptal edildi":"Elden teslim",title:lines[0].name,sku:lines[0].sku,lines,customerShipping:0,
+    ...(cancelled?{cancellation:{...cancelled,gross,lines:sale.lines.map(line=>({id:line.productId,name:line.name,sku:line.sku,
+      units:line.units,gross:line.price*line.units}))}}:{}),
   };
 }

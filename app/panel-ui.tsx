@@ -28,8 +28,8 @@ export function ChannelMark({channel,small=false}:{channel:SalesChannel;small?:b
 export function ChannelName({channel}:{channel:SalesChannel}) {
   return <span className="channel-name"><ChannelMark channel={channel} small/>{salesNames[channel]}</span>;
 }
-export function StatusTag({status}:{status:Status}) {
-  return <span className={"status-tag s-"+status}>{states[status]}</span>;
+export function StatusTag({status,label}:{status:Status;label?:string}) {
+  return <span className={"status-tag s-"+status}>{label??states[status]}</span>;
 }
 export function Select({value,onChange,label,children,channel}:{
   value:string;onChange:(v:string)=>void;label:string;children:ReactNode;channel?:SalesChannel;

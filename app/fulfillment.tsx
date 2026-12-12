@@ -86,7 +86,8 @@ function Dispatch({store, target, kind, pkg, record, subject}: {
 }
 
 /** Sipariş detayı → Fatura: numara ve PDF ayrı kaydedilir; PDF açılır ve değiştirilir. Kanalın fatura adresi ayrı bölümdedir. */
-export function InvoiceEditor({store, order, rows}: {store: FulfillmentStore; order: Order; rows: Order[]}) {
+/** `locked`: iptal edilen doğrudan satış (#106); kayıt ve PDF görünür, değişiklik formları gösterilmez (sunucu da reddeder). */
+export function InvoiceEditor({store, order, rows, locked = false}: {store: FulfillmentStore; order: Order; rows: Order[]; locked?: boolean}) {
   const id = useId();
   const target = fulfillmentTarget(order);
   const data = store.data;
@@ -134,26 +135,28 @@ export function InvoiceEditor({store, order, rows}: {store: FulfillmentStore; or
   return <section className="order-detail-section fulfillment" aria-labelledby={id} data-fulfillment="invoice">
     <h3 id={id}>Fatura {state !== "none" && <span className={"fulfill-tag " + (state === "complete" ? "ok" : "warn")}>{invoiceLabels[state]}</span>}</h3>
     {channelNumber && <p className="detail-empty">Kanalın bildirdiği fatura numarası: <strong className="mono">{channelNumber}</strong></p>}
+    {locked ? <p className="locked-note">Fatura numarası: <strong className="mono">{record?.number ?? "—"}</strong>
+      <small>Satış iptal edildi; fatura kaydı değiştirilemez.</small></p> :
     <form className="fulfill-form" onSubmit={e => void saveNumber(e)}>
       <label className="field">Fatura numarası
         <input value={value} maxLength={64} autoComplete="off" placeholder="Ör. ABC2026000000123"
           onChange={e => setDraft({revision, value: e.target.value})}/></label>
       <button className="btn subtle" type="submit" disabled={busy !== null || value.trim() === (record?.number ?? "")}>Numarayı kaydet</button>
-    </form>
+    </form>}
     <div className="fulfill-file">
       {record?.file
         ? <p><FileText size={15} aria-hidden="true"/> <strong>{record.file.name}</strong> · {fileSizeText(record.file.size)} · {stamp(record.file.uploadedAt)}
           {fileUrl && <> · <a className="tracking-link" href={fileUrl} target="_blank" rel="noopener noreferrer">PDF'yi aç<ExternalLink size={13} aria-hidden="true"/>
             <span className="sr-only"> (yeni sekmede açılır)</span></a></>}</p>
         : <p className="detail-empty">PDF yüklenmedi.</p>}
-      <label className={"btn subtle file-pick" + (busy ? " disabled" : "")}>
+      {!locked && <><label className={"btn subtle file-pick" + (busy ? " disabled" : "")}>
         <input type="file" accept="application/pdf,.pdf" disabled={busy !== null}
           onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; void upload(file); }}/>
         {busy === "file" ? "Yükleniyor…" : record?.file ? "PDF'yi değiştir" : "PDF yükle"}</label>
-      <small className="detail-empty">Yalnız PDF, en çok 5 MB.</small>
+      <small className="detail-empty">Yalnız PDF, en çok 5 MB.</small></>}
     </div>
     {message && <p className={message.error ? "inline-error" : "dispatch-note"} role={message.error ? "alert" : "status"}>{message.text}</p>}
-    <Dispatch store={store} target={target} kind="invoice" pkg={null} record={record} subject="fatura"/>
+    {!locked && <Dispatch store={store} target={target} kind="invoice" pkg={null} record={record} subject="fatura"/>}
     <p className="detail-footnote">Kaydet yalnız panelde saklar; pazaryerindeki sipariş durumu değişmez.
       {!store.client.persistent && " Demo: numara ve PDF yalnız bu sayfada geçicidir; dosya bir yere yüklenmez."}</p>
   </section>;
@@ -165,8 +168,8 @@ const shortId = (id: string) => {
   return plain.length > 40 ? "…" + plain.slice(-24) : plain;
 };
 
-function PackageForm({store, target, view, index, count, onDone}: {
-  store: FulfillmentStore; target: FulfillmentTarget; view: PackageView | null; index: number; count: number; onDone?: () => void;
+function PackageForm({store, target, view, index, count, onDone, locked = false}: {
+  store: FulfillmentStore; target: FulfillmentTarget; view: PackageView | null; index: number; count: number; onDone?: () => void; locked?: boolean;
 }) {
   const id = useId();
   const record = view?.record;
@@ -206,6 +209,9 @@ function PackageForm({store, target, view, index, count, onDone}: {
     {view?.source === "panel" && <p className="detail-empty">Panel içi paket</p>}
     {view?.detached && <p className="detached-note" role="note">Bu kayıt hiçbir kanal paketine bağlı değil ve listedeki paket durumlarını etkilemez.
       Takip numarası bir kanal paketine aitse onu ilgili pakete girin, sonra bu kaydı kaldırın.</p>}
+    {locked ? <p className="locked-note">{record ? deliveryNames[record.delivery] + (record.delivery === "cargo"
+      ? " · " + (record.carrier ?? "firma yok") + " · " + (record.tracking ?? "takip numarası yok") : "") : "Panel kaydı yok"}
+      <small>Satış iptal edildi; kargo kaydı değiştirilemez.</small></p> :
     <form className="fulfill-form package-form" onSubmit={save}>
       <fieldset className="delivery-choice"><legend>Gönderim türü</legend>
         {(["cargo", "handover"] as Delivery[]).map(d => <label key={d}><input type="radio" name={id + "-delivery"} value={d} checked={form.delivery === d}
@@ -224,9 +230,9 @@ function PackageForm({store, target, view, index, count, onDone}: {
           onClick={() => void run({action: "remove-package", ...target, id: view.id, revision: record.revision}, "Paket kaldırıldı.")}>Paketi kaldır</button>}
         {!view && onDone && <button className="text-btn" type="button" disabled={busy} onClick={onDone}>Vazgeç</button>}
       </div>
-    </form>
+    </form>}
     {message && <p className={message.error ? "inline-error" : "dispatch-note"} role={message.error ? "alert" : "status"}>{message.text}</p>}
-    {view && <Dispatch store={store} target={target} kind="tracking" pkg={view.id} record={record} subject={title}/>}
+    {view && !locked && <Dispatch store={store} target={target} kind="tracking" pkg={view.id} record={record} subject={title}/>}
   </li>;
 }
 
@@ -234,7 +240,8 @@ function PackageForm({store, target, view, index, count, onDone}: {
  * Sipariş detayı → Paketler ve kargo (panel kaydı). Kanal paketleri varsa her pakete ayrı firma ve takip numarası; yoksa
  * panel içi paket eklenebilir. Doğrudan satışta kargo, yalnız kullanıcı kargolu paket eklerse beklenir.
  */
-export function ShippingEditor({store, order, rows, live}: {store: FulfillmentStore; order: Order; rows: Order[]; live?: ChannelPackage[]}) {
+export function ShippingEditor({store, order, rows, live, locked = false}: {store: FulfillmentStore; order: Order; rows: Order[]; live?: ChannelPackage[];
+  locked?: boolean}) {
   const id = useId();
   const [adding, setAdding] = useState(false);
   if (!store.data) return <div className="fulfill-shipping"><h4 className="detail-subhead" id={id}>Panel kargo kaydı</h4>
@@ -246,15 +253,15 @@ export function ShippingEditor({store, order, rows, live}: {store: FulfillmentSt
   return <div className="fulfill-shipping" data-fulfillment="shipping" aria-labelledby={id} role="group">
     <h4 className="detail-subhead" id={id}>Panel kargo kaydı
       <small className="detail-scope">{channelPackages ? countText(channelCount) + " kanal paketi" : manual ? "Doğrudan satış" : "Kanal paketi yok"}</small></h4>
-    {!channelPackages && !views.length && <p className="detail-empty">{manual
+    {!channelPackages && !views.length && <p className="detail-empty">{locked ? "Kargo kaydı yok." : manual
       ? "Elden teslim. Kargoyla gönderdiyseniz kargolu paket ekleyin; takip numarası yalnız o zaman beklenir."
       : "Kanal bu sipariş için ayrı paket vermiyor. Kargo bilgisini panel içi paket olarak ekleyin."}</p>}
     {(views.length > 0 || adding) && <ol className="package-list">
-      {views.map((view, i) => <PackageForm key={view.id} store={store} target={target} view={view} index={i}
+      {views.map((view, i) => <PackageForm key={view.id} store={store} target={target} view={view} index={i} locked={locked}
         count={channelPackages ? channelCount : views.length}/>)}
       {adding && <PackageForm store={store} target={target} view={null} index={views.length} count={views.length + 1} onDone={() => setAdding(false)}/>}
     </ol>}
-    {!channelPackages && !adding && <button className="btn subtle add-package" type="button" onClick={() => setAdding(true)}>
+    {!channelPackages && !adding && !locked && <button className="btn subtle add-package" type="button" onClick={() => setAdding(true)}>
       <Plus size={15} aria-hidden="true"/> {manual && !views.length ? "Kargolu gönderim ekle" : "Panel paketi ekle"}</button>}
     <p className="detail-footnote">Takip numarası kaydetmek pazaryeri sipariş durumunu değiştirmez. Sonraki kanal aktarımı elle girilen bilgiyi ezmez.
       {!store.client.persistent && " Demo: değişiklikler yalnız bu sayfada geçicidir."}</p>

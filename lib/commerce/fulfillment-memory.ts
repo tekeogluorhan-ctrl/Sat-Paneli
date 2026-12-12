@@ -21,7 +21,10 @@ export type MemoryFulfillmentOptions = {
   /** Bellekteki PDF için tarayıcı adresi (`URL.createObjectURL`); testte taklit edilebilir. */
   objectUrl?: (blob: Blob) => string;
   revokeUrl?: (url: string) => void;
+  /** İptal edilen doğrudan satış (#106): kayıtlar okunur, yazma reddedilir (üretimdeki koşullu yazmayla aynı). */
+  locked?: (target: FulfillmentTarget) => boolean;
 };
+const lockedMessage = "Satış iptal edildi; fatura ve kargo kayıtları değiştirilemez. PDF ve önceki kayıtlar açılabilir.";
 
 export function createMemoryFulfillment(options: MemoryFulfillmentOptions) {
   const now = options.now ?? Date.now, newId = options.newId ?? (() => crypto.randomUUID());
@@ -55,8 +58,10 @@ export function createMemoryFulfillment(options: MemoryFulfillmentOptions) {
   };
   const target = (c: FulfillmentTarget): FulfillmentTarget => ({channel: c.channel, account: c.account, order: c.order});
 
+  const assertOpen = (t: FulfillmentTarget) => { if (options.locked?.(t)) throw new Refusal(lockedMessage, 409); };
   function apply(c: FulfillmentCommand): Partial<Body> {
     const t = target(c);
+    if (c.action !== "request-dispatch") { requireOrder(t); assertOpen(t); }
     if (c.action === "set-invoice-number") {
       const checked = checkInvoiceNumber(c.number);
       if (checked.error !== undefined) throw new Refusal(checked.error, 400);
@@ -123,6 +128,7 @@ export function createMemoryFulfillment(options: MemoryFulfillmentOptions) {
         if (problem) throw new Refusal(problem, file.size > 5 * 1024 * 1024 ? 413 : 400);
         const key = target(t);
         requireOrder(key);
+        assertOpen(key);
         const record = state.invoices.find(r => sameTarget(r, key));
         if ((record?.revision ?? null) !== revision) throw new Refusal(conflictMessage, 409);
         const url = objectUrl(new Blob([bytes], {type: "application/pdf"})), previous = files.get(fileKey(key));
