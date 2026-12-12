@@ -23,7 +23,10 @@ const shopifyOrder=(id,name,fulfillments)=>({id,name,createdAt:new Date(Date.now
 const shopifyFixture={
   orders:[shopifyOrder("gid://shopify/Order/501","#501",[{id:"gid://shopify/Fulfillment/5011",trackingInfo:[{company:"UPS",number:"1Z5011"}]},
     {id:"gid://shopify/Fulfillment/5012",trackingInfo:[]}]),
-    shopifyOrder("gid://shopify/Order/502","#502",[{id:"gid://shopify/Fulfillment/5021",trackingInfo:[]}])],
+    shopifyOrder("gid://shopify/Order/502","#502",[{id:"gid://shopify/Fulfillment/5021",trackingInfo:[]}]),
+    // Altı gönderi: aktarım ilk beşini saklar ve fazlasını işaretler.
+    shopifyOrder("gid://shopify/Order/503","#503",Array.from({length:6},(_,i)=>({id:"gid://shopify/Fulfillment/503"+i,
+      trackingInfo:i<5?[{company:"UPS",number:"1Z503"+i}]:[]})))],
   // Canlı ayrıntı 501 için üçüncü bir gönderi de bilir (aktarım sonrası oluşmuş).
   detail:{"gid://shopify/Order/501":["gid://shopify/Fulfillment/5011","gid://shopify/Fulfillment/5012","gid://shopify/Fulfillment/5013"],
     "gid://shopify/Order/502":["gid://shopify/Fulfillment/5021"]},
@@ -1098,8 +1101,10 @@ try {
     const ffUser="fulfillment-qa", ffRival="fulfillment-rival";
     const ff=(user,payload,requestOrigin)=>api(user,payload,requestOrigin,"fulfillment");
     const headersFor=user=>user?{"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"}:{};
-    // Gerçek, açılabilir PDF (nesne konumları ve startxref hesaplanır).
+    // Gerçek, açılabilir PDF (nesne konumları ve startxref hesaplanır). İçerik akışı ASCII işaret taşır (PDF dizesi Latin-1
+    // dışı karakteri doğrudan taşımaz); doğrulama geri okunan baytların yüklenenle aynı olmasıdır.
     const pdfBytes=text=>{
+      assert.match(text,/^[\x20-\x7e]*$/,"PDF işareti ASCII olmalı");
       const stream="BT /F1 18 Tf 72 770 Td ("+text+") Tj ET";
       const objs=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
@@ -1118,7 +1123,8 @@ try {
     };
     const openPdf=async (user,target)=>{
       const res=await mf.dispatchFetch(origin+"/api/fulfillment/file?"+new URLSearchParams(target),{headers:headersFor(user)});
-      return {status:res.status,type:res.headers.get("content-type"),cache:res.headers.get("cache-control"),text:Buffer.from(await res.arrayBuffer()).toString()};
+      const bytes=Buffer.from(await res.arrayBuffer());
+      return {status:res.status,type:res.headers.get("content-type"),cache:res.headers.get("cache-control"),bytes,text:bytes.toString("latin1")};
     };
     const r2Keys=async ()=>(await (await mf.getR2Bucket("BUCKET")).list()).objects.map(o=>o.key).sort();
     // İki mağaza, aynı sipariş numarası; 4301'de iki paket.
@@ -1150,6 +1156,7 @@ try {
     assert.equal(JSON.stringify(uploaded.result).includes("invoices/"),false,"depo anahtarı yanıtta yok");
     const opened=await openPdf(ffUser,A);
     assert.deepEqual([opened.status,opened.type,opened.cache],[200,"application/pdf","private, no-store"]);
+    assert.ok(opened.bytes.equals(pdfBytes("ilk belge")),"geri okunan baytlar yüklenenle aynı");
     assert.match(opened.text,/ilk belge/);
     // Yetkisiz erişim: başka kullanıcı, aynı numaralı başka mağaza, oturumsuz.
     assert.equal((await openPdf(ffRival,A)).status,404);
@@ -1175,7 +1182,7 @@ try {
     }
     const afterCut=(await ff(ffUser)).result.invoices.find(r=>r.account==="4301");
     assert.deepEqual([afterCut.revision,afterCut.file.size],[current.revision,good.length],"kayıt revizyonu ve dosya korunur");
-    assert.match((await openPdf(ffUser,A)).text,/ikinci belge/,"önceki belge açılır");
+    assert.ok((await openPdf(ffUser,A)).bytes.equals(good),"önceki belge bayt bayt aynı açılır");
     assert.deepEqual(await r2Keys(),keysNow,"kesik dosya depoya yazılmaz");
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM invoice_file_cleanup").first()).n,0);
     // Paketler: iki kanal paketi ayrı takip; başka mağazanın paketi bağlanmaz; kanal paketi varken panel paketi yok.
@@ -1228,6 +1235,9 @@ try {
     const shopStore=(await links(ffUser)).result.channels.find(c=>c.channel==="shopify");
     assert.deepEqual(shopStore.orders.find(o=>o.number==="#501").shipments,
       [{id:"gid://shopify/Fulfillment/5011",trackingNumber:"1Z5011",carrier:"UPS"},{id:"gid://shopify/Fulfillment/5012"}],"aktarım gönderileri taşır");
+    const six=shopStore.orders.find(o=>o.number==="#503");
+    assert.deepEqual([six.shipments.length,six.shipmentsMore,shopStore.orders.find(o=>o.number==="#501").shipmentsMore],[5,true,undefined],
+      "altıncı gönderi aktarımda işaretlenir");
     const S={channel:"shopify",account:"ff-shop.myshopify.com",order:"gid://shopify/Order/501"};
     const detailsBefore=shopifyDetailRequests.length;
     const s1=await pkg(S,"ch:gid://shopify/Fulfillment/5011",null,"cargo","UPS","1Z5011B");
@@ -1278,9 +1288,13 @@ try {
     const mp=manualPkg.result.packages.find(p=>p.channel==="manual");
     assert.match(mp.id,/^pn:/);
     assert.equal((await ask(M,"tracking",mp.id,mp.revision)).status,422);
-    const manualPdf=await upload(ffUser,M,null,pdfBytes("elden satış"));
-    assert.equal(manualPdf.status,200);
-    assert.match((await openPdf(ffUser,M)).text,/elden satış/);
+    const manualBytes=pdfBytes("elden satis DS-1");
+    const manualPdf=await upload(ffUser,M,null,manualBytes);
+    assert.equal(manualPdf.status,200,JSON.stringify(manualPdf.result));
+    const manualOpened=await openPdf(ffUser,M);
+    assert.equal(manualOpened.status,200);
+    assert.ok(manualOpened.bytes.equals(manualBytes),"doğrudan satış PDF'i bayt bayt aynı açılır");
+    assert.match(manualOpened.text,/elden satis DS-1/);
     assert.equal((await openPdf(ffRival,M)).status,404);
     assert.equal((await ff(ffUser,{action:"remove-package",...M,id:mp.id,revision:mp.revision})).status,200);
   }

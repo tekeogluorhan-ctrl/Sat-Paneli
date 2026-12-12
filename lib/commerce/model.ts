@@ -29,6 +29,8 @@ export type Order = {
    * takip numarası/firması. Paket düzeyindeki kanallarda satırın kendisi pakettir; bu alan kullanılmaz.
    */
   shipments?: {id: string; trackingNumber?: string; carrier?: string}[];
+  /** Kanal `shipments` dışında başka gönderi de bildirdi (Shopify'da 5'ten fazla); takip durumu aktarımdan kesinleşmez. */
+  shipmentsMore?: boolean;
 };
 export type ProductCategory = {id:string; name:string};
 export type Product = {

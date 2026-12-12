@@ -45,6 +45,7 @@ export function FulfillmentMarks({row, rows, data}: {row: Order; rows: Order[]; 
   if (invoice !== "none" && invoice !== "complete") tags.push({text: invoiceLabels[invoice], kind: "warn"});
   if (tracking === "missing") tags.push({text: trackingLabels.missing, kind: "warn"});
   if (tracking === "handover") tags.push({text: trackingLabels.handover, kind: "info"});
+  if (tracking === "unverified") tags.push({text: trackingLabels.unverified, kind: "warn"});
   if (!tags.length) return null;
   return <span className="fulfill-tags">{tags.map(t => <span key={t.text} className={"fulfill-tag " + t.kind}>{t.text}</span>)}</span>;
 }

@@ -86,7 +86,7 @@ export type ChannelPackage = {id: string; tracking: string | null; carrier: stri
  * Bir satırın kanal paketleri. Paket düzeyindeki kanallarda satırın kendisi; Shopify'da aktarımdaki gönderiler
  * (`Order.shipments`, gerçek fulfillment kimlikleri). Paket yoksa boş.
  */
-export function rowChannelPackages(row: Pick<Order, "channel" | "id" | "trackingNumber" | "shipments">): ChannelPackage[] {
+export function rowChannelPackages(row: Pick<Order, "channel" | "id" | "trackingNumber" | "shipments" | "shipmentsMore">): ChannelPackage[] {
   const pid = channelPackageId(row);
   if (pid) return [{id: pid, tracking: row.trackingNumber ?? null, carrier: null}];
   if (row.channel === "shopify") return (row.shipments ?? []).map(s => ({id: s.id, tracking: s.trackingNumber ?? null, carrier: s.carrier ?? null}));
@@ -202,29 +202,35 @@ export function invoiceState(rows: Pick<Order, "channel" | "account" | "id" | "n
   return number && file ? "complete" : number ? "no-file" : file ? "no-number" : "missing";
 }
 
-export type TrackingState = "ok" | "missing" | "handover" | "none";
+/** `unverified`: aktarım siparişin bütün gönderilerini taşımıyor (Shopify'da ilk 5); bilinenler takipli olsa da tamam sayılmaz. */
+export type TrackingState = "ok" | "missing" | "handover" | "unverified" | "none";
 export const trackingLabels: Record<Exclude<TrackingState, "none">, string> = {
-  ok: "Takip var", missing: "Takip eksik", handover: "Elden teslim",
+  ok: "Takip var", missing: "Takip eksik", handover: "Elden teslim", unverified: "Takip kısmen doğrulandı",
 };
 /** Bir paketin durumu: elden teslimde takip aranmaz; panel kaydı yoksa kanalın doğrulanmış takip numarası geçerlidir. */
 export function packageState(record: Pick<PackageRecord, "delivery" | "tracking"> | undefined, channelTracking?: string | null): TrackingState {
   if (record?.delivery === "handover") return "handover";
   return record?.tracking || channelTracking ? "ok" : "missing";
 }
-type TrackRow = Pick<Order, "channel" | "account" | "id" | "number" | "status" | "trackingNumber" | "shipments">;
+type TrackRow = Pick<Order, "channel" | "account" | "id" | "number" | "status" | "trackingNumber" | "shipments" | "shipmentsMore">;
 /**
  * Liste satırının takip durumu. Satır kanal paketi taşıyorsa (paket düzeyindeki kanallarda satırın kendisi, Shopify'da
  * aktarımdaki gönderiler) yalnız bu paketlerin kaydı ve kanalın doğrulanmış takip numarası değerlendirilir; aynı siparişin
  * başka paketi veya hiçbir kanal paketine bağlanmamış panel kaydı bu satırı tamamlamaz. Kanal paketi olmayan satırda
  * (paketsiz sipariş, doğrudan satış) panel paketleri birlikte değerlendirilir: doğrudan satışta panel paketi yoksa elden
- * teslimdir; kargo yalnız kullanıcı kargolu paket eklediyse beklenir.
+ * teslimdir; kargo yalnız kullanıcı kargolu paket eklediyse beklenir. Shopify aktarımı ilk 5 gönderiyi taşır; daha fazlası
+ * varsa (`shipmentsMore`) bilinenlerde eksik yoksa durum `unverified` olur (detaydaki canlı ayrıntı bütün gönderileri gösterir).
  */
 export function rowTracking(row: TrackRow, data: FulfillmentData): TrackingState {
   if (row.status === "cancelled") return "none";
   const target = fulfillmentTarget(row), channel = rowChannelPackages(row);
   const combine = (states: TrackingState[]) =>
     states.includes("missing") ? "missing" : states.every(s => s === "handover") ? "handover" : "ok";
-  if (channel.length) return combine(channel.map(p => packageState(packageRecord(data, target, channelPackageRef(p.id)), p.tracking)));
+  if (channel.length) {
+    const state = combine(channel.map(p => packageState(packageRecord(data, target, channelPackageRef(p.id)), p.tracking)));
+    // Aktarımda olmayan gönderilerin durumu bilinmez: bilinenlerde eksik yoksa liste tamam izlenimi vermez.
+    return row.shipmentsMore && state !== "missing" ? "unverified" : state;
+  }
   const panel = packagesFor(data, target).filter(r => r.source === "panel");
   if (!panel.length) return row.channel === "manual" ? "handover" : row.trackingNumber ? "ok" : "missing";
   return combine(panel.map(r => packageState(r)));
@@ -241,8 +247,12 @@ export type PackageView = {
 };
 export function orderPackages(rows: Pick<Order, "channel" | "account" | "id" | "number" | "trackingNumber" | "shipments">[], data: FulfillmentData,
   live: ChannelPackage[] = []): PackageView[] {
-  const target = fulfillmentTarget(rows[0]), seen = new Set<string>();
-  const channel = [...rows.flatMap(rowChannelPackages), ...live].filter(p => !seen.has(p.id) && !!seen.add(p.id));
+  const target = fulfillmentTarget(rows[0]), merged = new Map<string, ChannelPackage>();
+  for (const p of rows.flatMap(rowChannelPackages)) if (!merged.has(p.id)) merged.set(p.id, p);
+  // Aynı kimlikte canlı kanal ayrıntısı esastır (sonradan eklenen veya değişen takip numarası ve firma); sıra korunur.
+  // Panel kaydı (`record`) ayrı tutulur ve değişmez.
+  for (const p of live) merged.set(p.id, p);
+  const channel = [...merged.values()];
   const views: PackageView[] = channel.map(p => {
     const id = channelPackageRef(p.id), record = packageRecord(data, target, id);
     return {id, source: "channel", channelId: p.id, channelTracking: p.tracking, channelCarrier: p.carrier, record,

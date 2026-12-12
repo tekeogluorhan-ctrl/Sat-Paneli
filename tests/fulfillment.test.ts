@@ -135,6 +135,37 @@ test("#104 inceleme 4897655026: Shopify gönderileri ayrı kanal paketi; kanalı
   ["gid://shopify/Fulfillment/71", "gid://shopify/Fulfillment/72", "gid://shopify/Fulfillment/73"]);
 });
 
+test("#104 inceleme 4897700342: aynı Shopify gönderisinde canlı takip esas; sonradan eklenen ve değişen takip; panel kaydı korunur", () => {
+  const id = "gid://shopify/Fulfillment/81";
+  const shop = order({channel: "shopify", id: "gid://shopify/Order/8", number: "#1008", shipments: [{id, trackingNumber: "OLD-1", carrier: "Aras Kargo"}]});
+  const t = fulfillmentTarget(shop);
+  const changed = orderPackages([shop], emptyFulfillment, [{id, tracking: "NEW-1", carrier: "UPS"}]);
+  assert.deepEqual(changed.map(v => [v.id, v.channelTracking, v.channelCarrier, v.state]), [["ch:" + id, "NEW-1", "UPS", "ok"]], "değişen takip");
+  const empty = order({...shop, shipments: [{id}]});
+  assert.equal(orderPackages([empty], emptyFulfillment)[0].state, "missing");
+  assert.deepEqual(orderPackages([empty], emptyFulfillment, [{id, tracking: "ADDED-1", carrier: "PTT"}]).map(v => [v.channelTracking, v.state]),
+    [["ADDED-1", "ok"]], "sonradan eklenen takip eksik sayılmaz");
+  const manual: FulfillmentData = {...emptyFulfillment, packages: [{...t, id: "ch:" + id, source: "channel", delivery: "cargo", carrier: "MNG Kargo",
+    tracking: "PANEL-1", revision: "r", updatedAt: 1}]};
+  const kept = orderPackages([shop], manual, [{id, tracking: "NEW-1", carrier: "UPS"}])[0];
+  assert.deepEqual([kept.record?.tracking, kept.record?.carrier, kept.channelTracking], ["PANEL-1", "MNG Kargo", "NEW-1"], "elle girilen kayıt değişmez");
+});
+
+test("#104 inceleme 4897700344: ilk beşi takipli, altıncısı takipsiz Shopify siparişi listede tamam görünmez", () => {
+  const five = Array.from({length: 5}, (_, i) => ({id: "gid://shopify/Fulfillment/9" + i, trackingNumber: "TRK9" + i}));
+  const rows = Array.from({length: 6}, (_, i) => ({id: "gid://shopify/Fulfillment/9" + i, trackingInfo: i < 5 ? [{company: "UPS", number: "TRK9" + i}] : []}));
+  const stored = shopShipments(rows)!;
+  assert.equal(stored.length, 5, "aktarım ilk beşi saklar");
+  const shop = order({channel: "shopify", id: "gid://shopify/Order/9", number: "#1009", shipments: stored, shipmentsMore: true});
+  assert.equal(rowTracking(shop, emptyFulfillment), "unverified", "altıncı gönderi bilinmeden tamam sayılmaz");
+  assert.equal(rowTracking({...shop, shipments: [...five.slice(0, 4), {id: "gid://shopify/Fulfillment/94"}]}, emptyFulfillment), "missing",
+    "bilinen gönderide eksik varsa eksik");
+  assert.equal(rowTracking({...shop, shipmentsMore: undefined}, emptyFulfillment), "ok");
+  // Detay canlı ayrıntıyla altıncıyı da gösterir: altıncı eksik.
+  const live = [...rows.map(r => ({id: r.id, tracking: r.trackingInfo[0]?.number ?? null, carrier: null}))];
+  assert.deepEqual(orderPackages([shop], emptyFulfillment, live).map(v => v.state), ["ok", "ok", "ok", "ok", "ok", "missing"]);
+});
+
 test("#104 inceleme 4897655030: paketsiz sipariş → panel takibi → kanal paketi gelir; panel kaydı görünür kalır, pakete bağlanmaz", () => {
   for (const channel of ["n11", "hepsiburada"] as const) {
     const before = order({channel, id: channel === "n11" ? "direct:N-9" : JSON.stringify(["H-9", "", "TRY"]), number: channel === "n11" ? "N-9" : "H-9"});
