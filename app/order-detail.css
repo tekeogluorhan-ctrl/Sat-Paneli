@@ -95,6 +95,10 @@
 .cancel-stock input{margin-top:3px}
 .cancel-stock span{display:grid;gap:2px;font-size:.86rem}
 .cancel-stock small{color:var(--muted)}
+.cancel-sync-list{list-style:none;margin:6px 0;padding:0;display:grid;gap:6px}
+.cancel-sync-list li{display:grid;gap:2px;padding:8px 10px;border:1px solid #e4e0f0;border-radius:8px;font-size:.86rem;overflow-wrap:anywhere}
+.cancel-sync-list li[data-state="failed"]{border-color:#efc4c4;background:#fff7f7}
+.cancel-sync-list li[data-state="done"]{border-color:#cfe8d8;background:#f5fbf7}
 .locked-note{margin:6px 0;font-size:.86rem;display:grid;gap:2px;overflow-wrap:anywhere}
 .locked-note small{color:var(--muted)}
 

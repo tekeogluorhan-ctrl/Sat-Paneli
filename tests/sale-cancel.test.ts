@@ -10,6 +10,9 @@ import { counted } from "../lib/commerce/model";
 import { summaryOrderDetail } from "../lib/commerce/order-detail";
 import { directOrderProfit, initialOrderProfit } from "../lib/commerce/order-profit";
 import { panelReportInput, salesLineReport } from "../lib/commerce/sales-lines";
+import { cancelSyncView } from "../lib/commerce/cancel-sync";
+import type { Connected } from "../lib/commerce/model";
+import type { StockSyncStatus } from "../lib/commerce/stock-sync-model";
 
 const start = Date.UTC(2026, 11, 4, 12, 0);
 const today = istanbulDate(start);
@@ -201,3 +204,52 @@ test("#106 iptal edilen satışta fatura ve kargo kilitli; PDF ve kayıtlar okun
   assert.deepEqual([kept.number, kept.file?.name, kept.revision, data.packages!.find(r => r.order === sale)!.tracking],
     ["F-106", "fatura.pdf", inv.revision, "PTT106106"]);
 });
+
+test("#106 inceleme 4898082476: iptal sonrası eşitleme yerel iptalden ayrı; önceki ve başka mağaza çalışması sayılmaz", () => {
+  const at = start + 1_000;
+  const order = directSaleOrder(record({reason: "İade", at, restock: true}));
+  const shop = (channel: Connected["channel"], label: string, sku: string) => ({channel, label, products: [{sku}]}) as unknown as Connected;
+  const shops = [shop("trendyol", "A", "KP-1"), shop("hepsiburada", "B", "KP-1"), shop("n11", "C", "BASKA")];
+  const status = (stores: StockSyncStatus["stores"], running = false): StockSyncStatus => ({running, finishedAt: at, stores});
+  assert.deepEqual(cancelSyncView(directSaleOrder(record({reason: "İade", at, restock: false})), shops, null), {kind: "not-needed"});
+  assert.deepEqual(cancelSyncView(order, [shop("n11", "C", "BASKA")], null), {kind: "no-stores"});
+  // İptalden önceki "matched" ve ilgisiz mağazanın sonucu bu iptalin başarısı sayılmaz.
+  const before = cancelSyncView(order, shops, status([
+    {channel: "trendyol", account: "A", state: "matched", detail: "eski", updatedAt: at - 1},
+    {channel: "n11", account: "C", state: "matched", detail: "başka", updatedAt: at + 5}]));
+  assert.ok(before.kind === "stores");
+  assert.deepEqual(before.stores.map(s => [s.account, s.state]), [["A", "not-run"], ["B", "not-run"]]);
+  assert.deepEqual([before.complete, before.retry], [false, true]);
+  // Bu iptalden sonra: biri başarısız, biri eşitlendi → yeniden deneme yolu açık.
+  const failed = cancelSyncView(order, shops, status([
+    {channel: "trendyol", account: "A", state: "error", detail: "Mağaza erişimi reddetti.", updatedAt: at + 5},
+    {channel: "hepsiburada", account: "B", state: "matched", detail: "1 ilan eşleşiyor.", updatedAt: at + 5}]));
+  assert.ok(failed.kind === "stores");
+  assert.deepEqual(failed.stores.map(s => [s.state, s.detail]), [["failed", "Mağaza erişimi reddetti."], ["done", "1 ilan eşleşiyor."]]);
+  assert.deepEqual([failed.complete, failed.retry], [false, true]);
+  const running = cancelSyncView(order, shops, status([], true));
+  assert.ok(running.kind === "stores" && !running.retry, "eşitleme sürerken yeniden deneme düğmesi yok");
+  const done = cancelSyncView(order, shops, status([
+    {channel: "trendyol", account: "A", state: "matched", detail: "", updatedAt: at + 9},
+    {channel: "hepsiburada", account: "B", state: "matched", detail: "", updatedAt: at + 9}]));
+  assert.ok(done.kind === "stores" && done.complete && !done.retry);
+});
+
+test("#106 inceleme: demoda mağaza kaynaklı satış iptali sonrası eşitleme durumu bu iptalden sonra güncellenir; yeniden deneme adedi artırmaz", async () => {
+  const backend = open();
+  const channels = (await backend.client.channels.list()).body.channels!;
+  const listing = channels.find(c => c.channel === "trendyol")!.products.find(p => p.sku === "EV-405" && p.currency === "TRY")!;
+  await backend.client.direct.save({action: "sell", id: uuid(40), source: {channel: "trendyol", account: demoAccounts.trendyol},
+    currency: "TRY", date: today, lines: [{productId: listing.id, units: 1, price: 46500, vatBp: 2000, unitCost: 22000}]});
+  const back = await cancel(backend, uuid(40), true);
+  const order = back.body.panel!.orders.find(o => o.id === uuid(40))!;
+  const ev = () => backend.client.direct.read().then(r => r.body.panel!.products.find(p => p.sku === "EV-405")!.quantity);
+  const qty = await ev();
+  const view = cancelSyncView(order, (await backend.client.channels.list()).body.channels!, (await backend.client.stockSync.read(new AbortController().signal)).body);
+  assert.ok(view.kind === "stores" && view.stores.length >= 1 && view.stores.every(s => s.state !== "not-run"), JSON.stringify(view));
+  await backend.client.stockSync.run();
+  await backend.client.stockSync.run();
+  assert.equal(await ev(), qty, "yeniden deneme adedi ikinci kez eklemez");
+  assert.equal((await backend.client.direct.read()).body.panel!.orders.find(o => o.id === uuid(40))!.status, "cancelled");
+});
+

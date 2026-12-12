@@ -744,6 +744,12 @@ async function run(label, options) {
     log(squash(await fpDialog.locator(".detail-lines td[data-head='Adet']").first().textContent()) === "1"
       && /₺624,00/.test(await text(fpDialog.locator(".detail-lines"))),
       tag + "#106 detay: orijinal kalem ve tutar tarihçede");
+    const sync = fpDialog.locator("[data-cancel-sync]");
+    await sync.locator("li").first().waitFor();
+    const syncText = await text(sync);
+    log(/Yerel iptal kaydedildi ve kalıcıdır/.test(syncText) && !/henüz çalışmadı|başarısız/.test(syncText)
+      && await sync.getByRole("link", {name: "Bağlantılar'da eşitleme durumu"}).count() === 1,
+      tag + "#106 mağaza eşitlemesi yerel iptalden ayrı ve bu iptalden sonraki durumla: " + syncText.slice(0, 160));
     log(await fp.evaluate(() => { const d = document.querySelector("dialog[open]"); return d ? d.scrollWidth - d.clientWidth : 0; }) <= 0,
       tag + "#106 detay yatay taşmadan okunur");
     await fp.screenshot({path: path.join(shotDir, label + "-satis-iptali.png")});

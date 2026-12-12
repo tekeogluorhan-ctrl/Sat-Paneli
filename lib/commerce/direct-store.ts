@@ -1,9 +1,9 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { channels, directProducts, directSaleCancellations, directSales, marketChecks, priceTolerances } from "@/db/schema";
 import {
   checkCancelReason, directAccount, directSaleOrder, maxDirectStock,
-  type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
+  type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine, type DirectSaleRecord,
 } from "./direct-sale";
 import { dateFloor, istanbulDate } from "./management";
 import { recordKey, type Channel, type Product, type Snapshot } from "./model";
@@ -11,10 +11,12 @@ import { physicalStock, sharedStock } from "./physical-stock";
 import { PanelError } from "./provider-http";
 import { importMessages, type ImportResult, type ImportRow } from "./stock-import";
 
+/**
+ * Doğrudan satış paneli. Fiziki stok, mağaza stoğu, satışlar ve iptaller tek SQL deyiminden okunur (#106 inceleme
+ * 4898082474): yanıt tek bir veritabanı durumunu gösterir; eşzamanlı iptal "iptal + eski adet" gibi karışık sonuç üretmez.
+ */
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
-  const db=getDb();
-  const [inventory,sales]=await Promise.all([
-    db.get<{products:string;stores:string}>(sql`
+  const inventory=await getDb().get<{products:string;stores:string;sales:string}>(sql`
       WITH ${sharedStock(owner)}
       SELECT (
         SELECT json_group_array(json_object(
@@ -29,18 +31,23 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
         SELECT json_group_array(json_object(
           'channel',channel,'account',account,'id',id,'quantity',available,'linked',physical_id IS NOT NULL
         )) FROM store_stock
-      ) AS stores
-    `),
-    db.select({sale:directSales,cancellation:directSaleCancellations}).from(directSales)
-      .leftJoin(directSaleCancellations,and(eq(directSaleCancellations.owner,directSales.owner),eq(directSaleCancellations.saleId,directSales.id)))
-      .where(eq(directSales.owner,owner)).orderBy(desc(directSales.at),desc(directSales.id)).all()
-      .then(rows=>rows.map(({sale,cancellation})=>({...sale,cancellation:cancellation
-        ?{reason:cancellation.reason,at:cancellation.cancelledAt,restock:cancellation.restock}:null}))),
-  ]);
+      ) AS stores, (
+        SELECT json_group_array(json(sale)) FROM (
+          SELECT json_object('id',d.id,'sourceChannel',d.source_channel,'sourceAccount',d.source_account,'currency',d.currency,
+            'at',d.sold_at,'lines',json(d.lines),'cancellation',json(CASE WHEN c.sale_id IS NULL THEN NULL
+              ELSE json_object('reason',c.reason,'at',c.cancelled_at,'restock',json(CASE WHEN c.restock THEN 'true' ELSE 'false' END)) END)
+          ) AS sale
+          FROM direct_sales AS d
+          LEFT JOIN direct_sale_cancellations AS c ON c.owner=d.owner AND c.sale_id=d.id
+          WHERE d.owner=${owner} ORDER BY d.sold_at DESC, d.id DESC
+        )
+      ) AS sales
+    `);
   const products=JSON.parse(inventory?.products??"[]") as Omit<DirectProduct,"channel"|"account"|"currency">[];
   const stores=JSON.parse(inventory?.stores??"[]") as {
     channel:Channel; account:string; id:string; quantity:number|null; linked:0|1;
   }[];
+  const sales=JSON.parse(inventory?.sales??"[]") as DirectSaleRecord[];
   const used=new Map<string,number>();
   for(const sale of sales){
     // Stoğa dönüşlü iptal (#106) mağaza düşümünü de geri alır.

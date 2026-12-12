@@ -8,6 +8,8 @@ const paths=(await readdir(root,{recursive:true})).filter(p=>p.endsWith(".js")&&
 const panelOwnerEmail="panel-owner@example.test";
 const shopFixtures=new Map([["4101",{quantity:8,orders:[]}],["4102",{quantity:7,orders:[]}]]);
 const stockWrites=[], stockBatches=new Map();
+// #106 inceleme: mağaza stok yazmasını reddeden geçici hata (HTTP durumu; 0 = kapalı).
+let stockWriteFailure=0;
 const orderDetailRequests=[];
 const marketRequests=[];
 const serpApiKey="serpapi-test-key";
@@ -94,6 +96,7 @@ const mf = new Miniflare({
       title:"Ortak ürün",variants:[{variantId:"shared-listing",barcode:"qa-barcode",stockCode:"SHARED-QA",stock:{quantity:shop.quantity},price:{salePrice:100}}],
     }]});
     if(url.pathname.endsWith("/products/price-and-inventory")&&request.method==="POST"){
+      if(stockWriteFailure)return new Response("stock write refused",{status:stockWriteFailure});
       assert.equal(request.headers.get("storeFrontCode"),"TR");
       const {items}=await request.json();
       assert.deepEqual(items,[{barcode:"qa-barcode",quantity:items[0].quantity}]);
@@ -550,6 +553,27 @@ try {
   assert.deepEqual(stockWrites.slice(2),[{account:"4101",quantity:0},{account:"4102",quantity:0}]);
   for(let attempt=0;attempt<3;attempt++)await stockJob(stockUser,{});
   assert.deepEqual([...shopFixtures.values()].map(shop=>shop.quantity),[0,0]);
+
+  // #106 inceleme 4898082476: stoğa dönüşlü iptal sonrası mağaza eşitlemesi başarısız olsa da yerel iptal kalıcıdır;
+  // yeniden deneme güncel bakiyeyi yazar, adedi ikinci kez eklemez.
+  const cancelAt=Date.now();
+  const restocked=await direct(stockUser,{action:"cancel-sale",id:zeroSale.id,reason:"Müşteri iade etti",restock:true});
+  assert.equal(restocked.status,200,JSON.stringify(restocked.result));
+  assert.equal(restocked.result.panel.products[0].quantity,expected);
+  stockWriteFailure=400;
+  const failedSync=await stockJob(stockUser,{});
+  assert.deepEqual(failedSync.result.stores.map(shop=>[shop.state,shop.updatedAt>=cancelAt]),[["error",true],["error",true]],JSON.stringify(failedSync.result));
+  const afterFailure=(await direct(stockUser)).result.panel;
+  assert.deepEqual([afterFailure.orders.find(o=>o.id===zeroSale.id).status,afterFailure.products[0].quantity],["cancelled",expected],
+    "eşitleme hatası yerel iptali geri almaz");
+  assert.equal((await direct(stockUser,{action:"cancel-sale",id:zeroSale.id,reason:"Müşteri iade etti",restock:true})).result.repeated,true);
+  stockWriteFailure=0;
+  // Mağaza hatasından sonraki bekleme süresi dolmuş gibi: mevcut yeniden deneme yolu.
+  await db.prepare("UPDATE stock_sync_stores SET retry_at=0 WHERE owner=?").bind(stockUser).run();
+  for(let attempt=0;attempt<4;attempt++)await stockJob(stockUser,{});
+  assert.deepEqual([shopFixtures.get("4101").quantity,shopFixtures.get("4102").quantity],[expected,expected],"mağazalar güncel bakiyeye eşitlendi");
+  assert.equal((await direct(stockUser)).result.panel.products[0].quantity,expected,"yeniden deneme adedi ikinci kez eklemez");
+  assert.deepEqual((await stockJob(stockUser)).result.stores.map(shop=>shop.state),["matched","matched"]);
 
   // #18: salt okunur sipariş detayı, mağaza sınırı ve iki paket.
   const detailUser="order-detail-qa";
@@ -1352,7 +1376,19 @@ try {
     const replay=await direct(cUser,first.sale);
     assert.equal(replay.status,200);
     assert.deepEqual([qty(replay),replay.result.panel.orders.find(o=>o.id===first.sale.id).status],[10,"cancelled"]);
-    // Eşzamanlı farklı kararlar: yalnız biri yazılır.
+    // İnceleme 4898082474: panel okuması stok ve iptali tek veritabanı görünümünden döner. Eşzamanlı iptal sırasında her
+    // yanıt yalnız (aktif, 8) veya (iptal, 10) olabilir.
+    for(let round=0;round<4;round++){
+      const pending=await sell();
+      const replies=await Promise.all([direct(cUser),cancel(cUser,pending.sale.id,true),direct(cUser),direct(cUser),direct(cUser)]);
+      for(const r of replies.filter((_,i)=>i!==1)){
+        const o=r.result.panel.orders.find(x=>x.id===pending.sale.id);
+        const pair=[o.status,qty(r)];
+        assert.ok(JSON.stringify(pair)===JSON.stringify(["delivered",8])||JSON.stringify(pair)===JSON.stringify(["cancelled",10]),
+          "karışık panel görünümü: "+JSON.stringify(pair));
+      }
+    }
+        // Eşzamanlı farklı kararlar: yalnız biri yazılır.
     const second=await sell();
     assert.equal(qty(second.reply),8);
     const race=await Promise.all([cancel(cUser,second.sale.id,true),cancel(cUser,second.sale.id,false)]);

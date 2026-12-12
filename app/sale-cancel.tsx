@@ -2,10 +2,14 @@
 // Doğrudan satış iptali (#106): sipariş detayında "Satışı iptal et". Neden zorunludur; stok kararı başlangıçta seçili değildir
 // ve kullanıcı iki seçenekten birini açıkça seçer. Gönderim sürerken ikinci gönderim yapılmaz. Ağ adresi içermez: komut
 // `saveDirectPanel` (üretimde `/api/direct-sales`, demoda bellek) ile gönderilir.
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { RefreshCw } from "lucide-react";
+import { cancelSyncNames, cancelSyncView } from "@/lib/commerce/cancel-sync";
 import { checkCancelReason } from "@/lib/commerce/direct-sale";
-import { countText, type Order } from "@/lib/commerce/model";
+import { countText, dateTime, salesNames, type Connected, type Order } from "@/lib/commerce/model";
 import { money } from "@/lib/commerce/profit";
+import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
+import { usePanelClient } from "./panel-client";
 
 export type CancelSaleCommand = {action: "cancel-sale"; id: string; reason: string; restock: boolean};
 
@@ -66,3 +70,69 @@ export function SaleCancel({order, onCancel}: {order: Order; onCancel: (command:
     </form>
   </section>;
 }
+
+/**
+ * İptal sonrası mağaza stok eşitlemesi (#106 inceleme 4898082476): yerel iptalden ayrı gösterilir. Yalnız iptal edilen
+ * kalemlerin SKU'sunu taşıyan mağazalar ve bu iptalden sonraki çalışmalar sayılır. Bekleyen veya başarısız eşitlemede
+ * mevcut eşitleme akışıyla yeniden denenir (güncel bakiye yazılır; adet ikinci kez eklenmez) ve Bağlantılar'a gidilebilir.
+ */
+export function CancelSyncStatus({order, connections, onSynced, close}: {order: Order; connections: Connected[]; onSynced?: () => Promise<unknown> | void;
+  close?: () => void}) {
+  const client = usePanelClient();
+  const id = useId();
+  const [status, setStatus] = useState<StockSyncStatus | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const view = cancelSyncView(order, connections, status);
+  const needed = view.kind === "stores";
+  const settled = view.kind === "stores" && view.complete;
+  useEffect(() => {
+    if (!needed || settled || busy) return;
+    const controller = new AbortController();
+    const read = async () => {
+      try {
+        const reply = await client.stockSync.read(controller.signal);
+        if (controller.signal.aborted) return;
+        if (reply.ok) { setStatus(reply.body); setError(""); } else setError(reply.body.error ?? "Eşitleme durumu okunamadı.");
+      } catch { if (!controller.signal.aborted) setError("Eşitleme durumu okunamadı. Bağlantınızı kontrol edin."); }
+    };
+    void read();
+    const timer = window.setInterval(() => void read(), 15_000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [client, needed, settled, busy]);
+  const retry = async () => {
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      const reply = await client.stockSync.run();
+      if (!reply.ok) { setError(reply.body.error ?? "Eşitleme başlatılamadı."); return; }
+      setStatus(reply.body);
+      await onSynced?.();
+    } catch { setError("Eşitleme başlatılamadı. Bağlantınızı kontrol edin."); }
+    finally { setBusy(false); }
+  };
+  if (view.kind === "not-needed") return <section className="order-detail-section cancel-sync" aria-labelledby={id} data-cancel-sync="not-needed">
+    <h3 id={id}>Mağaza stok eşitlemesi</h3>
+    <p className="detail-empty">Ürünler stoğa geri eklenmediği için mağaza stoğu değişmez; eşitleme gerekmez.</p></section>;
+  if (view.kind === "no-stores") return <section className="order-detail-section cancel-sync" aria-labelledby={id} data-cancel-sync="no-stores">
+    <h3 id={id}>Mağaza stok eşitlemesi</h3>
+    <p className="detail-empty">Bu ürünlerin SKU'suna bağlı mağaza ilanı yok. Stok yalnız fiziki envanterde arttı.</p></section>;
+  return <section className="order-detail-section cancel-sync" aria-labelledby={id} data-cancel-sync={view.complete ? "done" : "open"}>
+    <h3 id={id}>Mağaza stok eşitlemesi</h3>
+    <p className="detail-empty">Yerel iptal kaydedildi ve kalıcıdır. Mağaza eşitlemesi ayrı çalışır; başarısız olsa da iptal geri alınmaz.</p>
+    <ul className="cancel-sync-list">{view.stores.map(st => <li key={st.channel + st.account} data-state={st.state}>
+      <b>{salesNames[st.channel]} · {st.account}</b>
+      <span className={st.state === "failed" ? "negative-amount" : undefined}>{cancelSyncNames[st.state]}{st.detail ? " · " + st.detail : ""}
+        {st.updatedAt !== null && st.state !== "not-run" && <small> · {dateTime(st.updatedAt, {dateStyle: "short", timeStyle: "short"})}</small>}</span>
+    </li>)}</ul>
+    {view.running && <p className="detail-empty" role="status">Eşitleme sürüyor; durum birkaç saniye içinde güncellenir.</p>}
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    <div className="fulfill-actions">
+      {view.retry && <button className="btn subtle" type="button" disabled={busy} onClick={() => void retry()}>
+        <RefreshCw size={15} aria-hidden="true" className={busy ? "spin" : undefined}/> {busy ? "Eşitleniyor…" : "Eşitlemeyi yeniden dene"}</button>}
+      <a className="text-btn" href="#kanallar" onClick={() => close?.()}>Bağlantılar'da eşitleme durumu</a>
+    </div>
+    <p className="detail-footnote">Yeniden deneme mağazaya güncel fiziki adedi yazar; iptal edilen adet ikinci kez eklenmez.</p>
+  </section>;
+}
+
