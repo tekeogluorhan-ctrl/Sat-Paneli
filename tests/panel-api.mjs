@@ -570,7 +570,17 @@ try {
   stockWriteFailure=0;
   // Mağaza hatasından sonraki bekleme süresi dolmuş gibi: mevcut yeniden deneme yolu.
   await db.prepare("UPDATE stock_sync_stores SET retry_at=0 WHERE owner=?").bind(stockUser).run();
-  for(let attempt=0;attempt<4;attempt++)await stockJob(stockUser,{});
+  // İnceleme 4898178001: yeniden deneme güncellemeyi bir kez gönderir; mağaza işlemi pending iken durum kontrolü (aynı uç)
+  // kayıtlı batch'i sorgular ve aynı güncellemeyi ikinci kez göndermez.
+  const writesBeforeRetry=stockWrites.length;
+  const retried=await stockJob(stockUser,{});
+  assert.deepEqual(retried.result.stores.map(shop=>shop.state),["pending","pending"],JSON.stringify(retried.result));
+  assert.equal(stockWrites.length,writesBeforeRetry+2);
+  const pendingCheck=await stockJob(stockUser,{});
+  assert.deepEqual(pendingCheck.result.stores.map(shop=>shop.state),["pending","pending"]);
+  assert.equal(stockWrites.length,writesBeforeRetry+2,"pending batch kontrolü yeniden göndermez");
+  for(let attempt=0;attempt<2;attempt++)await stockJob(stockUser,{});
+  assert.equal(stockWrites.length,writesBeforeRetry+2,"tamamlanan batch sonrası da tek gönderim");
   assert.deepEqual([shopFixtures.get("4101").quantity,shopFixtures.get("4102").quantity],[expected,expected],"mağazalar güncel bakiyeye eşitlendi");
   assert.equal((await direct(stockUser)).result.panel.products[0].quantity,expected,"yeniden deneme adedi ikinci kez eklemez");
   assert.deepEqual((await stockJob(stockUser)).result.stores.map(shop=>shop.state),["matched","matched"]);
@@ -1388,7 +1398,33 @@ try {
           "karışık panel görünümü: "+JSON.stringify(pair));
       }
     }
-        // Eşzamanlı farklı kararlar: yalnız biri yazılır.
+        // İnceleme 4898177993: toplam geçmişi 2 MB'ı aşan kullanıcıda panel okunur (satışlar tek metin alanına toplanmaz) ve
+    // eşzamanlı iptal yine tek görünüm verir.
+    {
+      const bulkUser="cancel-bulk-qa";
+      const bulkProduct={...product,id:crypto.randomUUID(),quantity:5000};
+      assert.equal((await direct(bulkUser,bulkProduct)).status,200);
+      const filler="K".repeat(1800), at0=Date.now()-86_400_000;
+      const rows=Array.from({length:1200},(_,i)=>db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(bulkUser,crypto.randomUUID(),"bulk","manual","İşletme stoğu","TRY",at0+i,JSON.stringify([{productId:bulkProduct.id,physicalProductId:bulkProduct.id,
+          units:1,price:100,vatBp:2000,unitCost:null,name:filler,sku:"IPT-106",barcode:""}])));
+      for(let i=0;i<rows.length;i+=100)await db.batch(rows.slice(i,i+100));
+      const total=(await db.prepare("SELECT SUM(LENGTH(lines)) AS n FROM direct_sales WHERE owner=?").bind(bulkUser).first()).n;
+      assert.ok(total>2_000_000,"geçmiş 2 MB'ı aşıyor: "+total);
+      const big=await direct(bulkUser);
+      assert.equal(big.status,200,JSON.stringify(big.result).slice(0,200));
+      assert.deepEqual([big.result.panel.orders.length,big.result.panel.products[0].quantity],[1200,5000-1200]);
+      const live={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:[{productId:bulkProduct.id,units:2,price:22950,vatBp:2000,unitCost:10000}]};
+      assert.equal((await direct(bulkUser,live)).status,200);
+      const replies=await Promise.all([direct(bulkUser),direct(bulkUser,{action:"cancel-sale",id:live.id,reason:"Toplu test",restock:true}),direct(bulkUser)]);
+      for(const r of [replies[0],replies[2]]){
+        assert.equal(r.status,200);
+        const o=r.result.panel.orders.find(x=>x.id===live.id), q=r.result.panel.products[0].quantity;
+        assert.ok((o.status==="delivered"&&q===5000-1202)||(o.status==="cancelled"&&q===5000-1200),"karışık görünüm: "+o.status+" "+q);
+      }
+      assert.equal(replies[1].status,200);
+    }
+    // Eşzamanlı farklı kararlar: yalnız biri yazılır.
     const second=await sell();
     assert.equal(qty(second.reply),8);
     const race=await Promise.all([cancel(cUser,second.sale.id,true),cancel(cUser,second.sale.id,false)]);

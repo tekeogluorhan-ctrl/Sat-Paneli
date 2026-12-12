@@ -12,42 +12,46 @@ import { PanelError } from "./provider-http";
 import { importMessages, type ImportResult, type ImportRow } from "./stock-import";
 
 /**
- * Doğrudan satış paneli. Fiziki stok, mağaza stoğu, satışlar ve iptaller tek SQL deyiminden okunur (#106 inceleme
- * 4898082474): yanıt tek bir veritabanı durumunu gösterir; eşzamanlı iptal "iptal + eski adet" gibi karışık sonuç üretmez.
+ * Doğrudan satış paneli. Fiziki stok, mağaza stoğu ve satış/iptal satırları tek D1 batch'inde okunur (#106 inceleme
+ * 4898082474, 4898177993): batch tek işlem olarak çalışır, yanıt tek bir veritabanı durumunu gösterir (eşzamanlı iptal
+ * "iptal + eski adet" üretmez). Satışlar satır satır döner; geçmiş tek bir metin alanına toplanmadığı için D1'in satır/değer
+ * başına 2 MB sınırı toplam geçmişi sınırlamaz.
  */
+type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:string; countedAt:number|null; quantity:number; shortage:number;
+  price:number; unitCost:number|null; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null};
+type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
+type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
+  reason:string|null; cancelledAt:number|null; restock:0|1|null};
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
-  const inventory=await getDb().get<{products:string;stores:string;sales:string}>(sql`
+  const db=getDb();
+  const [productRows,storeRows,saleRows]=await db.batch([
+    db.all<ProductRow>(sql`
+      WITH ${physicalStock(owner)}
+      SELECT s.id,s.sku,s.name,s.barcode,s.revision,s.counted_at AS countedAt,MAX(0,s.balance) AS quantity,MAX(0,-s.balance) AS shortage,
+        s.sale_minor/100.0 AS price,s.cost_minor AS unitCost,s.replacement_cost_minor AS replacementCost,s.replacement_at AS replacementAt,
+        s.lead_days AS leadDays,CASE WHEN t.revision IS NULL THEN NULL
+          ELSE json_object('lowerBp',t.lower_bp,'upperBp',t.upper_bp,'revision',t.revision) END AS tolerance
+      FROM physical_stock AS s
+      LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id
+      ORDER BY s.name
+    `),
+    db.all<StoreRow>(sql`
       WITH ${sharedStock(owner)}
-      SELECT (
-        SELECT json_group_array(json_object(
-          'id',id,'sku',sku,'name',name,'barcode',barcode,'revision',revision,'countedAt',counted_at,
-          'quantity',MAX(0,balance),'shortage',MAX(0,-balance),'price',sale_minor/100.0,'unitCost',cost_minor,
-          'replacementCost',replacement_cost_minor,'replacementAt',replacement_at,'leadDays',lead_days,
-          'tolerance',json(CASE WHEN tolerance_revision IS NULL THEN NULL
-            ELSE json_object('lowerBp',lower_bp,'upperBp',upper_bp,'revision',tolerance_revision) END)
-        )) FROM (SELECT s.*,t.lower_bp,t.upper_bp,t.revision AS tolerance_revision FROM physical_stock AS s
-          LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id ORDER BY s.name)
-      ) AS products, (
-        SELECT json_group_array(json_object(
-          'channel',channel,'account',account,'id',id,'quantity',available,'linked',physical_id IS NOT NULL
-        )) FROM store_stock
-      ) AS stores, (
-        SELECT json_group_array(json(sale)) FROM (
-          SELECT json_object('id',d.id,'sourceChannel',d.source_channel,'sourceAccount',d.source_account,'currency',d.currency,
-            'at',d.sold_at,'lines',json(d.lines),'cancellation',json(CASE WHEN c.sale_id IS NULL THEN NULL
-              ELSE json_object('reason',c.reason,'at',c.cancelled_at,'restock',json(CASE WHEN c.restock THEN 'true' ELSE 'false' END)) END)
-          ) AS sale
-          FROM direct_sales AS d
-          LEFT JOIN direct_sale_cancellations AS c ON c.owner=d.owner AND c.sale_id=d.id
-          WHERE d.owner=${owner} ORDER BY d.sold_at DESC, d.id DESC
-        )
-      ) AS sales
-    `);
-  const products=JSON.parse(inventory?.products??"[]") as Omit<DirectProduct,"channel"|"account"|"currency">[];
-  const stores=JSON.parse(inventory?.stores??"[]") as {
-    channel:Channel; account:string; id:string; quantity:number|null; linked:0|1;
-  }[];
-  const sales=JSON.parse(inventory?.sales??"[]") as DirectSaleRecord[];
+      SELECT channel,account,id,available AS quantity,physical_id IS NOT NULL AS linked FROM store_stock
+    `),
+    db.all<SaleRow>(sql`
+      SELECT d.id,d.source_channel AS sourceChannel,d.source_account AS sourceAccount,d.currency,d.sold_at AS at,d.lines,
+        c.reason,c.cancelled_at AS cancelledAt,c.restock
+      FROM direct_sales AS d
+      LEFT JOIN direct_sale_cancellations AS c ON c.owner=d.owner AND c.sale_id=d.id
+      WHERE d.owner=${owner} ORDER BY d.sold_at DESC, d.id DESC
+    `),
+  ]);
+  const products=productRows.map(({tolerance,...row})=>({...row,tolerance:tolerance?JSON.parse(tolerance) as DirectProduct["tolerance"]:null}));
+  const stores=storeRows;
+  const sales:DirectSaleRecord[]=saleRows.map(row=>({id:row.id,sourceChannel:row.sourceChannel,sourceAccount:row.sourceAccount,
+    currency:row.currency,at:row.at,lines:JSON.parse(row.lines) as DirectSaleLine[],
+    cancellation:row.reason===null||row.cancelledAt===null?null:{reason:row.reason,at:row.cancelledAt,restock:!!row.restock}}));
   const used=new Map<string,number>();
   for(const sale of sales){
     // Stoğa dönüşlü iptal (#106) mağaza düşümünü de geri alır.

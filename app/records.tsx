@@ -8,6 +8,7 @@ import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import { ChannelMark, ChannelName, StatusTag, saveCsv, type OrderFilter } from "./panel-ui";
 import { DetailRequestError, NetProfit, OrderDetailView, cancelledSaleLabel, type FulfillmentSlots, type OrderPartInfo } from "./order-detail-view";
 import { CancelSyncStatus, SaleCancel, type CancelSaleCommand } from "./sale-cancel";
+import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { FulfillmentMarks, InvoiceEditor, ShippingEditor, hasPanelCargo, useFulfillment, type FulfillmentStore } from "./fulfillment";
 import { orderSiblings, targetKey, fulfillmentTarget } from "@/lib/commerce/fulfillment";
 import { Pagination, SearchBox } from "./list-controls";
@@ -47,9 +48,9 @@ function OrderFilterChoices<T extends string>({title,choices,selected,onChange}:
     </div>
   </div>;
 }
-export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true,cancelSale,afterSync}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean;
+export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true,cancelSale,afterSync,storeStock}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean;
   /** Doğrudan satış iptali (#106); örnek hesapta verilmez. `afterSync`: iptal sonrası eşitleme yeniden denenince stok yenilenir. */
-  cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;afterSync?:()=>Promise<unknown>}) {
+  cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;afterSync?:()=>Promise<unknown>;storeStock?:DirectPanel["storeStock"]}) {
   const client=usePanelClient();
   const [q,setQ]=useState(""), [page,setPage]=useState(1),[store,setStore]=useState("all");
   const [detailKey,setDetailKey]=useState<string|null>(null);
@@ -142,7 +143,7 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
     {/* Aynı siparişin panelde bulunan paketleri; kapsam kanal yanıtıyla karşılaştırılarak ayrıntıda seçilir. */}
     {detail&&<OrderDetail o={detail} remote={!demo&&remote} close={()=>setDetailKey(null)} example={demo} records={records} cancelSale={demo?undefined:cancelSale}
-      connections={connections} afterSync={afterSync}
+      connections={connections} afterSync={afterSync} storeStock={storeStock}
       parts={(detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number))
         .map(o=>({order:o,profit:netProfit(o),charges:sellerCharges(o)}))}/>}
   </section>;
@@ -160,9 +161,9 @@ export async function loadOrderDetail(client:PanelClient,o:Order,signal:AbortSig
  * Sipariş detayı. `records`: liste ekranının fatura/kargo kayıtları; verilmezse (Son siparişler) pencere kendisi okur.
  * `example`: örnek hesap; fatura ve kargo kaydı tutulmaz.
  */
-export function OrderDetail({remote=true,example=false,records,siblings,cancelSale,connections,afterSync,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
+export function OrderDetail({remote=true,example=false,records,siblings,cancelSale,connections,storeStock,afterSync,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
   remote?:boolean;example?:boolean;records?:FulfillmentStore|null;siblings?:Order[];cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;
-  connections?:Connected[];afterSync?:()=>Promise<unknown>}) {
+  connections?:Connected[];storeStock?:DirectPanel["storeStock"];afterSync?:()=>Promise<unknown>}) {
   const client=usePanelClient();
   const own=useFulfillment(client.fulfillment,!example&&records===undefined);
   const store=records===undefined?own:records;
@@ -178,7 +179,8 @@ export function OrderDetail({remote=true,example=false,records,siblings,cancelSa
   // Form iptalden sonra da aynı yerde kalır (bu oturumda açıksa kısa onay gösterir); eşitleme durumu ondan sonra gelir.
   const cancel=example||props.o.channel!=="manual"||(!cancelSale&&!props.o.cancellation)?undefined:<>
     {cancelSale?<SaleCancel key={props.o.id} order={props.o} onCancel={cancelSale} done={!!props.o.cancellation}/>:null}
-    {props.o.cancellation&&<CancelSyncStatus key={props.o.id+"-sync"} order={props.o} connections={connections??[]} onSynced={afterSync} close={props.close}/>}
+    {props.o.cancellation&&<CancelSyncStatus key={props.o.id+"-sync"} order={props.o} connections={connections??[]} storeStock={storeStock}
+      onSynced={afterSync} close={props.close}/>}
   </>;
   return <OrderDetailView {...props} fulfillment={slots} cancel={cancel} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
 }

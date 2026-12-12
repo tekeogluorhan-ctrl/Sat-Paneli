@@ -2,10 +2,10 @@
 // Doğrudan satış iptali (#106): sipariş detayında "Satışı iptal et". Neden zorunludur; stok kararı başlangıçta seçili değildir
 // ve kullanıcı iki seçenekten birini açıkça seçer. Gönderim sürerken ikinci gönderim yapılmaz. Ağ adresi içermez: komut
 // `saveDirectPanel` (üretimde `/api/direct-sales`, demoda bellek) ile gönderilir.
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { RefreshCw } from "lucide-react";
 import { cancelSyncNames, cancelSyncView } from "@/lib/commerce/cancel-sync";
-import { checkCancelReason } from "@/lib/commerce/direct-sale";
+import { checkCancelReason, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { countText, dateTime, salesNames, type Connected, type Order } from "@/lib/commerce/model";
 import { money } from "@/lib/commerce/profit";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
@@ -85,14 +85,15 @@ export function SaleCancel({order, onCancel, done = false}: {order: Order; onCan
  * kalemlerin SKU'sunu taşıyan mağazalar ve bu iptalden sonraki çalışmalar sayılır. Bekleyen veya başarısız eşitlemede
  * mevcut eşitleme akışıyla yeniden denenir (güncel bakiye yazılır; adet ikinci kez eklenmez) ve Bağlantılar'a gidilebilir.
  */
-export function CancelSyncStatus({order, connections, onSynced, close}: {order: Order; connections: Connected[]; onSynced?: () => Promise<unknown> | void;
-  close?: () => void}) {
+export function CancelSyncStatus({order, connections, storeStock, onSynced, close}: {order: Order; connections: Connected[];
+  storeStock?: DirectPanel["storeStock"]; onSynced?: () => Promise<unknown> | void; close?: () => void}) {
   const client = usePanelClient();
   const id = useId();
   const [status, setStatus] = useState<StockSyncStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const view = cancelSyncView(order, connections, status);
+  const seen = useRef<number | null | undefined>(undefined);
+  const view = cancelSyncView(order, connections, status, storeStock);
   const needed = view.kind === "stores";
   const settled = view.kind === "stores" && view.complete;
   useEffect(() => {
@@ -102,12 +103,18 @@ export function CancelSyncStatus({order, connections, onSynced, close}: {order: 
       try {
         const reply = await client.stockSync.read(controller.signal);
         if (controller.signal.aborted) return;
-        if (reply.ok) { setStatus(reply.body); setError(""); } else setError(reply.body.error ?? "Eşitleme durumu okunamadı.");
+        if (reply.ok) {
+          // İlk okumada ve yeni bir çalışma bittiğinde mağaza adetleri yeniden okunur ("Eşitlendi" doğrulanmış güncel adetle verilir).
+          if (seen.current === undefined || seen.current !== reply.body.finishedAt) { seen.current = reply.body.finishedAt; void onSynced?.(); }
+          setStatus(reply.body);
+          setError("");
+        } else setError(reply.body.error ?? "Eşitleme durumu okunamadı.");
       } catch { if (!controller.signal.aborted) setError("Eşitleme durumu okunamadı. Bağlantınızı kontrol edin."); }
     };
     void read();
     const timer = window.setInterval(() => void read(), 15_000);
     return () => { controller.abort(); window.clearInterval(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- onSynced her çizimde yeni olabilir; okuma döngüsü yeniden kurulmaz
   }, [client, needed, settled, busy]);
   const retry = async () => {
     if (busy) return;
@@ -139,9 +146,13 @@ export function CancelSyncStatus({order, connections, onSynced, close}: {order: 
     <div className="fulfill-actions">
       {view.retry && <button className="btn subtle" type="button" disabled={busy} onClick={() => void retry()}>
         <RefreshCw size={15} aria-hidden="true" className={busy ? "spin" : undefined}/> {busy ? "Eşitleniyor…" : "Eşitlemeyi yeniden dene"}</button>}
+      {!view.retry && view.check && <button className="btn subtle" type="button" disabled={busy} onClick={() => void retry()}>
+        <RefreshCw size={15} aria-hidden="true" className={busy ? "spin" : undefined}/> {busy ? "Kontrol ediliyor…" : "Mağaza durumunu kontrol et"}</button>}
       <a className="text-btn" href="#kanallar" onClick={() => close?.()}>Bağlantılar'da eşitleme durumu</a>
     </div>
-    <p className="detail-footnote">Yeniden deneme mağazaya güncel fiziki adedi yazar; iptal edilen adet ikinci kez eklenmez.</p>
+    {view.check && <p className="detail-empty">Mağaza önceki güncellemeyi işliyor. Durum kontrolü kayıtlı işlemi sorgular; aynı güncellemeyi yeniden göndermez.</p>}
+    <p className="detail-footnote">Yeniden deneme mağazaya güncel fiziki adedi yazar; iptal edilen adet ikinci kez eklenmez. "Eşitlendi", mağazanın
+      bildirdiği adet güncel fiziki adetle aynı olduğunda gösterilir.</p>
   </section>;
 }
 
