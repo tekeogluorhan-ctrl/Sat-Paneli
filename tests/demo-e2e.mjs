@@ -702,7 +702,7 @@ async function run(label, options) {
       await fp.getByRole("heading", {level: 1, name: heading[id], exact: true}).waitFor();
     };
     await fp.getByRole("heading", {level: 1, name: heading.urunler, exact: true}).waitFor();
-    const mt132 = async () => squash(await fp.locator(".direct-stock-list > li").filter({hasText: "MT-132"}).locator(".direct-stock-actions b").textContent());
+    const mt132 = async () => squash(await fp.locator(".inventory-table tbody tr").filter({hasText: "MT-132"}).first().locator("td").first().textContent());
     const before = Number((await mt132()).replace(/\D/g, ""));
     await openIn("siparisler");
     const fpSearch = fp.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara");
