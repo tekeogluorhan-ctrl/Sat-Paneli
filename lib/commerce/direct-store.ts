@@ -1,9 +1,10 @@
-import { and, desc, eq, sql } from "drizzle-orm";
-import { getDb } from "@/db";
-import { channels, directProducts, directSales, marketChecks, priceTolerances } from "@/db/schema";
+import { and, eq, sql, type SQL } from "drizzle-orm";
+import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
+import { getD1, getDb } from "@/db";
+import { channels, directProducts, directSaleCancellations, directSales, marketChecks, priceTolerances } from "@/db/schema";
 import {
-  directAccount, directSaleOrder, maxDirectStock,
-  type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine,
+  checkCancelReason, directAccount, directSaleOrder, maxDirectStock,
+  type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine, type DirectSaleRecord,
 } from "./direct-sale";
 import { dateFloor, istanbulDate } from "./management";
 import { recordKey, type Channel, type Product, type Snapshot } from "./model";
@@ -11,35 +12,57 @@ import { physicalStock, sharedStock } from "./physical-stock";
 import { PanelError } from "./provider-http";
 import { importMessages, type ImportResult, type ImportRow } from "./stock-import";
 
+/**
+ * Doğrudan satış paneli. Fiziki stok, mağaza stoğu ve satış/iptal satırları tek D1 batch'inde okunur (#106 inceleme
+ * 4898082474, 4898177993): batch tek işlem olarak çalışır, yanıt tek bir veritabanı durumunu gösterir (eşzamanlı iptal
+ * "iptal + eski adet" üretmez). Satışlar satır satır döner; geçmiş tek bir metin alanına toplanmadığı için D1'in satır/değer
+ * başına 2 MB sınırı toplam geçmişi sınırlamaz.
+ */
+const dialect=new SQLiteAsyncDialect();
+type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:string; countedAt:number|null; quantity:number; shortage:number;
+  price:number; unitCost:number|null; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null};
+type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
+type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
+  reason:string|null; cancelledAt:number|null; restock:0|1|null};
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
-  const db=getDb();
-  const [inventory,sales]=await Promise.all([
-    db.get<{products:string;stores:string}>(sql`
-      WITH ${sharedStock(owner)}
-      SELECT (
-        SELECT json_group_array(json_object(
-          'id',id,'sku',sku,'name',name,'barcode',barcode,'revision',revision,'countedAt',counted_at,
-          'quantity',MAX(0,balance),'shortage',MAX(0,-balance),'price',sale_minor/100.0,'unitCost',cost_minor,
-          'replacementCost',replacement_cost_minor,'replacementAt',replacement_at,'leadDays',lead_days,
-          'tolerance',json(CASE WHEN tolerance_revision IS NULL THEN NULL
-            ELSE json_object('lowerBp',lower_bp,'upperBp',upper_bp,'revision',tolerance_revision) END)
-        )) FROM (SELECT s.*,t.lower_bp,t.upper_bp,t.revision AS tolerance_revision FROM physical_stock AS s
-          LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id ORDER BY s.name)
-      ) AS products, (
-        SELECT json_group_array(json_object(
-          'channel',channel,'account',account,'id',id,'quantity',available,'linked',physical_id IS NOT NULL
-        )) FROM store_stock
-      ) AS stores
+  // Parametreli `db.all(sql…)` Drizzle D1 batch'inde desteklenmez (SQLiteRaw'da stmt yok, #106 inceleme 4898218472).
+  // Üç sorgu native D1 prepare/bind/batch ile tek işlemde (aynı görünüm) çalışır; satışlar satır bazında döner.
+  const d1=getD1();
+  const statement=(query:SQL)=>{const {sql:text,params}=dialect.sqlToQuery(query);return d1.prepare(text).bind(...params);};
+  const [productResult,storeResult,saleResult]=await d1.batch([
+    statement(sql`
+      WITH ${physicalStock(owner)}
+      SELECT s.id,s.sku,s.name,s.barcode,s.revision,s.counted_at AS countedAt,MAX(0,s.balance) AS quantity,MAX(0,-s.balance) AS shortage,
+        s.sale_minor/100.0 AS price,s.cost_minor AS unitCost,s.replacement_cost_minor AS replacementCost,s.replacement_at AS replacementAt,
+        s.lead_days AS leadDays,CASE WHEN t.revision IS NULL THEN NULL
+          ELSE json_object('lowerBp',t.lower_bp,'upperBp',t.upper_bp,'revision',t.revision) END AS tolerance
+      FROM physical_stock AS s
+      LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id
+      ORDER BY s.name
     `),
-    db.select().from(directSales).where(eq(directSales.owner,owner)).orderBy(desc(directSales.at),desc(directSales.id)).all(),
+    statement(sql`
+      WITH ${sharedStock(owner)}
+      SELECT channel,account,id,available AS quantity,physical_id IS NOT NULL AS linked FROM store_stock
+    `),
+    statement(sql`
+      SELECT d.id,d.source_channel AS sourceChannel,d.source_account AS sourceAccount,d.currency,d.sold_at AS at,d.lines,
+        c.reason,c.cancelled_at AS cancelledAt,c.restock
+      FROM direct_sales AS d
+      LEFT JOIN direct_sale_cancellations AS c ON c.owner=d.owner AND c.sale_id=d.id
+      WHERE d.owner=${owner} ORDER BY d.sold_at DESC, d.id DESC
+    `),
   ]);
-  const products=JSON.parse(inventory?.products??"[]") as Omit<DirectProduct,"channel"|"account"|"currency">[];
-  const stores=JSON.parse(inventory?.stores??"[]") as {
-    channel:Channel; account:string; id:string; quantity:number|null; linked:0|1;
-  }[];
+  const productRows=productResult.results as ProductRow[], storeRows=storeResult.results as StoreRow[];
+  const saleRows=saleResult.results as SaleRow[];
+  const products=productRows.map(({tolerance,...row})=>({...row,tolerance:tolerance?JSON.parse(tolerance) as DirectProduct["tolerance"]:null}));
+  const stores=storeRows;
+  const sales:DirectSaleRecord[]=saleRows.map(row=>({id:row.id,sourceChannel:row.sourceChannel,sourceAccount:row.sourceAccount,
+    currency:row.currency,at:row.at,lines:JSON.parse(row.lines) as DirectSaleLine[],
+    cancellation:row.reason===null||row.cancelledAt===null?null:{reason:row.reason,at:row.cancelledAt,restock:!!row.restock}}));
   const used=new Map<string,number>();
   for(const sale of sales){
-    if(sale.sourceChannel==="manual")continue;
+    // Stoğa dönüşlü iptal (#106) mağaza düşümünü de geri alır.
+    if(sale.sourceChannel==="manual"||sale.cancellation?.restock)continue;
     for(const line of sale.lines){
       const key=recordKey({channel:sale.sourceChannel,account:sale.sourceAccount,id:line.productId});
       used.set(key,(used.get(key)??0)+line.units);
@@ -316,3 +339,50 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
   if(result||replay(await priorSale()))return id;
   throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
 }
+
+/**
+ * Satışı iptal et (#106). Oturum sahibinin satışına tek iptal kaydı yazar (INSERT … SELECT … ON CONFLICT DO NOTHING):
+ * - Stoğa dönüşte bütün kalemlerin orijinal fiziki ürün bağı aynı yazmada doğrulanır (`physicalProductId`; eski fiziki
+ *   kaynaklı kayıtta `productId`). Bağı çözülemeyen veya artık bulunmayan kalem varsa kayıt yazılmaz (kısmi artış yok);
+ *   SKU veya bağlı mağaza üzerinden tahmin yapılmaz. Stok, iptal kaydının kendisinden türer (`physicalStock`), ayrı adet
+ *   yazımı yoktur: aynı satış ikinci kez stoğa eklenemez.
+ * - Aynı neden ve stok kararıyla tekrar `repeated` döner; farklı içerikle tekrar ilk kaydı değiştirmez (409).
+ * - Başka kullanıcının veya olmayan satış 404.
+ * Satışın orijinal kaydı ve satırları değişmez; özgün satış isteğinin tekrarı iptali geri almaz.
+ */
+export async function cancelDirectSale(owner:string,id:string,rawReason:string,restock:boolean):Promise<{repeated:boolean}> {
+  const checked=checkCancelReason(rawReason);
+  if(checked.error!==undefined)throw new PanelError(checked.error,400);
+  const reason=checked.value,db=getDb();
+  const resolvable=restock?sql`AND NOT EXISTS (
+      SELECT 1 FROM json_each(sale.lines) AS line
+      WHERE NOT EXISTS (SELECT 1 FROM direct_products AS p WHERE p.owner=sale.owner AND p.id=COALESCE(
+        json_extract(line.value,'$.physicalProductId'),
+        CASE WHEN sale.source_channel='manual' THEN json_extract(line.value,'$.productId') END)))`:sql``;
+  const saved=await db.get<{id:string}>(sql`
+    INSERT INTO direct_sale_cancellations (owner,sale_id,reason,restock,cancelled_at)
+    SELECT ${owner},${id},${reason},${restock?1:0},${Date.now()} FROM direct_sales AS sale
+    WHERE sale.owner=${owner} AND sale.id=${id} ${resolvable}
+    ON CONFLICT DO NOTHING
+    RETURNING sale_id AS id
+  `);
+  if(saved)return {repeated:false};
+  const prior=await db.select().from(directSaleCancellations)
+    .where(and(eq(directSaleCancellations.owner,owner),eq(directSaleCancellations.saleId,id))).get();
+  if(prior){
+    if(prior.reason===reason&&prior.restock===restock)return {repeated:true};
+    throw new PanelError("Bu satış daha önce "+(prior.restock?"stoğa geri eklenerek":"stoğa geri eklenmeden")+
+      " iptal edildi. Kayıtlı iptal değiştirilmedi; güncel durumu kontrol edin.",409);
+  }
+  const sale=await db.select({id:directSales.id}).from(directSales).where(and(eq(directSales.owner,owner),eq(directSales.id,id))).get();
+  if(!sale)throw new PanelError("Satış bulunamadı.",404);
+  throw new PanelError("Satıştaki bazı ürünlerin fiziki stok bağı doğrulanamadı; stoğa hiçbir kalem eklenmedi. "+
+    "Satışı “Stoğa geri ekleme” seçeneğiyle iptal edebilir veya fiziki envanteri kontrol edebilirsiniz.",422);
+}
+
+/** İptal edilmiş doğrudan satış mı (#106, fatura/kargo yazma koruması için). */
+export async function directSaleCancelled(owner:string,id:string):Promise<boolean> {
+  return !!await getDb().select({id:directSaleCancellations.saleId}).from(directSaleCancellations)
+    .where(and(eq(directSaleCancellations.owner,owner),eq(directSaleCancellations.saleId,id))).get();
+}
+

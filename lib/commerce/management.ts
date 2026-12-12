@@ -98,7 +98,8 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
       const unitCost=s.channel==="manual"?l.unitCost??null:costEntry?.amount??null;
       const cost=l.units===0?0:l.units===null||unitCost===null?null:unitCost*l.units;
       const shipping=s.channel==="manual"?0:direct[i]??common[i];
-      if(s.status==="cancelled"&&shipping===null)continue;
+      // İptal edilen doğrudan satış (#106) rapora girmez (satır değerleri sıfır; ürün listesinde boş kayıt oluşmaz).
+      if(s.status==="cancelled"&&(shipping===null||s.channel==="manual"))continue;
       const profit=l.sales===null||cost===null||shipping===null?null:l.sales-cost-shipping;
       const unambiguous=key&&matches.length<=1&&!ambiguousSkus.has(key);
       const productKey=unambiguous?"sku:"+key:JSON.stringify([shop,product?.id||l.variant||l.barcode||lineKey(s.id,l.id)]);

@@ -44,6 +44,8 @@ export const directCommand=z.discriminatedUnion("action",[
     z.object({row:importRowNumber,kind:z.literal("create"),id:uuid,sku:importSku,name:z.string().trim().min(1).max(180).refine(noControls),
       barcode:z.string().trim().max(100).refine(noControls),quantity:importQuantity}).strict(),
   ])).min(1).max(importChunk).refine(rows=>["sku","id","row"].every(key=>new Set(rows.map(r=>r[key as "sku"])).size===rows.length))}).strict(),
+  // Satışı iptal et (#106): neden zorunlu; stok kararı açık boolean (varsayılan yok).
+  z.object({action:z.literal("cancel-sale"),id:uuid,reason:z.string().min(1).max(600).refine(noControls),restock:z.boolean()}).strict(),
   z.object({action:z.literal("count-stock"),id:uuid,revision:uuid,balance:z.number().int().safe(),
     quantity:z.number().int().nonnegative().max(maxDirectStock)}).strict(),
   z.object({action:z.literal("sell"),id:uuid,

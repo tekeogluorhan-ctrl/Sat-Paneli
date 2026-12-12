@@ -127,6 +127,13 @@
       "when": 1797004000000,
       "tag": "0017_order_fulfillment",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797090000000,
+      "tag": "0018_direct_sale_cancellations",
+      "breakpoints": true
     }
   ]
 }

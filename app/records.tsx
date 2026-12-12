@@ -6,7 +6,9 @@ import { orderPivot } from "@/lib/commerce/order-filters";
 import { directOrderCharges, directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderCharges, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
 import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import { ChannelMark, ChannelName, StatusTag, saveCsv, type OrderFilter } from "./panel-ui";
-import { DetailRequestError, NetProfit, OrderDetailView, type FulfillmentSlots, type OrderPartInfo } from "./order-detail-view";
+import { DetailRequestError, NetProfit, OrderDetailView, cancelledSaleLabel, type FulfillmentSlots, type OrderPartInfo } from "./order-detail-view";
+import { CancelSyncStatus, SaleCancel, type CancelSaleCommand } from "./sale-cancel";
+import type { DirectPanel } from "@/lib/commerce/direct-sale";
 import { FulfillmentMarks, InvoiceEditor, ShippingEditor, hasPanelCargo, useFulfillment, type FulfillmentStore } from "./fulfillment";
 import { orderSiblings, targetKey, fulfillmentTarget } from "@/lib/commerce/fulfillment";
 import { Pagination, SearchBox } from "./list-controls";
@@ -22,7 +24,7 @@ function OrderTable({rows,onDetail,netProfit,marks}:{rows:Order[];onDetail:(row:
   return <div className="table-wrap"><table className="order-table"><thead><tr><th>Sipariş / ilk ürün</th><th>Kanal</th><th>Tarih</th><th>Durum</th><th className="num">Tutar</th>{netProfit&&<th className="num">Net kâr</th>}</tr></thead>
     <tbody>{rows.map(o=><tr key={recordKey(o)} className="order-row" onClick={()=>onDetail(o)}><td data-head="Sipariş"><button className="order-link" type="button" aria-haspopup="dialog"
       onClick={event=>{event.stopPropagation();onDetail(o);}}>{o.number}</button><small className="truncate">{o.title||"Ürün bilgisi yok"}</small></td>
-      <td data-head="Kanal"><ChannelName channel={o.channel}/>{o.account&&<small className="store-identity">{o.account}</small>}</td><td data-head="Tarih" className="date-cell">{stamp(o.at)}</td><td data-head="Durum"><StatusTag status={o.status}/>{marks?.(o)}</td><td data-head="Tutar" className="num amount">{amountText(o.amount,o.currency,true)}</td>
+      <td data-head="Kanal"><ChannelName channel={o.channel}/>{o.account&&<small className="store-identity">{o.account}</small>}</td><td data-head="Tarih" className="date-cell">{stamp(o.at)}</td><td data-head="Durum"><StatusTag status={o.status} label={o.cancellation?cancelledSaleLabel:undefined}/>{marks?.(o)}</td><td data-head="Tutar" className="num amount">{amountText(o.amount,o.currency,true)}</td>
       {netProfit&&<td className="num order-net-cell"><div className="order-net-line">
         <span className="order-net-mobile-label">Net kâr</span><NetProfit profit={netProfit(o)} currency={o.currency}/>
       </div></td>}</tr>)}</tbody></table></div>;
@@ -46,7 +48,9 @@ function OrderFilterChoices<T extends string>({title,choices,selected,onChange}:
     </div>
   </div>;
 }
-export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean}) {
+export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true,cancelSale,afterSync,storeStock}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean;
+  /** Doğrudan satış iptali (#106); örnek hesapta verilmez. `afterSync`: iptal sonrası stoğu yeniden okur; fiziki stok ve mağaza verisi birlikte uygulandıysa true. */
+  cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;afterSync?:()=>Promise<boolean>;storeStock?:DirectPanel["storeStock"]}) {
   const client=usePanelClient();
   const [q,setQ]=useState(""), [page,setPage]=useState(1),[store,setStore]=useState("all");
   const [detailKey,setDetailKey]=useState<string|null>(null);
@@ -138,7 +142,8 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
     <p className="table-note">Net kâr paket bazında, KDV hariç satıştan ürün maliyeti, satıcı kargosu ve komisyon düşülerek hesaplanır.
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
     {/* Aynı siparişin panelde bulunan paketleri; kapsam kanal yanıtıyla karşılaştırılarak ayrıntıda seçilir. */}
-    {detail&&<OrderDetail o={detail} remote={!demo&&remote} close={()=>setDetailKey(null)} example={demo} records={records}
+    {detail&&<OrderDetail o={detail} remote={!demo&&remote} close={()=>setDetailKey(null)} example={demo} records={records} cancelSale={demo?undefined:cancelSale}
+      connections={connections} afterSync={afterSync} storeStock={storeStock}
       parts={(detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number))
         .map(o=>({order:o,profit:netProfit(o),charges:sellerCharges(o)}))}/>}
   </section>;
@@ -156,16 +161,26 @@ export async function loadOrderDetail(client:PanelClient,o:Order,signal:AbortSig
  * Sipariş detayı. `records`: liste ekranının fatura/kargo kayıtları; verilmezse (Son siparişler) pencere kendisi okur.
  * `example`: örnek hesap; fatura ve kargo kaydı tutulmaz.
  */
-export function OrderDetail({remote=true,example=false,records,siblings,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
-  remote?:boolean;example?:boolean;records?:FulfillmentStore|null;siblings?:Order[]}) {
+export function OrderDetail({remote=true,example=false,records,siblings,cancelSale,connections,storeStock,afterSync,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
+  remote?:boolean;example?:boolean;records?:FulfillmentStore|null;siblings?:Order[];cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;
+  connections?:Connected[];storeStock?:DirectPanel["storeStock"];afterSync?:()=>Promise<boolean>}) {
   const client=usePanelClient();
   const own=useFulfillment(client.fulfillment,!example&&records===undefined);
   const store=records===undefined?own:records;
   const rows=orderSiblings(props.o,siblings??props.parts?.map(p=>p.order)??[props.o]);
+  // İptal edilen doğrudan satışta (#106) fatura ve kargo kayıtları salt okunurdur; PDF sahibine açık kalır.
+  const locked=!!props.o.cancellation;
   const slots:FulfillmentSlots|undefined=store?{
-    invoice:<InvoiceEditor store={store} order={props.o} rows={rows}/>,
-    shipping:live=><ShippingEditor store={store} order={props.o} rows={rows} live={live}/>,
+    invoice:<InvoiceEditor store={store} order={props.o} rows={rows} locked={locked}/>,
+    shipping:live=><ShippingEditor store={store} order={props.o} rows={rows} live={live} locked={locked}/>,
     replacesHandover:props.o.channel==="manual"&&hasPanelCargo(store.data,props.o),
   }:example&&client.fulfillment?{invoice:<p className="detail-empty order-detail-section">Örnek siparişlerde fatura ve kargo kaydı tutulmaz.</p>,shipping:()=>null}:undefined;
-  return <OrderDetailView {...props} fulfillment={slots} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
+  // İptal sonrası mağaza eşitlemesi yerel iptalden ayrı gösterilir (#106 inceleme 4898082476).
+  // Form iptalden sonra da aynı yerde kalır (bu oturumda açıksa kısa onay gösterir); eşitleme durumu ondan sonra gelir.
+  const cancel=example||props.o.channel!=="manual"||(!cancelSale&&!props.o.cancellation)?undefined:<>
+    {cancelSale?<SaleCancel key={props.o.id} order={props.o} onCancel={cancelSale} done={!!props.o.cancellation}/>:null}
+    {props.o.cancellation&&<CancelSyncStatus key={props.o.id+"-sync"} order={props.o} connections={connections??[]} storeStock={storeStock}
+      onSynced={afterSync} close={props.close}/>}
+  </>;
+  return <OrderDetailView {...props} fulfillment={slots} cancel={cancel} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
 }

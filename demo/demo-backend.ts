@@ -10,7 +10,7 @@ import {
 } from "@/lib/commerce/commission";
 import { exampleListings, exampleMarket, exampleText, demoData, examplePhysicalSpec } from "@/lib/commerce/demo";
 import {
-  directAccount, directSaleOrder, maxDirectStock, type DirectPanel, type DirectProduct, type DirectSaleLine, type DirectSaleRecord,
+  checkCancelReason, directAccount, directSaleOrder, maxDirectStock, type DirectPanel, type DirectProduct, type DirectSaleLine, type DirectSaleRecord,
 } from "@/lib/commerce/direct-sale";
 import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, type Shipment } from "@/lib/commerce/management";
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
@@ -256,7 +256,8 @@ export type DemoBackend = ReturnType<typeof createDemoBackend>;
  */
 export function createDemoBackend(start: number, clock: () => number = () => Date.now()) {
   const s = demoSeed(start);
-  const balance = (p: Physical) => p.received - s.sales.reduce((sum, sale) => sum + sale.lines
+  // Stoğa dönüşlü iptal (#106) satışın fiziki tüketimini geri alır (üretimdeki `physicalStock` kuralı).
+  const balance = (p: Physical) => p.received - s.sales.filter(sale => !sale.cancellation?.restock).reduce((sum, sale) => sum + sale.lines
     .filter(l => (l.physicalProductId ?? (sale.sourceChannel === "manual" ? l.productId : undefined)) === p.id).reduce((n, l) => n + l.units, 0), 0);
   const counted = (sku: string) => s.physical.find(p => p.sku === sku && p.countedAt !== null);
   const available = (product: Product) => {
@@ -270,7 +271,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
   function panel(): DirectPanel {
     const used = new Map<string, number>();
     for (const sale of s.sales) {
-      if (sale.sourceChannel === "manual") continue;
+      if (sale.sourceChannel === "manual" || sale.cancellation?.restock) continue;
       for (const l of sale.lines) {
         const key = recordKey({channel: sale.sourceChannel, account: sale.sourceAccount, id: l.productId});
         used.set(key, (used.get(key) ?? 0) + l.units);
@@ -412,7 +413,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     });
   }
   // Fatura ve kargo (#104): geçici bellek kayıtları; sipariş sahipliği bu çalışma alanının mağaza ve satış kayıtlarından.
-  const fulfillment = createMemoryFulfillment({now: clock, newId, orders: t => t.channel === "manual"
+  const fulfillment = createMemoryFulfillment({now: clock, newId,
+    locked: t => t.channel === "manual" && !!s.sales.find(sale => sale.id === t.order)?.cancellation,
+    orders: t => t.channel === "manual"
     ? (t.account === "" ? s.sales.filter(sale => sale.id === t.order).map(sale => ({channel: "manual" as const, id: sale.id})) : [])
     : (s.stores.find(c => c.channel === t.channel && c.label === t.account)?.orders ?? [])
       .filter(o => orderRef({...o, channel: t.channel}) === t.order).map(o => ({channel: t.channel, id: o.id, shipments: o.shipments}))});
@@ -467,6 +470,27 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             return p;
           };
           if (c.action === "sell") saleId = sell(c);
+          else if (c.action === "cancel-sale") {
+            // Üretimdeki `cancelDirectSale` kuralı: satış başına tek iptal; stoğa dönüşte bütün kalemlerin fiziki bağı doğrulanır.
+            const sale = s.sales.find(x => x.id === c.id);
+            if (!sale) throw new DemoError(404, "Satış bulunamadı.");
+            const checked = checkCancelReason(c.reason);
+            if (checked.error !== undefined) throw new DemoError(400, checked.error);
+            if (sale.cancellation) {
+              if (sale.cancellation.reason !== checked.value || sale.cancellation.restock !== c.restock)
+                throw new DemoError(409, "Bu satış daha önce " + (sale.cancellation.restock ? "stoğa geri eklenerek" : "stoğa geri eklenmeden") +
+                  " iptal edildi. Kayıtlı iptal değiştirilmedi; güncel durumu kontrol edin.");
+              return reply({panel: panel(), saleId: c.id, repeated: true});
+            }
+            const linked = (l: DirectSaleLine) => l.physicalProductId ?? (sale.sourceChannel === "manual" ? l.productId : undefined);
+            if (c.restock && sale.lines.some(l => !s.physical.some(p => p.id === linked(l))))
+              throw new DemoError(422, "Satıştaki bazı ürünlerin fiziki stok bağı doğrulanamadı; stoğa hiçbir kalem eklenmedi. " +
+                "Satışı “Stoğa geri ekleme” seçeneğiyle iptal edebilir veya fiziki envanteri kontrol edebilirsiniz.");
+            sale.cancellation = {reason: checked.value, at: clock(), restock: c.restock};
+            // Stok eşitlemesi yalnız stoğa dönüşte (üretimde mevcut SKU eşitleme akışı).
+            if (c.restock) syncStores();
+            return reply({panel: panel(), saleId: c.id, repeated: false});
+          }
           else if (c.action === "add-stock") {
             const p = own(c.id, c.revision, "Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.");
             if (balance(p) + c.units > maxDirectStock) throw new DemoError(409, "Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.");

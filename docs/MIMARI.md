@@ -501,3 +501,47 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Yayın öncesi:** canlı D1'e `drizzle/0017_order_fulfillment.sql`; Sites üretim projesinde özel R2 kovası `BUCKET` bağlantısı. Canlı doğrulama: yetkili test siparişinde numara + PDF (aç, değiştir), iki paketli siparişte iki takip numarası, gönderim talebinin tek iş açtığı ve mağaza durumunun değişmediği.
 - **Testler:** `tests/fulfillment.test.ts` (kimlikler, doğrulama, eksik durumları, belge değiştirme sırası, demo kayıtları ve kuyruk), `tests/panel-api.mjs` (Worker + D1 + R2: iki mağazada aynı numara, iki paket, yetkisiz PDF, başarısız değiştirme, kanal aktarımı, eşzamanlı yazma, yinelenen talep, doğrudan satış), `tests/demo-e2e.mjs` (1280 ve 360 px).
 
+## Doğrudan satış iptali (#106)
+
+- **Ekran:** Siparişler → doğrudan satış → Sipariş detayı → **Satışı iptal et** (`app/sale-cancel.tsx`).
+  - Form sipariş numarasını, orijinal tutarı, ürünleri ve adetleri gösterir. İptal nedeni zorunludur.
+  - Stok kararı iki seçenektir ve başlangıçta seçili değildir: **Ürünler depoda — stoğa geri ekle** (bütün kalemler) veya **Stoğa geri ekleme**. Sonraki sayımda zaten sayılmış ürünün yeniden eklenmemesi gerektiği yazılır.
+  - Gönderim sürerken düğme kapalıdır. Pazaryeri siparişinde ve örnek hesapta işlem yoktur.
+  - İptal edilen satış listede **İptal edildi** durumunda kalır. Detayda neden, zaman, stok kararı, orijinal kalemler ve tutar görünür; **Teslim edildi** kartı ve aktif gönderim denetimleri gösterilmez.
+  - Sonuç `saveDirectPanel` ile aynı oturumda listeyi, açık detayı, envanteri ve raporları günceller.
+- **Okuma:** `readDirectPanel` fiziki stok, mağaza stoğu ve satış+iptal satırlarını tek native D1 `batch`ında (`getD1().prepare().bind()`, tek işlem, aynı veritabanı görünümü) üç satır bazlı sorguyla okur. Parametreli `db.all(sql…)` Drizzle batch'ine verilmez (SQLiteRaw'da `stmt` yoktur); SQL metni ve parametreler `SQLiteAsyncDialect.sqlToQuery` ile üretilir. Satış geçmişi tek bir JSON değerine toplanmaz; D1'in 2 MB değer sınırı uzun geçmişte okumayı kırmaz (#106 inceleme 4898177993). Eşzamanlı iptalde yanıt ya "aktif + eski adet" ya "iptal + yeni adet" döner.
+- **Veri (D1, migration 0018):** `direct_sale_cancellations` (owner, sale_id, reason, restock, cancelled_at). Kullanıcı ve satış başına tek kayıt. `direct_sales` satırları değişmez; iptal kaydı olmayan mevcut satışlar aktif okunur.
+- **Komut:** `cancel-sale {id, reason, restock}` (`/api/direct-sales`).
+  - Tek koşullu yazma: `INSERT … SELECT FROM direct_sales WHERE owner AND id [AND bütün kalemler çözülür] ON CONFLICT DO NOTHING`.
+  - Aynı neden ve kararla tekrar `repeated: true` döner. Farklı içerik 409 alır, ilk kaydı değiştirmez ve güncel panel döner.
+  - Başka hesabın veya olmayan satış 404, geçersiz komut 400. Özgün satış isteğinin tekrarı (`sell`, aynı kimlik ve içerik) iptali geri almaz.
+- **Stok:** Fiziki bakiye `received_units - direct_usage - shop_usage` olarak kalır.
+  - `direct_usage`, stoğa dönüşlü iptal edilmiş satışı içermez (`physicalStock`). Ayrı adet yazımı yoktur: stok iptal kaydından türer, tekrar ve eşzamanlı istek adedi ikinci kez ekleyemez.
+  - Stoğa dönüşte her kalemin orijinal bağı (`physicalProductId`; eski fiziki kaynaklı kayıtta `productId`) aynı yazmada doğrulanır. Çözülemeyen kalem varsa kayıt yazılmaz (422); SKU veya bağlı mağaza üzerinden tahmin yapılmaz. Stoğa dönüşsüz iptal yine kullanılabilir.
+  - Sayım formu bakiye denetimi korunur: iptalden önce açılmış sayım, bakiye değiştiyse 409 alır.
+  - Stok eşitlemesi (`triggerStockSync`) yalnız stoğa dönüşte tetiklenir ve güncel bakiyeyi yazar. Mağaza eşitleme sorunu yerel iptali geri almaz.
+  - **Eşitleme durumu (#106 inceleme):** İptal edilen satışın detayında yerel iptalden ayrı "Mağaza stok eşitlemesi" bölümü vardır (`cancelSyncView`, `CancelSyncStatus`).
+  - **Doğrulanmış adet (#106 inceleme 4898177997):** Mağaza kaydı iptalden sonra `matched` yazılmış olsa bile "Eşitlendi" yalnız ilgili her bağlı ilanın mağazanın bildirdiği adedi panelin güncel fiziki adedine (`storeStock`) eşitse gösterilir. İptalden önce 8 okuyan bir çalışmanın geç sonucu "bekliyor" olarak kalır ve yeniden deneme sunulur. Yeni bir çalışma bittiğinde ekran mağaza adetlerini yeniden okur.
+  - **Doğrulanamayan adet (#106 inceleme 4898218480):** Stok satırı eksikse, ilan fiziki ürüne bağlı değilse, fiziki veya mağaza adedi boşsa ya da güncel stok okuması başarısızsa "Eşitlendi" gösterilmez; durum "bekliyor" kalır, okuma her turda stoğu yeniden dener ve yeniden deneme açıktır.
+  - **İki kaynaklı doğrulama (#106 inceleme 4898262569):** İptal ekranı `reloadVerifiedStock` kullanır: güncel fiziki stok (`/api/direct-sales`) ve mağaza verisi (`/api/channels`) birlikte okunup uygulanmadıkça doğrulama başarılı sayılmaz. Panelin diğer yerlerindeki `reloadStock` yalnız mağaza okumasını ölçen eski sözleşmesini korur; ikisi de `reloadPanelStock`'u kullanır. `CancelSyncTracker` yeni eşitleme sonucunu ve "doğrulanıyor" durumunu aynı anda yazar; stok yanıtı gelene kadar sonuç beklemede kalır, eski doğrulamanın sonucu yok sayılır. Başarısız doğrulama sonraki okuma turunda ve yeniden denemede tekrarlanır. Aynı eşitleme sonucu (aynı `finishedAt`) yeniden okunduğunda sürmekte olan doğrulama geçersiz sayılmaz: yeni stok isteği açılmaz, sürmekte olanın sonucu beklenir (#106 inceleme 4898301723); böylece 15 saniyelik yoklamadan uzun süren başarılı okumalar da doğrulamayı tamamlar.
+  - **Durum kontrolü (#106 inceleme 4898178001):** Mağaza işlemi `pending` iken çalışma durmuşsa iptal ekranında "Mağaza durumunu kontrol et" vardır. Aynı eşitleme ucu kayıtlı batch'i sorgular; batch sürerken aynı güncelleme ikinci kez gönderilmez.
+    - Yalnız iptal edilen kalemlerin SKU'sunu taşıyan mağazalar listelenir.
+    - Bir mağazanın durumu ancak iptal zamanından sonra güncellendiyse bu iptalin sonucu sayılır; önceki çalışma "henüz çalışmadı" görünür.
+    - Bekleyen veya başarısız eşitlemede "Eşitlemeyi yeniden dene" mevcut `stockSync.run` akışını çalıştırır; Bağlantılar'a bağlantı da vardır.
+    - Yeniden deneme güncel fiziki bakiyeyi yazar, adedi ikinci kez eklemez. Stoğa dönüşsüz iptalde "eşitleme gerekmez" yazılır.
+  - Mağaza kaynaklı satışlarda `deductions` da stoğa dönüşlü iptali düşer.
+- **Sipariş ve rapor görünümü (`directSaleOrder`):** İptal edilen satış `cancelled` durumundadır.
+  - Satırları pazaryeri iptal kuralıyla sıfırlanır (`ordered`, `units`, `sales`, `shippedValue`, `stockUnits` = 0); orijinal tutar `amount` ve `cancellation.lines` içinde tarihçe olarak kalır.
+  - `counted`, sipariş kârı (`cancelled` → 0), satış satırları (`İptal`), yönetim raporu (`reportRows` iptal edilen doğrudan satışı atlar), talep ve stok planı aktif toplamlara katmaz.
+  - Tarih filtreleri satışın orijinal tarihini kullanır.
+- **Fatura ve kargo (#104 kayıtları):** Kayıtlar ve PDF sahibine okunur kalır (yetkisiz erişim 404).
+  - İptal sonrası numara, paket, silme ve PDF yazımı 409 alır (`cancelledSaleMessage`). Koşul her yazma deyiminin içindedir (`openGuard`): iptalden önce açılmış form yazamaz.
+  - R2 yüklemesi sürerken iptal araya girerse yeni dosya kayda bağlanmaz; `replaceFile` yeni nesneyi siler ve temizlik listesi boş kalır.
+  - Ekran iptal edilen satışta fatura ve kargo kayıtlarını salt okunur gösterir.
+- **Demo:** `demo-backend.ts` aynı kuralları bellekte uygular (tek iptal, stok kararı, bağ doğrulaması, eşitleme yalnız stoğa dönüşte, fatura/kargo kilidi `locked`). Ağ isteği yoktur, yenilemede sıfırlanır.
+- **Yayın öncesi:** Canlı D1'e `drizzle/0018_direct_sale_cancellations.sql`. R2 değişikliği yok.
+- **Testler:**
+  - `tests/sale-cancel.test.ts`: görünüm ve rapor; 10 → 8 → 10 / 8; tekrar, farklı içerik, sayım, iki ürün, mağaza kaynaklı satış; fatura/kargo/PDF kilidi.
+  - `tests/panel-api.mjs`: Worker + D1 + R2; eşzamanlı aynı ve farklı iptal, başka hesap, bağsız eski kayıt, PDF baytları, yükleme/iptal yarışı.
+  - `tests/demo-e2e.mjs`: 1280 ve 360 px.
+

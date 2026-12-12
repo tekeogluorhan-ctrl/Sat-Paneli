@@ -1029,3 +1029,64 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Şema: değişiklik yok.
 - Doğrulama: birim 385/386 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), `fulfillment.test.ts` 13/13, esbuild derlemeli demo e2e 617/617.
 - Dikkat: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.
+
+## 2026-12-12 · #106 Doğrudan satış iptali, stok geri dönüşü ve rapor düzeltmesi · PR #107 · Yazan: Claude
+- Ne değişti:
+  - Sipariş detayına doğrudan satışlar için **Satışı iptal et** eklendi. İptal nedeni zorunlu; iki stok seçeneğinden biri açıkça seçilir. İptal edilen satış listede **İptal edildi** olarak kalır, detayda neden, zaman, stok kararı, orijinal kalemler ve tutar görünür.
+  - D1 `direct_sale_cancellations` (migration 0018): satış başına tek, atomik iptal kaydı. Aynı içerikli tekrar `repeated`, farklı içerik 409.
+  - Fiziki stok: stoğa dönüşlü iptal satışın tüketimini `physicalStock` hesabından çıkarır. Bütün kalemlerin orijinal fiziki bağı aynı yazmada doğrulanır; bağ çözülemezse hiçbir kalem eklenmez (422). Stok eşitlemesi yalnız stoğa dönüşte tetiklenir.
+  - Rapor: iptal edilen satış aktif ciro, KDV, maliyet, net kâr, satış adedi ve talep ölçümlerine girmez (sıfırlanmış satırlar, `reportRows` dışlaması).
+  - #104 kayıtları: iptal sonrası fatura/kargo yazımı, değişikliği ve silme koşullu SQL ile reddedilir. PDF ve önceki kayıtlar sahibine açık kalır; R2 yükleme/iptal yarışında yeni nesne kayda bağlanmaz.
+  - Demo aynı akışı bellekte çalıştırır.
+- Mimari kararlar: `MIMARI.md` → "Doğrudan satış iptali (#106)".
+- Şema: `drizzle/0018_direct_sale_cancellations.sql`. drizzle-kit kurulamadığı için SQL ve snapshot elle üretildi; `npm run db:generate` ile fark çıkmadığı doğrulanmalı.
+- Doğrulama:
+  - Birim 392/393 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), yeni `sale-cancel.test.ts` 7/7.
+  - Esbuild derlemeli demo e2e 633/633 (#106 adımları × 1280/360 px).
+  - İptal ve stok SQL'i ile fatura/kargo kilidi SQLite'ta elle denendi (10 → 8 → 10 / 8, bağsız eski kayıt, tekrar).
+- Dikkat / açık kalan:
+  - npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` çalıştırılamadı. Worker/D1/R2 senaryoları yazıldı ama koşturulmadı.
+  - Canlı D1'e 0018 uygulanmalı.
+
+## 2026-12-12 · #106 inceleme düzeltmesi (2 bulgu) · PR #107 · Yazan: Claude
+- Ne değişti:
+  - Tutarlı panel (4898082474): `readDirectPanel` stok, mağaza stoğu, satışlar ve iptalleri tek SQL deyiminden okur; iki ayrı sorgu kaldırıldı. Eşzamanlı iptalde yanıt yalnız (aktif, 8) veya (iptal, 10) olabilir.
+  - Eşitleme durumu (4898082476): iptal edilen satışın detayında yerel iptalden ayrı "Mağaza stok eşitlemesi" bölümü eklendi.
+    - Yalnız ilgili SKU'lu mağazalar ve bu iptalden sonraki çalışmalar sayılır.
+    - Bekleyen veya başarısız eşitlemede yeniden deneme ve Bağlantılar bağlantısı var.
+    - İptal formu bu oturumda açıksa yerinde kısa bir onay bırakır; çift tıklamanın ikinci tıklaması başka bir denetime düşmez.
+- Düzeltme commit'i: `343f43c9b3be39232d44ac2388ddebbf4d72f621`.
+- Şema: değişiklik yok.
+- Doğrulama:
+  - Birim 394/395 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle). `sale-cancel.test.ts` 9/9; eşitleme görünümü ve demoda yeniden denemenin adedi artırmadığı dahil.
+  - Esbuild derlemeli demo e2e 635/635.
+  - Tek SQL panel sorgusu SQLite'ta 0000–0018 migration'larıyla elle denendi.
+  - `panel-api.mjs`'e eşzamanlı okuma/iptal tutarlılığı ve mağaza yazma hatası → iptal kalıcı → yeniden deneme adedi bir kez yazar regresyonları eklendi.
+- Dikkat: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.
+
+## 2026-12-12 · #106 ikinci inceleme turu (PR #107, inceleme 6312477016)
+
+- `readDirectPanel` artık satış geçmişini tek JSON alanına toplamıyor: ürün, mağaza stoğu ve satış+iptal satırları tek D1 `batch`ında (aynı görünüm) satır bazlı okunuyor. SQLite'ta 2 MB değer sınırıyla eski toplama hata verdi, yeni sorgular 1.100 satışla geçti. `panel-api.mjs`: 2 MB'ı aşan 1.200 satışlık geçmiş + eşzamanlı iptal tutarlılığı.
+- "Eşitlendi" doğrulanmış güncel adede bağlandı: geç gelen `matched` ile mağaza 8, fiziki 10 ise durum "bekliyor" ve yeniden deneme açık (birim regresyonu).
+- `pending` + durmuş çalışmada "Mağaza durumunu kontrol et"; Worker testi yeniden deneme ve kontrol turlarında mağaza başına tek gönderimi doğruluyor.
+- Kontroller: birim 396/397 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), `sale-cancel.test.ts` 11/11, esbuild derlemeli demo e2e 635/635. npm kayıt defteri kapalı olduğundan `tsc`, `build`, `test:api`, `db:generate` burada çalışmadı.
+
+## 2026-12-12 · #106 üçüncü inceleme turu (PR #107, inceleme 6312522361)
+
+- `readDirectPanel`: parametreli `db.all(sql…)` Drizzle batch'inden çıkarıldı; üç sorgu native D1 `prepare/bind/batch` ile tek işlemde (aynı görünüm) çalışıyor, satışlar satır bazında. `db/index.ts`'e `getD1()` eklendi.
+- `sale-cancel.test.ts`: `cancelSyncView` sonucu tek değişkende, `kind` ile daraltılıyor (TS2339).
+- "Eşitlendi" yalnız her ilgili ilanın hem fiziki hem mağaza adedi doğrulanmış ve eşitse. Eksik/null stok, bağlı olmayan ilan, boş mağaza adedi ve başarısız stok okuması "bekliyor" + yeniden deneme; birim testi eklendi.
+- Kontroller: birim 397/398 (`history.test.ts` yalnız `drizzle-orm` eksikliği), `sale-cancel.test.ts` 12/12, demo e2e (esbuild) 635/635. `tsc` yalnız kısmi (değişen dosyalarda yeni hata yok). `build`, `test:api`, `db:generate` npm kapalı olduğu için çalışmadı.
+
+## 2026-12-12 · #106 dördüncü inceleme turu (PR #107, inceleme 6312572586)
+
+- `sale-cancel.test.ts`: dört `cancelSyncView` çağrısı stok argümanıyla (TS2554).
+- İptal ekranı "Eşitlendi" için fiziki stok ve mağaza verisinin birlikte okunup uygulanmasını istiyor (`reloadVerifiedStock`); diğer `reloadStock` tüketicileri değişmedi. Akış `lib/commerce/cancel-sync-flow.ts`'e (`reloadPanelStock`, `CancelSyncTracker`) taşındı; yeni sonuç önce "doğrulanıyor", gecikmiş stok yanıtında beklemede.
+- Testler gerçek yenileme akışıyla: direct-sales 503 + channels 200 (önbellek 10/10, güncel fiziki 12) → bekliyor + yeniden deneme, sonra Eşitlendi; geciken stok yanıtı → "checking", yanıt gelince Eşitlendi.
+- Kontroller: birim 399/400 (`history.test.ts` yalnız `drizzle-orm` eksikliği), `sale-cancel.test.ts` 14/14, demo e2e (esbuild) 635/635; kısmi `tsc` önceki commit'teki dört TS2554'ü yakalıyor, bu turda yok. `build`, `test:api`, `db:generate` npm kapalı olduğu için çalışmadı.
+
+## 2026-12-12 · #106 beşinci inceleme turu (PR #107, inceleme 6312614997)
+
+- `CancelSyncTracker`: aynı `finishedAt` ile gelen yoklama, sürmekte olan stok doğrulamasını geçersiz saymıyor; yeni istek açmadan onun sonucunu bekliyor. Yeni eşitleme sonucu yeni doğrulama başlatıyor (eski yanıt yok sayılıyor); doğrulama yokken başarısız okuma aynı sonuç için yeniden deneniyor. Yeniden deneme de aynı kuralı kullanıyor.
+- Regresyonlar (`sale-cancel.test.ts`): ilk stok isteği sürerken aynı `finishedAt` ile ikinci yoklama → tek istek, ilk başarılı yanıtta Eşitlendi (eski kodda düşüyor); aynı sonuçla başarısız okumanın yeniden denenmesi; gerçekten yeni sonuçta eski başarılı/başarısız yanıtın yeni doğrulamayı ezmemesi.
+- Kontroller: `npm test` 407/407, `npx tsc --noEmit`, `npm run build`, `npm run test:api`, `npm run test:demo-e2e`, `npm run db:generate` (şema değişikliği yok) geçti.

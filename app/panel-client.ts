@@ -27,7 +27,8 @@ export type ChannelCommand = {action: "connect"; channel: Channel; values: Crede
   {action: "sync" | "disconnect"; channel: Channel; account: string; revision: string};
 /** `revision`: tedarik yazmasının (set-replacement, set-lead-time) kendi ürettiği ürün revizyonu (#86 inceleme). */
 /** `imported` (#100): Excel stok yüklemesinin satır sonuçları. */
-export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; error?: string};
+/** `repeated`: satış iptali (#106) aynı içerikle daha önce kaydedilmişti; durum değişmedi. */
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; repeated?: boolean; error?: string};
 export type ManagementReply = {entries?: ReportEntry[]; entry?: ReportEntry; amount?: number; commissions?: CommissionResult[];
   revisions?: Record<string, string>; error?: string} & Partial<OrderProfitReport>;
 /** Dönemler (#52): kalıcı geçmiş + son aktarım, salt okunur. */

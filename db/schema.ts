@@ -128,6 +128,19 @@ export const directSales = sqliteTable("direct_sales", {
   index("direct_sales_stock_source").on(t.owner,t.sourceChannel,t.sourceAccount),
 ]);
 
+/**
+ * Doğrudan satış iptali (#106): kullanıcı + satış kimliği başına tek kayıt. Satışın orijinal satırları `direct_sales` içinde
+ * değişmeden kalır. `restock` 1 ise satışın fiziki tüketimi stok hesabından çıkar (stoğa dönüş); 0 ise stok değişmez.
+ * Neden ve zaman sunucuda yazılır; aynı satışa ikinci iptal yazılmaz.
+ */
+export const directSaleCancellations = sqliteTable("direct_sale_cancellations", {
+  owner:text("owner").notNull(),
+  saleId:text("sale_id").notNull(),
+  reason:text("reason").notNull(),
+  restock:integer("restock",{mode:"boolean"}).notNull(),
+  cancelledAt:integer("cancelled_at").notNull(),
+}, t=>[primaryKey({columns:[t.owner,t.saleId]})]);
+
 export const shopStockSales = sqliteTable("shop_stock_sales", {
   owner:text("owner").notNull(),
   channel:text("channel",{enum:channelIds}).notNull(),

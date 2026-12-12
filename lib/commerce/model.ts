@@ -29,6 +29,12 @@ export type Order = {
    * takip numarası/firması. Paket düzeyindeki kanallarda satırın kendisi pakettir; bu alan kullanılmaz.
    */
   shipments?: {id: string; trackingNumber?: string; carrier?: string}[];
+  /**
+   * Doğrudan satış iptali (#106): neden, zaman, stok kararı ve satışın orijinal kalemleri/tutarı (kuruş, KDV dahil).
+   * Aktif alanlar (`lines` adet ve satışları) iptalde sıfırdır; tarihçe buradan gösterilir.
+   */
+  cancellation?: {reason: string; at: number; restock: boolean; gross: number;
+    lines: {id: string; name: string; sku: string; units: number; gross: number}[]};
   /** Kanal `shipments` dışında başka gönderi de bildirdi (Shopify'da 5'ten fazla); takip durumu aktarımdan kesinleşmez. */
   shipmentsMore?: boolean;
 };
