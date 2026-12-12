@@ -555,6 +555,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - `stock_write_guard`: atomik yazma koruması (CHECK).
 - **Tek yazıcı (`lib/commerce/stock-store.ts`, `StockPlan`):** Alım, kart açılışı, sayım, Excel, doğrudan satış, iptal, pazaryeri aktarımı, depoya dönüş, değer mutabakatı ve kronolojik düzeltme aynı yoldan yazılır. Bakiye, hareket, tahsis ve ilgili yerel kayıt (satış, iptal, mağaza aktarımı, `shop_stock_sales`) tek native D1 batch'indedir. Batch'in ilk ifadesi beklenen bütün bakiye revizyonlarını (ve gerektiğinde mağaza aktarım revizyonunu) denetleyen koruma satırını yazar; tutmazsa CHECK ihlali bütün batch'i geri alır. Aynı `op_key` ikinci hareket yazmaz; aynı kimlikle farklı içerik 409. Doğrudan satış ve pazaryeri aktarımı eşzamanlı yazmada güncel bakiyeyle en çok üç kez yeniden planlanır; aynı son adedi iki satış tüketemez.
 - **Doğrudan satış:** Maliyet sunucuda stoktan ayrılır; formdan gelen birim maliyet yok sayılır ve kaydedilmez. Aynı fiziki ürüne bağlı birden çok satırın maliyeti bir kez hesaplanır ve en büyük kalan yöntemiyle sabit satır sırasında dağıtılır.
+- **Kısmi iade (inceleme 4899727141):** Rapor tahsisi ilk fiziki çıkış kapsamıyla (`stockUnits`; iade/iptalde sıfırlanırsa sipariş adedi) paketlere böler. Satıra net adedin orijinal payı düşer: 2 adet / 1.200 TL kesin tahsis ve net 1 adet → 600 TL. Kapsam tahsis adedine eşit değilse satır bekler (eksik paket). Dönmeyen ürünün maliyeti yalnız stok kaybında sayılır.
 - **Pazaryeri:** `planShopSales` mağaza bağlantısının kalıcı kimliği (kanal + mağaza), sipariş no ve fiziki ürün başına daha önce doğrulanmış adetten yalnız yeni farkı çıkış ve ayrı tahsis yapar. Yeniden aktarım, paket değişimi ve kısmi aktarım önceki adedi geri almaz. Rapor sipariş + SKU tahsisini paket satırlarına adetle böler. Satır adetleri tahsis adedine eşit değilse satır maliyeti bekler.
 - **Geç gelen sipariş / geçmiş tarihli satış:** Olay tarihi havuzun son maliyet hareketinden önceyse bugünkü ortalama atanmaz. Adet bir kez düşer; tahsis ve havuz değeri `review` olur. "Kronolojik düzeltme" hareketleri olay tarihine göre yeniden oynatır (`simulate`) ve önizler. Onayda bekleyen tahsisler belgeli `cost-fix` alır, havuz `revalue` ile mutabık edilir. Kesinleşmiş tahsisler değişmez; farkları belgeye yazılır.
 - **Eksik maliyet:**
@@ -564,6 +565,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **İptal ve iade:**
   - Doğrudan satış iptalinde stoğa dönüş orijinal tahsis maliyetiyle bir kez yapılır. Dönüşsüz iptal adet artırmaz; geri kazanılmayan maliyet stok kaybıdır.
   - Pazaryeri iadesi/iptali için "Depoya dönüş" vardır: satılabilir ürün orijinal tahsis payıyla döner (birikimli; toplam orijinali aşmaz), satılamayan ürün stok kaybına yazılır.
+  - Depoya dönüşte tahsis özeti (açık adet) ve beklenen bakiye revizyonu tek D1 batch'inden okunur. Yazma içinde "dönen + kaybedilen ≤ çıkış" değişmezi denetlenir; eşzamanlı kabulde ikinci hareket geri alınır (inceleme 4899727145).
   - Stok kaybı ve eksi sayım farkı Yönetim Raporu özetinde bir kez gösterilir.
 - **Rapor:** `stockReportEntries` tahsisleri salt okunur rapor girdilerine (`stock`, `stock-cutover`) çevirir. `reportRows` tahsis varsa kesin tutarı kullanır.
   - Geçiş sonrası tahsissiz fiziki SKU eski/manuel maliyete düşmez (`no-allocation`). TRY dışı siparişte maliyet bekler (`currency`).
@@ -577,6 +579,13 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Geçiş:** Migration 0019 her fiziki kart için eski hesapla (alınan − doğrudan satış − pazaryeri tüketimi; stoğa dönüşlü iptal hariç) mutabık adetle tek açılış yazar.
   - Kayıtlı birim maliyetli pozitif stok "Eski kayıttan açılış" değeriyle açılır; kartta doğrulama işareti görünür. Maliyetsiz stok "Maliyet bekliyor"dur.
   - Tekrar çalıştırılabilir. Geçişten sonra eski sürümün açtığı kart ilk okumada aynı kuralla açılır (`ensureBalances`).
+  - **Kesim işaretleri (inceleme 4899727151):** `stock_balances.received_mark`, `direct_mark` ve `cancel_mark` (defterin kapsadığı en büyük satış/iptal rowid'i) ile `shop_stock_sales.ledger_units`.
+  - Migration ile yayın arasında veya geri dönüşte eski sürümün yazdıkları her okuma/yazmadan önce ve stok eşitlemesinde deftere aktarılır (`reconcileLegacy`):
+    - satış → tahsisli çıkış;
+    - iptal → orijinal maliyetle dönüş veya kayıp;
+    - pazaryeri tüketimi → fark çıkışı;
+    - alım/sayım → eski birim maliyetle "doğrulanmalı" giriş veya sayım farkı.
+  - Aktarım aynı `op_key`'leri kullanır, tek yazıcıyla atomiktir ve tekrar etmez. Sonuçta eski hesap ile defter mutabıktır.
   - `physicalStock` bakiyeyi defterden okur; eski tüketim ikinci kez düşülmez. `received_units` ve `cost_minor` geri dönüşte eski hesabın defterle aynı adedi vermesi için güncel tutulur.
   - Eski satış ve iptal kayıtları ile geçiş öncesi rapor maliyetleri korunur.
 - **Demo:** `demo-backend.ts` aynı `StockPlan` kurallarını bellekte uygular. Pazaryeri tüketimi demoda modellenmez.

@@ -1129,3 +1129,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Rapor: Siparişler (sunucu ve doğrudan satış), Kârlılık, Satış satırları, Dönemler aynı kesin tahsisi kullanır; geçiş sonrası tahsissiz fiziki SKU eski/manuel maliyete düşmez; TRY dışı siparişte maliyet bekler. Fiziki değer ve atıl stok sermayesi kesin toplamdan.
 - Arayüz: Stok ekle önizlemesi (409'da güncel önizlemeyle yeniden onay), kart alanları, stok hareketleri, değer mutabakatı, kronolojik düzeltme, sipariş detayında satılan malın maliyeti/kaynağı ve depoya dönüş; doğrudan satış formundan birim maliyet alanı kaldırıldı.
 - Kontroller (517c5b4): `npm test` 424/424, `npx tsc --noEmit`, `npm run build`, `npm run test:api` (yerel D1 migration + #112 senaryoları), `npm run test:panel-e2e` 62/62, `npm run test:demo-e2e` 655/655, `npx drizzle-kit generate` (ek şema farkı yok).
+
+## 2026-12-12 · #112 inceleme turu (PR #113, inceleme 6314405020)
+
+- Kısmi iade (4899727141): rapor tahsisi ilk fiziki çıkış kapsamıyla böler, satıra net adedin orijinal payı düşer. 2 adet / 1.200 TL ve net 1 adet → 600 TL. Eksik paket koruması, kuruş mutabakatı ve stok kaybının tek sayılması korundu. Regresyon: Siparişler, Kârlılık, Satış satırları.
+- Depoya dönüş eşzamanlılığı (4899727145): özet ve bakiye revizyonu tek D1 görünümünden okunuyor. Yazma içinde "dönen + kaybedilen ≤ çıkış" değişmezi denetleniyor. Yalnız testte açılan kancayla A okuyup bekletildi, B aynı son adedi kabul etti: tek hareket oluştu.
+  - Deney: eski iki aşamalı okumada denetim kapalıyken test ikinci hareketi yakaladı; denetim tek başına da korudu.
+- Geçiş aralığı (4899727151): 0019 yayımlanmadığı için yeniden üretildi; kesim işaretleri eklendi. Eski sürümün alım/sayım, satış, iptal ve pazaryeri tüketimi `reconcileLegacy` ile deftere aktarılıyor.
+  - 10 → migration → eski +5 → yeniden çalıştırma → yeni kod: eski hesap = defter = 15.
+  - Geri dönüşte eski satış, iptal, sayım ve pazaryeri yazımları yeniden yayında bir kez aktarıldı.
+- Kontroller (0062755): `npm test` 425/425, `npx tsc --noEmit`, `npm run build`, `npm run test:api`, `npm run test:panel-e2e` 62/62, `npm run test:demo-e2e` 655/655, `drizzle-kit generate` (fark yok).
