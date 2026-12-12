@@ -119,3 +119,39 @@
   .import-row-no { grid-column: 1 / -1; }
   .import-actions .btn { flex: 1 1 100%; justify-content: center; }
 }
+
+/* #112 Fiziki stok maliyeti: kart alanları, stok ekle önizlemesi, hareketler ve sipariş stok bölümü (DESIGN.md tokenları). */
+.stock-figures { display: grid; grid-template-columns: repeat(3, minmax(0, max-content)); gap: var(--space-1) var(--space-4); margin: var(--space-1) 0; }
+.stock-figures > div { display: grid; gap: 2px; min-width: 0; }
+.stock-figures dt { color: var(--muted); font-size: .75rem; }
+.stock-figures dd { margin: 0; font-size: .875rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stock-figures .stock-state { grid-column: 1 / -1; }
+.stock-state { margin: 0; color: var(--warning); font-size: .8125rem; }
+.stock-preview { width: 100%; border-collapse: collapse; margin: var(--space-2) 0; font-size: .875rem; }
+.stock-preview th, .stock-preview td { padding: var(--space-2); border-bottom: 1px solid var(--line); }
+.stock-preview thead th { color: var(--muted); font-size: .75rem; font-weight: 650; text-align: right; }
+.stock-preview tbody th { color: var(--ink-2); font-weight: 550; text-align: left; }
+.stock-preview tbody tr:last-child { font-weight: 650; }
+.stock-movements { display: grid; gap: var(--space-2); margin: var(--space-3) 0; padding: 0; list-style: none; }
+.stock-movements li { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--rounded-md); }
+.stock-movements li > div { display: grid; gap: 2px; min-width: 0; }
+.stock-movements li > .num { justify-items: end; text-align: right; font-variant-numeric: tabular-nums; }
+.stock-movements small { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+.stock-movements .stock-state { color: var(--warning); }
+.stock-simulation { margin: var(--space-3) 0; padding: var(--space-3); border-radius: var(--rounded-md); background: var(--surface-sunken); font-size: .875rem; }
+.stock-simulation ul { margin: var(--space-2) 0; padding-left: var(--space-4); }
+.order-stock { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.order-stock li { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--rounded-md); }
+.order-stock li > div:first-child { display: grid; gap: 2px; min-width: 0; }
+.order-stock small { color: var(--muted); font-size: .8125rem; }
+.order-stock-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: var(--space-2); }
+.cost-source { font-weight: 550; }
+.radio-row { display: grid; gap: var(--space-2); margin: var(--space-3) 0; padding: 0; border: 0; }
+.radio-row legend { margin-bottom: var(--space-1); font-size: .875rem; font-weight: 600; }
+.radio-row label { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; font-size: .875rem; }
+@media (max-width: 640px) {
+  .stock-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); }
+  .stock-movements li, .order-stock li { flex-direction: column; }
+  .stock-movements li > .num { justify-items: start; text-align: left; }
+  .order-stock-actions { justify-content: flex-start; }
+}
