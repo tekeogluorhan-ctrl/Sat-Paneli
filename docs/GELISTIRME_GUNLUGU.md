@@ -987,3 +987,19 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Gerçek `SalePrices` bileşeniyle yerel Chromium düzeneği: önceki head'de başarısız, yeni head'de geçti.
   - Esbuild derlemeli demo e2e: 587/587.
 - Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı.
+
+## 2026-12-12 · #104 Siparişlerde manuel fatura ve kargo, özel PDF saklama ve ortak gönderim kuyruğu · PR #105 · Yazan: Claude
+- Ne değişti:
+  - Sipariş detayı → **Fatura**: numara ve PDF ayrı kaydedilir, PDF açılır ve değiştirilir. Kanalın fatura adresi "Kanalın fatura bilgileri" olarak ayrı kalır.
+  - **Paketler ve kargo → Panel kargo kaydı**: kanal paketi başına gönderim türü (Kargolu / Elden teslim), firma ve takip numarası. Kanal paketi yoksa panel içi paket eklenir. Doğrudan satışta "Kargolu gönderim ekle".
+  - Sipariş listesinde eksik işaretleri: fatura siparişe, takip pakete bağlı. Elden teslim ve kanalın doğrulanmış takip numarası eksik sayılmaz.
+  - **Ortak gönderim kuyruğu**: "Mağazaya gönderim talebi oluştur" kullanıcı, mağaza, tür, sipariş, paket ve kayıt revizyonuna bağlı tek iş açar. Yinelenen talep aynı işi döner. Yeni revizyon eski işi `superseded` yapar. Yürütücü, zamanlayıcı ve mağaza yazması yok; ekran "Kanal gönderimi henüz etkin değil" yazar.
+  - Statik demo aynı ekran ve kurallarla bellekte (`fulfillment-memory.ts`); örnek PDF `blob:` olarak tarayıcıda kalır.
+- Mimari kararlar: `MIMARI.md` → "Siparişlerde fatura, kargo ve ortak gönderim kuyruğu (#104)". Kararlı sipariş kimliği `orderRef`, kanal paketi `ch:`, panel paketi `pn:`. PDF değiştirme sırası `replaceFile` (önceki belge, yeni belge kayda bağlanana kadar korunur; yarım nesne `invoice_file_cleanup` listesinde kalır).
+- Şema: `drizzle/0017_order_fulfillment.sql` (`order_invoices`, `order_packages`, `dispatch_jobs` + benzersiz dizin, `invoice_file_cleanup`). drizzle-kit kurulamadığı için SQL ve `0017_snapshot.json` elle üretildi; `npm run db:generate` ile fark çıkmadığı doğrulanmalı.
+- Yayın: `.openai/hosting.json` `"r2": "BUCKET"` (özel kova). Demo paket kapısına `env.BUCKET` yasak ifadesi eklendi.
+- Dikkat / açık kalan:
+  - Canlı D1'e 0017 uygulanmalı ve üretim projesine özel R2 kovası `BUCKET` bağlanmalı (operatör). Kova genel erişime açılmamalı.
+  - `invoice_file_cleanup` için zamanlanmış temizlik bu aşamada yok; yalnız hiçbir faturanın göstermediği anahtar silinmeli.
+  - Mağaza bağlantısı kaldırılınca fatura/kargo kayıtları ve PDF'ler silinmez; aynı mağaza yeniden bağlanırsa görünür. Mağaza bağlı değilken PDF açılmaz.
+  - npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` çalıştırılamadı. Birim testleri 380/381 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), demo e2e esbuild derlemesi ve yerel ikon taklidiyle 615/615.
