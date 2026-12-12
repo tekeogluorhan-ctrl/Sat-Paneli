@@ -327,12 +327,19 @@ function refreshFlow() {
     storeStock: {[key]: {quantity: 10, linked: true}} as DirectPanel["storeStock"]};
   const served = {direct: {status: 200, quantity: 12}, store: 10};
   let gate: Promise<void> | null = null;
+  // Çağrı başına kapı: yanıt, istek başladığı andaki veriyle, kapı açılınca döner (geciken eski yanıt).
+  const gates: Promise<void>[] = [];
+  const counter = {reads: 0};
   const client: StockReloadClient = {
     direct: {read: async () => {
+      counter.reads++;
+      const snap = {...served.direct};
+      const own = gates.shift();
+      if (own) await own;
       if (gate) await gate;
-      return served.direct.status === 200
-        ? {ok: true, status: 200, body: {panel: {products: [], orders: [], deductions: {}, storeStock: {[key]: {quantity: served.direct.quantity, linked: true}}} as DirectPanel}}
-        : {ok: false, status: served.direct.status, body: {}};
+      return snap.status === 200
+        ? {ok: true, status: 200, body: {panel: {products: [], orders: [], deductions: {}, storeStock: {[key]: {quantity: snap.quantity, linked: true}}} as DirectPanel}}
+        : {ok: false, status: snap.status, body: {}};
     }},
     channels: {list: async () => ({ok: true, status: 200, body: {signedIn: true,
       channels: [{channel: "trendyol", label: "A", products: [{id: "L1", sku: "KP-1", quantity: served.store}]}] as unknown as Connected[]}})},
@@ -348,7 +355,8 @@ function refreshFlow() {
   const tracker = new CancelSyncTracker({sync, changed: () => {},
     refresh: async () => { const r = await reloadPanelStock(client, apply); return r.stores && r.direct; }});
   const view = () => tracker.view(order, state.connections, state.storeStock);
-  return {state, served, tracker, view, setGate: (g: Promise<void> | null) => { gate = g; }};
+  const hold = () => { let open!: () => void; gates.push(new Promise<void>(r => { open = r; })); return () => open(); };
+  return {state, served, tracker, view, counter, hold, finish: () => { finished += 10; }, setGate: (g: Promise<void> | null) => { gate = g; }};
 }
 
 test("#106 inceleme 4898262569: fiziki stok 503 ve mağaza 200 iken iptal ekranı Eşitlendi demez; yeniden kontrol açık", async () => {
@@ -400,4 +408,86 @@ test("#106 inceleme 4898262569: stok yanıtı gecikirken yeni matched sonucu bek
   const done = f.view();
   assert.ok(done.kind === "stores");
   assert.deepEqual([f.tracker.stock, done.stores[0].state, done.complete], ["ok", "done", true]);
+});
+
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+test("#106 inceleme 4898301723: aynı finishedAt ile ikinci yoklama sürmekte olan stok doğrulamasını geçersiz saymaz", async () => {
+  const f = refreshFlow();
+  f.served.direct.quantity = 10;
+  const openA = f.hold();
+  // A: ilk yoklama stok isteğini başlatır; yanıt gecikir.
+  const a = f.tracker.poll(new AbortController().signal);
+  await tick();
+  assert.deepEqual([f.tracker.stock, f.counter.reads], ["checking", 1]);
+  // B: aynı finishedAt ile ikinci yoklama, ilk stok isteği sürerken başlar; yeni istek açmaz.
+  const b = f.tracker.poll(new AbortController().signal);
+  await tick();
+  assert.deepEqual([f.tracker.stock, f.counter.reads], ["checking", 1], "aynı sonuç için ikinci stok isteği açılmaz");
+  // İlk başarılı yanıt gelince doğrulama tamamlanır; iki yoklama da biter.
+  openA();
+  await Promise.all([a, b]);
+  const done = f.view();
+  assert.ok(done.kind === "stores");
+  assert.deepEqual([f.tracker.stock, done.stores[0].state, done.complete, done.retry], ["ok", "done", true, false]);
+  // Aynı sonuçla sonraki yoklama doğrulanmış durumu bozmaz, yeni istek açmaz.
+  await f.tracker.poll(new AbortController().signal);
+  assert.deepEqual([f.tracker.stock, f.counter.reads], ["ok", 1]);
+});
+
+test("#106 inceleme 4898301723: aynı finishedAt ile başarısız okuma sonraki yoklamada yeniden denenir", async () => {
+  const f = refreshFlow();
+  f.served.direct.status = 503;
+  await f.tracker.poll(new AbortController().signal);
+  assert.deepEqual([f.tracker.stock, f.counter.reads], ["failed", 1]);
+  f.served.direct.status = 200; f.served.direct.quantity = 10;
+  await f.tracker.poll(new AbortController().signal);
+  const v = f.view();
+  assert.ok(v.kind === "stores");
+  assert.deepEqual([f.tracker.stock, f.counter.reads, v.complete], ["ok", 2, true]);
+});
+
+test("#106 inceleme 4898301723: yeni eşitleme sonucu gelince eski stok yanıtı yeni doğrulamanın üzerine yazmaz", async () => {
+  const f = refreshFlow();
+  // Eski doğrulama (sonuç 1): başarılı ama eski veri (fiziki 10, mağaza 10); yanıt gecikir.
+  f.served.direct.quantity = 10;
+  const openOld = f.hold();
+  const old = f.tracker.poll(new AbortController().signal);
+  await tick();
+  // Gerçekten yeni eşitleme sonucu (sonuç 2): yeni doğrulama başlar, o da gecikir.
+  f.finish();
+  f.served.direct.quantity = 12; f.served.store = 12;
+  const openNew = f.hold();
+  const fresh = f.tracker.poll(new AbortController().signal);
+  await tick();
+  assert.deepEqual([f.tracker.stock, f.counter.reads], ["checking", 2]);
+  // Eski başarılı yanıt önce gelir: yeni doğrulama hâlâ beklemede, "Eşitlendi" gösterilmez.
+  openOld();
+  await old;
+  const waiting = f.view();
+  assert.ok(waiting.kind === "stores");
+  assert.deepEqual([f.tracker.stock, waiting.complete, waiting.retry], ["checking", false, true]);
+  // Yeni yanıt gelince doğrulama tamamlanır.
+  openNew();
+  await fresh;
+  const done = f.view();
+  assert.ok(done.kind === "stores");
+  assert.deepEqual([f.tracker.stock, done.stores[0].state, done.complete], ["ok", "done", true]);
+
+  // Ters sıra: yeni sonuç doğrulandıktan sonra gelen eski başarısız yanıt durumu "failed" yapmaz.
+  f.served.direct.status = 503;
+  const openOld2 = f.hold();
+  f.finish();
+  const old2 = f.tracker.poll(new AbortController().signal);
+  await tick();
+  f.finish();
+  f.served.direct.status = 200;
+  const fresh2 = f.tracker.poll(new AbortController().signal);
+  await fresh2;
+  assert.equal(f.tracker.stock, "ok");
+  openOld2();
+  await old2;
+  const after = f.view();
+  assert.ok(after.kind === "stores");
+  assert.deepEqual([f.tracker.stock, after.complete], ["ok", true], "eski başarısız yanıt yeni doğrulamayı ezmez");
 });

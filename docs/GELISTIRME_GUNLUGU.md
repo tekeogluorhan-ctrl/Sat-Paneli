@@ -1084,3 +1084,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - İptal ekranı "Eşitlendi" için fiziki stok ve mağaza verisinin birlikte okunup uygulanmasını istiyor (`reloadVerifiedStock`); diğer `reloadStock` tüketicileri değişmedi. Akış `lib/commerce/cancel-sync-flow.ts`'e (`reloadPanelStock`, `CancelSyncTracker`) taşındı; yeni sonuç önce "doğrulanıyor", gecikmiş stok yanıtında beklemede.
 - Testler gerçek yenileme akışıyla: direct-sales 503 + channels 200 (önbellek 10/10, güncel fiziki 12) → bekliyor + yeniden deneme, sonra Eşitlendi; geciken stok yanıtı → "checking", yanıt gelince Eşitlendi.
 - Kontroller: birim 399/400 (`history.test.ts` yalnız `drizzle-orm` eksikliği), `sale-cancel.test.ts` 14/14, demo e2e (esbuild) 635/635; kısmi `tsc` önceki commit'teki dört TS2554'ü yakalıyor, bu turda yok. `build`, `test:api`, `db:generate` npm kapalı olduğu için çalışmadı.
+
+## 2026-12-12 · #106 beşinci inceleme turu (PR #107, inceleme 6312614997)
+
+- `CancelSyncTracker`: aynı `finishedAt` ile gelen yoklama, sürmekte olan stok doğrulamasını geçersiz saymıyor; yeni istek açmadan onun sonucunu bekliyor. Yeni eşitleme sonucu yeni doğrulama başlatıyor (eski yanıt yok sayılıyor); doğrulama yokken başarısız okuma aynı sonuç için yeniden deneniyor. Yeniden deneme de aynı kuralı kullanıyor.
+- Regresyonlar (`sale-cancel.test.ts`): ilk stok isteği sürerken aynı `finishedAt` ile ikinci yoklama → tek istek, ilk başarılı yanıtta Eşitlendi (eski kodda düşüyor); aynı sonuçla başarısız okumanın yeniden denenmesi; gerçekten yeni sonuçta eski başarılı/başarısız yanıtın yeni doğrulamayı ezmemesi.
+- Kontroller: `npm test` 407/407, `npx tsc --noEmit`, `npm run build`, `npm run test:api`, `npm run test:demo-e2e`, `npm run db:generate` (şema değişikliği yok) geçti.

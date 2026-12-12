@@ -45,6 +45,10 @@ type SyncClient = {
  * İptal ekranının durumu: eşitleme sonucu, stok doğrulaması ve hata. `refresh` iki kaynağın güncel okunup uygulandığında
  * true döner. Yeni sonuç ile doğrulamanın "checking" durumu aynı anda yazılır; böylece eski doğrulama yeni `matched` sonucunu
  * "Eşitlendi" göstermez. Daha yeni bir doğrulama başladıysa eskisinin sonucu yok sayılır.
+ *
+ * Aynı eşitleme sonucu (aynı `finishedAt`) yeniden okunduğunda sürmekte olan doğrulama geçersiz sayılmaz; yeni doğrulama
+ * açılmaz, sürmekte olanın sonucu beklenir (#106 inceleme 4898301723). Doğrulama yoksa ve stok doğrulanmamışsa
+ * (başarısız okuma) aynı sonuç için yeniden denenir.
  */
 export class CancelSyncTracker {
   status: StockSyncStatus | null = null;
@@ -52,6 +56,7 @@ export class CancelSyncTracker {
   error = "";
   private seen: number | null | undefined = undefined;
   private generation = 0;
+  private inflight: Promise<boolean> | null = null;
   constructor(private deps: {sync: SyncClient; refresh: () => Promise<boolean>; changed: () => void}) {}
 
   view(order: Pick<Order, "cancellation">, connections: Pick<Connected, "channel" | "label" | "products">[],
@@ -65,11 +70,8 @@ export class CancelSyncTracker {
       const reply = await this.deps.sync.read(signal);
       if (signal.aborted) return;
       if (!reply.ok) { this.error = reply.body.error ?? "Eşitleme durumu okunamadı."; this.deps.changed(); return; }
-      const fresh = this.seen === undefined || this.seen !== reply.body.finishedAt || this.stock !== "ok";
-      this.seen = reply.body.finishedAt;
       this.error = "";
-      this.accept(reply.body, fresh);
-      if (fresh) await this.verify();
+      await this.settle(reply.body);
     } catch {
       if (!signal.aborted) { this.error = "Eşitleme durumu okunamadı. Bağlantınızı kontrol edin."; this.deps.changed(); }
     }
@@ -81,25 +83,42 @@ export class CancelSyncTracker {
     try {
       const reply = await this.deps.sync.run();
       if (!reply.ok) { this.error = reply.body.error ?? "Eşitleme başlatılamadı."; this.deps.changed(); return; }
-      this.seen = reply.body.finishedAt;
-      this.accept(reply.body, true);
-      if (!await this.verify()) { this.error = "Güncel stok okunamadı; mağaza adedi doğrulanamadı. Durum yeniden okunacak."; this.deps.changed(); }
+      if (!await this.settle(reply.body)) { this.error = "Güncel stok okunamadı; mağaza adedi doğrulanamadı. Durum yeniden okunacak."; this.deps.changed(); }
     } catch { this.error = "Eşitleme başlatılamadı. Bağlantınızı kontrol edin."; this.deps.changed(); }
   }
 
-  private accept(status: StockSyncStatus, fresh: boolean) {
+  /**
+   * Sonucu uygular ve stok doğrulamasının sonucunu döner. Yeni sonuç: yeni doğrulama (eskisinin yanıtı yok sayılır).
+   * Aynı sonuç: sürmekte olan doğrulama beklenir; yoksa ve stok doğrulanmamışsa yeniden denenir.
+   */
+  private async settle(status: StockSyncStatus): Promise<boolean> {
+    const isNew = this.seen === undefined || this.seen !== status.finishedAt;
+    this.seen = status.finishedAt;
     this.status = status;
-    if (fresh) { this.generation++; this.stock = "checking"; }
+    if (isNew || (!this.inflight && this.stock !== "ok")) {
+      this.generation++;
+      this.stock = "checking";
+      this.deps.changed();
+      return this.verify();
+    }
     this.deps.changed();
+    return this.inflight ? this.inflight : true;
   }
 
-  private async verify() {
+  private verify(): Promise<boolean> {
     const generation = this.generation;
-    let ok = false;
-    try { ok = await this.deps.refresh(); } catch { ok = false; }
-    if (generation !== this.generation) return ok;
-    this.stock = ok ? "ok" : "failed";
-    this.deps.changed();
-    return ok;
+    // Gövde bir sonraki mikro görevde başlar; böylece `inflight` atanmadan önce doğrulama bitip onu temizleyemez.
+    const run = Promise.resolve().then(async () => {
+      let ok = false;
+      try { ok = await this.deps.refresh(); } catch { ok = false; }
+      if (generation === this.generation) {
+        this.inflight = null;
+        this.stock = ok ? "ok" : "failed";
+        this.deps.changed();
+      }
+      return ok;
+    });
+    this.inflight = run;
+    return run;
   }
 }
