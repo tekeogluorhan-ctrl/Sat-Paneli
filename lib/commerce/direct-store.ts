@@ -283,13 +283,13 @@ export async function importStockRows(owner:string,rows:ImportRow[]):Promise<Imp
       const now=Date.now(),plan=new StockPlan(balances,now,()=>crypto.randomUUID());
       plan.count(r.id,r.quantity,{type:"excel"},opKey);
       if(!plan.movements.length){
-        await db.update(directProducts).set({countedAt:now}).where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id)));
+        await db.update(directProducts).set({countedAt:now,revision:r.next}).where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id)));
         done("counted");continue;
       }
       try{
         await commitStock(owner,plan,{conditions:[sql`EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${r.id} AND sku=${r.sku})`],
           after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${r.quantity-r.balance},counted_at=${now},
-            revision=${crypto.randomUUID()} WHERE owner=${owner} AND id=${r.id}`)]});
+            revision=${r.next} WHERE owner=${owner} AND id=${r.id}`)]});
         done("counted");
       }catch(e){
         if(e instanceof StockReplay){done("counted",{repeated:true});continue;}

@@ -326,7 +326,7 @@ try {
   const direct=(user,payload,requestOrigin)=>api(user,payload,requestOrigin,"direct-sales");
   const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date());
   const physical={channel:"manual",account:"İşletme stoğu"};
-  const add={action:"add-product",id:crypto.randomUUID(),sku:"EL-1",name:"Elden satış ürünü",barcode:"123456",quantity:7,price:12000,unitCost:5000};
+  const add={action:"add-product",id:crypto.randomUUID(),sku:"EL-1",name:"Elden satış ürünü",barcode:"123456",quantity:7,price:12000,totalCost:"35000"};
   const ownerEmailOnly={"oai-authenticated-user-email":panelOwnerEmail.toUpperCase()};
   const ownerWithSiteId={...ownerEmailOnly,"oai-authenticated-user-id":"qa-site-subject"};
   assert.equal((await direct({"oai-authenticated-user-email":"other@example.test"},add)).status,401);
@@ -355,7 +355,9 @@ try {
   assert.deepEqual(directOrder.stockSource,physical);
   assert.equal(directOrder.amount,240);
   assert.equal(directOrder.lines[0].sales,20000);
-  assert.equal(directOrder.lines[0].unitCost,5000);
+  // #112: satış maliyeti sunucuda stoktan ayrılır; formdaki birim maliyet yok sayılır (2 × 50,00 = 100,00 TL tahsis).
+  assert.equal(directOrder.lines[0].unitCost,null);
+  assert.equal(firstSale.result.panel.stock.allocations.find(a=>a.ref===sale.id).cost,"10000");
   assert.equal((await direct("alpha",sale)).result.panel.orders.length,1);
   assert.equal((await direct("alpha",{...sale,lines:[{...line,units:3}]})).status,409);
   const sales=await Promise.all(Array.from({length:2},()=>direct("alpha",{...sale,id:crypto.randomUUID(),lines:[{...line,units:3}]})));
@@ -363,9 +365,12 @@ try {
   assert.equal((await direct("alpha",{...sale,id:crypto.randomUUID(),lines:[{...line,units:3}]})).status,409);
   const local=(await direct("alpha")).result.panel.products.find(p=>p.id===add.id);
   assert.equal(local.quantity,2);
-  const replenish={action:"add-stock",id:add.id,revision:local.revision,units:2};
+  const replenish={action:"add-stock",id:add.id,revision:local.stock.revision,requestId:crypto.randomUUID(),units:2,totalCost:"10000"};
   assert.equal((await direct("alpha",replenish)).status,200);
-  assert.equal((await direct("alpha",replenish)).status,409);
+  assert.equal((await direct("alpha",replenish)).status,200,"aynı istek kimliği tek giriş yazar");
+  const staleReceipt=await direct("alpha",{...replenish,requestId:crypto.randomUUID()});
+  assert.equal(staleReceipt.status,409,"eski önizleme");
+  assert.deepEqual([staleReceipt.result.current.units,staleReceipt.result.current.value],[4,"20000"],"409 güncel önizlemeyi döner");
   assert.equal((await direct("alpha")).result.panel.products.find(p=>p.id===add.id).quantity,4);
   const multi={...sale,id:crypto.randomUUID(),lines:[line,{...line,productId:addSecond.id,units:1,price:3000,vatBp:null}]};
   assert.equal((await direct("alpha",multi)).result.panel.orders.find(o=>o.id===multi.id).amount,270);
@@ -386,40 +391,42 @@ try {
   assert.equal(afterSync.deductions[JSON.stringify(["trendyol","1234",commissionProduct.id])],1);
   assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:3}]})).status,200);
   assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:3}]})).status,409);
-  assert.deepEqual((await direct("beta")).result.panel,{products:[],orders:[],deductions:{},storeStock:{}});
+  assert.deepEqual((await direct("beta")).result.panel,{products:[],orders:[],deductions:{},storeStock:{},
+    stock:{allocations:[],loss:{total:"0",pending:0,count:0},cutovers:{}}});
 
-  // #26: fiziki ürünün birim alış maliyeti yalnızca oturum sahibinin kaydında ve aynı revizyonda güncellenir.
+  // #112 (eski #26 yerine): ortalama alış maliyeti stok defterinden türer; değer mutabakatı belgeyle, oturum sahibinin kaydında
+  // ve aynı stok revizyonunda yazılır. Adet, sayım zamanı ve kayıtlı satış tahsisleri değişmez.
   const costUser="cost-qa";
-  const fiz={action:"add-product",id:crypto.randomUUID(),sku:"FIZ-01",name:"Fiziki ürün",barcode:"",quantity:10,price:90000,unitCost:60000};
+  const fiz={action:"add-product",id:crypto.randomUUID(),sku:"FIZ-01",name:"Fiziki ürün",barcode:"",quantity:10,price:90000,totalCost:"600000"};
+  assert.equal((await direct(costUser,{...fiz,id:crypto.randomUUID(),sku:"FIZ-00",totalCost:null})).status,422,"stoklu kartta boş toplam maliyet");
+  assert.equal((await direct(costUser,{...fiz,totalCost:"-1"})).status,400);
+  assert.equal((await direct(costUser,{...fiz,quantity:2.5})).status,400,"kesirli adet");
   assert.equal((await direct(costUser,fiz)).status,200);
   const fizProduct=()=>direct(costUser).then(r=>r.result.panel.products.find(p=>p.id===fiz.id));
   const before=await fizProduct();
-  assert.deepEqual([before.quantity,before.unitCost,before.countedAt!==null],[10,60000,true]);
+  assert.deepEqual([before.quantity,before.unitCost,before.stock.value,before.countedAt!==null],[10,60000,"600000",true]);
   const fizSale={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,
-    lines:[{productId:fiz.id,units:1,price:90000,vatBp:2000,unitCost:60000}]};
+    lines:[{productId:fiz.id,units:1,price:90000,vatBp:2000,unitCost:1}]};
   assert.equal((await direct(costUser,fizSale)).status,200);
   const sold=await fizProduct();
   assert.equal(sold.quantity,9);
-  const setCost={action:"set-cost",id:fiz.id,revision:sold.revision,unitCost:62525};
-  assert.equal((await direct(null,setCost)).status,401);
-  assert.equal((await direct(costUser,setCost,"http://wrong.example")).status,403);
-  assert.equal((await direct("beta",setCost)).status,409,"başka kullanıcının kaydı");
-  assert.equal((await direct(costUser,{...setCost,unitCost:1_000_000_000})).status,400,"sınır dışı tutar");
-  assert.equal((await direct(costUser,{...setCost,unitCost:-1})).status,400);
-  assert.equal((await direct(costUser,{...setCost,unitCost:625.25})).status,400,"kuruş tam sayı olmalı");
-  assert.equal((await fizProduct()).unitCost,60000,"reddedilen istekler değer yazmaz");
-  const costed=await direct(costUser,setCost);
+  const revalue={action:"revalue-stock",id:fiz.id,revision:sold.stock.revision,value:"562725",note:"Fatura 2026/45"};
+  assert.equal((await direct(null,revalue)).status,401);
+  assert.equal((await direct(costUser,revalue,"http://wrong.example")).status,403);
+  assert.equal((await direct("beta",revalue)).status,404,"başka kullanıcının kaydı");
+  assert.equal((await direct(costUser,{...revalue,value:"-1"})).status,400);
+  assert.equal((await direct(costUser,{...revalue,value:"625.25"})).status,400,"kuruş metni");
+  assert.equal((await direct(costUser,{...revalue,note:""})).status,400,"belge zorunlu");
+  assert.equal((await fizProduct()).stock.value,"540000","reddedilen istekler değer yazmaz");
+  const costed=await direct(costUser,revalue);
   assert.equal(costed.status,200,JSON.stringify(costed.result));
   const after=await fizProduct();
-  assert.deepEqual([after.unitCost,after.quantity,after.countedAt],[62525,9,sold.countedAt],"adet ve sayım değişmez");
-  assert.notEqual(after.revision,sold.revision);
-  assert.equal((await direct(costUser,setCost)).status,409,"eski revizyon");
-  assert.equal((await fizProduct()).unitCost,62525,"yenilemede kalıcı");
-  const fizOrder=(await direct(costUser)).result.panel.orders.find(o=>o.id===fizSale.id);
-  assert.equal(fizOrder.lines[0].unitCost,60000,"kayıtlı satış maliyeti değişmez");
-  assert.equal((await direct(costUser,{action:"set-cost",id:fiz.id,revision:after.revision,unitCost:null})).status,200);
-  assert.equal((await fizProduct()).unitCost,null);
-  assert.equal((await direct(costUser,{action:"set-cost",id:fiz.id,revision:(await fizProduct()).revision,unitCost:0})).status,200);
+  assert.deepEqual([after.unitCost,after.stock.value,after.quantity,after.countedAt,after.revision],[62525,"562725",9,sold.countedAt,sold.revision],"adet, sayım ve kart revizyonu değişmez");
+  assert.equal((await direct(costUser,revalue)).status,409,"eski stok revizyonu");
+  const fizPanel=(await direct(costUser)).result.panel;
+  assert.equal(fizPanel.orders.find(o=>o.id===fizSale.id).lines[0].unitCost,null);
+  assert.equal(fizPanel.stock.allocations.find(a=>a.ref===fizSale.id).cost,"60000","kayıtlı satış maliyeti değişmez");
+  assert.equal((await direct(costUser,{...revalue,revision:after.stock.revision,value:"0"})).status,200);
   assert.equal((await fizProduct()).unitCost,0,"açıkça kaydedilen 0,00 TL");
   // #56: güncel tedarik fiyatı (yerine koyma maliyeti) revizyonlu; kayıtlı maliyet, adet ve satışlar değişmez.
   const plain=await fizProduct();
@@ -505,7 +512,7 @@ try {
   const afterPhysicalSale=(await direct(stockUser,physicalSale)).result.panel;
   assert.equal(afterPhysicalSale.products[0].quantity,6);
   assert.deepEqual(["4101","4102"].map(account=>shopQuantity(afterPhysicalSale,account)),[6,6]);
-  const recount={action:"count-stock",id:shared.id,revision:afterPhysicalSale.products[0].revision,balance:6,quantity:12};
+  const recount={action:"count-stock",id:shared.id,revision:afterPhysicalSale.products[0].stock.revision,balance:6,quantity:12};
   assert.equal((await direct(stockUser,{...recount,balance:7})).status,409);
   assert.equal((await direct(stockUser,recount)).result.panel.products[0].quantity,12);
   assert.equal((await refreshShop("4102")).products[0].quantity,12);
@@ -824,7 +831,7 @@ try {
   // #98 Satış fiyatları: satış fiyatı komutu, piyasa özeti, ürün yenilemesi, kullanıcı ayrımı ve geciken yanıtlar.
   {
     const seller="price-qa-seller", rival="price-qa-rival";
-    const card={action:"add-product",id:crypto.randomUUID(),sku:"EV-207",name:"Taş seramik kupa EV-207",barcode:ev207.code,quantity:24,price:79990,unitCost:21000};
+    const card={action:"add-product",id:crypto.randomUUID(),sku:"EV-207",name:"Taş seramik kupa EV-207",barcode:ev207.code,quantity:24,price:79990,totalCost:"504000"};
     assert.equal((await direct(seller,card)).status,200);
     const read=async user=>(await direct(user)).result.panel.products.find(p=>p.id===card.id);
     const first=await read(seller);
@@ -883,7 +890,7 @@ try {
     const own=await market(seller,{query:ev207.code,productId:card.id});
     assert.deepEqual([own.result.check.total,own.result.check.seller],[76000,"Mağaza B"]);
     // Kendi ürünüm ad araması doğrulanmış bağ kurmazsa (model kodu olmayan genel ad) kayıtlı sonucu silmez.
-    const plain={action:"add-product",id:crypto.randomUUID(),sku:"EV-208",name:"Hasır sepet",barcode:ev207.code,quantity:3,price:30000,unitCost:null};
+    const plain={action:"add-product",id:crypto.randomUUID(),sku:"EV-208",name:"Hasır sepet",barcode:ev207.code,quantity:3,price:30000,totalCost:"0"};
     assert.equal((await direct(seller,plain)).status,200);
     ev207.rows=[{source:"Mağaza A",price:"₺719,00",extracted_price:719,delivery:"+₺30,00 kargo",title:"Hasır sepet"}];
     const plainFound=(await market(seller,{productId:plain.id})).result.check;
@@ -937,7 +944,7 @@ try {
     for(const [where,text] of [["D1",JSON.stringify(stored)],["GET /api/market",JSON.stringify(listed)]])
       for(const bad of dirty)assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
     // Barkodsuz kartın adı (kişisel veri içerebilir) özet kaydına yazılmaz.
-    const named={action:"add-product",id:crypto.randomUUID(),sku:"EV-209",name:"Ayşe Hanım için hediye kupa",barcode:"",quantity:1,price:10000,unitCost:null};
+    const named={action:"add-product",id:crypto.randomUUID(),sku:"EV-209",name:"Ayşe Hanım için hediye kupa",barcode:"",quantity:1,price:10000,totalCost:"0"};
     assert.equal((await direct(seller,named)).status,200,"barkodsuz kart");
     const namedCheck=await market(seller,{productId:named.id});
     assert.equal(namedCheck.status,200,JSON.stringify(namedCheck.result));
@@ -946,7 +953,7 @@ try {
     assert.equal(JSON.stringify(namedRow).includes("Ayşe"),false,"kart adı özette yok");
 
     // İnceleme 4874391211: kartta yazan ölçü (500 ml) teklifte eşdeğer değerle doğrulanmalı; ölçüsüz teklif sayılmaz.
-    const termos={action:"add-product",id:crypto.randomUUID(),sku:"TR-123",name:"Termos X123 500 ml",barcode:ev207.code,quantity:5,price:90000,unitCost:null};
+    const termos={action:"add-product",id:crypto.randomUUID(),sku:"TR-123",name:"Termos X123 500 ml",barcode:ev207.code,quantity:5,price:90000,totalCost:"0"};
     assert.equal((await direct(seller,termos)).status,200);
     const bare={source:"Ucuz Mağaza",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Termos X123"};
     ev207.rows=[bare];
@@ -961,7 +968,7 @@ try {
     assert.equal(ownBare.result.check.status,"none","Kendi ürünüm de ölçüsüz teklifi saymaz");
 
     // İnceleme 4874391227: varyant referansı karttan; çoğunluk 55 inç olsa da 43 inç kartın özeti 43 inç tekliften.
-    const tv={action:"add-product",id:crypto.randomUUID(),sku:"TV-43",name:"Televizyon T5 43 inç",barcode:ev207.code,quantity:2,price:1500000,unitCost:null};
+    const tv={action:"add-product",id:crypto.randomUUID(),sku:"TV-43",name:"Televizyon T5 43 inç",barcode:ev207.code,quantity:2,price:1500000,totalCost:"0"};
     assert.equal((await direct(seller,tv)).status,200);
     ev207.rows=[{source:"Mağaza 55a",price:"₺599,00",extracted_price:599,delivery:"Ücretsiz kargo",title:"Televizyon T5 55 inç"},
       {source:"Mağaza 55b",price:"₺630,00",extracted_price:630,delivery:"Ücretsiz kargo",title:"Televizyon T5 55 inç"},
@@ -985,8 +992,8 @@ try {
       for(const bad of ["Atatürk","İnönü","Mahallesi","Daire","No: 12","iletisim","0532"])assert.equal(text.includes(bad),false,`${where} içinde ${bad}`);
 
     // İnceleme 4874559289: ölçüsüz kartta çelişen 55/43 inç tekliflerden fiyat seçilmez; 43 inç kart ₺599 teklifi bulur.
-    const t500={action:"add-product",id:crypto.randomUUID(),sku:"TV-500",name:"Televizyon T500",barcode:ev207.code,quantity:1,price:1200000,unitCost:null};
-    const t500s={action:"add-product",id:crypto.randomUUID(),sku:"TV-500-43",name:"Televizyon T500 43 inç",barcode:ev207.code,quantity:1,price:1100000,unitCost:null};
+    const t500={action:"add-product",id:crypto.randomUUID(),sku:"TV-500",name:"Televizyon T500",barcode:ev207.code,quantity:1,price:1200000,totalCost:"0"};
+    const t500s={action:"add-product",id:crypto.randomUUID(),sku:"TV-500-43",name:"Televizyon T500 43 inç",barcode:ev207.code,quantity:1,price:1100000,totalCost:"0"};
     assert.equal((await direct(seller,t500)).status,200); assert.equal((await direct(seller,t500s)).status,200);
     ev207.rows=[{source:"Mağaza 55a",price:"₺800,00",extracted_price:800,delivery:"Ücretsiz kargo",title:"Televizyon T500 55 inç"},
       {source:"Mağaza 55b",price:"₺830,00",extracted_price:830,delivery:"Ücretsiz kargo",title:"Televizyon T500 55 inç"},
@@ -1072,13 +1079,14 @@ try {
 
     // #100 Excel'den stok yükleme: mutlak sayım, revizyon, yeniden denemede tekrar yok, yeni kart tek, başka kullanıcı yok.
     const counted=await read(seller), next=crypto.randomUUID(), newId=crypto.randomUUID();
-    const plan=[{row:2,kind:"count",id:card.id,sku:"EV-207",revision:counted.revision,balance:counted.quantity,quantity:30,next},
+    const plan=[{row:2,kind:"count",id:card.id,sku:"EV-207",revision:counted.stock.revision,balance:counted.quantity,quantity:30,next},
       {row:3,kind:"create",id:newId,sku:"YN-100",name:"Yeni bardak",barcode:"0012345678905",quantity:0}];
     const imported=await direct(seller,{action:"import-stock",rows:plan});
     assert.equal(imported.status,200,JSON.stringify(imported.result));
     assert.deepEqual(imported.result.imported.map(r=>[r.row,r.status,!!r.repeated]),[[2,"counted",false],[3,"created",false]]);
     const afterImport=await read(seller);
-    assert.deepEqual([afterImport.quantity,afterImport.price,afterImport.unitCost,afterImport.revision],[30,735,counted.unitCost,next]);
+    // #112: Excel satırı hedef adettir; artı sayım farkının kaynağı ve değeri bilinmediğinden ortalama maliyet bekler.
+    assert.deepEqual([afterImport.quantity,afterImport.price,afterImport.unitCost,afterImport.stock.costState,afterImport.revision],[30,735,null,"unknown",next]);
     const fresh=(await direct(seller)).result.panel.products.find(p=>p.sku==="YN-100");
     assert.deepEqual([fresh.id,fresh.barcode,fresh.quantity,fresh.price,fresh.unitCost],[newId,"0012345678905",0,0,null]);
     const again=await direct(seller,{action:"import-stock",rows:plan});
@@ -1097,8 +1105,8 @@ try {
     // sonucu çakışmadır. Aynı planın tekrarı önceki başarılı satırı yinelemez. Başka kullanıcının barkodu engel değildir.
     const lateRows=[{row:5,kind:"create",id:crypto.randomUUID(),sku:"YN-500",name:"Geç kart",barcode:"0012345678936",quantity:2},
       {row:6,kind:"create",id:crypto.randomUUID(),sku:"YN-501",name:"Diğer",barcode:"0012345678943",quantity:1}];
-    assert.equal((await direct(seller,{action:"add-product",id:crypto.randomUUID(),sku:"BASKA-500",name:"Başka oturum",barcode:"0012345678936",quantity:1,price:100,unitCost:null})).status,200);
-    assert.equal((await direct(rival,{action:"add-product",id:crypto.randomUUID(),sku:"RAKIP-501",name:"Rakip",barcode:"0012345678943",quantity:1,price:100,unitCost:null})).status,200);
+    assert.equal((await direct(seller,{action:"add-product",id:crypto.randomUUID(),sku:"BASKA-500",name:"Başka oturum",barcode:"0012345678936",quantity:1,price:100,totalCost:"100"})).status,200);
+    assert.equal((await direct(rival,{action:"add-product",id:crypto.randomUUID(),sku:"RAKIP-501",name:"Rakip",barcode:"0012345678943",quantity:1,price:100,totalCost:"100"})).status,200);
     const lateReply=await direct(seller,{action:"import-stock",rows:lateRows});
     assert.equal(lateReply.status,200,JSON.stringify(lateReply.result));
     assert.deepEqual(lateReply.result.imported.map(r=>[r.row,r.status]),[[5,"conflict"],[6,"created"]]);
@@ -1310,7 +1318,7 @@ try {
     const e55=edited55.result.packages.find(p=>p.id===p55.id);
     assert.equal((await ff(ffUser,{action:"remove-package",...N,id:p55.id,revision:e55.revision})).status,200,"panel kaydı kaldırılır");
     // Doğrudan satış: mağaza yok; panel paketi elle eklenir, kuyruğa iş açılmaz.
-    const ffProduct={action:"add-product",id:crypto.randomUUID(),sku:"FF-1",name:"Fatura ürünü",barcode:"",quantity:3,price:10000,unitCost:4000};
+    const ffProduct={action:"add-product",id:crypto.randomUUID(),sku:"FF-1",name:"Fatura ürünü",barcode:"",quantity:3,price:10000,totalCost:"12000"};
     assert.equal((await direct(ffUser,ffProduct)).status,200);
     const ffSale={action:"sell",id:crypto.randomUUID(),source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",
       date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date()),lines:[{productId:ffProduct.id,units:1,price:10000,vatBp:2000,unitCost:4000}]};
@@ -1348,7 +1356,7 @@ try {
       out+="xref\n0 "+(objs.length+1)+"\n0000000000 65535 f \n"+offsets.map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("");
       return Buffer.from(out+"trailer\n<< /Size "+(objs.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n","latin1");
     };
-    const product={action:"add-product",id:crypto.randomUUID(),sku:"IPT-106",name:"İptal kupası",barcode:"",quantity:10,price:22950,unitCost:10000};
+    const product={action:"add-product",id:crypto.randomUUID(),sku:"IPT-106",name:"İptal kupası",barcode:"",quantity:10,price:22950,totalCost:"100000"};
     assert.equal((await direct(cUser,product)).status,200);
     const qty=r=>r.result.panel.products.find(p=>p.id===product.id).quantity;
     const sell=async ()=>{
@@ -1409,6 +1417,9 @@ try {
         .bind(bulkUser,crypto.randomUUID(),"bulk","manual","İşletme stoğu","TRY",at0+i,JSON.stringify([{productId:bulkProduct.id,physicalProductId:bulkProduct.id,
           units:1,price:100,vatBp:2000,unitCost:null,name:filler,sku:"IPT-106",barcode:""}])));
       for(let i=0;i<rows.length;i+=100)await db.batch(rows.slice(i,i+100));
+      // #112: bu satırlar eski sürümün (defter öncesi) yazdığı satışları temsil eder. Kartın defteri silinir; ilk okumada açılış
+      // eski hesapla (alınan − satışlar) yeniden kurulur (geçişten sonra açılmamış kart yolu, ensureBalances).
+      await db.batch([db.prepare("DELETE FROM stock_movements WHERE owner=?").bind(bulkUser),db.prepare("DELETE FROM stock_balances WHERE owner=?").bind(bulkUser)]);
       const total=(await db.prepare("SELECT SUM(LENGTH(lines)) AS n FROM direct_sales WHERE owner=?").bind(bulkUser).first()).n;
       assert.ok(total>2_000_000,"geçmiş 2 MB'ı aşıyor: "+total);
       const big=await direct(bulkUser);
@@ -1441,7 +1452,7 @@ try {
     const fourth=await sell();
     const staleCard=fourth.reply.result.panel.products.find(p=>p.id===product.id);
     assert.equal((await cancel(cUser,fourth.sale.id,true)).status,200);
-    assert.equal((await direct(cUser,{action:"count-stock",id:product.id,revision:staleCard.revision,balance:staleCard.quantity,quantity:0})).status,409,
+    assert.equal((await direct(cUser,{action:"count-stock",id:product.id,revision:staleCard.stock.revision,balance:staleCard.quantity,quantity:0})).status,409,
       "iptalden önce açılmış sayım formu güncel bakiyeyi ezmez");
     assert.ok(card.revision);
     // Bağı çözülemeyen eski mağaza kaynaklı satış: stoğa dönüşlü iptal hiçbir kalemi yazmadan 422; dönüşsüz iptal kullanılabilir.
@@ -1508,7 +1519,161 @@ try {
     assert.equal((await upload(R,null,realPdf("Sonra"))).status,409,"iptal sonrası yükleme reddedilir");
   }
 
-  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104), direct sale cancellation (#106)");
+  // ── #112 Fiziki stokta hareketli ağırlıklı ortalama: D1 defteri, tek yazıcı, açılış ve rapor ─────────────────────────────
+  {
+    const legacyUnits=async owner=>Object.fromEntries((await db.prepare(`
+      WITH du AS (SELECT COALESCE(json_extract(l.value,'$.physicalProductId'),CASE WHEN s.source_channel='manual' THEN json_extract(l.value,'$.productId') END) AS pid,
+        SUM(json_extract(l.value,'$.units')) AS n FROM direct_sales s, json_each(s.lines) l WHERE s.owner=?1
+        AND NOT EXISTS (SELECT 1 FROM direct_sale_cancellations c WHERE c.owner=s.owner AND c.sale_id=s.id AND c.restock=1) GROUP BY 1),
+      su AS (SELECT product_id AS pid, SUM(units) AS n FROM shop_stock_sales WHERE owner=?1 GROUP BY 1)
+      SELECT p.id, p.received_units-COALESCE(du.n,0)-COALESCE(su.n,0) AS legacy, b.units AS ledger FROM direct_products p
+      LEFT JOIN du ON du.pid=p.id LEFT JOIN su ON su.pid=p.id LEFT JOIN stock_balances b ON b.owner=p.owner AND b.product_id=p.id WHERE p.owner=?1`)
+      .bind(owner).all()).results.map(r=>[r.id,[r.legacy,r.ledger]]));
+    const parity=async owner=>{for(const [id,[legacy,ledger]] of Object.entries(await legacyUnits(owner)))assert.equal(ledger,legacy,"eski hesap ↔ defter "+owner+" "+id);};
+    const wUser="wac-qa", rival="wac-rival";
+    const product={action:"add-product",id:crypto.randomUUID(),sku:"WAC-1",name:"Ağırlıklı ürün",barcode:"",quantity:10,price:100000,totalCost:"600000"};
+    assert.equal((await direct(wUser,product)).status,200);
+    const card=async()=>(await direct(wUser)).result.panel.products.find(p=>p.id===product.id);
+    const sellW=(id,units,date0=date)=>direct(wUser,{action:"sell",id,source:physical,currency:"TRY",date:date0,lines:[{productId:product.id,units,price:100000,vatBp:0,unitCost:1}]});
+    const s1=crypto.randomUUID(),s2=crypto.randomUUID();
+    assert.equal((await sellW(s1,4)).status,200);
+    let c=await card();
+    assert.equal((await direct(wUser,{action:"add-stock",id:product.id,revision:c.stock.revision,requestId:crypto.randomUUID(),units:5,totalCost:"400000"})).status,200);
+    c=await card();
+    assert.deepEqual([c.quantity,c.stock.value,c.unitCost],[11,"760000",69091]);
+    const sold=await sellW(s2,2);
+    assert.equal(sold.status,200,JSON.stringify(sold.result));
+    const wPanel=sold.result.panel;
+    c=wPanel.products.find(p=>p.id===product.id);
+    assert.deepEqual([c.quantity,c.stock.value,c.unitCost],[9,"621818",69091],"kalan 9 adet 6.218,18 TL");
+    const alloc=id=>wPanel.stock.allocations.find(a=>a.ref===id);
+    assert.deepEqual([alloc(s1).cost,alloc(s2).cost],["240000","138182"],"ilk satış 2.400 TL sabit; ikinci 1.381,82 TL");
+    // D1: bakiye, hareket ve satış aynı işlemde; hareketler değişmez ve sıralı.
+    const rows=(await db.prepare("SELECT kind,units,value_minor,cost_minor,cost_state,source_ref,units_after,value_after FROM stock_movements WHERE owner=? AND product_id=? ORDER BY seq")
+      .bind(wUser,product.id).all()).results;
+    assert.deepEqual(rows.map(r=>[r.kind,r.units,r.cost_minor,r.units_after,r.value_after]),
+      [["opening",10,null,10,"600000"],["sale",-4,"240000",6,"360000"],["receipt",5,null,11,"760000"],["sale",-2,"138182",9,"621818"]]);
+    const balanceRow=await db.prepare("SELECT units,value_minor,cost_state,seq FROM stock_balances WHERE owner=? AND product_id=?").bind(wUser,product.id).first();
+    assert.deepEqual([balanceRow.units,balanceRow.value_minor,balanceRow.cost_state,balanceRow.seq],[9,"621818","known",4]);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM stock_write_guard").first()).n,0,"koruma satırı kalmaz");
+    await parity(wUser);
+    // Hareketler sayfalı ve yalnız sahibine; düzeltme önizlemesi yazmaz.
+    const moves=await api(wUser,null,origin,"direct-sales?movements="+product.id);
+    assert.deepEqual([moves.status,moves.result.items.map(m=>m.kind),moves.result.next],[200,["sale","receipt","sale","opening"],null]);
+    assert.deepEqual((await api(rival,null,origin,"direct-sales?movements="+product.id)).result.items,[],"başka kullanıcı hareket okuyamaz");
+    assert.equal((await api(wUser,null,origin,"direct-sales?movements=not-a-uuid")).status,400);
+    assert.equal((await api(rival,null,origin,"direct-sales?simulate="+product.id)).status,404);
+    assert.equal((await direct(rival,{action:"revalue-stock",id:product.id,revision:c.stock.revision,value:"1",note:"Başka hesap"})).status,404,"başka kullanıcı yazamaz");
+    assert.equal((await direct(rival,{action:"return-stock",allocation:alloc(s2).key,requestId:crypto.randomUUID(),units:1,sellable:true,note:"Başka hesap"})).status,404);
+    assert.equal((await card()).stock.value,"621818");
+    // Yarıda kesilen işlem: hareket yazımı başarısız olursa satış, bakiye ve tahsis yazılmaz (tek D1 batch'i geri alınır).
+    const failing=crypto.randomUUID();
+    await db.prepare(`CREATE TRIGGER qa_fail_112 BEFORE INSERT ON stock_movements WHEN NEW.source_ref='${failing}' BEGIN SELECT RAISE(ABORT,'qa failure'); END`).run();
+    const broken=await sellW(failing,1);
+    assert.equal(broken.status,503,JSON.stringify(broken.result));
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM direct_sales WHERE owner=? AND id=?").bind(wUser,failing).first()).n,0);
+    assert.deepEqual([(await card()).quantity,(await card()).stock.value],[9,"621818"],"stok ve maliyet önceki durumda");
+    await db.prepare("DROP TRIGGER qa_fail_112").run();
+    assert.equal((await sellW(failing,1)).status,200,"aynı istek yeniden denenince yazılır");
+    assert.equal((await sellW(failing,1)).status,200,"tekrar tek düşüm");
+    assert.equal((await card()).quantity,8);
+    // Paralel satış ve alım: aynı son adedi iki satış tüketemez; çakışan alım güncel önizleme ister.
+    c=await card();
+    const race=await Promise.all([sellW(crypto.randomUUID(),8),sellW(crypto.randomUUID(),8),
+      direct(wUser,{action:"add-stock",id:product.id,revision:c.stock.revision,requestId:crypto.randomUUID(),units:1,totalCost:"100"})]);
+    const sellOk=race.slice(0,2).filter(r=>r.status===200).length;
+    assert.ok(sellOk<=1&&(await card()).quantity>=0,"son adet iki kez tüketilmez: "+JSON.stringify(race.map(r=>r.status)));
+    if(race[2].status===409)assert.ok(race[2].result.current,"çakışan alım güncel önizlemeyle döner");
+    await parity(wUser);
+    // Geçmiş tarihli elden satış: olay tarihinden sonra alım varsa bugünkü ortalama atanmaz (inceleme); düzeltme önizlenir.
+    const lateUser="wac-late",late={...product,id:crypto.randomUUID(),sku:"WAC-LATE"};
+    assert.equal((await direct(lateUser,late)).status,200);
+    const lateCard=async()=>(await direct(lateUser)).result.panel.products.find(p=>p.id===late.id);
+    const yesterday=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date(Date.now()-86_400_000));
+    // Kartın açılışı bugün; dünkü satış açılıştan önce olduğundan yalnız bekler (çözüm açılış değerinin mutabakatını ister).
+    const lateSale=await direct(lateUser,{action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date:yesterday,lines:[{productId:late.id,units:2,price:100000,vatBp:0}]});
+    assert.equal(lateSale.status,200);
+    const lateAlloc=lateSale.result.panel.stock.allocations[0];
+    assert.deepEqual([lateAlloc.state,lateAlloc.cost,(await lateCard()).stock.costState,(await lateCard()).quantity],["review",null,"review",8]);
+    const preview=await api(lateUser,null,origin,"direct-sales?simulate="+late.id);
+    assert.equal(preview.status,200);
+    assert.equal(preview.result.pending,1);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?").bind(lateUser).first()).n,2,"önizleme yazmaz");
+
+    // Pazaryeri: aynı fiziki havuz; yalnız yeni doğrulanmış adet farkı çıkış ve ayrı tahsis alır; paket değişimi tekrar düşmez.
+    const shopUser="wac-shop";
+    const shopCard={...product,id:crypto.randomUUID(),sku:"WAC-SHOP"};
+    assert.equal((await direct(shopUser,shopCard)).status,200);
+    let sc=(await direct(shopUser)).result.panel.products[0];
+    assert.equal((await direct(shopUser,{action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:[{productId:shopCard.id,units:4,price:100000,vatBp:0}]})).status,200);
+    sc=(await direct(shopUser)).result.panel.products[0];
+    assert.equal((await direct(shopUser,{action:"add-stock",id:shopCard.id,revision:sc.stock.revision,requestId:crypto.randomUUID(),units:5,totalCost:"400000"})).status,200);
+    const shopOrder=(id,extra={})=>({shipmentPackageId:id,orderNumber:"TY-112",orderDate:Date.now()+3*3600000,currencyCode:"TRY",
+      shipmentPackageStatus:"Created",lines:[{lineId:"1",stockCode:"WAC-SHOP",quantity:2,lineUnitPrice:1200,vatRate:20}],...extra});
+    shopFixtures.set("4401",{quantity:11,orders:[shopOrder("pkg-112")]});
+    shopFixtures.set("4402",{quantity:11,orders:[shopOrder("pkg-212")]});
+    const shopLinks=(payload)=>api(shopUser,payload,origin,"channels");
+    assert.equal((await shopLinks({action:"connect",channel:"trendyol",values:{account:"4401",key:"k",secret:"s"}})).status,200);
+    let shopPanel=(await direct(shopUser)).result.panel;
+    const shopAlloc=shopPanel.stock.allocations.find(a=>a.source==="shop");
+    assert.deepEqual([shopAlloc.channel,shopAlloc.account,shopAlloc.ref,shopAlloc.units,shopAlloc.cost],["trendyol","4401","TY-112",2,"138182"]);
+    assert.deepEqual([shopPanel.products[0].quantity,shopPanel.products[0].stock.value],[9,"621818"]);
+    // Yeniden aktarım ve paket değişimi: aynı sipariş tekrar düşmez.
+    shopFixtures.set("4401",{quantity:9,orders:[shopOrder("pkg-112-b",{originPackageIds:["pkg-112"]})]});
+    const store=(await shopLinks()).result.channels.find(x=>x.label==="4401");
+    assert.equal((await shopLinks({action:"sync",channel:"trendyol",account:"4401",revision:store.revision})).status,200);
+    shopPanel=(await direct(shopUser)).result.panel;
+    assert.deepEqual([shopPanel.products[0].quantity,shopPanel.stock.allocations.filter(a=>a.source==="shop").length],[9,1]);
+    // Aynı görünen sipariş numarası başka mağazada ayrıdır.
+    assert.equal((await shopLinks({action:"connect",channel:"trendyol",values:{account:"4402",key:"k",secret:"s"}})).status,200);
+    shopPanel=(await direct(shopUser)).result.panel;
+    assert.deepEqual([shopPanel.products[0].quantity,shopPanel.stock.allocations.filter(a=>a.source==="shop").map(a=>a.account).sort()],[7,["4401","4402"]]);
+    // Siparişler (sunucu sipariş kârı) aynı tahsisi kullanır; satıcı kargosu kaydı aynı satırlardan.
+    const freight=await api(shopUser,{action:"save",channel:"trendyol",account:"4401",currency:"TRY",kind:"freight",key:"pkg-112-b",effective:0,amount:10000},origin,"management");
+    assert.equal(freight.status,200,JSON.stringify(freight.result));
+    const profits=await api(shopUser,{action:"order-profits"},origin,"management");
+    const chargeOf=Object.entries(profits.result.charges).find(([k])=>k.includes("pkg-112-b"))[1];
+    assert.deepEqual([chargeOf.goodsCost,chargeOf.sellerShipping,chargeOf.costSource.kinds],[138182,10000,["stock"]]);
+    // Depoya dönüş: satılabilir 1 adet orijinal maliyet payıyla; satılamayan 1 adet stok kaybı; açık adedi aşamaz.
+    const retKey=shopPanel.stock.allocations.find(a=>a.account==="4401").key;
+    const ret=await direct(shopUser,{action:"return-stock",allocation:retKey,requestId:crypto.randomUUID(),units:1,sellable:true,note:"İade teslim alındı"});
+    assert.equal(ret.status,200,JSON.stringify(ret.result));
+    const afterReturn=ret.result.panel;
+    assert.deepEqual([afterReturn.products[0].quantity,afterReturn.stock.allocations.find(a=>a.key===retKey).returnedCost],[8,"69091"]);
+    assert.equal((await direct(shopUser,{action:"return-stock",allocation:retKey,requestId:crypto.randomUUID(),units:2,sellable:false,note:"Fazla adet"})).status,422);
+    const lost=await direct(shopUser,{action:"return-stock",allocation:retKey,requestId:crypto.randomUUID(),units:1,sellable:false,note:"Hasarlı"});
+    assert.deepEqual([lost.status,lost.result.panel.products[0].quantity,lost.result.panel.stock.loss.total],[200,8,"69091"]);
+    await parity(shopUser);
+
+    // Açılış geçişi: eski sürümün yazdığı kayıtlar (bakiye yok) migration ile eski hesapla mutabık açılır; tekrar çalıştırılabilir.
+    const legacyUser="wac-legacy",lp=crypto.randomUUID(),lq=crypto.randomUUID(),lr=crypto.randomUUID();
+    await db.batch([
+      db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(legacyUser,lp,crypto.randomUUID(),"LEG-1","Eski maliyetli","",12,Date.now()-86_400_000,1000,60000),
+      db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(legacyUser,lq,crypto.randomUUID(),"LEG-2","Eski maliyetsiz","",5,Date.now()-86_400_000,1000,null),
+      db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(legacyUser,lr,crypto.randomUUID(),"LEG-3","Açık","",1,Date.now()-86_400_000,1000,100),
+      db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(legacyUser,crypto.randomUUID(),"h","manual","İşletme stoğu","TRY",Date.now()-3600000,JSON.stringify([{productId:lp,physicalProductId:lp,units:3,price:1000,vatBp:0,unitCost:60000,name:"x",sku:"LEG-1",barcode:""}])),
+      db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?)").bind(legacyUser,"trendyol","9","O-1",lp,2),
+      db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?)").bind(legacyUser,"trendyol","9","O-2",lr,3),
+    ]);
+    const migration=(await readFile("drizzle/0019_stock_ledger.sql","utf8")).split("--> statement-breakpoint").map(x=>x.trim()).filter(x=>x.startsWith("--")||x.includes("INSERT INTO"))
+      .filter(x=>x.includes("INSERT INTO"));
+    for(let run=0;run<2;run++)for(const statement of migration)await db.prepare(statement).run();
+    const opened=(await db.prepare("SELECT b.product_id AS id,b.units,b.value_minor AS v,b.cost_state AS st,(SELECT COUNT(*) FROM stock_movements m WHERE m.owner=b.owner AND m.product_id=b.product_id) AS n FROM stock_balances b WHERE owner=? ORDER BY 1")
+      .bind(legacyUser).all()).results;
+    const byId=Object.fromEntries(opened.map(r=>[r.id,[r.units,r.v,r.st,r.n]]));
+    assert.deepEqual([byId[lp],byId[lq],byId[lr]],[[7,"420000","known",1],[5,null,"unknown",1],[-2,null,"unknown",1]],"açılış eski hesapla mutabık; tek açılış");
+    await parity(legacyUser);
+    const legacyPanel=(await direct(legacyUser)).result.panel;
+    const lpCard=legacyPanel.products.find(x=>x.id===lp);
+    assert.deepEqual([lpCard.quantity,lpCard.unitCost,lpCard.stock.legacyOpening],[7,60000,true],"Eski kayıttan açılış doğrulama bekler");
+    assert.deepEqual([legacyPanel.products.find(x=>x.id===lr).shortage,legacyPanel.products.find(x=>x.id===lr).stock.costState],[2,"unknown"]);
+  }
+
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104), direct sale cancellation (#106), weighted average stock cost ledger (#112)");
 } finally {
   await mf.dispose();
 }
