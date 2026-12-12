@@ -1047,3 +1047,19 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Dikkat / açık kalan:
   - npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` çalıştırılamadı. Worker/D1/R2 senaryoları yazıldı ama koşturulmadı.
   - Canlı D1'e 0018 uygulanmalı.
+
+## 2026-12-12 · #106 inceleme düzeltmesi (2 bulgu) · PR #107 · Yazan: Claude
+- Ne değişti:
+  - Tutarlı panel (4898082474): `readDirectPanel` stok, mağaza stoğu, satışlar ve iptalleri tek SQL deyiminden okur; iki ayrı sorgu kaldırıldı. Eşzamanlı iptalde yanıt yalnız (aktif, 8) veya (iptal, 10) olabilir.
+  - Eşitleme durumu (4898082476): iptal edilen satışın detayında yerel iptalden ayrı "Mağaza stok eşitlemesi" bölümü eklendi.
+    - Yalnız ilgili SKU'lu mağazalar ve bu iptalden sonraki çalışmalar sayılır.
+    - Bekleyen veya başarısız eşitlemede yeniden deneme ve Bağlantılar bağlantısı var.
+    - İptal formu bu oturumda açıksa yerinde kısa bir onay bırakır; çift tıklamanın ikinci tıklaması başka bir denetime düşmez.
+- Düzeltme commit'i: `343f43c9b3be39232d44ac2388ddebbf4d72f621`.
+- Şema: değişiklik yok.
+- Doğrulama:
+  - Birim 394/395 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle). `sale-cancel.test.ts` 9/9; eşitleme görünümü ve demoda yeniden denemenin adedi artırmadığı dahil.
+  - Esbuild derlemeli demo e2e 635/635.
+  - Tek SQL panel sorgusu SQLite'ta 0000–0018 migration'larıyla elle denendi.
+  - `panel-api.mjs`'e eşzamanlı okuma/iptal tutarlılığı ve mağaza yazma hatası → iptal kalıcı → yeniden deneme adedi bir kez yazar regresyonları eklendi.
+- Dikkat: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.

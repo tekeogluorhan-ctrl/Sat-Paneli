@@ -509,6 +509,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Gönderim sürerken düğme kapalıdır. Pazaryeri siparişinde ve örnek hesapta işlem yoktur.
   - İptal edilen satış listede **İptal edildi** durumunda kalır. Detayda neden, zaman, stok kararı, orijinal kalemler ve tutar görünür; **Teslim edildi** kartı ve aktif gönderim denetimleri gösterilmez.
   - Sonuç `saveDirectPanel` ile aynı oturumda listeyi, açık detayı, envanteri ve raporları günceller.
+- **Okuma:** `readDirectPanel` fiziki stok, mağaza stoğu, satışlar ve iptalleri tek SQL deyiminden okur (#106 inceleme). Panel yanıtı tek bir veritabanı durumunu gösterir: eşzamanlı iptalde ya "aktif + eski adet" ya "iptal + yeni adet" döner.
 - **Veri (D1, migration 0018):** `direct_sale_cancellations` (owner, sale_id, reason, restock, cancelled_at). Kullanıcı ve satış başına tek kayıt. `direct_sales` satırları değişmez; iptal kaydı olmayan mevcut satışlar aktif okunur.
 - **Komut:** `cancel-sale {id, reason, restock}` (`/api/direct-sales`).
   - Tek koşullu yazma: `INSERT … SELECT FROM direct_sales WHERE owner AND id [AND bütün kalemler çözülür] ON CONFLICT DO NOTHING`.
@@ -518,7 +519,12 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - `direct_usage`, stoğa dönüşlü iptal edilmiş satışı içermez (`physicalStock`). Ayrı adet yazımı yoktur: stok iptal kaydından türer, tekrar ve eşzamanlı istek adedi ikinci kez ekleyemez.
   - Stoğa dönüşte her kalemin orijinal bağı (`physicalProductId`; eski fiziki kaynaklı kayıtta `productId`) aynı yazmada doğrulanır. Çözülemeyen kalem varsa kayıt yazılmaz (422); SKU veya bağlı mağaza üzerinden tahmin yapılmaz. Stoğa dönüşsüz iptal yine kullanılabilir.
   - Sayım formu bakiye denetimi korunur: iptalden önce açılmış sayım, bakiye değiştiyse 409 alır.
-  - Stok eşitlemesi (`triggerStockSync`) yalnız stoğa dönüşte tetiklenir ve güncel bakiyeyi yazar. Mağaza eşitleme sorunu yerel iptali geri almaz; durum ayrı görünür.
+  - Stok eşitlemesi (`triggerStockSync`) yalnız stoğa dönüşte tetiklenir ve güncel bakiyeyi yazar. Mağaza eşitleme sorunu yerel iptali geri almaz.
+  - **Eşitleme durumu (#106 inceleme):** İptal edilen satışın detayında yerel iptalden ayrı "Mağaza stok eşitlemesi" bölümü vardır (`cancelSyncView`, `CancelSyncStatus`).
+    - Yalnız iptal edilen kalemlerin SKU'sunu taşıyan mağazalar listelenir.
+    - Bir mağazanın durumu ancak iptal zamanından sonra güncellendiyse bu iptalin sonucu sayılır; önceki çalışma "henüz çalışmadı" görünür.
+    - Bekleyen veya başarısız eşitlemede "Eşitlemeyi yeniden dene" mevcut `stockSync.run` akışını çalıştırır; Bağlantılar'a bağlantı da vardır.
+    - Yeniden deneme güncel fiziki bakiyeyi yazar, adedi ikinci kez eklemez. Stoğa dönüşsüz iptalde "eşitleme gerekmez" yazılır.
   - Mağaza kaynaklı satışlarda `deductions` da stoğa dönüşlü iptali düşer.
 - **Sipariş ve rapor görünümü (`directSaleOrder`):** İptal edilen satış `cancelled` durumundadır.
   - Satırları pazaryeri iptal kuralıyla sıfırlanır (`ordered`, `units`, `sales`, `shippedValue`, `stockUnits` = 0); orijinal tutar `amount` ve `cancellation.lines` içinde tarihçe olarak kalır.
