@@ -1113,3 +1113,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Yatay taşma 1280/1440/360/390 px'de Satış özeti, Siparişler, Ürünler'de 0. Sayfa yüksekliği farkı en çok Siparişler 360 px'de +29 px (durum etiketi 4×8 dolgu). 32 yeni renk çifti ölçüldü, hepsi eşiği geçiyor.
 - Bilinen farklar: Hepsiburada kanal payı turuncu yerine `chart-4` (Trendyol'dan ayrılıyor); grafik gradyanı kaldırıldı. Ürünler/Doğrudan satış ekranlarının kendi girdi sınırları ve yazı boyutları sonraki işte.
 - Kontroller: `npm test` 407/407, `npx tsc --noEmit`, `npm run build`, `npm run test:demo-e2e` 635/635 geçti.
+
+## 2026-12-12 · #110 inceleme turu (PR #111, inceleme 6313708584)
+
+- Telefonda (≤640px) Son 7 gün / Son 14 gün, para birimi seçimi ve Bağlantıları yönet gerçek dokunma alanı 32–35px → 44px; dönem seçici kabı 1px iç boşluk, seçenekler arası 2px. Masaüstü değişmedi. DESIGN.md dönem seçici kuralı güncellendi.
+- 360 ve 390 px'de ölçüldü (Playwright `isMobile`+`hasTouch`): dört hedef ≥44px yükseklik, merkez ve kenar ortalarında isabet, çakışma yok, yatay taşma 0; dokunmayla dönem ve para birimi filtreleri çalışıyor; klavye odağı görünür.
+- Kontroller (fd3fc9e): `npm test` 407/407, `npx tsc --noEmit`, `npm run build`, `npm run test:demo-e2e` 635/635.
