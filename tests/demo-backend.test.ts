@@ -261,7 +261,7 @@ test("üretim doğrulamaları korunur: düzenlenen örnek kayıt ve kullanıcın
   assert.deepEqual(ty.recordExpenses, {shipping: 4500, extra: 1500}, "kayıttaki giderler onay için gösterilir");
   assert.deepEqual(after.one("manual").gaps, [], "diğer örnek kayıtlar etkilenmez");
   // Kullanıcının eklediği fiziki kartta KDV esası yok: senaryo üretimdeki gibi KDV hariç fiyat veya KDV oranı ister.
-  const added = await backend.client.direct.save({action: "add-product", id: uuid(20), sku: "YENI-1", name: "Yeni ürün", barcode: "", price: 10000, unitCost: 5000, quantity: 3});
+  const added = await backend.client.direct.save({action: "add-product", id: uuid(20), sku: "YENI-1", name: "Yeni ürün", barcode: "", price: 10000, totalCost: "15000", quantity: 3});
   assert.equal(added.ok, true, JSON.stringify(added.body));
   const card = added.body.panel!.products.find(p => p.sku === "YENI-1")!;
   assert.equal((card as {priceBasis?: unknown}).priceBasis, undefined);

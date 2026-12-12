@@ -69,7 +69,7 @@ async function setup() {
   const backend = open();
   const product = uuid(10);
   const added = await backend.client.direct.save({action: "add-product", id: product, sku: "KP-106", name: "İptal kupası", barcode: "",
-    quantity: 10, price: 22950, unitCost: 10000});
+    quantity: 10, price: 22950, totalCost: "100000"});
   assert.equal(added.ok, true, JSON.stringify(added.body));
   const sale = uuid(20);
   const sold = await backend.client.direct.save({action: "sell", id: sale, source: {channel: "manual", account: directAccount}, currency: "TRY",
@@ -120,7 +120,7 @@ test("#106 stoğa dönüşsüz iptal 10 → 8 → 8; ciro ve kâr yine 0; sonrak
   const {backend, sale, stock, product} = await setup();
   // Sayım ürünü zaten içeriyor (fiziksel adet 10 sayıldı); kullanıcı stoğa eklememeyi seçer.
   const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.id === product)!;
-  const counted10 = await backend.client.direct.save({action: "count-stock", id: product, revision: card.revision, balance: 8, quantity: 10});
+  const counted10 = await backend.client.direct.save({action: "count-stock", id: product, revision: card.stock!.revision, balance: 8, quantity: 10});
   assert.equal(stock(counted10.body.panel!), 10);
   const done = await cancel(backend, sale, false);
   assert.equal(done.ok, true);
@@ -139,12 +139,12 @@ test("#106 eski sayım formu: iptalden sonra bakiye değiştiği için 409; iki 
   const {backend, sale, stock, product} = await setup();
   const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.id === product)!;
   assert.equal((await cancel(backend, sale, true)).ok, true);
-  const stale = await backend.client.direct.save({action: "count-stock", id: product, revision: card.revision, balance: 8, quantity: 8});
+  const stale = await backend.client.direct.save({action: "count-stock", id: product, revision: card.stock!.revision, balance: 8, quantity: 8});
   assert.equal(stale.status, 409, "eski sayım formu güncel bakiyeyi ezmez");
   assert.equal(stock((await backend.client.direct.read()).body.panel!), 10);
   // İki farklı ürünlü satış.
   const other = uuid(11);
-  await backend.client.direct.save({action: "add-product", id: other, sku: "KP-107", name: "İkinci ürün", barcode: "", quantity: 5, price: 1000, unitCost: null});
+  await backend.client.direct.save({action: "add-product", id: other, sku: "KP-107", name: "İkinci ürün", barcode: "", quantity: 5, price: 1000, totalCost: "5000"});
   const two = uuid(21);
   const sold = await backend.client.direct.save({action: "sell", id: two, source: {channel: "manual", account: directAccount}, currency: "TRY", date: today,
     lines: [{productId: product, units: 3, price: 22950, vatBp: 2000, unitCost: 10000}, {productId: other, units: 2, price: 1000, vatBp: 2000, unitCost: null}]});

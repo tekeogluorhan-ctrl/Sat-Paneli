@@ -98,8 +98,9 @@ test("#18: sipariş detayı satıcı kargosunu ve komisyonu net kârla aynı sat
 
   // Aynı SKU'nun USD siparişinde satır para birimi siparişten farklıysa tutar boş kalır.
   const mixed:Shipment = {...order,currency:"USD",lines:order.lines!.map(line=>({...line,currency:"TRY"}))};
-  assert.deepEqual(calculateOrderCharges([mixed],demo.products,demo.entries,verified(mixed,1000))[orderProfitKey(mixed)],
-    {sellerShipping:null,commission:null});
+  const mixedCharges = calculateOrderCharges([mixed],demo.products,demo.entries,verified(mixed,1000))[orderProfitKey(mixed)];
+  assert.deepEqual({sellerShipping:mixedCharges.sellerShipping,commission:mixedCharges.commission,goodsCost:mixedCharges.goodsCost},
+    {sellerShipping:null,commission:null,goodsCost:null});
 
   // Satır ayrıntısı olmayan eski paket için doğrulanmış paket kargosu kullanılır.
   const legacy:Shipment = {...order,lines:undefined};
@@ -109,7 +110,9 @@ test("#18: sipariş detayı satıcı kargosunu ve komisyonu net kârla aynı sat
 
 test("#18: doğrudan satışta komisyon ve satıcı kargosu yoktur",()=>{
   const direct = {...order,channel:"manual" as const,account:"İşletme stoğu",lines:order.lines!.map(line=>({...line,unitCost:100}))};
-  assert.deepEqual(directOrderCharges(direct),{sellerShipping:0,commission:0});
+  // #112: geçiş öncesi doğrudan satışta satır maliyeti eski kayıttan (legacy) okunur.
+  assert.deepEqual(directOrderCharges(direct),{sellerShipping:0,commission:0,goodsCost:100*direct.lines.reduce((n,l)=>n+l.units!,0),
+    costSource:{kinds:["legacy"],reasons:[]}});
 });
 
 test("#18: bölünmüş siparişte farklı paket giderleri sipariş toplamıyla aynı kapsamda birleştirilir",()=>{
@@ -132,6 +135,7 @@ test("#18: bölünmüş siparişte farklı paket giderleri sipariş toplamıyla 
 test("#18: iptal edilen paketin giderleri net kârdaki gibi sıfırdır",()=>{
   const cancelled:Shipment = {...order,status:"cancelled"};
   const key = orderProfitKey(cancelled);
-  assert.deepEqual(calculateOrderCharges([cancelled],demo.products,demo.entries,[])[key],{sellerShipping:0,commission:0});
+  assert.deepEqual(calculateOrderCharges([cancelled],demo.products,demo.entries,[])[key],{sellerShipping:0,commission:0,goodsCost:0,
+    costSource:{kinds:["none"],reasons:[]}});
   assert.equal(calculateOrderProfits([cancelled],demo.products,demo.entries,[])[key].amount,0);
 });

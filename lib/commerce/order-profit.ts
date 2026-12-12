@@ -150,9 +150,12 @@ export function combineOrderParts(parts: OrderPart[]): { profit?: OrderProfit; c
   const charges = parts.every(part => part.charges) ? {
     sellerShipping: sum(parts.map(part => part.charges!.sellerShipping)),
     commission: sum(parts.map(part => part.charges!.commission)),
-    goodsCost: parts.every(part => part.charges!.goodsCost !== undefined) ? sum(parts.map(part => part.charges!.goodsCost ?? null)) : undefined,
-    costSource: {kinds: [...new Set(parts.flatMap(part => part.charges!.costSource?.kinds ?? []))].sort(),
-      reasons: [...new Set(parts.flatMap(part => part.charges!.costSource?.reasons ?? []))].sort()},
+    // #112: satılan malın maliyeti yalnız bütün paketlerde biliniyorsa toplanır; kaynaklar birleşir.
+    ...(parts.some(part => part.charges!.goodsCost !== undefined) ? {
+      goodsCost: parts.every(part => part.charges!.goodsCost !== undefined) ? sum(parts.map(part => part.charges!.goodsCost ?? null)) : null,
+      costSource: {kinds: [...new Set(parts.flatMap(part => part.charges!.costSource?.kinds ?? []))].sort(),
+        reasons: [...new Set(parts.flatMap(part => part.charges!.costSource?.reasons ?? []))].sort()},
+    } : {}),
   } : undefined;
   return {profit, charges};
 }

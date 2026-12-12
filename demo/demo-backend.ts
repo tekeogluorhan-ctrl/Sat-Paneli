@@ -2,7 +2,7 @@
 // yanıtlar üretim uçlarının JSON gövdeleriyle aynı biçimdedir. Ağ isteği, kimlik bilgisi veya kalıcı kayıt yoktur:
 // durum yalnızca bu sayfa açıkken bellekte tutulur, sayfa yenilenince başlangıç örnekleri geri gelir.
 // Doğrulamalar (`lib/commerce/panel-commands.ts`), stok, komisyon, sipariş kârı ve rapor hesapları üretimle ortaktır.
-import type { PanelClient, Reply } from "@/app/panel-client";
+import type { PanelClient, Reply, SimulationResult } from "@/app/panel-client";
 import type { ScenarioData } from "@/app/stock-scenario";
 import {
   commissionCandidates, commissionKey, commissionOutcomes, commissionShipments, commissionSnapshot, sampleCommissionRules,
@@ -25,6 +25,9 @@ import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
 import { orderRef } from "@/lib/commerce/fulfillment";
 import { createMemoryFulfillment } from "@/lib/commerce/fulfillment-memory";
+import { averageCost, moneyText, parseMoney } from "@/lib/commerce/stock-ledger";
+import { newBalance, poolOf, StockPlan, type StockBalance, type StockMovement } from "@/lib/commerce/stock-plan";
+import { allocationShare, simulateMovements, stockSummary } from "@/lib/commerce/stock-view";
 
 // ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
 /** Komut gövdesinden `action` alanını çıkarır (kayıt yalnızca veri alanlarını tutar). */
@@ -244,7 +247,9 @@ class DemoError extends Error { constructor(public status: number, message: stri
 const reply = <T>(body: T, status = 200): Reply<T> => ({ok: status < 300, status, body: structuredClone(body)});
 const failure = <T>(e: unknown, fallback: Fail): Reply<T> => {
   const f = e instanceof DemoError ? {status: e.status, error: e.message} : fallback;
-  return {ok: false, status: f.status, body: {error: f.error} as T};
+  // Stok önizlemesi değiştiyse (#112) güncel bakiye de döner (üretimdeki 409 yanıtı gibi).
+  const current = e instanceof DemoError ? (e as DemoError & {current?: unknown}).current : undefined;
+  return {ok: false, status: f.status, body: {error: f.error, ...(current ? {current} : {})} as T};
 };
 /** İstek gövdesi üretimdeki gibi JSON'a çevrilip doğrulanır (bellekteki nesne paylaşılmaz). */
 const json = (body: unknown) => JSON.parse(JSON.stringify(body ?? null)) as unknown;
@@ -256,9 +261,36 @@ export type DemoBackend = ReturnType<typeof createDemoBackend>;
  */
 export function createDemoBackend(start: number, clock: () => number = () => Date.now()) {
   const s = demoSeed(start);
-  // Stoğa dönüşlü iptal (#106) satışın fiziki tüketimini geri alır (üretimdeki `physicalStock` kuralı).
-  const balance = (p: Physical) => p.received - s.sales.filter(sale => !sale.cancellation?.restock).reduce((sum, sale) => sum + sale.lines
+  // Eski fiziki hesap (#106): stoğa dönüşlü iptal satışın tüketimini geri alır. #112'de yalnız açılış ve mutabakat kaynağıdır.
+  const legacyUnits = (p: Physical) => p.received - s.sales.filter(sale => !sale.cancellation?.restock).reduce((sum, sale) => sum + sale.lines
     .filter(l => (l.physicalProductId ?? (sale.sourceChannel === "manual" ? l.productId : undefined)) === p.id).reduce((n, l) => n + l.units, 0), 0);
+  // Stok defteri (#112, üretimdeki stock_balances / stock_movements): bellek içi; aynı StockPlan kurallarıyla yazılır.
+  const ledger = {balances: new Map<string, StockBalance>(), movements: [] as StockMovement[]};
+  for (const p of s.physical) {
+    const units = legacyUnits(p), known = units === 0 || (units > 0 && p.unitCost !== null);
+    const plan = new StockPlan(new Map([[p.id, newBalance(p.id, start, newId())]]), start, newId);
+    if (units > 0) plan.receipt(p.id, units, known ? BigInt(units) * BigInt(p.unitCost!) : null, {type: "migration"}, "opening:" + p.id,
+      {kind: "opening", note: JSON.stringify({sample: 1, receivedUnits: p.received, unitCost: p.unitCost})});
+    commitPlan(plan, true);
+  }
+  function commitPlan(plan: StockPlan, inserted = false) {
+    const writes = plan.writes(newId);
+    for (const w of writes) {
+      const current = ledger.balances.get(w.next.productId);
+      if (!inserted && current?.revision !== w.expected) throw new DemoError(409, "Stok başka bir işlemde değişti. Güncel stok ve maliyeti kontrol edip yeniden onaylayın.");
+    }
+    for (const w of writes) ledger.balances.set(w.next.productId, w.next);
+    if (inserted) for (const id of new Set(plan.movements.map(m => m.productId)))
+      if (!ledger.balances.has(id)) ledger.balances.set(id, newBalance(id, plan.now, newId()));
+    ledger.movements.push(...plan.movements);
+  }
+  const balancesOf = (ids: string[]) => new Map(ids.flatMap(id => { const b = ledger.balances.get(id); return b ? [[id, b] as const] : []; }));
+  const balance = (p: Physical) => ledger.balances.get(p.id)?.units ?? legacyUnits(p);
+  const stockConflict = (b: StockBalance) => {
+    const a = averageCost(poolOf(b));
+    return Object.assign(new DemoError(409, "Stok bu arada değişti (satış, sayım veya başka bir giriş). Güncel önizlemeyi kontrol edip yeniden onaylayın."),
+      {current: {revision: b.revision, units: b.units, value: b.costState === "known" ? b.value : null, costState: b.costState, average: a === null ? null : moneyText(a)}});
+  };
   const counted = (sku: string) => s.physical.find(p => p.sku === sku && p.countedAt !== null);
   const available = (product: Product) => {
     const p = counted(product.sku);
@@ -278,9 +310,13 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       }
     }
     const products: DirectProduct[] = [...s.physical].sort((a, b) => a.name.localeCompare(b.name)).map(p => {
-      const b = balance(p);
+      const b = balance(p), book = ledger.balances.get(p.id);
+      const average = book ? averageCost(poolOf(book)) : null;
       return {id: p.id, channel: "manual", account: directAccount, currency: "TRY", sku: p.sku, name: p.name, barcode: p.barcode,
-        revision: p.revision, countedAt: p.countedAt, quantity: Math.max(0, b), shortage: Math.max(0, -b), price: p.price / 100, unitCost: p.unitCost,
+        revision: p.revision, countedAt: p.countedAt, quantity: Math.max(0, b), shortage: Math.max(0, -b), price: p.price / 100,
+        unitCost: average === null ? null : Number(average),
+        stock: book ? {value: book.costState === "known" ? book.value : null, costState: book.costState, revision: book.revision, cutoverAt: book.cutoverAt,
+          valuedSince: book.valuedSince, legacyOpening: false} : undefined,
         replacementCost: p.replacementCost ?? null, replacementAt: p.replacementAt ?? null, leadDays: p.leadDays ?? null, tolerance: p.tolerance ?? null,
         ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
     });
@@ -289,7 +325,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       return [recordKey({channel: c.channel, account: c.label, id: product.id}), {quantity, linked: !!physical}];
     })));
     return {products, orders: [...s.sales].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)).map(directSaleOrder),
-      deductions: Object.fromEntries(used), storeStock};
+      deductions: Object.fromEntries(used), storeStock,
+      stock: stockSummary(ledger.movements, new Map(s.physical.map(p => [p.id, p.sku])),
+        Object.fromEntries([...ledger.balances.values()].map(b => [b.productId, b.cutoverAt])))};
   }
   function report(pin: boolean) {
     const stores = channels(), shipments = commissionShipments(stores);
@@ -342,8 +380,14 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       })();
       if (stock === null || stock < units) throw new DemoError(409, "Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.");
     }
+    // #112: maliyet stoktan ayrılır (formdaki birim maliyet yok sayılır); aynı ürüne bağlı satırlar tek çıkıştır.
+    const at = input.date === today ? now : dateAt;
+    const plan = new StockPlan(balancesOf([...need.keys()]), now, newId, hash);
+    for (const [id, units] of need) plan.exit(id, units, at, {type: "direct-sale", channel: input.source.channel, account: input.source.account, ref: input.id},
+      "sale:" + input.id + ":" + id, items.filter(l => l.physicalProductId === id).map(l => ({line: l.productId, units: l.units})));
+    commitPlan(plan);
     s.sales.push({id: input.id, hash, sourceChannel: input.source.channel, sourceAccount: input.source.account, currency: input.currency,
-      at: input.date === today ? now : dateAt, lines: items});
+      at, lines: items.map(l => ({...l, unitCost: null}))});
     return input.id;
   }
 
@@ -397,8 +441,13 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       if (r.kind === "count") {
         const p = s.physical.find(x => x.id === r.id);
         if (!p || p.sku !== r.sku) return {...base, status: "error", message: importMessages.missing};
-        if (p.revision === r.next) return {...base, status: "counted", repeated: true};
-        if (p.revision !== r.revision || balance(p) !== r.balance) return {...base, status: "conflict", message: importMessages.conflict};
+        if (ledger.movements.some(m => m.opKey === "excel:" + r.next) || p.revision === r.next) return {...base, status: "counted", repeated: true};
+        const b = ledger.balances.get(p.id);
+        if (!b || b.revision !== r.revision || b.units !== r.balance) return {...base, status: "conflict", message: importMessages.conflict};
+        // #112: Excel satırı hedef fiziki adettir (sayım kuralı): azalış ortalamayla stok farkı, artış maliyet bekler.
+        const plan = new StockPlan(balancesOf([p.id]), clock(), newId);
+        plan.count(p.id, r.quantity, {type: "excel"}, "excel:" + r.next);
+        commitPlan(plan);
         Object.assign(p, {received: p.received + r.quantity - r.balance, revision: r.next, countedAt: clock()});
         return {...base, status: "counted"};
       }
@@ -408,6 +457,9 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       // Üretimdeki tek INSERT kuralı: barkod önizlemeden sonra başka karta bağlandıysa kart açılmaz (#100 inceleme 4886598593).
       const holder = r.barcode ? s.physical.find(x => x.barcode === r.barcode) : undefined;
       if (holder) return {...base, status: "conflict", message: importMessages.barcodeTaken(holder.sku)};
+      const plan = new StockPlan(new Map([[r.id, newBalance(r.id, clock(), newId())]]), clock(), newId);
+      if (r.quantity > 0) plan.receipt(r.id, r.quantity, null, {type: "excel"}, "create:" + r.id, {kind: "opening", note: "Excel'den kart açılışı; maliyet bekliyor"});
+      commitPlan(plan, true);
       s.physical.push({id: r.id, sku: r.sku, name: r.name, barcode: r.barcode, price: 0, unitCost: null, received: r.quantity, countedAt: clock(), revision: newId()});
       return {...base, status: "created"};
     });
@@ -458,6 +510,21 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     },
     direct: {
       read: async () => reply({panel: panel()}),
+      // #112: kartın stok hareketleri (yeniden eskiye, 25'erli) ve kronolojik düzeltme önizlemesi (yazmaz).
+      movements: async (productId, before) => {
+        const items = ledger.movements.filter(m => m.productId === productId && (before === null || m.seq < before)).sort((a, b) => b.seq - a.seq);
+        const page = items.slice(0, 25);
+        return reply({items: page, next: items.length > 25 ? page.at(-1)!.seq : null});
+      },
+      simulate: async (productId, opening) => {
+        const b = ledger.balances.get(productId);
+        if (!b) return reply<SimulationResult>({error: "Fiziki ürün bulunamadı."} as SimulationResult, 404);
+        const {simulation, pending} = simulateMovements(ledger.movements.filter(m => m.productId === productId), parseMoney(opening));
+        const text = (v: bigint | null) => v === null ? null : moneyText(v);
+        return reply<SimulationResult>({revision: b.revision, units: b.units, resolvable: simulation.resolvable && simulation.pool.units === BigInt(b.units), pending: pending.length,
+          pool: {units: Number(simulation.pool.units), value: text(simulation.pool.value), state: simulation.pool.state}, current: {value: b.value, state: b.costState},
+          exits: simulation.exits.map(x => ({id: x.id, state: x.state, recorded: text(x.recorded), simulated: text(x.simulated), difference: text(x.difference)}))});
+      },
       async save(command) {
         const input = directCommand.safeParse(json(command));
         if (!input.success) return reply({error: "Ürün kodu, satış tutarı, tarih veya adet geçersiz."}, 400);
@@ -486,21 +553,86 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             if (c.restock && sale.lines.some(l => !s.physical.some(p => p.id === linked(l))))
               throw new DemoError(422, "Satıştaki bazı ürünlerin fiziki stok bağı doğrulanamadı; stoğa hiçbir kalem eklenmedi. " +
                 "Satışı “Stoğa geri ekleme” seçeneğiyle iptal edebilir veya fiziki envanteri kontrol edebilirsiniz.");
+            // #112: stoğa dönüşte orijinal tahsis maliyetiyle dönüş; dönüşsüz iptalde stok kaybı (üretimdeki cancelDirectSale).
+            const exits = ledger.movements.filter(m => m.kind === "sale" && m.sourceType === "direct-sale" && m.sourceRef === sale.id);
+            const legacy = exits.length ? [] : sale.lines.map(l => ({product: linked(l), units: l.units,
+              cost: l.unitCost == null ? null : BigInt(l.unitCost) * BigInt(l.units)}));
+            const plan = new StockPlan(balancesOf([...new Set([...exits.map(m => m.productId), ...legacy.flatMap(l => l.product ? [l.product] : [])])]), clock(), newId);
+            const src = {type: "cancel" as const, channel: sale.sourceChannel, account: sale.sourceAccount, ref: sale.id};
+            for (const m of exits) {
+              const fixed = ledger.movements.filter(x => x.kind === "cost-fix" && x.reverses === m.id).at(-1);
+              const cost = parseMoney(fixed?.cost ?? (m.costState === "final" ? m.cost : null));
+              if (c.restock) plan.restore(m.productId, -m.units, cost, src, "cancel:" + sale.id + ":" + m.productId, m.id);
+              else plan.loss(m.productId, -m.units, cost, src, "cancel:" + sale.id + ":" + m.productId, m.id);
+            }
+            legacy.forEach((l, i) => {
+              if (!l.product || !ledger.balances.has(l.product)) return;
+              if (c.restock) plan.restore(l.product, l.units, l.cost, src, "cancel:" + sale.id + ":" + i, null, "Geçiş öncesi satış");
+              else plan.loss(l.product, l.units, l.cost, src, "cancel:" + sale.id + ":" + i, null, JSON.stringify({lostUnits: l.units, legacy: true}));
+            });
+            commitPlan(plan);
             sale.cancellation = {reason: checked.value, at: clock(), restock: c.restock};
             // Stok eşitlemesi yalnız stoğa dönüşte (üretimde mevcut SKU eşitleme akışı).
             if (c.restock) syncStores();
             return reply({panel: panel(), saleId: c.id, repeated: false});
           }
           else if (c.action === "add-stock") {
-            const p = own(c.id, c.revision, "Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.");
-            if (balance(p) + c.units > maxDirectStock) throw new DemoError(409, "Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.");
-            Object.assign(p, {received: p.received + c.units, revision: newId()});
+            // #112: toplam adet + toplam KDV hariç tutar; önizlenen stok revizyonu değiştiyse güncel önizlemeyle 409.
+            const opKey = "receipt:" + c.requestId, hash = JSON.stringify([c.id, c.units, c.totalCost]);
+            const prior = ledger.movements.find(m => m.opKey === opKey);
+            if (prior) { if (prior.requestHash !== hash) throw new DemoError(409, "Bu işlem numarasıyla farklı bir stok girişi kaydedilmiş."); }
+            else {
+              const p = s.physical.find(x => x.id === c.id), b = ledger.balances.get(c.id);
+              if (!p || !b) throw new DemoError(404, "Fiziki ürün bulunamadı.");
+              if (b.revision !== c.revision) throw stockConflict(b);
+              if (b.units + c.units > maxDirectStock) throw new DemoError(422, "Fiziki stok üst sınırı aşılıyor.");
+              const plan = new StockPlan(balancesOf([c.id]), clock(), newId, hash);
+              plan.receipt(c.id, c.units, parseMoney(c.totalCost), {type: "form"}, opKey);
+              commitPlan(plan);
+              p.received += c.units;
+            }
           } else if (c.action === "count-stock") {
-            const p = own(c.id, c.revision, "Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.");
-            if (balance(p) !== c.balance) throw new DemoError(409, "Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.");
+            const p = s.physical.find(x => x.id === c.id), b = ledger.balances.get(c.id);
+            if (!p || !b || b.revision !== c.revision || b.units !== c.balance) throw new DemoError(409, "Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.");
+            const plan = new StockPlan(balancesOf([c.id]), clock(), newId);
+            plan.count(c.id, c.quantity, {type: "form"}, "count:" + c.revision);
+            commitPlan(plan);
             Object.assign(p, {received: p.received + c.quantity - c.balance, revision: newId(), countedAt: clock()});
-          } else if (c.action === "set-cost") {
-            Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel maliyeti kontrol edip yeniden kaydedin."), {unitCost: c.unitCost, revision: newId()});
+          } else if (c.action === "revalue-stock") {
+            const b = ledger.balances.get(c.id);
+            if (!b) throw new DemoError(404, "Fiziki ürün bulunamadı.");
+            if (b.revision !== c.revision) throw stockConflict(b);
+            if (b.units <= 0) throw new DemoError(422, "Değer mutabakatı için önce sayımla pozitif fiziki adedi doğrulayın.");
+            if (b.costState === "review") throw new DemoError(422, "Geç gelen satış doğrulama bekliyor; kronolojik düzeltmeyi kullanın.");
+            const plan = new StockPlan(balancesOf([c.id]), clock(), newId);
+            plan.revalue(c.id, parseMoney(c.value)!, {type: "reconcile"}, "revalue:" + c.revision, c.note);
+            commitPlan(plan);
+          } else if (c.action === "resolve-stock") {
+            const b = ledger.balances.get(c.id);
+            if (!b) throw new DemoError(404, "Fiziki ürün bulunamadı.");
+            if (b.revision !== c.revision) throw stockConflict(b);
+            const {simulation, pending} = simulateMovements(ledger.movements.filter(m => m.productId === c.id), parseMoney(c.openingValue));
+            if (!simulation.resolvable || simulation.pool.units !== BigInt(b.units))
+              throw new DemoError(422, "Hareketler bilinen tutarla yeniden hesaplanamıyor (maliyetsiz açılış, stok açığı veya kaynağı belirsiz artı sayım). Açılış değerini girin veya önce değer mutabakatı yapın.");
+            if (!pending.length && b.costState === "known") throw new DemoError(422, "Doğrulama bekleyen tahsis yok.");
+            const plan = new StockPlan(balancesOf([c.id]), clock(), newId);
+            for (const x of simulation.exits) if (x.state !== "final" && x.simulated !== null)
+              plan.costFix(c.id, x.id, x.simulated, {type: "review"}, "fix:" + c.revision + ":" + x.id, c.note);
+            const differences = simulation.exits.filter(x => x.difference !== null && x.difference !== BigInt(0)).map(x => ({movement: x.id, difference: moneyText(x.difference!)}));
+            plan.revalue(c.id, simulation.pool.value!, {type: "review"}, "resolve:" + c.revision, JSON.stringify({note: c.note, openingValue: c.openingValue, differences}));
+            commitPlan(plan);
+          } else if (c.action === "return-stock") {
+            const summary = stockSummary(ledger.movements, new Map(s.physical.map(p => [p.id, p.sku])));
+            const a = summary.allocations.find(x => x.key === c.allocation);
+            if (!a) throw new DemoError(404, "Stok tahsisi bulunamadı.");
+            if (a.source === "direct") throw new DemoError(422, "Doğrudan satışın stok dönüşü iptal işlemiyle yapılır.");
+            const open = a.units - a.returnedUnits - a.lostUnits;
+            if (c.units > open) throw new DemoError(422, "Dönüş adedi tahsisin açık adedini (" + open + ") aşıyor.");
+            const plan = new StockPlan(balancesOf([a.productId]), clock(), newId, JSON.stringify([c.allocation, c.units, c.sellable]));
+            const src = {type: "stock-return" as const, channel: a.channel, account: a.account, ref: a.ref};
+            if (c.sellable) plan.restore(a.productId, c.units, allocationShare(a, c.units), src, "return:" + c.requestId, a.movements[0], c.note);
+            else plan.loss(a.productId, c.units, allocationShare(a, c.units), src, "return:" + c.requestId, a.movements[0], JSON.stringify({lostUnits: c.units, note: c.note}));
+            commitPlan(plan);
           } else if (c.action === "set-replacement") {
             Object.assign(own(c.id, c.revision, "Ürün kaydı değişti veya bulunamadı. Güncel tedarik fiyatını kontrol edip yeniden kaydedin."),
               {replacementCost: c.replacementCost, replacementAt: c.replacementCost === null ? null : clock(), revision: revision = newId()});
@@ -531,12 +663,19 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             // Üretimde en az bir satır yazılınca SKU eşitlemesi tetiklenir; demoda örnek ilanlar hemen eşitlenir.
             if (imported.some(r => (r.status === "counted" || r.status === "created") && !r.repeated)) syncStores();
           } else {
+            // #112: ilk stoklu kartta toplam alış maliyeti zorunlu (üretimdeki checkNewCard).
+            if (c.quantity > 0 && c.totalCost === null) throw new DemoError(422, "Gelen toplam adet için toplam alış maliyetini (KDV hariç, TL) girin. Ücretsiz girişte 0,00 yazın.");
             const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
             if (prior) {
-              if (!(prior.id === c.id && prior.sku === c.sku && prior.name === c.name && prior.barcode === c.barcode && prior.price === c.price && prior.unitCost === c.unitCost))
+              if (!(prior.id === c.id && prior.sku === c.sku && prior.name === c.name && prior.barcode === c.barcode && prior.price === c.price))
                 throw new DemoError(409, "Fiziki envanterde bu ürün kodu zaten kullanılıyor.");
-            } else s.physical.push({id: c.id, sku: c.sku, name: c.name, barcode: c.barcode, price: c.price, unitCost: c.unitCost,
-              received: c.quantity, countedAt: clock(), revision: newId()});
+            } else {
+              const plan = new StockPlan(new Map([[c.id, newBalance(c.id, clock(), newId())]]), clock(), newId);
+              if (c.quantity > 0) plan.receipt(c.id, c.quantity, parseMoney(c.totalCost), {type: "form"}, "create:" + c.id, {kind: "opening", note: "Kart açılışı"});
+              commitPlan(plan, true);
+              s.physical.push({id: c.id, sku: c.sku, name: c.name, barcode: c.barcode, price: c.price, unitCost: null,
+                received: c.quantity, countedAt: clock(), revision: newId()});
+            }
           }
           return reply({panel: panel(), saleId, revision, imported});
         } catch (e) { return failure(e, {status: 503, error: "Kayıt doğrulanamadı. Aynı formu tekrar gönderin."}); }

@@ -112,7 +112,7 @@ export type PreviewRow = {row: number; sku: string; name: string; barcode: strin
   problems: string[]; card?: {id: string; revision: string; balance: number}};
 
 /** Dosya satırlarını önizleme anındaki fiziki kartlarla karşılaştırır. */
-export function previewImport(lines: SheetLine[], cards: Pick<DirectProduct, "id" | "sku" | "name" | "barcode" | "revision" | "quantity" | "shortage" | "countedAt">[]): PreviewRow[] {
+export function previewImport(lines: SheetLine[], cards: Pick<DirectProduct, "id" | "sku" | "name" | "barcode" | "revision" | "quantity" | "shortage" | "countedAt" | "stock">[]): PreviewRow[] {
   const bySku = new Map(cards.map(c => [c.sku, c]));
   const byFold = new Map<string, typeof cards[number]>();
   for (const c of cards) byFold.set(c.sku.toLocaleLowerCase("tr-TR"), c);
@@ -129,7 +129,8 @@ export function previewImport(lines: SheetLine[], cards: Pick<DirectProduct, "id
       if (other && other.id !== card.id) problems.push(`Barkod başka bir kartta (SKU ${other.sku}); eşleşme belirsiz.`);
       const balance = card.quantity - card.shortage, before = card.countedAt === null ? null : balance;
       const kind: PreviewKind = problems.length ? "error" : before === l.quantity ? "unchanged" : "count";
-      return {...base, kind, before, problems, card: {id: card.id, revision: card.revision, balance}};
+      // #112: sayım stok bakiyesi revizyonuyla koşullanır (kart revizyonu fiyat/tedarik yazmalarındandır).
+      return {...base, kind, before, problems, card: {id: card.id, revision: card.stock?.revision || card.revision, balance}};
     }
     const near = l.sku ? byFold.get(l.sku.toLocaleLowerCase("tr-TR")) : undefined;
     if (near) problems.push(`SKU büyük/küçük harf farkıyla mevcut kartla (${near.sku}) çakışıyor; eşleşme belirsiz.`);
