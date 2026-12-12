@@ -175,8 +175,10 @@ export function OrderDetail({remote=true,example=false,records,siblings,cancelSa
     replacesHandover:props.o.channel==="manual"&&hasPanelCargo(store.data,props.o),
   }:example&&client.fulfillment?{invoice:<p className="detail-empty order-detail-section">Örnek siparişlerde fatura ve kargo kaydı tutulmaz.</p>,shipping:()=>null}:undefined;
   // İptal sonrası mağaza eşitlemesi yerel iptalden ayrı gösterilir (#106 inceleme 4898082476).
-  const cancel=example||props.o.channel!=="manual"?undefined
-    :props.o.cancellation?<CancelSyncStatus key={props.o.id} order={props.o} connections={connections??[]} onSynced={afterSync} close={props.close}/>
-    :cancelSale?<SaleCancel key={props.o.id} order={props.o} onCancel={cancelSale}/>:undefined;
+  // Form iptalden sonra da aynı yerde kalır (bu oturumda açıksa kısa onay gösterir); eşitleme durumu ondan sonra gelir.
+  const cancel=example||props.o.channel!=="manual"||(!cancelSale&&!props.o.cancellation)?undefined:<>
+    {cancelSale?<SaleCancel key={props.o.id} order={props.o} onCancel={cancelSale} done={!!props.o.cancellation}/>:null}
+    {props.o.cancellation&&<CancelSyncStatus key={props.o.id+"-sync"} order={props.o} connections={connections??[]} onSynced={afterSync} close={props.close}/>}
+  </>;
   return <OrderDetailView {...props} fulfillment={slots} cancel={cancel} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
 }

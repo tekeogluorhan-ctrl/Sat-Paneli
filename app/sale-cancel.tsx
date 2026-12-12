@@ -13,7 +13,11 @@ import { usePanelClient } from "./panel-client";
 
 export type CancelSaleCommand = {action: "cancel-sale"; id: string; reason: string; restock: boolean};
 
-export function SaleCancel({order, onCancel}: {order: Order; onCancel: (command: CancelSaleCommand) => Promise<unknown>}) {
+/**
+ * `done`: satış iptal edildi. Bu oturumda form açıksa yerinde kısa bir onay kalır (çift tıklamanın ikinci tıklaması başka bir
+ * denetime düşmez); önceden iptal edilmiş satışta hiçbir şey gösterilmez.
+ */
+export function SaleCancel({order, onCancel, done = false}: {order: Order; onCancel: (command: CancelSaleCommand) => Promise<unknown>; done?: boolean}) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -35,6 +39,11 @@ export function SaleCancel({order, onCancel}: {order: Order; onCancel: (command:
     catch (e) { setError(e instanceof Error && e.message ? e.message : "İptal kaydedilemedi. Bağlantıyı kontrol edip yeniden deneyin."); }
     finally { setBusy(false); }
   };
+  if (done) return open ? <section className="order-detail-section sale-cancel" aria-labelledby={id} data-sale-cancel-done="">
+    <h3 id={id} className="sr-only">Satış iptali</h3>
+    <p className="dispatch-note" role="status">İptal kaydedildi.</p>
+    <button className="btn danger-btn" type="button" disabled>İptal kaydedildi</button>
+  </section> : null;
   if (!open) return <section className="order-detail-section sale-cancel" aria-labelledby={id}>
     <h3 id={id} className="sr-only">Satış iptali</h3>
     <button className="btn subtle danger-btn" type="button" onClick={() => setOpen(true)}>Satışı iptal et</button>
