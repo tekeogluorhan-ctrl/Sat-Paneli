@@ -4,6 +4,7 @@ import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable,
 import { type Connected, type Order, type Product, type SalesChannel, countOrders, names, dateTime, since, storeKey } from "@/lib/commerce/model";
 import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
+import { reloadPanelStock } from "@/lib/commerce/cancel-sync-flow";
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { productTabFromHash, siteName, viewFromLocation, type ProductTab } from "@/lib/site-name";
 import { ProductTabs } from "./product-tabs";
@@ -226,20 +227,15 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       return false;
     } finally {lock.current=false;setBusy(null);}
   }
-  /** Mağaza ve doğrudan satış kayıtlarını salt okunur yeniden okur; mağaza listesi alınabildiyse true döner. */
-  const reloadStock=useCallback(async():Promise<boolean>=>{
+  /** Mağaza ve doğrudan satış kayıtlarını salt okunur yeniden okur. `stores`: mağaza listesi alındı; `direct`: güncel fiziki stok uygulandı. */
+  const readStock=useCallback(()=>{
     const stamp=++directClock.current;
-    const [panel,stores]=await Promise.allSettled([
-      client.direct.read().then(r=>r.ok?r.body:null),
-      client.channels.list().then(r=>r.ok?r.body:null),
-    ]);
-    if(panel.status==="fulfilled"&&panel.value?.panel)applyDirect(panel.value.panel,stamp);
-    if(stores.status==="fulfilled"&&stores.value?.signedIn&&Array.isArray(stores.value.channels)){
-      setConnected(stores.value.channels);setInitialProblem("");
-      return true;
-    }
-    return false;
+    return reloadPanelStock(client,{direct:panel=>applyDirect(panel,stamp),stores:channels=>{setConnected(channels);setInitialProblem("");}});
   },[client,applyDirect]);
+  /** Mevcut sözleşme: mağaza listesi alınabildiyse true döner (fiziki stok okuması başarısızsa eski stok korunur). */
+  const reloadStock=useCallback(async():Promise<boolean>=>(await readStock()).stores,[readStock]);
+  /** İptal ekranı (#106 inceleme 4898262569): "Eşitlendi" için fiziki stok ve mağaza verisi birlikte okunup uygulanmış olmalı. */
+  const reloadVerifiedStock=useCallback(async():Promise<boolean>=>{const r=await readStock();return r.stores&&r.direct;},[readStock]);
   // Aktarım uyuşmazlığında mağaza kayıtları salt okunur GET'lerle yenilenir; bağlantılar değişince rapor da yeniden okunur.
   // Sonsuz döngüye girmemek için en çok iki deneme; sonra arıza gösterilir.
   // Her uyuşmaz yanıt için en çok bir yenileme (aynı yanıtla tekrar tetiklenmez).
@@ -342,7 +338,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
         period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}
       setup={rulesNeeded?<SetupCard checklist={setup} onOpen={openSetup}/>:undefined}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
-    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadStock} storeStock={direct.storeStock}/>}
+    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
     {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}
@@ -368,5 +364,5 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} signInUrl={channelSignInUrl} options={connect} formError={problem} clearError={()=>setProblem("")} reloadStock={async()=>{await reloadStock();}}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{shownDetail&&<OrderDetail o={shownDetail} remote={!demo&&!!client.orderDetail} close={()=>setDetail(null)} example={demo} siblings={rows}
-      cancelSale={demo?undefined:saveDirectPanel} connections={connected} afterSync={reloadStock} storeStock={direct.storeStock}/>}</div></PanelClientProvider>;
+      cancelSale={demo?undefined:saveDirectPanel} connections={connected} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}</div></PanelClientProvider>;
 }

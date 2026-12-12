@@ -11,6 +11,7 @@ import { summaryOrderDetail } from "../lib/commerce/order-detail";
 import { directOrderProfit, initialOrderProfit } from "../lib/commerce/order-profit";
 import { panelReportInput, salesLineReport } from "../lib/commerce/sales-lines";
 import { cancelSyncView } from "../lib/commerce/cancel-sync";
+import { CancelSyncTracker, reloadPanelStock, type StockReloadClient } from "../lib/commerce/cancel-sync-flow";
 import type { Connected } from "../lib/commerce/model";
 import type { StockSyncStatus } from "../lib/commerce/stock-sync-model";
 
@@ -212,8 +213,8 @@ test("#106 inceleme 4898082476: iptal sonrası eşitleme yerel iptalden ayrı; �
   const shops = [shop("trendyol", "A", "KP-1"), shop("hepsiburada", "B", "KP-1"), shop("n11", "C", "BASKA")];
   const verified = Object.fromEntries(shops.map(c => [JSON.stringify([c.channel, c.label, "L-" + c.label]), {quantity: 10, linked: true}]));
   const status = (stores: StockSyncStatus["stores"], running = false): StockSyncStatus => ({running, finishedAt: at, stores});
-  assert.deepEqual(cancelSyncView(directSaleOrder(record({reason: "İade", at, restock: false})), shops, null), {kind: "not-needed"});
-  assert.deepEqual(cancelSyncView(order, [shop("n11", "C", "BASKA")], null), {kind: "no-stores"});
+  assert.deepEqual(cancelSyncView(directSaleOrder(record({reason: "İade", at, restock: false})), shops, null, verified), {kind: "not-needed"});
+  assert.deepEqual(cancelSyncView(order, [shop("n11", "C", "BASKA")], null, verified), {kind: "no-stores"});
   // İptalden önceki "matched" ve ilgisiz mağazanın sonucu bu iptalin başarısı sayılmaz.
   const before = cancelSyncView(order, shops, status([
     {channel: "trendyol", account: "A", state: "matched", detail: "eski", updatedAt: at - 1},
@@ -275,7 +276,7 @@ test("#106 inceleme 4898218480: fiziki veya mağaza adedi doğrulanamazsa Eşitl
   open(cancelSyncView(order, [listing(10)], matched, undefined), "stok görünümü yok");
   // Durum yanıtı başarılı ama güncel stok okuması başarısız: eşit görünen eski veri doğrulanmış sayılmaz.
   assert.match(open(cancelSyncView(order, [listing(10)], matched, {[key]: {quantity: 10, linked: true}}, false), "stok okuması başarısız"),
-    /Güncel stok okunamadı/);
+    /henüz doğrulanmadı/);
   // Okuma düzelince Eşitlendi.
   const ok = cancelSyncView(order, [listing(10)], matched, {[key]: {quantity: 10, linked: true}}, true);
   assert.ok(ok.kind === "stores");
@@ -288,10 +289,11 @@ test("#106 inceleme 4898178001: mağaza işlemi pending ve çalışma durmuşken
   const shops = [{channel: "trendyol", label: "A", products: [{id: "L1", sku: "KP-1", quantity: 8}]}] as unknown as Connected[];
   const pending = (running: boolean): StockSyncStatus => ({running, finishedAt: at + 5,
     stores: [{channel: "trendyol", account: "A", state: "pending", detail: "Mağaza stok güncellemesini işliyor.", updatedAt: at + 5}]});
-  const idle = cancelSyncView(order, shops, pending(false));
+  const stock = {[JSON.stringify(["trendyol", "A", "L1"])]: {quantity: 10, linked: true}};
+  const idle = cancelSyncView(order, shops, pending(false), stock);
   assert.ok(idle.kind === "stores");
   assert.deepEqual([idle.stores[0].state, idle.check, idle.retry, idle.complete], ["working", true, false, false]);
-  const busy = cancelSyncView(order, shops, pending(true));
+  const busy = cancelSyncView(order, shops, pending(true), stock);
   assert.ok(busy.kind === "stores" && !busy.check && !busy.retry, "çalışma sürerken düğme yok");
 });
 
@@ -314,3 +316,88 @@ test("#106 inceleme: demoda mağaza kaynaklı satış iptali sonrası eşitleme 
   assert.equal((await backend.client.direct.read()).body.panel!.orders.find(o => o.id === uuid(40))!.status, "cancelled");
 });
 
+
+// #106 inceleme 4898262569: gerçek yenileme akışı (reloadPanelStock + CancelSyncTracker) sahte istemciyle.
+function refreshFlow() {
+  const at = start + 1_000;
+  const order = directSaleOrder(record({reason: "İade", at, restock: true}));
+  const key = JSON.stringify(["trendyol", "A", "L1"]);
+  // Önbellek: fiziki 10, mağaza 10. Güncel durum: fiziki 12 (iptal sonrası), mağaza 10.
+  const state = {connections: [{channel: "trendyol", label: "A", products: [{id: "L1", sku: "KP-1", quantity: 10}]}] as unknown as Connected[],
+    storeStock: {[key]: {quantity: 10, linked: true}} as DirectPanel["storeStock"]};
+  const served = {direct: {status: 200, quantity: 12}, store: 10};
+  let gate: Promise<void> | null = null;
+  const client: StockReloadClient = {
+    direct: {read: async () => {
+      if (gate) await gate;
+      return served.direct.status === 200
+        ? {ok: true, status: 200, body: {panel: {products: [], orders: [], deductions: {}, storeStock: {[key]: {quantity: served.direct.quantity, linked: true}}} as DirectPanel}}
+        : {ok: false, status: served.direct.status, body: {}};
+    }},
+    channels: {list: async () => ({ok: true, status: 200, body: {signedIn: true,
+      channels: [{channel: "trendyol", label: "A", products: [{id: "L1", sku: "KP-1", quantity: served.store}]}] as unknown as Connected[]}})},
+  };
+  const apply = {direct: (panel: DirectPanel) => { state.storeStock = panel.storeStock; return true; },
+    stores: (channels: Connected[]) => { state.connections = channels; }};
+  let finished = at + 50;
+  const sync = {
+    read: async () => ({ok: true, status: 200, body: {running: false, finishedAt: finished,
+      stores: [{channel: "trendyol" as const, account: "A", state: "matched" as const, detail: "", updatedAt: finished}]}}),
+    run: async () => { finished += 10; return sync.read(); },
+  };
+  const tracker = new CancelSyncTracker({sync, changed: () => {},
+    refresh: async () => { const r = await reloadPanelStock(client, apply); return r.stores && r.direct; }});
+  const view = () => tracker.view(order, state.connections, state.storeStock);
+  return {state, served, tracker, view, setGate: (g: Promise<void> | null) => { gate = g; }};
+}
+
+test("#106 inceleme 4898262569: fiziki stok 503 ve mağaza 200 iken iptal ekranı Eşitlendi demez; yeniden kontrol açık", async () => {
+  const f = refreshFlow();
+  f.served.direct.status = 503;
+  // Panelin mevcut reloadStock sözleşmesi: mağaza listesi alındığı için true; fiziki stok uygulanmadı.
+  const contract = await reloadPanelStock({direct: {read: async () => ({ok: false, status: 503, body: {}})},
+    channels: {list: async () => ({ok: true, status: 200, body: {signedIn: true, channels: []}})}}, {direct: () => true, stores: () => {}});
+  assert.deepEqual(contract, {stores: true, direct: false});
+  await f.tracker.poll(new AbortController().signal);
+  const v = f.view();
+  assert.ok(v.kind === "stores");
+  // Önbellekte fiziki 10 = mağaza 10 olsa da güncel stok uygulanmadığı için doğrulanmış sayılmaz.
+  assert.deepEqual([f.tracker.stock, v.stores[0].state, v.complete, v.retry], ["failed", "waiting", false, true]);
+  assert.equal(f.state.storeStock[JSON.stringify(["trendyol", "A", "L1"])].quantity, 10, "eski fiziki stok korunur");
+  // Sonraki okuma turu stoğu yeniden dener: fiziki 12 gelir, mağaza 10 → hâlâ bekliyor (fark görünür).
+  f.served.direct.status = 200;
+  await f.tracker.poll(new AbortController().signal);
+  const gap = f.view();
+  assert.ok(gap.kind === "stores");
+  assert.deepEqual([f.tracker.stock, gap.stores[0].state, gap.complete], ["ok", "waiting", false]);
+  assert.match(gap.stores[0].detail!, /Mağazada 10 adet, fiziki stok 12 adet/);
+  // Yeniden deneme mağazaya 12 yazar; stok iki kaynaktan okununca Eşitlendi.
+  f.served.store = 12;
+  await f.tracker.retry();
+  const done = f.view();
+  assert.ok(done.kind === "stores");
+  assert.deepEqual([f.tracker.stock, done.stores[0].state, done.complete], ["ok", "done", true]);
+});
+
+test("#106 inceleme 4898262569: stok yanıtı gecikirken yeni matched sonucu beklemede kalır", async () => {
+  const f = refreshFlow();
+  f.served.direct.quantity = 10;
+  // İlk doğrulama tamamlanır (fiziki 10, mağaza 10).
+  await f.tracker.poll(new AbortController().signal);
+  const first = f.view();
+  assert.ok(first.kind === "stores" && first.complete);
+  // Yeni çalışma biter; stok yanıtı gecikir.
+  let release!: () => void;
+  f.setGate(new Promise<void>(r => { release = r; }));
+  f.served.direct.quantity = 12; f.served.store = 12;
+  const pending = f.tracker.retry();
+  await new Promise(r => setTimeout(r, 0));
+  const waiting = f.view();
+  assert.ok(waiting.kind === "stores");
+  assert.deepEqual([f.tracker.stock, waiting.stores[0].state, waiting.complete, waiting.retry], ["checking", "waiting", false, true]);
+  release(); f.setGate(null);
+  await pending;
+  const done = f.view();
+  assert.ok(done.kind === "stores");
+  assert.deepEqual([f.tracker.stock, done.stores[0].state, done.complete], ["ok", "done", true]);
+});

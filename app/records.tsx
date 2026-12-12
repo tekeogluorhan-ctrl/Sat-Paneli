@@ -49,8 +49,8 @@ function OrderFilterChoices<T extends string>({title,choices,selected,onChange}:
   </div>;
 }
 export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true,cancelSale,afterSync,storeStock}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean;
-  /** Doğrudan satış iptali (#106); örnek hesapta verilmez. `afterSync`: iptal sonrası eşitleme yeniden denenince stok yenilenir. */
-  cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;afterSync?:()=>Promise<unknown>;storeStock?:DirectPanel["storeStock"]}) {
+  /** Doğrudan satış iptali (#106); örnek hesapta verilmez. `afterSync`: iptal sonrası stoğu yeniden okur; fiziki stok ve mağaza verisi birlikte uygulandıysa true. */
+  cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;afterSync?:()=>Promise<boolean>;storeStock?:DirectPanel["storeStock"]}) {
   const client=usePanelClient();
   const [q,setQ]=useState(""), [page,setPage]=useState(1),[store,setStore]=useState("all");
   const [detailKey,setDetailKey]=useState<string|null>(null);
@@ -163,7 +163,7 @@ export async function loadOrderDetail(client:PanelClient,o:Order,signal:AbortSig
  */
 export function OrderDetail({remote=true,example=false,records,siblings,cancelSale,connections,storeStock,afterSync,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
   remote?:boolean;example?:boolean;records?:FulfillmentStore|null;siblings?:Order[];cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;
-  connections?:Connected[];storeStock?:DirectPanel["storeStock"];afterSync?:()=>Promise<unknown>}) {
+  connections?:Connected[];storeStock?:DirectPanel["storeStock"];afterSync?:()=>Promise<boolean>}) {
   const client=usePanelClient();
   const own=useFulfillment(client.fulfillment,!example&&records===undefined);
   const store=records===undefined?own:records;

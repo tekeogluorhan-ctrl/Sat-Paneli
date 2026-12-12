@@ -55,7 +55,7 @@ export function cancelSyncView(order: Pick<Order, "cancellation">, connections: 
     if (state === "done") {
       if (!stockVerified || !storeStock) {
         state = "waiting";
-        detail = "Güncel stok okunamadı; mağaza adedi doğrulanamadı.";
+        detail = "Güncel fiziki stok ve mağaza adedi henüz doğrulanmadı.";
       } else {
         const unverified: string[] = [], gaps: {reported: number; physical: number}[] = [];
         for (const p of c.products.filter(p => skus.has(p.sku))) {
