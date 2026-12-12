@@ -385,7 +385,8 @@ export async function countPhysicalStock(owner:string,id:string,revision:string,
  */
 export async function recordDirectSale(owner:string,input:DirectSaleInput):Promise<string> {
   const db=getDb(),{id,source,currency,date}=input;
-  const lines=input.lines.map(({unitCost:_ignored,...line})=>line);
+  // Formdan gelen birim maliyet (eski istemci) yazılmaz; maliyet stoktan ayrılır.
+  const lines=input.lines.map(line=>({productId:line.productId,units:line.units,price:line.price,vatBp:line.vatBp}));
   const signature=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([source,currency,date,input.lines])));
   const requestHash=Array.from(new Uint8Array(signature),byte=>byte.toString(16).padStart(2,"0")).join("");
   const priorSale=()=>db.select({requestHash:directSales.requestHash}).from(directSales)

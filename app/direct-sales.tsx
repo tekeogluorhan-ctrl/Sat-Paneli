@@ -9,7 +9,6 @@ import {
 import { amountText, countText, dateTime, storeKey, type Connected, type Order, type Product } from "@/lib/commerce/model";
 import { istanbulDate, minor } from "@/lib/commerce/management";
 import { inputMinor, maxUnits, money, parseMinor, percent } from "@/lib/commerce/profit";
-import { minorText } from "@/lib/commerce/inventory";
 import { Dialog } from "./panel-ui";
 import { SupplyDialog, type SaveSupply } from "./supply-dialog";
 import { StockImportDialog, type ImportStock } from "./stock-import";

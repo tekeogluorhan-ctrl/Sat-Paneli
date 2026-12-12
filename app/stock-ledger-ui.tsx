@@ -176,14 +176,26 @@ export function MovementsDialog({product, close}: {product: DirectProduct; close
   const links = useStockLinks();
   const [items, setItems] = useState<StockMovement[]>([]), [next, setNext] = useState<number | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
-  async function load(before: number | null) {
-    if (!links?.client?.movements) { setState("error"); return; }
-    setState("loading");
-    try { const page = await links.client.movements(product.id, before); setItems(prev => before === null ? page.items : [...prev, ...page.items]); setNext(page.next); setState("ready"); }
-    catch { setState("error"); }
+  const client = links?.client?.movements;
+  async function fetchPage(before: number | null) {
+    if (!client) throw new Error("Hareketler okunamıyor.");
+    return client(product.id, before);
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- kart kimliği değişince baştan yüklenir
-  useEffect(() => { void load(null); }, [product.id]);
+  function apply(before: number | null, page: {items: StockMovement[]; next: number | null}) {
+    setItems(prev => before === null ? page.items : [...prev, ...page.items]); setNext(page.next); setState("ready");
+  }
+  async function load(before: number | null) {
+    setState("loading");
+    try { apply(before, await fetchPage(before)); } catch { setState("error"); }
+  }
+  // İlk sayfa: kart kimliği değişince baştan yüklenir; kapanan pencereye geç yanıt yazılmaz.
+  useEffect(() => {
+    let live = true;
+    if (!client) { queueMicrotask(() => { if (live) setState("error"); }); return () => { live = false; }; }
+    client(product.id, null).then(page => { if (live) { setItems(page.items); setNext(page.next); setState("ready"); } },
+      () => { if (live) setState("error"); });
+    return () => { live = false; };
+  }, [client, product.id]);
   return <Dialog title={"Stok hareketleri · " + product.name} onClose={close} className="stock-movements-dialog">
     <p className="dialog-help">{product.sku} · Tutarlar KDV hariç TRY. Hareketler değişmez; düzeltmeler ayrı hareket olarak görünür.</p>
     <ol className="stock-movements" aria-label="Stok hareketleri">{items.map(m => <li key={m.id} data-kind={m.kind}>
@@ -226,8 +238,13 @@ export function ResolveDialog({product, close, save}: {product: DirectProduct; c
     catch (e) { setError(e instanceof Error ? e.message : "Önizleme alınamadı."); }
     finally { setLoading(false); }
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- açılışta bir kez önizlenir
-  useEffect(() => { void simulate(); }, []);
+  // Açılışta bir kez (açılış değeri girilmeden) önizlenir; kapanan pencereye geç yanıt yazılmaz.
+  const simulateClient = links?.client?.simulate;
+  useEffect(() => {
+    let live = true;
+    simulateClient?.(product.id, null).then(r => { if (live) setPreview(r); }, (e: unknown) => { if (live) setError(e instanceof Error ? e.message : "Önizleme alınamadı."); });
+    return () => { live = false; };
+  }, [simulateClient, product.id, setError]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!preview?.resolvable) { setError("Önce çözülebilir bir önizleme alın."); return; }
@@ -312,8 +329,8 @@ export function OrderStock({channel, account, number, saleId, onLeave}: {channel
 /** Panelin stok tahsisi rapor girdileri (#112): doğrudan satış kârı ve giderleri aynı kesin tutarla hesaplanır. */
 export function useStockEntries(): ReportEntry[] {
   const links = useStockLinks();
-  return useMemo(() => links?.summary ? stockReportEntries(links.summary, new Map(links.products.map(p => [p.id, p.sku]))) : [],
-    [links?.summary, links?.products]);
+  const summary = links?.summary, products = links?.products;
+  return useMemo(() => summary && products ? stockReportEntries(summary, new Map(products.map(p => [p.id, p.sku]))) : [], [summary, products]);
 }
 /** Satır maliyet kaynağı metni. */
 export function costSourceText(source: {kinds: string[]; reasons: string[]} | undefined): string {

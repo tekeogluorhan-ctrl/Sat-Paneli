@@ -83,12 +83,12 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 ## Fiziki envanter değeri
 
 - Ürünler ve Stok ekranında Tüm envanter ve Fiziki envanter görünümleri ile ürün detayı fiziki adedi, birim alış maliyetini ve fiziki stok değerini gösterir. Mağaza görünümlerinde değer gösterilmez. Örnek hesapta değerler bellekteki örnek fiziki kartlardan gelir ve "Örnek veriler" olarak işaretlenir.
-- Kaynak yalnızca fiziki ürün kartındaki birim alış maliyetidir (`DirectProduct.unitCost`, `direct_products.cost_minor`, KDV hariç, TRY, kuruş). Ürün kârlılığı senaryoları, satış kayıtlarındaki maliyetler ve mağaza/demo satış fiyatları değerlemeye girmez.
-- Yöntem: son kaydedilen birim maliyet, aynı fiziki SKU'nun güncel fiziki adedinin (`readDirectPanel`, satış ve sayım sonrası) tamamına uygulanır. Satır değeri = adet × birim maliyet; çarpım ve toplam `BigInt` ile kuruş hassasiyetinde (proje hedefi ES2017 olduğundan `0n` gibi sabitler yerine `BigInt(...)`; güvenli tam sayı sınırını aşan değerler metinle verilir), sunum iki ondalık (`physicalValue`, `physicalTotals`, `minorText`, `lib/commerce/inventory.ts`).
+- #112'den beri kaynak stok defteridir (aşağıda "Fiziki stok maliyeti"): kalan stokun kesin toplam değeri (`stock_balances.value_minor`) ve ondan türeyen ortalama (`DirectProduct.unitCost`). `direct_products.cost_minor` yalnız geri dönüş uyumu için ortalamayla güncellenir. Ürün kârlılığı senaryoları, mağaza/demo satış fiyatları ve tedarik fiyatı değerlemeye girmez.
+- Yöntem (#112 öncesi): son kaydedilen birim maliyet, aynı fiziki SKU'nun güncel fiziki adedinin (`readDirectPanel`, satış ve sayım sonrası) tamamına uygulanırdı. Satır değeri = adet × birim maliyet; çarpım ve toplam `BigInt` ile kuruş hassasiyetinde (proje hedefi ES2017 olduğundan `0n` gibi sabitler yerine `BigInt(...)`; güvenli tam sayı sınırını aşan değerler metinle verilir), sunum iki ondalık (`physicalValue`, `physicalTotals`, `minorText`, `lib/commerce/inventory.ts`).
 - Fiziki kayıt satırdaki `manual` girişten alınır ve kimliğiyle bir kez sayılır; aynı SKU'nun mağaza sütunları adetlerini korur, değeri çoğaltmaz.
 - Durumlar: "Maliyet girilmedi" (maliyet boş), "Sayım bekliyor" (`countedAt` yok), "Fiziki kayıt yok" (satırda fiziki kayıt yok ve satırdaki her mağaza ilanı stok eşitlemesinde açıkça bağlanamamış, `physicalLinked === false`; `physicalUnlinked`). Mağaza görünümünde satır yalnızca ilanı taşıdığı için fiziki kaydın satırda olmaması eşleşme yok sayılmaz; bağlı veya bağlantısı bilinmeyen ilan uyarı almaz. Bu durumlarda tutar boş kalır; açıkça kaydedilen 0,00 TL ve sayılmış 0 adet geçerli sıfırdır.
 - Dip toplam filtreye uyan bütün sayfalardaki fiziki kayıtları kapsar. Artı stokta maliyeti eksik ürün veya sayım bekleyen kayıt varsa "Kısmi değer" ile eksik SKU/adet ve sayım bekleyen SKU sayısı gösterilir.
-- Maliyet düzenleme fiziki ürün kartında ("Maliyeti düzenle") `POST /api/direct-sales` `set-cost` komutuyla yapılır: doğrulanmış oturum sahibi, ürün kimliği ve kayıt revizyonu ile yazılır (`setDirectProductCost`); eski revizyon veya başka kullanıcının kaydı 409, sınır dışı tutar 400 döner. Adet, sayım zamanı, kayıtlı satış maliyetleri ve mağaza fiyat/stoku değişmez; stok senkronu tetiklenmez. Yeni tablo veya migration yok.
+- (#112 ile kaldırıldı; yerine "Değer mutabakatı" `revalue-stock`.) Maliyet düzenleme fiziki ürün kartında ("Maliyeti düzenle") `POST /api/direct-sales` `set-cost` komutuyla yapılırdı: doğrulanmış oturum sahibi, ürün kimliği ve kayıt revizyonu ile yazılır (`setDirectProductCost`); eski revizyon veya başka kullanıcının kaydı 409, sınır dışı tutar 400 döner. Adet, sayım zamanı, kayıtlı satış maliyetleri ve mağaza fiyat/stoku değişmez; stok senkronu tetiklenmez. Yeni tablo veya migration yok.
 
 ## Piyasa Analizi
 
@@ -545,3 +545,43 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - `tests/panel-api.mjs`: Worker + D1 + R2; eşzamanlı aynı ve farklı iptal, başka hesap, bağsız eski kayıt, PDF baytları, yükleme/iptal yarışı.
   - `tests/demo-e2e.mjs`: 1280 ve 360 px.
 
+## Fiziki stok maliyeti: hareketli ağırlıklı ortalama (#112)
+
+- **Kural:** Kullanıcı stok alımında gelen toplam adedi ve bu adedin toplam KDV hariç alış maliyetini (TL) girer. Yeni ortalama = (kalan stok değeri + gelen tutar) ÷ (kalan adet + gelen adet). Çıkış maliyeti = çıkış adedi × işlem öncesi toplam değer ÷ işlem öncesi adet, en yakın kuruşa (eşitlikte yukarı); son adet kalan değerin tamamını alır. Ürün bakiyesinde kesin toplam değer saklanır, görünen birim maliyet ondan türetilir. Hesap `BigInt`; kalıcı ve JSON temsil kanonik kuruş metni (`lib/commerce/stock-ledger.ts`).
+- **Tek havuz:** Oturum sahibi + fiziki ürün başına. Doğrudan satış ve bütün pazaryerleri aynı havuzu kullanır. Mağaza ilanı, piyasa ve tedarik fiyatı değerleme girdisi değildir.
+- **Veri (D1, migration 0019):**
+  - `stock_balances`: adet, kesin değer (bilinmiyorsa NULL), `cost_state` (`known` | `unknown` | `review`), revizyon, sıra, kesim anı (`cutover_at`), değerleme başlangıcı.
+  - `stock_movements`: değişmez defter. Tür: opening, receipt, sale, count, return, loss, revalue, cost-fix. Olay ve kayıt zamanı ayrı; adet/değer etkisi, satış tahsisi (`cost_minor`, `cost_state`, aynı çıkışın satır bölüşümü `lines`), kaynak (kanal, mağaza, belge), ters kayıt bağı (`reverses`), işlem anahtarı (`op_key`, benzersiz) ve işlem sonrası durum.
+  - `stock_write_guard`: atomik yazma koruması (CHECK).
+- **Tek yazıcı (`lib/commerce/stock-store.ts`, `StockPlan`):** Alım, kart açılışı, sayım, Excel, doğrudan satış, iptal, pazaryeri aktarımı, depoya dönüş, değer mutabakatı ve kronolojik düzeltme aynı yoldan yazılır. Bakiye, hareket, tahsis ve ilgili yerel kayıt (satış, iptal, mağaza aktarımı, `shop_stock_sales`) tek native D1 batch'indedir. Batch'in ilk ifadesi beklenen bütün bakiye revizyonlarını (ve gerektiğinde mağaza aktarım revizyonunu) denetleyen koruma satırını yazar; tutmazsa CHECK ihlali bütün batch'i geri alır. Aynı `op_key` ikinci hareket yazmaz; aynı kimlikle farklı içerik 409. Doğrudan satış ve pazaryeri aktarımı eşzamanlı yazmada güncel bakiyeyle en çok üç kez yeniden planlanır; aynı son adedi iki satış tüketemez.
+- **Doğrudan satış:** Maliyet sunucuda stoktan ayrılır; formdan gelen birim maliyet yok sayılır ve kaydedilmez. Aynı fiziki ürüne bağlı birden çok satırın maliyeti bir kez hesaplanır ve en büyük kalan yöntemiyle sabit satır sırasında dağıtılır.
+- **Pazaryeri:** `planShopSales` mağaza bağlantısının kalıcı kimliği (kanal + mağaza), sipariş no ve fiziki ürün başına daha önce doğrulanmış adetten yalnız yeni farkı çıkış ve ayrı tahsis yapar. Yeniden aktarım, paket değişimi ve kısmi aktarım önceki adedi geri almaz. Rapor sipariş + SKU tahsisini paket satırlarına adetle böler. Satır adetleri tahsis adedine eşit değilse satır maliyeti bekler.
+- **Geç gelen sipariş / geçmiş tarihli satış:** Olay tarihi havuzun son maliyet hareketinden önceyse bugünkü ortalama atanmaz. Adet bir kez düşer; tahsis ve havuz değeri `review` olur. "Kronolojik düzeltme" hareketleri olay tarihine göre yeniden oynatır (`simulate`) ve önizler. Onayda bekleyen tahsisler belgeli `cost-fix` alır, havuz `revalue` ile mutabık edilir. Kesinleşmiş tahsisler değişmez; farkları belgeye yazılır.
+- **Eksik maliyet:**
+  - Maliyetsiz açılış, kaynağı belirsiz artı sayım (Excel dahil) ve stok açığı havuzu `unknown` yapar; çıkışlar "Maliyet bekliyor" kalır. Bilinmeyen birimli havuzda yeni alım ortalama türetmez.
+  - "Değer mutabakatı" belgeyle kalan değeri belirler. Stok sıfıra inince havuz temiz başlar; eski eksik satışlar açık kalır.
+  - Açıkça girilen 0,00 TL geçerlidir ve eksikten ayrıdır.
+- **İptal ve iade:**
+  - Doğrudan satış iptalinde stoğa dönüş orijinal tahsis maliyetiyle bir kez yapılır. Dönüşsüz iptal adet artırmaz; geri kazanılmayan maliyet stok kaybıdır.
+  - Pazaryeri iadesi/iptali için "Depoya dönüş" vardır: satılabilir ürün orijinal tahsis payıyla döner (birikimli; toplam orijinali aşmaz), satılamayan ürün stok kaybına yazılır.
+  - Stok kaybı ve eksi sayım farkı Yönetim Raporu özetinde bir kez gösterilir.
+- **Rapor:** `stockReportEntries` tahsisleri salt okunur rapor girdilerine (`stock`, `stock-cutover`) çevirir. `reportRows` tahsis varsa kesin tutarı kullanır.
+  - Geçiş sonrası tahsissiz fiziki SKU eski/manuel maliyete düşmez (`no-allocation`). TRY dışı siparişte maliyet bekler (`currency`).
+  - Siparişler (sunucu `order-profits` ve doğrudan satışta istemci), Kârlılık, Satış satırları, Dönemler ve kokpit aynı kesin satır maliyetini kullanır; kâr gösterilen birim maliyetin tekrar çarpımıyla üretilmez.
+  - Sipariş detayı satılan malın maliyetini, maliyet kaynağını, net kâr/zararı ve fiziki stok bölümünü gösterir. Hareketten siparişe ve siparişten harekete geçilir.
+- **Arayüz:**
+  - Fiziki kartta fiziki adet, ortalama alış maliyeti, fiziki stok değeri ve maliyet durumu görünür.
+  - "Stok ekle" giriş birim maliyetini, güncel ve işlem sonrası adet/değer/ortalamayı önizler. Arada stok değiştiyse 409 güncel önizlemeyle döner ve yeniden onay istenir.
+  - "Diğer" menüsünde stok hareketleri (sayfalı), değer mutabakatı ve kronolojik düzeltme bulunur. Ürün açılışında stoklu kart için toplam alış maliyeti zorunludur.
+- **Uçlar:** `POST /api/direct-sales`: `add-stock` (`requestId`, `units`, `totalCost`, stok revizyonu), `add-product` (`totalCost`), `revalue-stock`, `return-stock`, `resolve-stock`. `GET /api/direct-sales?movements=<kart>&before=<seq>` ve `?simulate=<kart>&opening=<kuruş>` (yazmaz). Hepsi doğrulanmış oturum sahibine sınırlıdır.
+- **Geçiş:** Migration 0019 her fiziki kart için eski hesapla (alınan − doğrudan satış − pazaryeri tüketimi; stoğa dönüşlü iptal hariç) mutabık adetle tek açılış yazar.
+  - Kayıtlı birim maliyetli pozitif stok "Eski kayıttan açılış" değeriyle açılır; kartta doğrulama işareti görünür. Maliyetsiz stok "Maliyet bekliyor"dur.
+  - Tekrar çalıştırılabilir. Geçişten sonra eski sürümün açtığı kart ilk okumada aynı kuralla açılır (`ensureBalances`).
+  - `physicalStock` bakiyeyi defterden okur; eski tüketim ikinci kez düşülmez. `received_units` ve `cost_minor` geri dönüşte eski hesabın defterle aynı adedi vermesi için güncel tutulur.
+  - Eski satış ve iptal kayıtları ile geçiş öncesi rapor maliyetleri korunur.
+- **Demo:** `demo-backend.ts` aynı `StockPlan` kurallarını bellekte uygular. Pazaryeri tüketimi demoda modellenmez.
+- **Testler:**
+  - `tests/stock-ledger.test.ts`: saf hesap, kabul örneği, yuvarlama, bölme, iade payı, simülasyon.
+  - `tests/stock-cost.test.ts`: demo + rapor; üç ekran aynı tutar; 318,18 TL; paket bölme; 7/100; tekrar; geç satış; iptal; sayım/Excel.
+  - `tests/panel-api.mjs`: yerel D1 migration + API; atomiklik, yarıda kesilen batch, kullanıcı ayrımı, pazaryeri, açılış ve eski hesap eşitliği.
+  - `tests/demo-e2e.mjs`: 1280 ve 360 px arayüz akışları.
