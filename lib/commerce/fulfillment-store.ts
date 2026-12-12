@@ -6,12 +6,14 @@ import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { channels, directSales, dispatchJobs, invoiceFileCleanup, orderInvoices, orderPackages } from "@/db/schema";
 import {
-  channelPackageId, checkInvoiceNumber, checkPackage, conflictMessage, dispatchProblem, isPanelPackage, orderRef, pdfProblem,
-  pdfType, replaceFile, safeFileName, maxPdfBytes,
+  checkInvoiceNumber, checkPackage, conflictMessage, dispatchProblem, isPanelPackage, orderRef, pdfFileProblem,
+  pdfType, replaceFile, rowChannelPackages, safeFileName, maxPdfBytes,
   type DispatchJob, type FulfillmentCommand, type FulfillmentData, type FulfillmentTarget, type InvoiceRecord, type PackageRecord,
 } from "./fulfillment";
 import type { Channel, Snapshot } from "./model";
 import { PanelError } from "./provider-http";
+import { loadOrderDetail } from "./providers";
+import { readStoreOrder } from "./storage";
 
 type Command<A extends FulfillmentCommand["action"]> = Extract<FulfillmentCommand, {action: A}>;
 const notFound = () => new PanelError("Sipariş bu mağazada bulunamadı.", 404);
@@ -71,10 +73,25 @@ async function requireOrder(owner: string, t: FulfillmentTarget, pkg?: {id: stri
     return;
   }
   if (!pkg) return;
-  const channelIds = rows.map(row => channelPackageId({...row, channel: t.channel})).filter((id): id is string => !!id);
-  if (pkg.id.startsWith("ch:")) { if (!channelIds.includes(pkg.id.slice(3))) throw notFound(); return; }
+  const channelIds = rows.flatMap(row => rowChannelPackages({...row, channel: t.channel}).map(p => p.id));
+  if (pkg.id.startsWith("ch:")) {
+    const id = pkg.id.slice(3);
+    if (channelIds.includes(id)) return;
+    // Daha önce doğrulanıp kaydedilmiş kanal paketi (ör. sonraki aktarımda görünmeyen gönderi) sahibine açık kalır.
+    if (!pkg.create && await db.select({r: orderPackages.revision}).from(orderPackages).where(packageKey(owner, t, pkg.id)).get()) return;
+    // Shopify: aktarımdaki ilk gönderilerde olmayan kimlik siparişin canlı kanal ayrıntısıyla doğrulanır (gerçek fulfillment).
+    if (t.channel === "shopify" && pkg.create && await liveShipment(owner, t, id)) return;
+    throw notFound();
+  }
   if (!isPanelPackage(pkg.id)) throw notFound();
   if (pkg.create && channelIds.length) throw new PanelError("Bu siparişin kanal paketleri var; kargo bilgisini ilgili pakete girin.", 409);
+}
+
+/** Shopify siparişinin canlı ayrıntısında bu fulfillment kimliği var mı (kimlik bilgisi yalnız sunucuda çözülür). */
+async function liveShipment(owner: string, t: FulfillmentTarget, id: string) {
+  const {order, credentials} = await readStoreOrder(owner, "shopify", t.account, t.order);
+  const detail = await loadOrderDetail("shopify", credentials, order);
+  return detail.packages.some(p => p.id === id);
 }
 
 /** Aynı hedefin sıradaki eski işleri, yeni kayıt revizyonu yazıldıysa (`written`) geçersiz olur. Batch'e eklenir. */
@@ -110,7 +127,7 @@ export async function savePackage(owner: string, c: Command<"save-package">) {
     throw new PanelError("Paket seçimi geçersiz.", 400);
   const db = getDb(), t = {channel: c.channel, account: c.account, order: c.order};
   const id = c.id ?? "pn:" + crypto.randomUUID(), source = id.startsWith("ch:") ? "channel" as const : "panel" as const;
-  await requireOrder(owner, t, {id, create: c.id === null});
+  await requireOrder(owner, t, {id, create: c.revision === null});
   if (c.id === null) {
     const count = await db.get<{n: number}>(sql`SELECT COUNT(*) AS n FROM order_packages WHERE owner=${owner} AND channel=${t.channel}
       AND account=${t.account} AND order_ref=${t.order} AND source='panel'`);
@@ -186,7 +203,8 @@ function bucket() {
  * kalır; yükleme veya kayıt başarısız olursa önceki belge değişmez. `revision`: kaydın bilinen revizyonu, kayıt yoksa null.
  */
 export async function saveInvoiceFile(owner: string, t: FulfillmentTarget, revision: string | null, name: string, bytes: Uint8Array) {
-  const problem = pdfProblem(bytes);
+  // Kayıttan önce bütün dosyanın yapısı denetlenir: kesik veya bozuk PDF önceki belgenin yerine geçmez.
+  const problem = pdfFileProblem(bytes);
   if (problem) throw new PanelError(problem, bytes.length > maxPdfBytes ? 413 : 400);
   const store = bucket();
   await requireOrder(owner, t);

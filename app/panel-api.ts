@@ -3,7 +3,7 @@
 // statik demo bu modülü içe aktarmaz, bu yüzden demo paketinde üretim adresi ve istek kodu bulunmaz.
 import { marketClient } from "./market-client";
 import { loadScenarioData } from "./scenario-client";
-import type { PanelClient, Reply } from "./panel-client";
+import type { FulfillmentReply, PanelClient, Reply } from "./panel-client";
 
 async function call<T>(path: string, {body, signal, method}: {body?: unknown; signal?: AbortSignal; method?: "POST"} = {}): Promise<Reply<T>> {
   const post = body !== undefined || method === "POST";
@@ -30,11 +30,13 @@ export const panelApi: PanelClient = {
     read: signal => call("/api/fulfillment", {signal}),
     save: command => call("/api/fulfillment", {body: command}),
     // PDF ham bayt olarak gönderilir; tür ve boyut sunucuda yeniden denetlenir.
-    upload: async (target, revision, file) => {
+    upload: async (target, revision, file): Promise<Reply<FulfillmentReply>> => {
       const query = new URLSearchParams({...target, revision: revision ?? "", name: file.name.slice(0, 255)});
       const response = await fetch("/api/fulfillment/file?" + query, {method: "POST", headers: {"Content-Type": "application/pdf"}, body: file});
-      const data = await response.json().catch(() => ({}));
-      return {ok: response.ok, status: response.status, body: data};
+      // Bozuk veya nesne olmayan JSON boş yanıt sayılır; başarı yalnız HTTP durumundan okunur (kayıt listeleri yoksa uygulanmaz).
+      const data: unknown = await response.json().catch(() => null);
+      const body: FulfillmentReply = data !== null && typeof data === "object" && !Array.isArray(data) ? data as FulfillmentReply : {};
+      return {ok: response.ok, status: response.status, body};
     },
     fileUrl: target => "/api/fulfillment/file?" + new URLSearchParams(target),
   },

@@ -74,6 +74,7 @@
 .dispatch-hint{color:var(--muted);font-size:.78rem}
 .dispatch-note{margin:6px 0 0;font-size:.84rem;color:#25683f}
 .fulfill-shipping{margin-top:12px}
+.detached-note{margin:6px 0;padding:8px 10px;border-radius:8px;background:#fff7ec;border:1px solid #f4e2c6;font-size:.82rem}
 .fulfill-shipping .package-list{margin-top:6px}
 .add-package{margin-top:8px}
 

@@ -24,6 +24,11 @@ export type Order = {
    * `parcel` kanal içi paket/kampanya kodu olabilir (n11 `cargoTrackingNumber`, Hepsiburada barkod); takip numarası sayılmaz.
    */
   trackingNumber?: string;
+  /**
+   * Sipariş düzeyindeki kanalda aktarımın getirdiği gönderiler (#104 inceleme): Shopify fulfillment kimliği ve doğrulanmış
+   * takip numarası/firması. Paket düzeyindeki kanallarda satırın kendisi pakettir; bu alan kullanılmaz.
+   */
+  shipments?: {id: string; trackingNumber?: string; carrier?: string}[];
 };
 export type ProductCategory = {id:string; name:string};
 export type Product = {

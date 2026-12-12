@@ -580,7 +580,19 @@ async function run(label, options) {
     await invoice.getByRole("button", {name: "Numarayı kaydet"}).click();
     await invoice.getByRole("status").filter({hasText: "Fatura numarası kaydedildi."}).waitFor();
     log(/Fatura PDF eksik/.test(await text(invoice.locator("h3"))), tag + "#104 numara PDF'siz kaydedildi: Fatura PDF eksik");
-    const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+    // Gerçek, açılabilir PDF (nesne konumları ve startxref hesaplanır); kesik hâli tam dosya denetiminde reddedilir.
+    const realPdf = (title) => {
+      const stream = "BT /F1 18 Tf 72 770 Td (" + title + ") Tj ET";
+      const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+      let out = "%PDF-1.4\n"; const offsets = [];
+      objs.forEach((o, i) => { offsets.push(out.length); out += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+      const xref = out.length;
+      out += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n" + offsets.map(n => String(n).padStart(10, "0") + " 00000 n \n").join("");
+      return Buffer.from(out + "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n", "latin1");
+    };
+    const pdf = realPdf("Ornek fatura 2045");
     await invoice.getByLabel("PDF yükle").setInputFiles({name: "örnek fatura.pdf", mimeType: "application/pdf", buffer: pdf});
     await invoice.getByRole("status").filter({hasText: "PDF yüklendi."}).waitFor();
     const link = invoice.getByRole("link", {name: /PDF'yi aç/});
@@ -597,7 +609,14 @@ async function run(label, options) {
       return body;
     };
     log(await link.getAttribute("target") === "_blank" && await openedPdf(href) === pdf.toString(), tag + "#104 PDF'yi aç yeni sekmede bellekteki belgeyi açar");
+    const savedAt = await text(invoice.locator(".fulfill-file p"));
+    await invoice.getByLabel("PDF'yi değiştir").setInputFiles({name: "kesik.pdf", mimeType: "application/pdf", buffer: pdf.subarray(0, Math.floor(pdf.length / 2))});
+    const cutRefused = await text(invoice.getByRole("alert"));
+    log(/Belge kaydedilmedi: PDF eksik veya bozuk/.test(cutRefused) && /Önceki belge korunuyor/.test(cutRefused) && await link.getAttribute("href") === href
+      && await text(invoice.locator(".fulfill-file p")) === savedAt && await openedPdf(href) === pdf.toString(),
+      tag + "#104 inceleme: kesik PDF ile değiştirme reddedilir; önceki belge ve kayıt aynı — " + cutRefused);
     await invoice.getByLabel("PDF'yi değiştir").setInputFiles({name: "sahte.pdf", mimeType: "application/pdf", buffer: Buffer.from("<html>sahte</html>")});
+    await invoice.getByRole("alert").filter({hasText: "Dosya PDF değil"}).waitFor();
     const refused = await text(invoice.getByRole("alert"));
     log(/Belge kaydedilmedi/.test(refused) && /Önceki belge korunuyor ve açılabilir/.test(refused) && await link.getAttribute("href") === href
       && await openedPdf(href) === pdf.toString(),

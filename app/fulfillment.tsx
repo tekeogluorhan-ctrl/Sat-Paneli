@@ -7,8 +7,8 @@ import { ExternalLink, FileText, Plus, Send } from "lucide-react";
 import { countText, dateTime, type Order } from "@/lib/commerce/model";
 import {
   carriers, checkInvoiceNumber, checkPackage, dispatchDisabled, dispatchProblem, fileSizeText, fulfillmentTarget, invoiceFor, invoiceLabels,
-  invoiceState, maxPdfBytes, openJob, orderPackages, pdfProblem, rowTracking, trackingLabels,
-  type Delivery, type DispatchKind, type FulfillmentData, type FulfillmentTarget, type InvoiceRecord, type PackageRecord, type PackageView,
+  invoiceState, maxPdfBytes, openJob, orderPackages, pdfHeaderProblem, rowTracking, trackingLabels,
+  type ChannelPackage, type Delivery, type DispatchKind, type FulfillmentData, type FulfillmentTarget, type InvoiceRecord, type PackageRecord, type PackageView,
 } from "@/lib/commerce/fulfillment";
 import type { FulfillmentClient, FulfillmentReply, Reply } from "./panel-client";
 
@@ -118,7 +118,8 @@ export function InvoiceEditor({store, order, rows}: {store: FulfillmentStore; or
     if (!file) return;
     setMessage(null);
     const keep = record?.file ? " Önceki belge korunuyor ve açılabilir." : "";
-    const problem = file.size > maxPdfBytes ? "PDF en fazla 5 MB olabilir." : pdfProblem(new Uint8Array(await file.slice(0, 1024).arrayBuffer()), file.size);
+    // Ön kontrol yalnız ilk 1024 bayt ve boyuttur; dosyanın bütün yapısı kayıttan önce sunucuda (demoda bellekte) denetlenir.
+    const problem = file.size > maxPdfBytes ? "PDF en fazla 5 MB olabilir." : pdfHeaderProblem(new Uint8Array(await file.slice(0, 1024).arrayBuffer()), file.size);
     if (problem) { setMessage({text: "Belge kaydedilmedi: " + problem + keep, error: true}); return; }
     setBusy("file");
     try {
@@ -158,6 +159,10 @@ export function InvoiceEditor({store, order, rows}: {store: FulfillmentStore; or
 }
 
 const deliveryNames: Record<Delivery, string> = {cargo: "Kargolu", handover: "Elden teslim"};
+const shortId = (id: string) => {
+  const plain = id.replace(/^gid:\/\/shopify\/\w+\//, "");
+  return plain.length > 40 ? "…" + plain.slice(-24) : plain;
+};
 
 function PackageForm({store, target, view, index, count, onDone}: {
   store: FulfillmentStore; target: FulfillmentTarget; view: PackageView | null; index: number; count: number; onDone?: () => void;
@@ -171,7 +176,7 @@ function PackageForm({store, target, view, index, count, onDone}: {
   const [message, setMessage] = useState<{text: string; error?: boolean} | null>(null);
   const form = draft && draft.revision === revision ? draft.value : initial;
   const set = (patch: Partial<typeof initial>) => setDraft({revision, value: {...form, ...patch}});
-  const title = view ? (count > 1 ? "Paket " + (index + 1) + " / " + count : "Paket") : "Yeni paket";
+  const title = view ? (view.detached ? "Bağlanmamış panel kaydı" : count > 1 ? "Paket " + (index + 1) + " / " + count : "Paket") : "Yeni paket";
   const changed = !record || form.delivery !== initial.delivery || form.carrier.trim() !== initial.carrier || form.tracking.replace(/\s+/g, "") !== initial.tracking;
   const run = async (command: Parameters<FulfillmentClient["save"]>[0], done: string) => {
     setBusy(true); setMessage(null);
@@ -193,9 +198,13 @@ function PackageForm({store, target, view, index, count, onDone}: {
   return <li className="package-card fulfill-package" aria-label={title} data-package={view?.channelId ?? view?.id ?? "yeni"}>
     <div className="package-head"><strong>{title}</strong>
       {view && <span className={"fulfill-tag " + (view.state === "missing" ? "warn" : view.state === "handover" ? "info" : "ok")}>{trackingLabels[view.state === "none" ? "missing" : view.state]}</span>}</div>
-    {view?.channelId && <p className="detail-empty">Kanal paketi <span className="mono">{view.channelId.length > 40 ? "…" + view.channelId.slice(-24) : view.channelId}</span>
-      {view.channelTracking ? <> · kanalın takip numarası <strong className="mono">{view.channelTracking}</strong></> : " · kanal takip numarası paylaşmadı"}</p>}
+    {view?.channelId && <p className="detail-empty">Kanal paketi <span className="mono">{shortId(view.channelId)}</span>
+      {view.detached ? " · güncel kanal verisinde görünmüyor"
+        : view.channelTracking ? <> · kanalın takip numarası <strong className="mono">{view.channelTracking}</strong>{view.channelCarrier && " (" + view.channelCarrier + ")"}</>
+        : " · kanal takip numarası paylaşmadı"}</p>}
     {view?.source === "panel" && <p className="detail-empty">Panel içi paket</p>}
+    {view?.detached && <p className="detached-note" role="note">Bu kayıt hiçbir kanal paketine bağlı değil ve listedeki paket durumlarını etkilemez.
+      Takip numarası bir kanal paketine aitse onu ilgili pakete girin, sonra bu kaydı kaldırın.</p>}
     <form className="fulfill-form package-form" onSubmit={save}>
       <fieldset className="delivery-choice"><legend>Gönderim türü</legend>
         {(["cargo", "handover"] as Delivery[]).map(d => <label key={d}><input type="radio" name={id + "-delivery"} value={d} checked={form.delivery === d}
@@ -224,23 +233,24 @@ function PackageForm({store, target, view, index, count, onDone}: {
  * Sipariş detayı → Paketler ve kargo (panel kaydı). Kanal paketleri varsa her pakete ayrı firma ve takip numarası; yoksa
  * panel içi paket eklenebilir. Doğrudan satışta kargo, yalnız kullanıcı kargolu paket eklerse beklenir.
  */
-export function ShippingEditor({store, order, rows}: {store: FulfillmentStore; order: Order; rows: Order[]}) {
+export function ShippingEditor({store, order, rows, live}: {store: FulfillmentStore; order: Order; rows: Order[]; live?: ChannelPackage[]}) {
   const id = useId();
   const [adding, setAdding] = useState(false);
   if (!store.data) return <div className="fulfill-shipping"><h4 className="detail-subhead" id={id}>Panel kargo kaydı</h4>
     <p className="detail-empty">{store.failed ? "Kargo kaydı yüklenemedi." : "Kargo kaydı yükleniyor…"}</p>
     {store.failed && <button className="text-btn" type="button" onClick={store.reload}>Tekrar dene</button>}</div>;
-  const target = fulfillmentTarget(order), views = orderPackages(rows, store.data);
-  const channelPackages = views.some(v => v.source === "channel");
+  const target = fulfillmentTarget(order), views = orderPackages(rows, store.data, live);
+  const channelCount = views.filter(v => v.source === "channel" && !v.detached).length, channelPackages = channelCount > 0;
   const manual = order.channel === "manual";
   return <div className="fulfill-shipping" data-fulfillment="shipping" aria-labelledby={id} role="group">
     <h4 className="detail-subhead" id={id}>Panel kargo kaydı
-      <small className="detail-scope">{channelPackages ? countText(views.length) + " kanal paketi" : manual ? "Doğrudan satış" : "Kanal paketi yok"}</small></h4>
+      <small className="detail-scope">{channelPackages ? countText(channelCount) + " kanal paketi" : manual ? "Doğrudan satış" : "Kanal paketi yok"}</small></h4>
     {!channelPackages && !views.length && <p className="detail-empty">{manual
       ? "Elden teslim. Kargoyla gönderdiyseniz kargolu paket ekleyin; takip numarası yalnız o zaman beklenir."
       : "Kanal bu sipariş için ayrı paket vermiyor. Kargo bilgisini panel içi paket olarak ekleyin."}</p>}
     {(views.length > 0 || adding) && <ol className="package-list">
-      {views.map((view, i) => <PackageForm key={view.id} store={store} target={target} view={view} index={i} count={views.length}/>)}
+      {views.map((view, i) => <PackageForm key={view.id} store={store} target={target} view={view} index={i}
+        count={channelPackages ? channelCount : views.length}/>)}
       {adding && <PackageForm store={store} target={target} view={null} index={views.length} count={views.length + 1} onDone={() => setAdding(false)}/>}
     </ol>}
     {!channelPackages && !adding && <button className="btn subtle add-package" type="button" onClick={() => setAdding(true)}>

@@ -2,7 +2,7 @@
 // sahiplik, revizyon, panel paketi ve gönderim kuyruğu kuralları üretimle aynıdır. Kayıtlar ve örnek PDF yalnız bu sayfa
 // açıkken bellektedir; ağ isteği, dosya yüklemesi veya kalıcı kayıt yoktur. Gönderim işi oluşur ama yürütülmez.
 import {
-  channelPackageId, checkInvoiceNumber, checkPackage, conflictMessage, dispatchProblem, emptyFulfillment, isPanelPackage, pdfProblem,
+  checkInvoiceNumber, checkPackage, conflictMessage, dispatchProblem, emptyFulfillment, isPanelPackage, pdfFileProblem, rowChannelPackages,
   safeFileName, sameTarget,
   type DispatchJob, type FulfillmentCommand, type FulfillmentData, type FulfillmentTarget, type InvoiceRecord, type PackageRecord,
 } from "./fulfillment";
@@ -15,7 +15,7 @@ class Refusal extends Error { constructor(message: string, readonly status: numb
 
 export type MemoryFulfillmentOptions = {
   /** Hedefin bu çalışma alanındaki satırları; sipariş yoksa boş dizi. */
-  orders: (target: FulfillmentTarget) => Pick<Order, "channel" | "id">[];
+  orders: (target: FulfillmentTarget) => Pick<Order, "channel" | "id" | "shipments">[];
   now?: () => number;
   newId?: () => string;
   /** Bellekteki PDF için tarayıcı adresi (`URL.createObjectURL`); testte taklit edilebilir. */
@@ -40,8 +40,12 @@ export function createMemoryFulfillment(options: MemoryFulfillmentOptions) {
     if (!rows.length && !saved) throw new Refusal("Sipariş bu mağazada bulunamadı.", 404);
     if (!pkg) return;
     if (t.channel === "manual" && !isPanelPackage(pkg.id)) throw new Refusal("Sipariş bu mağazada bulunamadı.", 404);
-    const ids = rows.map(row => channelPackageId(row)).filter((id): id is string => !!id);
-    if (pkg.id.startsWith("ch:")) { if (!ids.includes(pkg.id.slice(3))) throw new Refusal("Sipariş bu mağazada bulunamadı.", 404); return; }
+    const ids = rows.flatMap(row => rowChannelPackages(row).map(p => p.id));
+    if (pkg.id.startsWith("ch:")) {
+      const kept = !pkg.create && state.packages.some(r => sameTarget(r, t) && r.id === pkg.id);
+      if (!ids.includes(pkg.id.slice(3)) && !kept) throw new Refusal("Sipariş bu mağazada bulunamadı.", 404);
+      return;
+    }
     if (!isPanelPackage(pkg.id)) throw new Refusal("Sipariş bu mağazada bulunamadı.", 404);
     if (pkg.create && ids.length) throw new Refusal("Bu siparişin kanal paketleri var; kargo bilgisini ilgili pakete girin.", 409);
   }
@@ -69,7 +73,7 @@ export function createMemoryFulfillment(options: MemoryFulfillmentOptions) {
       if (checked.error !== undefined) throw new Refusal(checked.error, 400);
       if (c.id === null && c.revision !== null) throw new Refusal("Paket seçimi geçersiz.", 400);
       const id = c.id ?? "pn:" + newId();
-      requireOrder(t, {id, create: c.id === null});
+      requireOrder(t, {id, create: c.revision === null});
       if (c.id === null && state.packages.filter(r => sameTarget(r, t) && r.source === "panel").length >= 20)
         throw new Refusal("Bir siparişe en çok 20 panel paketi eklenebilir.", 422);
       const record = state.packages.find(r => sameTarget(r, t) && r.id === id), revision = newId();
@@ -115,7 +119,7 @@ export function createMemoryFulfillment(options: MemoryFulfillmentOptions) {
     upload: async (t: FulfillmentTarget, revision: string | null, file: Blob & {name?: string}) => {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const problem = pdfProblem(bytes);
+        const problem = pdfFileProblem(bytes);
         if (problem) throw new Refusal(problem, file.size > 5 * 1024 * 1024 ? 413 : 400);
         const key = target(t);
         requireOrder(key);

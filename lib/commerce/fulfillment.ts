@@ -80,6 +80,18 @@ export function channelPackageId(order: Pick<Order, "channel" | "id">): string |
   return null;
 }
 export const channelPackageRef = (id: string) => "ch:" + id;
+/** Kanalın doğrulanmış verisindeki paket: kimlik, varsa takip numarası ve kargo firması. */
+export type ChannelPackage = {id: string; tracking: string | null; carrier: string | null};
+/**
+ * Bir satırın kanal paketleri. Paket düzeyindeki kanallarda satırın kendisi; Shopify'da aktarımdaki gönderiler
+ * (`Order.shipments`, gerçek fulfillment kimlikleri). Paket yoksa boş.
+ */
+export function rowChannelPackages(row: Pick<Order, "channel" | "id" | "trackingNumber" | "shipments">): ChannelPackage[] {
+  const pid = channelPackageId(row);
+  if (pid) return [{id: pid, tracking: row.trackingNumber ?? null, carrier: null}];
+  if (row.channel === "shopify") return (row.shipments ?? []).map(s => ({id: s.id, tracking: s.trackingNumber ?? null, carrier: s.carrier ?? null}));
+  return [];
+}
 export const isPanelPackage = (id: string) => /^pn:[0-9a-f-]{36}$/.test(id);
 
 /** Aynı siparişin paneldeki satırları (aynı kanal, mağaza ve kararlı sipariş kimliği). */
@@ -124,13 +136,41 @@ export function checkPackage(input: {delivery: Delivery; carrier: string | null;
   return {value: {delivery: "cargo", carrier: carrier.value, tracking: tracking.value}};
 }
 
-/** PDF denetimi: boyut ve dosya imzası (`%PDF-`). Uzantı veya tarayıcının bildirdiği tür tek başına yeterli değildir. */
-export function pdfProblem(bytes: Uint8Array, size = bytes.length): string | null {
+/**
+ * İstemci ön kontrolü (yalnız dosyanın ilk 1024 baytı ve boyutu): boş dosya, 5 MB sınırı ve `%PDF-` imzası. Kayıt için
+ * yeterli değildir; sunucu ve demo kaydı `pdfFileProblem` ile bütün dosyayı denetler.
+ */
+export function pdfHeaderProblem(head: Uint8Array, size: number): string | null {
   if (!size) return "Dosya boş.";
   if (size > maxPdfBytes) return "PDF en fazla 5 MB olabilir.";
-  const head = String.fromCharCode(...bytes.subarray(0, Math.min(1024, bytes.length)));
-  if (head.indexOf("%PDF-") !== 0) return "Dosya PDF değil. Yalnız PDF fatura yüklenebilir.";
+  if (latin1(head, 0, 5) !== "%PDF-") return "Dosya PDF değil. Yalnız PDF fatura yüklenebilir.";
   return null;
+}
+const latin1 = (bytes: Uint8Array, from: number, to: number) => {
+  let out = "";
+  for (let i = Math.max(0, from); i < Math.min(bytes.length, to); i++) out += String.fromCharCode(bytes[i]);
+  return out;
+};
+export const brokenPdf = "PDF eksik veya bozuk görünüyor (dosya sonu veya çapraz başvuru tablosu bulunamadı). Belgeyi yeniden indirip yükleyin.";
+/**
+ * Tam dosya denetimi (kayıttan önce): imza ve sürüm (`%PDF-1.x`/`2.x`), dosya sonundaki `startxref <konum>` + `%%EOF` ve
+ * konumun dosya içinde bir çapraz başvuru tablosunu (`xref`) veya tablo nesnesini (`N G obj`) göstermesi. Kesik veya yarım
+ * yüklenmiş dosya bu yapıyı taşımaz ve reddedilir.
+ */
+export function pdfFileProblem(bytes: Uint8Array): string | null {
+  const head = pdfHeaderProblem(bytes.subarray(0, 1024), bytes.length);
+  if (head) return head;
+  if (!/^%PDF-[12]\.\d/.test(latin1(bytes, 0, 8))) return brokenPdf;
+  const tailStart = Math.max(0, bytes.length - 2048), tail = latin1(bytes, tailStart, bytes.length);
+  const eof = tail.lastIndexOf("%%EOF");
+  if (eof < 0) return brokenPdf;
+  const pointer = /startxref\s+(\d{1,10})\s+$/.exec(tail.slice(0, eof));
+  if (!pointer) return brokenPdf;
+  const offset = Number(pointer[1]), at = tailStart + pointer.index;
+  if (!Number.isSafeInteger(offset) || offset < 9 || offset >= at) return brokenPdf;
+  const table = latin1(bytes, offset, offset + 40).replace(/^\s+/, "");
+  if (/^xref\s/.test(table)) return latin1(bytes, offset, at).includes("trailer") ? null : brokenPdf;
+  return /^\d+\s+\d+\s+obj\b/.test(table) ? null : brokenPdf;
 }
 /** Görünen dosya adı: yol ve denetim karakterleri atılır, en çok 80 karakter, `.pdf` uzantılı. */
 export function safeFileName(raw: string): string {
@@ -171,38 +211,49 @@ export function packageState(record: Pick<PackageRecord, "delivery" | "tracking"
   if (record?.delivery === "handover") return "handover";
   return record?.tracking || channelTracking ? "ok" : "missing";
 }
+type TrackRow = Pick<Order, "channel" | "account" | "id" | "number" | "status" | "trackingNumber" | "shipments">;
 /**
- * Liste satırının takip durumu. Satır bir kanal paketiyse yalnız o paketin kaydına bakılır (aynı siparişin diğer paketi
- * bu satırı etkilemez). Paket vermeyen satırda (Shopify, doğrudan satış) siparişin panel paketleri birlikte değerlendirilir:
- * doğrudan satışta panel paketi yoksa elden teslimdir; kargo yalnız kullanıcı kargolu paket eklediyse beklenir.
+ * Liste satırının takip durumu. Satır kanal paketi taşıyorsa (paket düzeyindeki kanallarda satırın kendisi, Shopify'da
+ * aktarımdaki gönderiler) yalnız bu paketlerin kaydı ve kanalın doğrulanmış takip numarası değerlendirilir; aynı siparişin
+ * başka paketi veya hiçbir kanal paketine bağlanmamış panel kaydı bu satırı tamamlamaz. Kanal paketi olmayan satırda
+ * (paketsiz sipariş, doğrudan satış) panel paketleri birlikte değerlendirilir: doğrudan satışta panel paketi yoksa elden
+ * teslimdir; kargo yalnız kullanıcı kargolu paket eklediyse beklenir.
  */
-export function rowTracking(row: Pick<Order, "channel" | "account" | "id" | "number" | "status" | "trackingNumber">, data: FulfillmentData): TrackingState {
+export function rowTracking(row: TrackRow, data: FulfillmentData): TrackingState {
   if (row.status === "cancelled") return "none";
-  const target = fulfillmentTarget(row), pid = channelPackageId(row);
-  if (pid) return packageState(packageRecord(data, target, channelPackageRef(pid)), row.trackingNumber);
+  const target = fulfillmentTarget(row), channel = rowChannelPackages(row);
+  const combine = (states: TrackingState[]) =>
+    states.includes("missing") ? "missing" : states.every(s => s === "handover") ? "handover" : "ok";
+  if (channel.length) return combine(channel.map(p => packageState(packageRecord(data, target, channelPackageRef(p.id)), p.tracking)));
   const panel = packagesFor(data, target).filter(r => r.source === "panel");
   if (!panel.length) return row.channel === "manual" ? "handover" : row.trackingNumber ? "ok" : "missing";
-  const states = panel.map(r => packageState(r));
-  return states.includes("missing") ? "missing" : states.every(s => s === "handover") ? "handover" : "ok";
+  return combine(panel.map(r => packageState(r)));
 }
 
-/** Detay penceresindeki paket listesi: kanal paketleri varsa onlar (satır sırasıyla), yoksa siparişin panel paketleri. */
+/**
+ * Detay penceresindeki paket listesi: önce kanal paketleri (satır sırasıyla; Shopify'da aktarımdaki ve isteğe bağlı canlı
+ * ayrıntıdaki gönderiler), ardından siparişin panel paketleri. Panel paketi kanal paketi sonradan gelse de görünür ve
+ * düzenlenebilir kalır; hiçbir kanal paketine kendiliğinden bağlanmaz (`detached`).
+ */
 export type PackageView = {
-  id: string; source: "channel" | "panel"; channelId: string | null; channelTracking: string | null;
-  record: PackageRecord | undefined; state: TrackingState;
+  id: string; source: "channel" | "panel"; channelId: string | null; channelTracking: string | null; channelCarrier: string | null;
+  record: PackageRecord | undefined; state: TrackingState; detached: boolean;
 };
-export function orderPackages(rows: Pick<Order, "channel" | "account" | "id" | "number" | "trackingNumber">[], data: FulfillmentData): PackageView[] {
-  const target = fulfillmentTarget(rows[0]);
-  const channel = rows.flatMap(row => {
-    const pid = channelPackageId(row);
-    return pid ? [{pid, tracking: row.trackingNumber ?? null}] : [];
+export function orderPackages(rows: Pick<Order, "channel" | "account" | "id" | "number" | "trackingNumber" | "shipments">[], data: FulfillmentData,
+  live: ChannelPackage[] = []): PackageView[] {
+  const target = fulfillmentTarget(rows[0]), seen = new Set<string>();
+  const channel = [...rows.flatMap(rowChannelPackages), ...live].filter(p => !seen.has(p.id) && !!seen.add(p.id));
+  const views: PackageView[] = channel.map(p => {
+    const id = channelPackageRef(p.id), record = packageRecord(data, target, id);
+    return {id, source: "channel", channelId: p.id, channelTracking: p.tracking, channelCarrier: p.carrier, record,
+      state: packageState(record, p.tracking), detached: false};
   });
-  if (channel.length) return channel.map(({pid, tracking}) => {
-    const id = channelPackageRef(pid), record = packageRecord(data, target, id);
-    return {id, source: "channel", channelId: pid, channelTracking: tracking, record, state: packageState(record, tracking)};
-  });
-  return packagesFor(data, target).filter(r => r.source === "panel").sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id))
-    .map(record => ({id: record.id, source: "panel", channelId: null, channelTracking: null, record, state: packageState(record)}));
+  // Kanal paketi olarak kaydedilmiş ama artık kanal verisinde görünmeyen kayıtlar da kaybolmaz.
+  const extra = packagesFor(data, target).filter(r => r.source === "panel" || !channel.some(p => channelPackageRef(p.id) === r.id))
+    .sort((a, b) => a.updatedAt - b.updatedAt || a.id.localeCompare(b.id))
+    .map((record): PackageView => ({id: record.id, source: record.source, channelId: record.source === "channel" ? record.id.slice(3) : null,
+      channelTracking: null, channelCarrier: null, record, state: packageState(record), detached: channel.length > 0}));
+  return [...views, ...extra];
 }
 
 /** Kayıt için açık (sırada) gönderim işi: aynı hedef, tür, paket ve kayıt revizyonu. */

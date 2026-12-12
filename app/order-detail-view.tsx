@@ -7,6 +7,7 @@ import { salesNames, recordKey, countText, states, dateTime, type Order } from "
 import { directOrderCharges, directOrderProfit, type OrderCharges, type OrderProfit } from "@/lib/commerce/order-profit";
 import { cargoCreated, orderMoneySummary, packageLabel, packageStatus, summaryOrderDetail, type DetailAddress, type DetailPackage, type OrderDetailData } from "@/lib/commerce/order-detail";
 import { money } from "@/lib/commerce/profit";
+import type { ChannelPackage } from "@/lib/commerce/fulfillment";
 import { ChannelName, StatusTag, Dialog } from "./panel-ui";
 
 export function NetProfit({profit,currency}:{profit:OrderProfit;currency:string}) {
@@ -71,7 +72,7 @@ export class DetailRequestError extends Error {}
  * Panelde girilen fatura ve kargo kaydı (#104): ekranlar `app/fulfillment.tsx` içinde, istemciyle birlikte verilir.
  * `replacesHandover`: doğrudan satışta kullanıcı panel paketi eklediyse varsayılan "Elden teslim" kartı gösterilmez.
  */
-export type FulfillmentSlots = {invoice: ReactNode; shipping: ReactNode; replacesHandover?: boolean};
+export type FulfillmentSlots = {invoice: ReactNode; shipping: (live: ChannelPackage[] | undefined) => ReactNode; replacesHandover?: boolean};
 export function OrderDetailView({o,close,net,charges,parts,load,fulfillment}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];load?:DetailLoader;fulfillment?:FulfillmentSlots}) {
   const direct=o.channel==="manual";
   const live=!!load&&!direct&&!!o.account;
@@ -108,6 +109,8 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment}:{o:
   const lines=detail.lines.length?detail.lines:summary.lines;
   const linesPartial=detail.lines.length?detail.linesPartial:summary.linesPartial;
   const t=detail.totals;
+  // Shopify gönderileri (#104 inceleme): canlı ayrıntıdaki gerçek fulfillment kimlikleri takip düzenleyicisine verilir.
+  const liveShipments=o.channel==="shopify"&&current?.detail?current.detail.packages.map(p=>({id:p.id,tracking:p.trackingNumber,carrier:p.carrier})):undefined;
   return <Dialog title={"Sipariş detayı · "+o.number} onClose={close} className="order-detail-dialog">
     <div className="detail-banner"><ChannelName channel={o.channel}/><StatusTag status={o.status}/></div>
     <dl className="details">
@@ -143,7 +146,7 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment}:{o:
         :!detail.packagesShared?<p className="detail-empty">{pending?"Paket ve kargo bilgisi yükleniyor…":failed?"Paket ve kargo bilgisi şu an alınamadı.":"Kanal bu sipariş için paket veya kargo bilgisi paylaşmıyor."}</p>
         :!detail.packages.length?<p className="detail-empty">Kargo henüz oluşmadı. Paket hazırlandığında takip bilgisi burada görünür.</p>
         :<ol className="package-list">{detail.packages.map((p,i)=><PackageCard key={p.id} p={p} index={i} count={detail.packages.length}/>)}</ol>}
-      {fulfillment?.shipping}
+      {fulfillment?.shipping(liveShipments)}
     </section>
 
     {!direct&&<section className="order-detail-section" aria-labelledby="order-detail-contact"><h3 id="order-detail-contact">Teslimat ve fatura</h3>

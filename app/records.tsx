@@ -164,8 +164,8 @@ export function OrderDetail({remote=true,example=false,records,siblings,...props
   const rows=orderSiblings(props.o,siblings??props.parts?.map(p=>p.order)??[props.o]);
   const slots:FulfillmentSlots|undefined=store?{
     invoice:<InvoiceEditor store={store} order={props.o} rows={rows}/>,
-    shipping:<ShippingEditor store={store} order={props.o} rows={rows}/>,
+    shipping:live=><ShippingEditor store={store} order={props.o} rows={rows} live={live}/>,
     replacesHandover:props.o.channel==="manual"&&hasPanelCargo(store.data,props.o),
-  }:example&&client.fulfillment?{invoice:<p className="detail-empty order-detail-section">Örnek siparişlerde fatura ve kargo kaydı tutulmaz.</p>,shipping:null}:undefined;
+  }:example&&client.fulfillment?{invoice:<p className="detail-empty order-detail-section">Örnek siparişlerde fatura ve kargo kaydı tutulmaz.</p>,shipping:()=>null}:undefined;
   return <OrderDetailView {...props} fulfillment={slots} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
 }
