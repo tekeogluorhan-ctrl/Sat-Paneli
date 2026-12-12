@@ -78,9 +78,9 @@ async function requireOrder(owner: string, t: FulfillmentTarget, pkg?: {id: stri
 }
 
 /** Aynı hedefin sıradaki eski işleri, yeni kayıt revizyonu yazıldıysa (`written`) geçersiz olur. Batch'e eklenir. */
-function supersede(t: FulfillmentTarget & {channel: Channel}, owner: string, kind: "invoice" | "tracking", pkg: string, next: string,
-  written: ReturnType<typeof sql>) {
-  return getDb().update(dispatchJobs).set({status: "superseded", updatedAt: Date.now()}).where(and(
+function supersede(db: ReturnType<typeof getDb>, t: FulfillmentTarget & {channel: Channel}, owner: string, kind: "invoice" | "tracking",
+  pkg: string, next: string, written: ReturnType<typeof sql>) {
+  return db.update(dispatchJobs).set({status: "superseded", updatedAt: Date.now()}).where(and(
     eq(dispatchJobs.owner, owner), eq(dispatchJobs.channel, t.channel), eq(dispatchJobs.account, t.account), eq(dispatchJobs.kind, kind),
     eq(dispatchJobs.orderRef, t.order), eq(dispatchJobs.packageRef, pkg), eq(dispatchJobs.status, "queued"),
     ne(dispatchJobs.recordRevision, next), written));
@@ -99,7 +99,7 @@ export async function saveInvoiceNumber(owner: string, c: Command<"set-invoice-n
       .onConflictDoNothing().returning({revision: orderInvoices.revision})
     : db.update(orderInvoices).set({number: checked.value, revision: next, updatedAt: now})
       .where(and(invoiceKey(owner, t), eq(orderInvoices.revision, c.revision))).returning({revision: orderInvoices.revision});
-  const [saved] = isStore(t) ? await db.batch([write, supersede(t, owner, "invoice", "", next, invoiceWritten(owner, t, next))]) : [await write];
+  const [saved] = isStore(t) ? await db.batch([write, supersede(db, t, owner, "invoice", "", next, invoiceWritten(owner, t, next))]) : [await write];
   if (!saved.length) throw conflict();
 }
 
@@ -124,7 +124,7 @@ export async function savePackage(owner: string, c: Command<"save-package">) {
       .returning({revision: orderPackages.revision});
   const written = sql`EXISTS (SELECT 1 FROM order_packages WHERE owner=${owner} AND channel=${t.channel} AND account=${t.account}
     AND order_ref=${t.order} AND package_ref=${id} AND revision=${next})`;
-  const [saved] = isStore(t) ? await db.batch([write, supersede(t, owner, "tracking", id, next, written)]) : [await write];
+  const [saved] = isStore(t) ? await db.batch([write, supersede(db, t, owner, "tracking", id, next, written)]) : [await write];
   if (!saved.length) throw conflict();
   return id;
 }
@@ -137,7 +137,7 @@ export async function removePackage(owner: string, c: Command<"remove-package">)
     .returning({revision: orderPackages.revision});
   const gone = sql`NOT EXISTS (SELECT 1 FROM order_packages WHERE owner=${owner} AND channel=${t.channel} AND account=${t.account}
     AND order_ref=${t.order} AND package_ref=${c.id})`;
-  const [removed] = isStore(t) ? await db.batch([remove, supersede(t, owner, "tracking", c.id, "", gone)]) : [await remove];
+  const [removed] = isStore(t) ? await db.batch([remove, supersede(db, t, owner, "tracking", c.id, "", gone)]) : [await remove];
   if (!removed.length) throw conflict();
 }
 
@@ -219,7 +219,7 @@ export async function saveInvoiceFile(owner: string, t: FulfillmentTarget, revis
       statements.push(db.delete(invoiceFileCleanup).where(and(eq(invoiceFileCleanup.key, k), holds(k))));
       if (previous) statements.push(db.insert(invoiceFileCleanup).select(sql`SELECT ${previous},${owner},'replaced',${now} WHERE ${holds(k)}`)
         .onConflictDoNothing());
-      if (isStore(t)) statements.push(supersede(t, owner, "invoice", "", next, invoiceWritten(owner, t, next)));
+      if (isStore(t)) statements.push(supersede(db, t, owner, "invoice", "", next, invoiceWritten(owner, t, next)));
       const [saved] = await db.batch([write, ...statements]);
       return saved.length ? {previous} : null;
     },

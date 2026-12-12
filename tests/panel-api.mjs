@@ -80,6 +80,8 @@ const mf = new Miniflare({
     return new Response("unexpected test path",{status:502});
   },
   d1Databases: ["DB"],
+  // #104: fatura PDF'leri için özel R2 bağlantısı (yerel, bellek içi).
+  r2Buckets: ["BUCKET"],
   cf: false,
 });
 try {
@@ -1057,7 +1059,133 @@ try {
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM price_tolerances WHERE owner=?").bind(seller).first()).n,0);
   }
 
-  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102)");
+  // #104 Sipariş faturası, paket kargosu ve ortak gönderim kuyruğu: D1 kaydı, özel R2 PDF, sahiplik, revizyon ve tekil iş.
+  {
+    const ffUser="fulfillment-qa", ffRival="fulfillment-rival";
+    const ff=(user,payload,requestOrigin)=>api(user,payload,requestOrigin,"fulfillment");
+    const headersFor=user=>user?{"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"}:{};
+    const pdfBytes=text=>Buffer.from("%PDF-1.4\n"+text+"\n%%EOF");
+    const upload=async (user,target,revision,bytes,{type="application/pdf",requestOrigin=origin,name="Fatura.pdf"}={})=>{
+      const res=await mf.dispatchFetch(origin+"/api/fulfillment/file?"+new URLSearchParams({...target,revision:revision??"",name}),{method:"POST",
+        headers:{...headersFor(user),Origin:requestOrigin,"Content-Type":type},body:bytes});
+      return {status:res.status,result:await res.json()};
+    };
+    const openPdf=async (user,target)=>{
+      const res=await mf.dispatchFetch(origin+"/api/fulfillment/file?"+new URLSearchParams(target),{headers:headersFor(user)});
+      return {status:res.status,type:res.headers.get("content-type"),cache:res.headers.get("cache-control"),text:Buffer.from(await res.arrayBuffer()).toString()};
+    };
+    const r2Keys=async ()=>(await (await mf.getR2Bucket("BUCKET")).list()).objects.map(o=>o.key).sort();
+    // İki mağaza, aynı sipariş numarası; 4301'de iki paket.
+    shopFixtures.set("4301",{quantity:1,orders:[tracked("4301","ff-a","Shipped",{orderNumber:"DUP-1"}),tracked("4301","ff-b","Created",{orderNumber:"DUP-1",cargoTrackingNumber:null})]});
+    shopFixtures.set("4302",{quantity:1,orders:[tracked("4302","ff-c","Created",{orderNumber:"DUP-1",cargoTrackingNumber:null})]});
+    for(const account of ["4301","4302"])
+      assert.equal((await links(ffUser,{action:"connect",channel:"trendyol",values:{account,key:"fixture-key",secret:"fixture-secret"}})).status,200);
+    const A={channel:"trendyol",account:"4301",order:"DUP-1"}, B={channel:"trendyol",account:"4302",order:"DUP-1"};
+    assert.equal((await ff(null)).status,401);
+    assert.deepEqual((await ff(ffUser)).result,{invoices:[],packages:[],jobs:[]});
+    assert.equal((await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"F-1"},"https://evil.example")).status,403);
+    assert.equal((await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"-bozuk"})).status,400);
+    assert.equal((await ff(ffRival,{action:"set-invoice-number",...A,revision:null,number:"F-1"})).status,404,"başka kullanıcının mağazası");
+    // Numara ve PDF ayrı kaydedilir.
+    const numbered=await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"F-2026-1"});
+    assert.equal(numbered.status,200,JSON.stringify(numbered.result));
+    const inv1=numbered.result.invoices[0];
+    assert.deepEqual([inv1.account,inv1.order,inv1.number,inv1.file],["4301","DUP-1","F-2026-1",null]);
+    assert.equal((await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"F-X"})).status,409,"ikinci oturum eski durumla");
+    assert.equal((await upload(ffUser,A,inv1.revision,Buffer.from("<html>"))).status,400,"PDF imzası yok");
+    assert.equal((await upload(ffUser,A,inv1.revision,pdfBytes("x"),{type:"text/html"})).status,415);
+    assert.equal((await upload(ffUser,A,inv1.revision,Buffer.alloc(5*1024*1024+10,0x25))).status,413);
+    assert.equal((await upload(ffUser,A,inv1.revision,pdfBytes("x"),{requestOrigin:"https://evil.example"})).status,403);
+    assert.equal((await upload(ffRival,A,null,pdfBytes("x"))).status,404,"başka kullanıcı yükleyemez");
+    const uploaded=await upload(ffUser,A,inv1.revision,pdfBytes("ilk belge"));
+    assert.equal(uploaded.status,200,JSON.stringify(uploaded.result));
+    const inv2=uploaded.result.invoices[0];
+    assert.deepEqual([inv2.number,inv2.file.name,inv2.file.size],["F-2026-1","Fatura.pdf",pdfBytes("ilk belge").length]);
+    assert.equal(JSON.stringify(uploaded.result).includes("invoices/"),false,"depo anahtarı yanıtta yok");
+    const opened=await openPdf(ffUser,A);
+    assert.deepEqual([opened.status,opened.type,opened.cache],[200,"application/pdf","private, no-store"]);
+    assert.match(opened.text,/ilk belge/);
+    // Yetkisiz erişim: başka kullanıcı, aynı numaralı başka mağaza, oturumsuz.
+    assert.equal((await openPdf(ffRival,A)).status,404);
+    assert.equal((await openPdf(ffUser,B)).status,404,"aynı numaralı başka mağaza siparişi belgeyi açmaz");
+    assert.equal((await openPdf(null,A)).status,401);
+    // Başarısız değiştirme (eski revizyon, geçersiz dosya): önceki belge açılır, yarım nesne kalmaz.
+    const keysBefore=await r2Keys();
+    assert.equal((await upload(ffUser,A,inv1.revision,pdfBytes("eski revizyon"))).status,409);
+    assert.equal((await upload(ffUser,A,inv2.revision,Buffer.from("bozuk"))).status,400);
+    assert.match((await openPdf(ffUser,A)).text,/ilk belge/);
+    assert.deepEqual(await r2Keys(),keysBefore,"reddedilen yükleme depoda nesne bırakmaz");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM invoice_file_cleanup WHERE owner=?").bind(ffUser).first()).n,0);
+    // Başarılı değiştirme: yeni belge açılır, eski nesne silinir.
+    const replaced=await upload(ffUser,A,inv2.revision,pdfBytes("ikinci belge"),{name:"Ekim faturası.pdf"});
+    assert.equal(replaced.status,200);
+    assert.match((await openPdf(ffUser,A)).text,/ikinci belge/);
+    assert.equal((await r2Keys()).length,keysBefore.length,"eski nesne silindi");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM invoice_file_cleanup").first()).n,0);
+    // Paketler: iki kanal paketi ayrı takip; başka mağazanın paketi bağlanmaz; kanal paketi varken panel paketi yok.
+    const pkg=(target,id,revision,delivery,carrier,tracking)=>ff(ffUser,{action:"save-package",...target,id,revision,delivery,carrier,tracking});
+    const pa=await pkg(A,"ch:ff-a",null,"cargo","Aras Kargo","PANEL0001");
+    const pb=await pkg(A,"ch:ff-b",null,"cargo","MNG Kargo","PANEL0002");
+    assert.equal(pb.status,200,JSON.stringify(pb.result));
+    assert.deepEqual(pb.result.packages.map(p=>[p.id,p.tracking]).sort(),[["ch:ff-a","PANEL0001"],["ch:ff-b","PANEL0002"]]);
+    assert.equal((await pkg(A,"ch:ff-c",null,"cargo",null,"PANEL0003")).status,404);
+    assert.equal((await pkg(A,null,null,"cargo",null,null)).status,409);
+    assert.equal((await pkg(B,"ch:ff-c",null,"handover",null,null)).status,200,"elden teslim; takip aranmaz");
+    // Kanal aktarımı elle girilen bilgiyi ezmez; başka oturumun güncel kaydının üzerine yazılmaz.
+    const storeRev=async account=>(await links(ffUser)).result.channels.find(c=>c.label===account).revision;
+    shopFixtures.get("4301").orders=[tracked("4301","ff-a","Delivered",{orderNumber:"DUP-1",cargoTrackingNumber:"KANAL-9"}),tracked("4301","ff-b","Shipped",{orderNumber:"DUP-1"})];
+    assert.equal((await links(ffUser,{action:"sync",channel:"trendyol",account:"4301",revision:await storeRev("4301")})).status,200);
+    const afterSync=(await ff(ffUser)).result;
+    assert.deepEqual(afterSync.packages.filter(p=>p.account==="4301").map(p=>[p.id,p.tracking]).sort(),[["ch:ff-a","PANEL0001"],["ch:ff-b","PANEL0002"]]);
+    assert.equal(afterSync.invoices.find(r=>r.account==="4301").number,"F-2026-1");
+    const aRev=pa.result.packages.find(p=>p.id==="ch:ff-a").revision;
+    const newer=await pkg(A,"ch:ff-a",aRev,"cargo","Aras Kargo","PANEL1111");
+    assert.equal(newer.status,200);
+    assert.equal((await pkg(A,"ch:ff-a",aRev,"cargo","Aras Kargo","PANEL2222")).status,409);
+    assert.equal((await ff(ffUser)).result.packages.find(p=>p.id==="ch:ff-a").tracking,"PANEL1111");
+    // Ortak gönderim kuyruğu: aynı hedef ve revizyon tek iş; doğru mağaza/sipariş/paket; yeni revizyon eskisini geçersiz kılar.
+    const invRev=replaced.result.invoices.find(r=>r.account==="4301").revision;
+    const writesBefore=stockWrites.length;
+    const ask=(target,kind,pkgId,revision,user=ffUser)=>ff(user,{action:"request-dispatch",...target,kind,package:pkgId,revision});
+    const [j1,j2]=await Promise.all([ask(A,"invoice",null,invRev),ask(A,"invoice",null,invRev)]);
+    assert.deepEqual([j1.status,j2.status],[200,200],JSON.stringify([j1.result,j2.result]));
+    assert.equal(j1.result.job.id,j2.result.job.id);
+    assert.deepEqual([j1.result.repeated,j2.result.repeated].sort(),[false,true]);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM dispatch_jobs WHERE owner=? AND kind='invoice'").bind(ffUser).first()).n,1);
+    assert.deepEqual([j1.result.job.account,j1.result.job.order,j1.result.job.package,j1.result.job.status],["4301","DUP-1",null,"queued"]);
+    const bRev=(await ff(ffUser)).result.packages.find(p=>p.id==="ch:ff-b").revision;
+    const tj=await ask(A,"tracking","ch:ff-b",bRev);
+    assert.deepEqual([tj.status,tj.result.job.package,tj.result.job.kind],[200,"ch:ff-b","tracking"]);
+    assert.equal((await ask(B,"invoice",null,invRev)).status,409,"başka mağazanın siparişinde kayıt yok");
+    assert.equal((await ask(B,"tracking","ch:ff-c",(await ff(ffUser)).result.packages.find(p=>p.id==="ch:ff-c").revision)).status,422,"elden teslimde gönderilecek takip yok");
+    assert.equal((await ask(A,"invoice",null,invRev,ffRival)).status,404);
+    const renumbered=await ff(ffUser,{action:"set-invoice-number",...A,revision:invRev,number:"F-2026-2"});
+    assert.equal(renumbered.result.jobs.find(j=>j.id===j1.result.job.id).status,"superseded");
+    assert.equal(renumbered.result.jobs.find(j=>j.id===tj.result.job.id).status,"queued");
+    assert.equal((await ask(A,"invoice",null,invRev)).status,409,"eski revizyon için iş açılmaz");
+    assert.deepEqual((await ff(ffRival)).result,{invoices:[],packages:[],jobs:[]},"kuyruk ve kayıtlar yetkili kullanıcıya sınırlı");
+    assert.equal(stockWrites.length,writesBefore,"gönderim talebi mağazaya yazmaz");
+    // Doğrudan satış: mağaza yok; panel paketi elle eklenir, kuyruğa iş açılmaz.
+    const ffProduct={action:"add-product",id:crypto.randomUUID(),sku:"FF-1",name:"Fatura ürünü",barcode:"",quantity:3,price:10000,unitCost:4000};
+    assert.equal((await direct(ffUser,ffProduct)).status,200);
+    const ffSale={action:"sell",id:crypto.randomUUID(),source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",
+      date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date()),lines:[{productId:ffProduct.id,units:1,price:10000,vatBp:2000,unitCost:4000}]};
+    assert.equal((await direct(ffUser,ffSale)).status,200);
+    const M={channel:"manual",account:"",order:ffSale.id};
+    assert.equal((await ff(ffRival,{action:"save-package",...M,id:null,revision:null,delivery:"cargo",carrier:null,tracking:null})).status,404);
+    const manualPkg=await ff(ffUser,{action:"save-package",...M,id:null,revision:null,delivery:"cargo",carrier:"PTT Kargo",tracking:"PTT123456"});
+    assert.equal(manualPkg.status,200,JSON.stringify(manualPkg.result));
+    const mp=manualPkg.result.packages.find(p=>p.channel==="manual");
+    assert.match(mp.id,/^pn:/);
+    assert.equal((await ask(M,"tracking",mp.id,mp.revision)).status,422);
+    const manualPdf=await upload(ffUser,M,null,pdfBytes("elden satış"));
+    assert.equal(manualPdf.status,200);
+    assert.match((await openPdf(ffUser,M)).text,/elden satış/);
+    assert.equal((await openPdf(ffRival,M)).status,404);
+    assert.equal((await ff(ffUser,{action:"remove-package",...M,id:mp.id,revision:mp.revision})).status,200);
+  }
+
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104)");
 } finally {
   await mf.dispose();
 }
