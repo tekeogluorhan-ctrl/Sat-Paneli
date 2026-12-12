@@ -18,7 +18,7 @@ const textPattern = /\.(html|js|css|svg|json)$/;
 
 /** Demo paketinde geçmemesi gereken ifadeler: üretim uçları, giriş yolu, kimlik başlıkları, sunucu modülleri, sır adları, üretim adresi. */
 export const forbiddenText = [
-  "/api/", "/mcp", "signin-with-chatgpt", "signout-with-chatgpt", "oai-authenticated", "cloudflare:", "env.DB",
+  "/api/", "/mcp", "signin-with-chatgpt", "signout-with-chatgpt", "oai-authenticated", "cloudflare:", "env.DB", "env.BUCKET",
   "SERPAPI", "CHANNEL_VAULT", "PANEL_OWNER", "chatgpt.site", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon",
 ];
 /**

@@ -12,6 +12,7 @@ import type { ReportEntry, Shipment } from "@/lib/commerce/management";
 import type { CoverageWindow } from "@/lib/commerce/insights";
 import type { Channel, Connected, Credentials, Order } from "@/lib/commerce/model";
 import type { OrderDetailData } from "@/lib/commerce/order-detail";
+import type { DispatchJob, FulfillmentCommand, FulfillmentData, FulfillmentTarget } from "@/lib/commerce/fulfillment";
 import type { OrderProfitReport } from "@/lib/commerce/order-profit";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
@@ -39,6 +40,20 @@ export type StockSyncReply = StockSyncStatus & {error?: string};
 /** İşletme giderleri (#54): her yanıt güncel listeyi taşır. */
 export type ExpenseReply = {expenses?: BusinessExpense[]; error?: string};
 export type PayoutReply = {terms?: PayoutTerm[]; error?: string};
+/** Fatura ve kargo (#104): her yanıt kullanıcının güncel kayıtlarını taşır; gönderim talebinde iş ve tekrar bilgisi. */
+export type FulfillmentReply = Partial<FulfillmentData> & {job?: DispatchJob; repeated?: boolean; package?: string; error?: string};
+/**
+ * Fatura ve kargo istemcisi (#104). Üretim: oturuma bağlı `/api/fulfillment` (D1 + özel R2). Statik demo: bellek içi geçici
+ * kayıtlar; ağ isteği ve dosya yüklemesi yoktur. `fileUrl`: PDF'i açacak adres (üretimde her açılışta sahiplik denetlenen uç,
+ * demoda bellekteki dosya). `persistent`: kayıtların sunucuda kalıcı olup olmadığı (ekran metni için).
+ */
+export type FulfillmentClient = {
+  persistent: boolean;
+  read: (signal?: AbortSignal) => Promise<Reply<FulfillmentReply>>;
+  save: (command: FulfillmentCommand) => Promise<Reply<FulfillmentReply>>;
+  upload: (target: FulfillmentTarget, revision: string | null, file: File) => Promise<Reply<FulfillmentReply>>;
+  fileUrl: (target: FulfillmentTarget) => string | null;
+};
 
 export type PanelClient = {
   channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
@@ -55,6 +70,8 @@ export type PanelClient = {
   payoutTerms: (body?: unknown) => Promise<Reply<PayoutReply>>;
   /** Kanaldan canlı sipariş ayrıntısı. Verilmezse ayrıntı penceresi paneldeki kayıtla açılır (statik demo). */
   orderDetail?: (order: Pick<Order, "channel" | "account" | "id">, signal: AbortSignal) => Promise<Reply<{detail?: OrderDetailData; error?: string}>>;
+  /** Sipariş faturası ve paket kargosu (#104). */
+  fulfillment?: FulfillmentClient;
   market: MarketClient;
   scenario: (signal: AbortSignal) => Promise<ScenarioData>;
   /**

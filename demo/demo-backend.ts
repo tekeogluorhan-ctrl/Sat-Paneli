@@ -23,6 +23,8 @@ import { importMessages, type ImportResult, type ImportRow } from "@/lib/commerc
 import { monthOf, shiftMonth, type CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
+import { orderRef } from "@/lib/commerce/fulfillment";
+import { createMemoryFulfillment } from "@/lib/commerce/fulfillment-memory";
 
 // ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
 /** Komut gövdesinden `action` alanını çıkarır (kayıt yalnızca veri alanlarını tutar). */
@@ -407,7 +409,13 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       return {...base, status: "created"};
     });
   }
+  // Fatura ve kargo (#104): geçici bellek kayıtları; sipariş sahipliği bu çalışma alanının mağaza ve satış kayıtlarından.
+  const fulfillment = createMemoryFulfillment({now: clock, newId, orders: t => t.channel === "manual"
+    ? (t.account === "" ? s.sales.filter(sale => sale.id === t.order).map(sale => ({channel: "manual" as const, id: sale.id})) : [])
+    : (s.stores.find(c => c.channel === t.channel && c.label === t.account)?.orders ?? [])
+      .filter(o => orderRef({...o, channel: t.channel}) === t.order).map(o => ({channel: t.channel, id: o.id}))});
   const client: PanelClient = {
+    fulfillment,
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),
       async act(command) {

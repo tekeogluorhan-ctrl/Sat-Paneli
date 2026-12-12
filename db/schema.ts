@@ -260,3 +260,77 @@ export const priceTolerances = sqliteTable("price_tolerances", {
 }, t=>[
   primaryKey({columns:[t.owner,t.productId]}),
 ]);
+
+/**
+ * Sipariş faturası (#104): kullanıcı + kanal + bağlı mağaza + kararlı sipariş kimliği başına tek etkin kayıt. Doğrudan satışta
+ * `account` boş, `order_ref` satış kimliğidir. Numara ve PDF bağımsızdır. `file_key` özel R2 nesnesidir; istemciye verilmez.
+ * Kanal aktarımı bu tabloya yazmaz.
+ */
+export const orderInvoices = sqliteTable("order_invoices", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:salesChannelIds}).notNull(),
+  account:text("account").notNull(),
+  orderRef:text("order_ref").notNull(),
+  number:text("invoice_number"),
+  fileKey:text("file_key"),
+  fileName:text("file_name"),
+  fileSize:integer("file_size"),
+  fileAt:integer("file_uploaded_at"),
+  revision:text("revision").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.channel,t.account,t.orderRef]}),
+]);
+
+/**
+ * Paket kargo kaydı (#104): kanal paketi (`ch:<paket kimliği>`) veya panel içi paket (`pn:<uuid>`). Elden teslimde firma
+ * ve takip numarası boştur. Kanal aktarımı bu tabloya yazmaz.
+ */
+export const orderPackages = sqliteTable("order_packages", {
+  owner:text("owner").notNull(),
+  channel:text("channel",{enum:salesChannelIds}).notNull(),
+  account:text("account").notNull(),
+  orderRef:text("order_ref").notNull(),
+  packageRef:text("package_ref").notNull(),
+  source:text("source",{enum:["channel","panel"]}).notNull(),
+  delivery:text("delivery",{enum:["cargo","handover"]}).notNull(),
+  carrier:text("carrier"),
+  tracking:text("tracking_number"),
+  revision:text("revision").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.channel,t.account,t.orderRef,t.packageRef]}),
+]);
+
+/**
+ * Ortak gönderim kuyruğu (#104): kullanıcının açıkça istediği kanal gönderimi. Kullanıcı, mağaza, işlem türü, sipariş,
+ * paket (fatura işinde boş) ve kayıt revizyonu başına tek iş. Bu aşamada yürütücü yoktur; yeni kayıt revizyonu aynı hedefin
+ * sıradaki eski işini "superseded" yapar.
+ */
+export const dispatchJobs = sqliteTable("dispatch_jobs", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  channel:text("channel",{enum:channelIds}).notNull(),
+  account:text("account").notNull(),
+  kind:text("kind",{enum:["invoice","tracking"]}).notNull(),
+  orderRef:text("order_ref").notNull(),
+  packageRef:text("package_ref").notNull(),
+  recordRevision:text("record_revision").notNull(),
+  status:text("status",{enum:["queued","superseded"]}).notNull(),
+  createdAt:integer("created_at").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("dispatch_jobs_target").on(t.owner,t.channel,t.account,t.kind,t.orderRef,t.packageRef,t.recordRevision),
+]);
+
+/**
+ * Temizlenecek fatura nesneleri (#104): yüklemesi yarım kalan (`pending`) veya yerine yenisi geçen (`replaced`) R2
+ * anahtarları. Temizlik yalnız hiçbir `order_invoices.file_key` tarafından gösterilmeyen anahtarı siler.
+ */
+export const invoiceFileCleanup = sqliteTable("invoice_file_cleanup", {
+  key:text("key").primaryKey(),
+  owner:text("owner").notNull(),
+  reason:text("reason",{enum:["pending","replaced"]}).notNull(),
+  createdAt:integer("created_at").notNull(),
+});

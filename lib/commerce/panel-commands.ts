@@ -122,3 +122,23 @@ export const payoutCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("save"),...payoutStore,revision:uuid.nullable(),days:z.number().int().min(0).max(maxPayoutDays)}).strict(),
   z.object({action:z.literal("remove"),...payoutStore,revision:uuid}).strict(),
 ]);
+
+// ── Sipariş faturası ve kargo (#104, `/api/fulfillment`) ──────────────────────────────────────────────────────
+// Hedef: kanal + bağlı mağaza (doğrudan satışta boş) + kararlı sipariş kimliği. Biçim kuralları `fulfillment.ts` içindedir;
+// burada yalnız alan türleri ve uzunluklar denetlenir. Sahiplik sunucuda (veya demoda bellekte) ayrıca doğrulanır.
+const fulfillmentTarget={channel:z.enum(salesChannelIds),account:z.string().max(255).refine(noControls),
+  order:z.string().min(1).max(400).refine(noControls)};
+const packageId=z.string().min(4).max(420).regex(/^(ch|pn):/).refine(noControls);
+const shortText=z.string().max(120).refine(noControls).nullable();
+export const fulfillmentCommand=z.discriminatedUnion("action",[
+  z.object({action:z.literal("set-invoice-number"),...fulfillmentTarget,revision:uuid.nullable(),number:shortText}).strict(),
+  z.object({action:z.literal("save-package"),...fulfillmentTarget,id:packageId.nullable(),revision:uuid.nullable(),
+    delivery:z.enum(["cargo","handover"]),carrier:shortText,tracking:shortText}).strict(),
+  z.object({action:z.literal("remove-package"),...fulfillmentTarget,id:packageId,revision:uuid}).strict(),
+  z.object({action:z.literal("request-dispatch"),...fulfillmentTarget,kind:z.enum(["invoice","tracking"]),package:packageId.nullable(),
+    revision:uuid}).strict(),
+]).refine(c=>(c.channel==="manual")===(c.account===""),{message:"Mağaza seçimi geçersiz."});
+/** Fatura PDF'i yükleme hedefi (`POST /api/fulfillment/file?…`). */
+export const fulfillmentFileQuery=z.object({...fulfillmentTarget,revision:z.union([uuid,z.literal("")]),name:z.string().max(255).optional()})
+  .refine(c=>(c.channel==="manual")===(c.account===""));
+export const fulfillmentFileTarget=z.object(fulfillmentTarget).refine(c=>(c.channel==="manual")===(c.account===""));

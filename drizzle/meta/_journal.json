@@ -120,6 +120,13 @@
       "when": 1797002000000,
       "tag": "0016_price_tolerances",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797004000000,
+      "tag": "0017_order_fulfillment",
+      "breakpoints": true
     }
   ]
 }
