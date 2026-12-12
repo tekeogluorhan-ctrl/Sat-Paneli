@@ -1,0 +1,203 @@
+// #106 Doğrudan satış iptali: sipariş görünümü, rapor ve kâr dışı bırakma, stok geri dönüşü (10 → 8 → 10 / 8), tek iptal,
+// farklı içerikle tekrar, eski sayım formu, mağaza kaynaklı satış ve iptal edilen satışta fatura/kargo kilidi (demo bellek
+// kaydı üzerinden; üretim D1/R2 senaryoları tests/panel-api.mjs içinde).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createDemoBackend, demoAccounts } from "../demo/demo-backend";
+import { applySharedStock, checkCancelReason, directAccount, directSaleOrder, type DirectPanel, type DirectSaleRecord } from "../lib/commerce/direct-sale";
+import { istanbulDate, reportRows, totals } from "../lib/commerce/management";
+import { counted } from "../lib/commerce/model";
+import { summaryOrderDetail } from "../lib/commerce/order-detail";
+import { directOrderProfit, initialOrderProfit } from "../lib/commerce/order-profit";
+import { panelReportInput, salesLineReport } from "../lib/commerce/sales-lines";
+
+const start = Date.UTC(2026, 11, 4, 12, 0);
+const today = istanbulDate(start);
+const uuid = (n: number) => "20000000-0000-4000-8000-" + String(n).padStart(12, "0");
+const open = () => createDemoBackend(start, () => start + 60_000);
+/** Gerçek, açılabilir PDF (nesne konumları ve startxref hesaplanır). */
+function realPdf(text: string): Uint8Array {
+  const stream = "BT /F1 18 Tf 72 770 Td (" + text + ") Tj ET";
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+  const xref = out.length;
+  out += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n" + offsets.map(n => String(n).padStart(10, "0") + " 00000 n \n").join("");
+  return new TextEncoder().encode(out + "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n");
+}
+
+const record = (cancellation: DirectSaleRecord["cancellation"] = null): DirectSaleRecord => ({
+  id: uuid(1), sourceChannel: "manual", sourceAccount: directAccount, currency: "TRY", at: start, cancellation,
+  lines: [{productId: "p1", physicalProductId: "p1", units: 2, price: 22950, vatBp: 2000, unitCost: 10000, name: "Kupa", sku: "KP-1", barcode: ""}],
+});
+
+test("#106 iptal edilen satış: listede İptal, orijinal ₺459 tarihçede; aktif adet, ciro, kâr ve rapor sıfır", () => {
+  const active = directSaleOrder(record()), cancelled = directSaleOrder(record({reason: "Müşteri vazgeçti", at: start + 5, restock: true}));
+  assert.deepEqual([active.status, active.amount, active.lines![0].units], ["delivered", 459, 2]);
+  assert.deepEqual([cancelled.status, cancelled.amount, cancelled.at, cancelled.raw], ["cancelled", 459, start, "İptal edildi"]);
+  assert.deepEqual(cancelled.lines!.map(l => [l.ordered, l.units, l.sales, l.shippedValue, l.stockUnits]), [[0, 0, 0, 0, 0]]);
+  assert.deepEqual(cancelled.cancellation, {reason: "Müşteri vazgeçti", at: start + 5, restock: true, gross: 45900,
+    lines: [{id: "p1", name: "Kupa", sku: "KP-1", units: 2, gross: 45900}]});
+  assert.equal(counted(cancelled), false, "aktif ciroya girmez");
+  assert.deepEqual(initialOrderProfit(cancelled), {amount: 0, source: "cancelled"});
+  assert.deepEqual(directOrderProfit(cancelled), {amount: 0, source: "cancelled"});
+  // Yönetim raporu ve satış satırları.
+  const shipments = [{...cancelled, account: cancelled.account!}];
+  assert.equal(reportRows(shipments, [], []).length, 0, "iptal edilen doğrudan satış rapora girmez");
+  assert.deepEqual(totals(reportRows([{...active, account: active.account!}], [], [])).units, 2);
+  // Detay: orijinal kalemler ve tutar; teslimat kartı yok.
+  const detail = summaryOrderDetail(cancelled);
+  assert.deepEqual(detail.lines.map(l => [l.quantity, l.unitPrice, l.total]), [[2, 22950, 45900]]);
+  assert.deepEqual([detail.totals.total, detail.handover, detail.cancelled, detail.packages.length], [45900, false, true, 0]);
+  assert.equal(summaryOrderDetail(active).handover, true);
+});
+
+test("#106 iptal nedeni zorunlu ve sadeleşir", () => {
+  assert.deepEqual(checkCancelReason("  Müşteri   teslim almadı "), {value: "Müşteri teslim almadı"});
+  assert.ok(checkCancelReason("  a ").error);
+  assert.ok(checkCancelReason("x".repeat(301)).error);
+});
+
+async function setup() {
+  const backend = open();
+  const product = uuid(10);
+  const added = await backend.client.direct.save({action: "add-product", id: product, sku: "KP-106", name: "İptal kupası", barcode: "",
+    quantity: 10, price: 22950, unitCost: 10000});
+  assert.equal(added.ok, true, JSON.stringify(added.body));
+  const sale = uuid(20);
+  const sold = await backend.client.direct.save({action: "sell", id: sale, source: {channel: "manual", account: directAccount}, currency: "TRY",
+    date: today, lines: [{productId: product, units: 2, price: 22950, vatBp: 2000, unitCost: 10000}]});
+  assert.equal(sold.ok, true, JSON.stringify(sold.body));
+  const stock = (panel: DirectPanel) => panel.products.find(p => p.id === product)!.quantity;
+  assert.equal(stock(sold.body.panel!), 8);
+  return {backend, product, sale, stock};
+}
+const cancel = (backend: ReturnType<typeof open>, id: string, restock: boolean, reason = "Müşteri teslim almadı") =>
+  backend.client.direct.save({action: "cancel-sale", id, reason, restock});
+const report = async (backend: ReturnType<typeof open>) => {
+  const [channels, direct] = await Promise.all([backend.client.channels.list(), backend.client.direct.read()]);
+  return salesLineReport(panelReportInput({demo: false, now: start + 60_000, connections: applySharedStock(channels.body.channels!, direct.body.panel!.storeStock),
+    direct: direct.body.panel!, entries: [], commissions: []}));
+};
+
+test("#106 stoğa dönüşlü iptal 10 → 8 → 10; tekrar ikinci kez eklemez; farklı içerik 409; satış isteğinin tekrarı iptali geri almaz", async () => {
+  const {backend, sale, stock, product} = await setup();
+  const before = (await report(backend)).rows.find(r => r.shipment.id === sale)!;
+  assert.deepEqual([before.state, before.units], ["sale", 2]);
+  const first = await cancel(backend, sale, true);
+  assert.equal(first.ok, true, JSON.stringify(first.body));
+  assert.deepEqual([first.body.repeated, stock(first.body.panel!)], [false, 10]);
+  const again = await cancel(backend, sale, true);
+  assert.deepEqual([again.ok, again.body.repeated, stock(again.body.panel!)], [true, true, 10], "aynı içerikli tekrar");
+  const other = await cancel(backend, sale, false);
+  assert.equal(other.status, 409);
+  const otherReason = await cancel(backend, sale, true, "Başka neden");
+  assert.equal(otherReason.status, 409);
+  const panel = (await backend.client.direct.read()).body.panel!;
+  assert.equal(stock(panel), 10);
+  const order = panel.orders.find(o => o.id === sale)!;
+  assert.deepEqual([order.status, order.amount, order.cancellation?.restock, order.cancellation?.reason], ["cancelled", 459, true, "Müşteri teslim almadı"]);
+  // Özgün satış isteğinin tekrarı (aynı kimlik ve içerik) satışı yeniden etkinleştirmez, stok düşmez.
+  const replay = await backend.client.direct.save({action: "sell", id: sale, source: {channel: "manual", account: directAccount}, currency: "TRY",
+    date: today, lines: [{productId: product, units: 2, price: 22950, vatBp: 2000, unitCost: 10000}]});
+  assert.equal(replay.ok, true);
+  assert.deepEqual([stock(replay.body.panel!), replay.body.panel!.orders.find(o => o.id === sale)!.status], [10, "cancelled"]);
+  // Rapor: satır iptal durumunda, adet ve kâr sıfır.
+  const row = (await report(backend)).rows.find(r => r.shipment.id === sale)!;
+  assert.deepEqual([row.state, row.units ?? 0, row.profit], ["cancelled", 0, 0]);
+  assert.equal((await cancel(backend, uuid(99), true)).status, 404, "olmayan satış");
+  assert.equal((await backend.client.direct.save({action: "cancel-sale", id: sale, reason: "", restock: true} as never)).status, 400);
+});
+
+test("#106 stoğa dönüşsüz iptal 10 → 8 → 8; ciro ve kâr yine 0; sonraki sayımı içeren kullanıcı stoğa eklememeyi seçebilir", async () => {
+  const {backend, sale, stock, product} = await setup();
+  // Sayım ürünü zaten içeriyor (fiziksel adet 10 sayıldı); kullanıcı stoğa eklememeyi seçer.
+  const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.id === product)!;
+  const counted10 = await backend.client.direct.save({action: "count-stock", id: product, revision: card.revision, balance: 8, quantity: 10});
+  assert.equal(stock(counted10.body.panel!), 10);
+  const done = await cancel(backend, sale, false);
+  assert.equal(done.ok, true);
+  assert.equal(stock(done.body.panel!), 10, "sayımdaki adet ikinci kez eklenmez");
+  const order = done.body.panel!.orders.find(o => o.id === sale)!;
+  assert.deepEqual([order.status, order.amount, order.cancellation?.restock], ["cancelled", 459, false]);
+  const row = (await report(backend)).rows.find(r => r.shipment.id === sale)!;
+  assert.deepEqual([row.state, row.profit], ["cancelled", 0]);
+  // Sayımsız senaryo: 10 → 8 → 8.
+  const second = await setup();
+  const plain = await cancel(second.backend, second.sale, false);
+  assert.equal(second.stock(plain.body.panel!), 8);
+});
+
+test("#106 eski sayım formu: iptalden sonra bakiye değiştiği için 409; iki farklı ürün tek iptalde birlikte döner", async () => {
+  const {backend, sale, stock, product} = await setup();
+  const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.id === product)!;
+  assert.equal((await cancel(backend, sale, true)).ok, true);
+  const stale = await backend.client.direct.save({action: "count-stock", id: product, revision: card.revision, balance: 8, quantity: 8});
+  assert.equal(stale.status, 409, "eski sayım formu güncel bakiyeyi ezmez");
+  assert.equal(stock((await backend.client.direct.read()).body.panel!), 10);
+  // İki farklı ürünlü satış.
+  const other = uuid(11);
+  await backend.client.direct.save({action: "add-product", id: other, sku: "KP-107", name: "İkinci ürün", barcode: "", quantity: 5, price: 1000, unitCost: null});
+  const two = uuid(21);
+  const sold = await backend.client.direct.save({action: "sell", id: two, source: {channel: "manual", account: directAccount}, currency: "TRY", date: today,
+    lines: [{productId: product, units: 3, price: 22950, vatBp: 2000, unitCost: 10000}, {productId: other, units: 2, price: 1000, vatBp: 2000, unitCost: null}]});
+  assert.equal(sold.ok, true, JSON.stringify(sold.body));
+  const q = (panel: DirectPanel, id: string) => panel.products.find(p => p.id === id)!.quantity;
+  assert.deepEqual([q(sold.body.panel!, product), q(sold.body.panel!, other)], [7, 3]);
+  const back = await cancel(backend, two, true);
+  assert.deepEqual([q(back.body.panel!, product), q(back.body.panel!, other)], [10, 5]);
+});
+
+test("#106 mağaza stok kaynaklı doğrudan satış: stoğa dönüşte fiziki bağ kullanılır ve bağlı ilan eşitlenir", async () => {
+  const backend = open();
+  const channels = (await backend.client.channels.list()).body.channels!;
+  const shop = channels.find(c => c.channel === "trendyol")!;
+  const listing = shop.products.find(p => p.sku === "EV-405" && p.currency === "TRY")!;
+  const ev405 = () => backend.client.direct.read().then(r => r.body.panel!.products.find(p => p.sku === "EV-405")!.quantity);
+  const before = await ev405();
+  const sold = await backend.client.direct.save({action: "sell", id: uuid(30), source: {channel: "trendyol", account: demoAccounts.trendyol},
+    currency: "TRY", date: today, lines: [{productId: listing.id, units: 1, price: 46500, vatBp: 2000, unitCost: 22000}]});
+  assert.equal(sold.ok, true, JSON.stringify(sold.body));
+  assert.equal(await ev405(), before - 1);
+  const back = await cancel(backend, uuid(30), true);
+  assert.equal(back.ok, true, JSON.stringify(back.body));
+  assert.equal(await ev405(), before);
+  const synced = (await backend.client.channels.list()).body.channels!.find(c => c.channel === "trendyol")!.products.find(p => p.id === listing.id)!;
+  assert.equal(synced.quantity, before, "stok eşitlemesi yalnız stoğa dönüşte ve güncel bakiyeyle");
+});
+
+test("#106 iptal edilen satışta fatura ve kargo kilitli; PDF ve kayıtlar okunur kalır", async () => {
+  const {backend, sale} = await setup();
+  const ff = backend.client.fulfillment!;
+  const target = {channel: "manual" as const, account: "", order: sale};
+  const number = await ff.save({action: "set-invoice-number", ...target, revision: null, number: "F-106"});
+  assert.equal(number.ok, true, JSON.stringify(number.body));
+  const pkg = await ff.save({action: "save-package", ...target, id: null, revision: null, delivery: "cargo", carrier: "PTT Kargo", tracking: "PTT106106"});
+  assert.equal(pkg.ok, true, JSON.stringify(pkg.body));
+  const p = pkg.body.packages!.find(r => r.order === sale)!;
+  const pdf = new File([realPdf("Fatura DS") as BlobPart], "fatura.pdf", {type: "application/pdf"});
+  const up = await ff.upload(target, number.body.invoices!.find(r => r.order === sale)!.revision, pdf);
+  assert.equal(up.ok, true, JSON.stringify(up.body));
+  const inv = up.body.invoices!.find(r => r.order === sale)!, url = ff.fileUrl(target);
+  assert.ok(url);
+  assert.equal((await cancel(backend, sale, false)).ok, true);
+  const replace = await ff.upload(target, inv.revision, new File([realPdf("Yeni") as BlobPart], "yeni.pdf", {type: "application/pdf"}));
+  assert.equal(replace.status, 409, "iptal sonrası PDF değiştirilemez");
+  assert.equal(ff.fileUrl(target), url, "önceki PDF sahibine açık");
+  // İptalden önce açılmış formların yazmaları.
+  const late = [
+    await ff.save({action: "set-invoice-number", ...target, revision: inv.revision, number: "F-107"}),
+    await ff.save({action: "save-package", ...target, id: p.id, revision: p.revision, delivery: "cargo", carrier: "PTT Kargo", tracking: "PTT999999"}),
+    await ff.save({action: "remove-package", ...target, id: p.id, revision: p.revision}),
+    await ff.save({action: "save-package", ...target, id: null, revision: null, delivery: "cargo", carrier: null, tracking: null}),
+  ];
+  assert.deepEqual(late.map(r => r.status), [409, 409, 409, 409]);
+  assert.match(late[0].body.error!, /Satış iptal edildi/);
+  const data = (await ff.read()).body;
+  const kept = data.invoices!.find(r => r.order === sale)!;
+  assert.deepEqual([kept.number, kept.file?.name, kept.revision, data.packages!.find(r => r.order === sale)!.tracking],
+    ["F-106", "fatura.pdf", inv.revision, "PTT106106"]);
+});

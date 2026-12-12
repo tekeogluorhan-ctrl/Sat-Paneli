@@ -1299,7 +1299,144 @@ try {
     assert.equal((await ff(ffUser,{action:"remove-package",...M,id:mp.id,revision:mp.revision})).status,200);
   }
 
-  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104)");
+  // #106 Doğrudan satış iptali: tek atomik iptal kaydı, stoğa dönüş (10 → 8 → 10 / 8), tekrar ve eşzamanlı istek, başka hesap,
+  // bağı çözülemeyen eski kayıt, rapor görünümü, fatura/kargo kilidi ve R2 yükleme/iptal yarışı.
+  {
+    const cUser="cancel-qa", cRival="cancel-rival";
+    const realPdf=text=>{
+      const stream="BT /F1 18 Tf 72 770 Td ("+text+") Tj ET";
+      const objs=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        "<< /Length "+stream.length+" >>\nstream\n"+stream+"\nendstream","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+      let out="%PDF-1.4\n";const offsets=[];
+      objs.forEach((o,i)=>{offsets.push(out.length);out+=(i+1)+" 0 obj\n"+o+"\nendobj\n";});
+      const xref=out.length;
+      out+="xref\n0 "+(objs.length+1)+"\n0000000000 65535 f \n"+offsets.map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("");
+      return Buffer.from(out+"trailer\n<< /Size "+(objs.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n","latin1");
+    };
+    const product={action:"add-product",id:crypto.randomUUID(),sku:"IPT-106",name:"İptal kupası",barcode:"",quantity:10,price:22950,unitCost:10000};
+    assert.equal((await direct(cUser,product)).status,200);
+    const qty=r=>r.result.panel.products.find(p=>p.id===product.id).quantity;
+    const sell=async ()=>{
+      const sale={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,
+        lines:[{productId:product.id,units:2,price:22950,vatBp:2000,unitCost:10000}]};
+      const r=await direct(cUser,sale);
+      assert.equal(r.status,200,JSON.stringify(r.result));
+      return {sale,reply:r};
+    };
+    const cancel=(user,id,restock,reason="Müşteri teslim almadı")=>direct(user,{action:"cancel-sale",id,reason,restock});
+    const first=await sell();
+    assert.equal(qty(first.reply),8);
+    // Geçersiz komut, başka hesap, olmayan satış.
+    assert.equal((await direct(cUser,{action:"cancel-sale",id:first.sale.id,reason:"Neden"})).status,400,"stok kararı zorunlu");
+    assert.equal((await cancel(cUser,first.sale.id,true,"  ")).status,400,"neden zorunlu");
+    assert.equal((await cancel(cRival,first.sale.id,true)).status,404);
+    assert.equal((await cancel(cUser,crypto.randomUUID(),true)).status,404);
+    // Eşzamanlı iki oturum, aynı içerik: tek iptal, stok bir kez artar.
+    const [a,b]=await Promise.all([cancel(cUser,first.sale.id,true),cancel(cUser,first.sale.id,true)]);
+    assert.deepEqual([a.status,b.status],[200,200],JSON.stringify([a.result,b.result]));
+    assert.deepEqual([a.result.repeated,b.result.repeated].sort(),[false,true]);
+    const after=await direct(cUser);
+    assert.equal(qty(after),10,"10 → 8 → 10");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM direct_sale_cancellations WHERE owner=?").bind(cUser).first()).n,1);
+    const order=after.result.panel.orders.find(o=>o.id===first.sale.id);
+    assert.deepEqual([order.status,order.amount,order.at<=Date.now(),order.cancellation.restock,order.cancellation.gross],["cancelled",459,true,true,45900]);
+    assert.deepEqual(order.lines.map(l=>[l.units,l.sales,l.ordered]),[[0,0,0]],"aktif adet ve satış sıfır");
+    // Farklı stok kararı veya neden: 409, ilk kayıt değişmez, güncel panel döner.
+    const differ=await cancel(cUser,first.sale.id,false);
+    assert.equal(differ.status,409);
+    assert.equal(differ.result.panel.orders.find(o=>o.id===first.sale.id).cancellation.restock,true);
+    assert.equal((await cancel(cUser,first.sale.id,true,"Başka neden")).status,409);
+    assert.equal(qty(await direct(cUser)),10);
+    // Özgün satış isteğinin tekrarı iptali geri almaz.
+    const replay=await direct(cUser,first.sale);
+    assert.equal(replay.status,200);
+    assert.deepEqual([qty(replay),replay.result.panel.orders.find(o=>o.id===first.sale.id).status],[10,"cancelled"]);
+    // Eşzamanlı farklı kararlar: yalnız biri yazılır.
+    const second=await sell();
+    assert.equal(qty(second.reply),8);
+    const race=await Promise.all([cancel(cUser,second.sale.id,true),cancel(cUser,second.sale.id,false)]);
+    assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+    const winner=race.find(r=>r.status===200);
+    assert.equal(qty(await direct(cUser)),winner.result.panel.orders.find(o=>o.id===second.sale.id).cancellation.restock?10:8);
+    // Stoğa dönüşsüz iptal: 10 → 8 → 8. Eski sayım formu (bakiye 8) iptal sonrası da geçerli; dönüşlü iptal sonrası 409.
+    const base=qty(await direct(cUser));
+    const third=await sell();
+    assert.equal(qty(third.reply),base-2);
+    const card=third.reply.result.panel.products.find(p=>p.id===product.id);
+    assert.equal((await cancel(cUser,third.sale.id,false)).status,200);
+    assert.equal(qty(await direct(cUser)),base-2,"stoğa dönüşsüz iptalde stok değişmez");
+    const fourth=await sell();
+    const staleCard=fourth.reply.result.panel.products.find(p=>p.id===product.id);
+    assert.equal((await cancel(cUser,fourth.sale.id,true)).status,200);
+    assert.equal((await direct(cUser,{action:"count-stock",id:product.id,revision:staleCard.revision,balance:staleCard.quantity,quantity:0})).status,409,
+      "iptalden önce açılmış sayım formu güncel bakiyeyi ezmez");
+    assert.ok(card.revision);
+    // Bağı çözülemeyen eski mağaza kaynaklı satış: stoğa dönüşlü iptal hiçbir kalemi yazmadan 422; dönüşsüz iptal kullanılabilir.
+    const legacy=crypto.randomUUID();
+    await db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(cUser,legacy,"legacy","trendyol","4101","TRY",Date.now()-86_400_000,JSON.stringify([
+        {productId:"old-listing",units:1,price:10000,vatBp:2000,unitCost:null,name:"Eski",sku:"IPT-106",barcode:""}])).run();
+    const before=qty(await direct(cUser));
+    const legacyRestock=await cancel(cUser,legacy,true);
+    assert.equal(legacyRestock.status,422,JSON.stringify(legacyRestock.result));
+    assert.equal(qty(await direct(cUser)),before,"SKU üzerinden tahminle stok eklenmez");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM direct_sale_cancellations WHERE owner=? AND sale_id=?").bind(cUser,legacy).first()).n,0);
+    assert.equal((await cancel(cUser,legacy,false)).status,200);
+    // Fatura ve kargo: PDF yüklü, paketli satış iptal edilir; kayıtlar ve PDF baytları korunur, yeni yazmalar 409.
+    const sold=await sell();
+    const T={channel:"manual",account:"",order:sold.sale.id};
+    const ff=payload=>api(cUser,payload,origin,"fulfillment");
+    const hdr=u=>({"oai-authenticated-user-id":u,"oai-authenticated-user-email":u+"@example.test"});
+    const upload=async (target,revision,bytes)=>{
+      const res=await mf.dispatchFetch(origin+"/api/fulfillment/file?"+new URLSearchParams({...target,revision:revision??"",name:"Fatura.pdf"}),
+        {method:"POST",headers:{...hdr(cUser),Origin:origin,"Content-Type":"application/pdf"},body:bytes});
+      return {status:res.status,result:await res.json()};
+    };
+    const openPdf=async (user,target)=>{
+      const res=await mf.dispatchFetch(origin+"/api/fulfillment/file?"+new URLSearchParams(target),{headers:hdr(user)});
+      return {status:res.status,bytes:Buffer.from(await res.arrayBuffer())};
+    };
+    const numbered=await ff({action:"set-invoice-number",...T,revision:null,number:"F-106"});
+    assert.equal(numbered.status,200,JSON.stringify(numbered.result));
+    const pdf=realPdf("Iptal edilen satis");
+    const up=await upload(T,numbered.result.invoices.find(r=>r.order===T.order).revision,pdf);
+    assert.equal(up.status,200,JSON.stringify(up.result));
+    const pk=await ff({action:"save-package",...T,id:null,revision:null,delivery:"cargo",carrier:"PTT Kargo",tracking:"PTT106106"});
+    assert.equal(pk.status,200);
+    const inv=pk.result.invoices.find(r=>r.order===T.order), pp=pk.result.packages.find(r=>r.order===T.order);
+    assert.equal((await cancel(cUser,sold.sale.id,true)).status,200);
+    const keysBefore=(await (await mf.getR2Bucket("BUCKET")).list()).objects.map(o=>o.key).sort();
+    const late=[
+      await ff({action:"set-invoice-number",...T,revision:inv.revision,number:"F-107"}),
+      await ff({action:"save-package",...T,id:pp.id,revision:pp.revision,delivery:"handover",carrier:null,tracking:null}),
+      await ff({action:"remove-package",...T,id:pp.id,revision:pp.revision}),
+      await ff({action:"save-package",...T,id:null,revision:null,delivery:"cargo",carrier:null,tracking:null}),
+      await upload(T,inv.revision,realPdf("Yeni belge")),
+    ];
+    assert.deepEqual(late.map(r=>r.status),[409,409,409,409,409],JSON.stringify(late.map(r=>r.result)));
+    assert.match(late[0].result.error,/Satış iptal edildi/);
+    assert.deepEqual((await (await mf.getR2Bucket("BUCKET")).list()).objects.map(o=>o.key).sort(),keysBefore,"iptal sonrası yükleme depoya nesne bırakmaz");
+    const read=(await ff()).result;
+    const kept=read.invoices.find(r=>r.order===T.order);
+    assert.deepEqual([kept.number,kept.revision,kept.file.size,read.packages.find(r=>r.order===T.order).tracking],["F-106",inv.revision,pdf.length,"PTT106106"]);
+    const opened=await openPdf(cUser,T);
+    assert.equal(opened.status,200);
+    assert.ok(opened.bytes.equals(pdf),"PDF baytları korunur ve sahibine açılır");
+    assert.equal((await openPdf(cRival,T)).status,404);
+    // R2 yükleme / iptal yarışı: hangisi önce yazılırsa yazılsın, kayda bağlı olmayan nesne veya bekleyen temizlik kalmaz.
+    const raced=await sell();
+    const R={channel:"manual",account:"",order:raced.sale.id};
+    const [racedUpload,racedCancel]=await Promise.all([upload(R,null,realPdf("Yaris")),cancel(cUser,raced.sale.id,false)]);
+    assert.equal(racedCancel.status,200);
+    assert.ok([200,409].includes(racedUpload.status),JSON.stringify(racedUpload.result));
+    const referenced=(await db.prepare("SELECT file_key FROM order_invoices WHERE file_key IS NOT NULL").all()).results.map(r=>r.file_key).sort();
+    assert.deepEqual((await (await mf.getR2Bucket("BUCKET")).list()).objects.map(o=>o.key).sort(),referenced,"R2'de yalnız kayda bağlı nesneler");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM invoice_file_cleanup").first()).n,0);
+    assert.equal((await upload(R,null,realPdf("Sonra"))).status,409,"iptal sonrası yükleme reddedilir");
+  }
+
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104), direct sale cancellation (#106)");
 } finally {
   await mf.dispose();
 }

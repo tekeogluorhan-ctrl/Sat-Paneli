@@ -687,6 +687,76 @@ async function run(label, options) {
     log(JSON.stringify(freshTags) === '["Fatura eksik","Fatura eksik"]', tag + "#104 yeni sekmede kayıtlar yok (geçici) " + JSON.stringify(freshTags));
     await fresh.close();
   }
+  // #106 Doğrudan satış iptali (ayrı sekmede, ana akışın EV-405 satışı korunur): örnek MT-132 satışı stoğa geri eklenerek iptal
+  // edilir. Neden ve stok kararı olmadan onaylanmaz; çift tıklama tek iptal; liste, detay ve envanter aynı oturumda güncellenir;
+  // fatura/kargo düzenlemesi kapanır; pazaryeri siparişinde işlem yok; ağ isteği yalnız aynı kaynaktaki dosyalara.
+  {
+    const fp = await page.context().newPage();
+    const fpRequests = [];
+    fp.on("request", r => fpRequests.push(r.url()));
+    await fp.goto(origin + "/#urunler");
+    const fpNav = fp.locator("nav[aria-label='Ana menü'] a"), fpPhone = fp.getByRole("navigation", {name: "Telefon menüsü"});
+    const openIn = async (id) => {
+      if (await fpNav.first().isVisible()) await fpNav.and(fp.locator(`[href='#${id}']`)).click();
+      else await fpPhone.locator(`a[href='#${id}']`).click();
+      await fp.getByRole("heading", {level: 1, name: heading[id], exact: true}).waitFor();
+    };
+    await fp.getByRole("heading", {level: 1, name: heading.urunler, exact: true}).waitFor();
+    const mt132 = async () => squash(await fp.locator(".direct-stock-list > li").filter({hasText: "MT-132"}).locator(".direct-stock-actions b").textContent());
+    const before = Number((await mt132()).replace(/\D/g, ""));
+    await openIn("siparisler");
+    const fpSearch = fp.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara");
+    await fpSearch.fill("ÖRN-2045");
+    await fp.locator("tr.order-row").first().getByRole("button", {name: "ÖRN-2045"}).click();
+    const fpDialog = fp.getByRole("dialog");
+    await fpDialog.waitFor();
+    log(await fpDialog.getByRole("button", {name: "Satışı iptal et"}).count() === 0, tag + "#106 pazaryeri siparişinde Satışı iptal et yok");
+    await fpDialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+    await fpSearch.fill("MT-132");
+    const saleRow = fp.locator("tr.order-row").filter({hasText: /DS-[0-9A-F]+/}).first();
+    const dsNo = (await text(saleRow)).match(/DS-[0-9A-F]+/)?.[0] ?? "";
+    await saleRow.getByRole("button", {name: dsNo}).click();
+    await fpDialog.waitFor();
+    await fpDialog.getByRole("button", {name: "Satışı iptal et"}).click();
+    const form = fpDialog.locator("[data-sale-cancel]");
+    const confirm = form.getByRole("button", {name: "İptali onayla"});
+    const formText = await text(form);
+    const disabledEmpty = await confirm.isDisabled();
+    await form.getByLabel(/İptal nedeni/).fill("Müşteri teslim almadı");
+    const disabledNoChoice = await confirm.isDisabled();
+    const radios = form.getByRole("radio");
+    const unchecked = (await radios.count()) === 2 && !(await radios.nth(0).isChecked()) && !(await radios.nth(1).isChecked());
+    log(disabledEmpty && disabledNoChoice && unchecked && formText.includes(dsNo) && /₺624,00/.test(formText) && /1 adet/.test(formText)
+      && /sonraki bir sayımda zaten sayıldıysa/.test(formText),
+      tag + "#106 iptal formu: numara, ₺624,00, 1 adet; neden ve stok kararı seçilmeden onay kapalı; iki seçenek boş başlar");
+    await form.getByRole("radio", {name: /Ürünler depoda/}).check();
+    await confirm.dblclick();
+    const done = fpDialog.locator("[data-sale-cancelled]");
+    await done.waitFor();
+    const doneText = await text(done);
+    const dialogText = await text(fpDialog);
+    log(/Müşteri teslim almadı/.test(doneText) && /Ürünler stoğa geri eklendi/.test(doneText) && /₺624,00/.test(doneText)
+      && /İptal edildi/.test(await text(fpDialog.locator(".detail-banner"))) && !/Teslim edildi/.test(dialogText)
+      && await fpDialog.getByRole("button", {name: "Satışı iptal et"}).count() === 0
+      && await fpDialog.getByRole("button", {name: /Kargolu gönderim ekle|Paketi ekle|Numarayı kaydet/}).count() === 0
+      && await fpDialog.getByText("PDF yükle", {exact: true}).count() === 0,
+      tag + "#106 detay: İptal edildi, neden ve stok kararı; Teslim edildi ve aktif gönderim/fatura denetimleri yok");
+    log(squash(await fpDialog.locator(".detail-lines td[data-head='Adet']").first().textContent()) === "1"
+      && /₺624,00/.test(await text(fpDialog.locator(".detail-lines"))),
+      tag + "#106 detay: orijinal kalem ve tutar tarihçede");
+    log(await fp.evaluate(() => { const d = document.querySelector("dialog[open]"); return d ? d.scrollWidth - d.clientWidth : 0; }) <= 0,
+      tag + "#106 detay yatay taşmadan okunur");
+    await fp.screenshot({path: path.join(shotDir, label + "-satis-iptali.png")});
+    await fpDialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+    const status = squash(await saleRow.locator("td[data-head='Durum'] .status-tag").textContent());
+    log(status === "İptal edildi" && await saleRow.locator(".fulfill-tag").count() === 0, tag + "#106 listede İptal edildi, eksik işareti yok: " + status);
+    await openIn("urunler");
+    const after = Number((await mt132()).replace(/\D/g, ""));
+    log(after === before + 1, tag + "#106 stoğa dönüş: MT-132 " + before + " → " + after + " (çift tıklama tek kez ekler)");
+    const foreign = fpRequests.filter(u => !u.startsWith(origin + "/") || u.includes("/api/") || u.includes("/mcp"));
+    log(foreign.length === 0, tag + "#106 demo iptali ağ isteği göndermez " + JSON.stringify(foreign.slice(0, 3)));
+    await fp.close();
+  }
   // Yönetim raporu: Kârlılık ve Satış satırları. #84: Kârlılık Net kârı ve satır sayısı kokpitle aynı (aynı son 7 gün, TRY).
   // #84: Birleşik envanter süzgeçleri mağaza ilanını sayar ve fiziki stok durumlarından farklı adlıdır.
   await open("urunler");
