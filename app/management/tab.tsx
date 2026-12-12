@@ -25,7 +25,7 @@ import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/
 import { focusSalesLines, panelReportInput, profitSummary, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
 import { Completeness } from "./insight-ui";
 
-type Draft={row:ReportRow;kind:EntryKind};
+type Draft={row:ReportRow;kind:Exclude<EntryKind,"stock"|"stock-cutover">};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
 const simplify=(s:string)=>s.trim().toLocaleLowerCase("tr");
 const orderTotal=(rows:ReportRow[],choose:(r:ReportRow)=>number|null)=>rows.every(r=>choose(r)!==null)

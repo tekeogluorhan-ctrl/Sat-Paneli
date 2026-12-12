@@ -15,7 +15,7 @@ export type Pool = {units: bigint; value: bigint | null; state: CostState};
 export type AllocationState = "final" | "pending" | "review";
 export type PendingReason = "unknown-cost" | "shortage" | "late" | "review";
 
-export const emptyPool = (): Pool => ({units: 0n, value: 0n, state: "known"});
+export const emptyPool = (): Pool => ({units: BigInt(0), value: BigInt(0), state: "known"});
 
 /** Kanonik kuruş metni: işaret, baştaki sıfır olmadan rakamlar. */
 export const moneyText = (value: bigint) => value.toString();
@@ -32,22 +32,22 @@ export function safeNumber(value: bigint | null): number | null {
 
 /** a ÷ b, en yakın tam sayıya; eşitlikte yukarı (a ≥ 0, b > 0). */
 export function divideRound(a: bigint, b: bigint): bigint {
-  if (b <= 0n || a < 0n) throw new Error("divideRound: negatif olmayan pay ve pozitif payda gerekir");
-  return (2n * a + b) / (2n * b);
+  if (b <= BigInt(0) || a < BigInt(0)) throw new Error("divideRound: negatif olmayan pay ve pozitif payda gerekir");
+  return (BigInt(2) * a + b) / (BigInt(2) * b);
 }
 
 /** Görünen ortalama birim maliyet (kuruş); değer bilinmiyorsa veya adet yoksa null. */
 export function averageCost(pool: Pool): bigint | null {
-  return pool.state === "known" && pool.value !== null && pool.units > 0n ? divideRound(pool.value, pool.units) : null;
+  return pool.state === "known" && pool.value !== null && pool.units > BigInt(0) ? divideRound(pool.value, pool.units) : null;
 }
 
 const known = (pool: Pool) => pool.state === "known" && pool.value !== null;
 const settle = (units: bigint, value: bigint | null, state: CostState): Pool =>
-  units === 0n ? emptyPool() : {units, value: state === "known" && units > 0n ? value : null, state: units < 0n && state === "known" ? "unknown" : state};
+  units === BigInt(0) ? emptyPool() : {units, value: state === "known" && units > BigInt(0) ? value : null, state: units < BigInt(0) && state === "known" ? "unknown" : state};
 
 /** Çıkışa düşen maliyet: havuz bilinen ve yeterliyse kesin tutar, değilse null. */
 export function exitCost(pool: Pool, units: bigint): bigint | null {
-  if (units <= 0n) throw new Error("Çıkış adedi pozitif olmalı");
+  if (units <= BigInt(0)) throw new Error("Çıkış adedi pozitif olmalı");
   if (!known(pool) || pool.units < units) return null;
   return units === pool.units ? pool.value! : divideRound(pool.value! * units, pool.units);
 }
@@ -68,7 +68,7 @@ export type ExitResult = {pool: Pool; cost: bigint | null; state: AllocationStat
 export function applyExit(pool: Pool, units: bigint, late = false): ExitResult {
   if (late) {
     const next = settle(pool.units - units, null, "review");
-    return {pool: next.units === 0n ? {units: 0n, value: null, state: "review"} : next, cost: null, state: "review", reason: "late"};
+    return {pool: next.units === BigInt(0) ? {units: BigInt(0), value: null, state: "review"} : next, cost: null, state: "review", reason: "late"};
   }
   const reason = pendingReason(pool, units);
   const cost = reason ? null : exitCost(pool, units);
@@ -76,18 +76,18 @@ export function applyExit(pool: Pool, units: bigint, late = false): ExitResult {
   if (cost !== null) return {pool: settle(remaining, pool.value! - cost, "known"), cost, state: "final", reason: null};
   // Bekleyen havuz: adet düşer, değer bilinmez. İnceleme bekleyen havuz sıfıra inse de doğrulama sürer.
   const state: CostState = pool.state === "review" ? "review" : "unknown";
-  const next = remaining === 0n && state === "unknown" ? emptyPool() : {units: remaining, value: null, state};
+  const next = remaining === BigInt(0) && state === "unknown" ? emptyPool() : {units: remaining, value: null, state};
   return {pool: next, cost: null, state: state === "review" ? "review" : "pending", reason};
 }
 
 /** Giriş (alım, satılabilir dönüş, artı sayım). `value` null ise girişin değeri bilinmiyor. */
 export function applyReceipt(pool: Pool, units: bigint, value: bigint | null): Pool {
-  if (units <= 0n) throw new Error("Giriş adedi pozitif olmalı");
-  if (value !== null && value < 0n) throw new Error("Giriş tutarı negatif olamaz");
+  if (units <= BigInt(0)) throw new Error("Giriş adedi pozitif olmalı");
+  if (value !== null && value < BigInt(0)) throw new Error("Giriş tutarı negatif olamaz");
   const total = pool.units + units;
-  if (pool.state === "review") return total === 0n ? {units: 0n, value: null, state: "review"} : {units: total, value: null, state: "review"};
-  if (pool.units === 0n) return value === null ? {units: total, value: null, state: "unknown"} : {units: total, value, state: "known"};
-  if (!known(pool) || pool.units < 0n || value === null) return settle(total, null, "unknown");
+  if (pool.state === "review") return total === BigInt(0) ? {units: BigInt(0), value: null, state: "review"} : {units: total, value: null, state: "review"};
+  if (pool.units === BigInt(0)) return value === null ? {units: total, value: null, state: "unknown"} : {units: total, value, state: "known"};
+  if (!known(pool) || pool.units < BigInt(0) || value === null) return settle(total, null, "unknown");
   return {units: total, value: pool.value! + value, state: "known"};
 }
 
@@ -96,8 +96,8 @@ export function applyReceipt(pool: Pool, units: bigint, value: bigint | null): P
  * Adet değişmez; yalnız pozitif adette yapılır. Geç çıkışı bekleyen (`review`) havuz kronolojik düzeltmeyle çözülür.
  */
 export function applyRevalue(pool: Pool, value: bigint): Pool {
-  if (pool.units <= 0n) throw new Error("Değer mutabakatı için pozitif fiziki adet gerekir");
-  if (value < 0n) throw new Error("Stok değeri negatif olamaz");
+  if (pool.units <= BigInt(0)) throw new Error("Değer mutabakatı için pozitif fiziki adet gerekir");
+  if (value < BigInt(0)) throw new Error("Stok değeri negatif olamaz");
   return {units: pool.units, value, state: "known"};
 }
 
@@ -105,13 +105,13 @@ export function applyRevalue(pool: Pool, value: bigint): Pool {
  * Bir tutarı ağırlıklara en büyük kalan yöntemiyle böler (sabit sıra: eşit kalanda önce gelen satır). Toplam korunur.
  */
 export function splitAmount(amount: bigint, weights: bigint[]): bigint[] {
-  const total = weights.reduce((a, b) => a + b, 0n);
-  if (amount < 0n || weights.some(w => w < 0n)) throw new Error("splitAmount: negatif olmayan değerler gerekir");
-  if (total === 0n) return weights.map((_, i) => i === 0 ? amount : 0n);
+  const total = weights.reduce((a, b) => a + b, BigInt(0));
+  if (amount < BigInt(0) || weights.some(w => w < BigInt(0))) throw new Error("splitAmount: negatif olmayan değerler gerekir");
+  if (total === BigInt(0)) return weights.map((_, i) => i === 0 ? amount : BigInt(0));
   const shares = weights.map((w, i) => ({i, n: amount * w / total, rest: amount * w % total}));
-  let leftover = amount - shares.reduce((s, p) => s + p.n, 0n);
+  let leftover = amount - shares.reduce((s, p) => s + p.n, BigInt(0));
   for (const share of [...shares].sort((a, b) => a.rest === b.rest ? a.i - b.i : a.rest > b.rest ? -1 : 1)) {
-    if (leftover === 0n) break;
+    if (leftover === BigInt(0)) break;
     share.n++; leftover--;
   }
   return shares.map(s => s.n);
@@ -122,7 +122,7 @@ export function splitAmount(amount: bigint, weights: bigint[]): bigint[] {
  * çıkınca bu dönüşün payı = pay(after) − pay(before). Tüm adet dönünce tahsisin tamamı; toplam orijinal tutarı aşmaz.
  */
 export function returnShare(cost: bigint, units: bigint, before: bigint, after: bigint): bigint {
-  if (units <= 0n || before < 0n || after < before || after > units) throw new Error("returnShare: geçersiz adet");
+  if (units <= BigInt(0) || before < BigInt(0) || after < before || after > units) throw new Error("returnShare: geçersiz adet");
   const share = (n: bigint) => n === units ? cost : divideRound(cost * n, units);
   return share(after) - share(before);
 }
@@ -150,8 +150,8 @@ export function simulate(events: LedgerEvent[]): Simulation {
   let pool = emptyPool();
   const exits: SimulatedExit[] = [];
   for (const e of ordered) {
-    if (e.kind === "reset") { pool = e.value === null ? {units: e.units, value: null, state: e.units === 0n ? "known" : "unknown"} : settle(e.units, e.value, "known"); continue; }
-    if (e.kind === "revalue") { pool = pool.units > 0n && e.value !== null ? applyRevalue(pool, e.value) : pool; continue; }
+    if (e.kind === "reset") { pool = e.value === null ? {units: e.units, value: null, state: e.units === BigInt(0) ? "known" : "unknown"} : settle(e.units, e.value, "known"); continue; }
+    if (e.kind === "revalue") { pool = pool.units > BigInt(0) && e.value !== null ? applyRevalue(pool, e.value) : pool; continue; }
     if (e.kind === "in") { pool = applyReceipt(pool, e.units, e.value); continue; }
     const result = applyExit(pool, e.units);
     pool = result.pool;

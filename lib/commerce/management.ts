@@ -1,4 +1,5 @@
 import { type SalesChannel, type Order, type Product, type ProductCategory, day, startOfDay, storeKey } from "./model";
+import { divideRound, splitAmount } from "./stock-ledger";
 
 export type SalesLine = {
   id: string; name: string; sku: string; variant?: string; barcode?: string; currency?: string;
@@ -6,10 +7,12 @@ export type SalesLine = {
   ordered: number; units: number | null; sales: number | null; shippedValue: number | null;
   unitCost?: number | null; stockUnits?:number|null;
 };
-export type EntryKind = "cost" | "cost-line" | "freight" | "freight-line" | "sales-line";
+export type EntryKind = "cost" | "cost-line" | "freight" | "freight-line" | "sales-line" | "stock" | "stock-cutover";
+/** Stok tahsisi girdisinin durumu (#112, yalnız `stock` türünde; `management_entries` tablosuna yazılmaz). */
+export type StockEntryMeta = {state: "final" | "pending" | "review"; reason: string | null; units: number; movement: string; productId: string};
 export type ReportEntry = {
   channel: SalesChannel; account: string; currency: string; kind: EntryKind; key: string;
-  effective: number; amount: number; source: string; revision: string;
+  effective: number; amount: number; source: string; revision: string; stock?: StockEntryMeta;
 };
 export type ReportInput = Omit<ReportEntry, "revision"> & {revision?: string};
 export type Shipment = Order & {account:string};
@@ -33,10 +36,16 @@ export function allocate(amount:number, weights:number[]) {
   return shares.map(share=>Math.sign(amount)*share.n);
 }
 
+/**
+ * Satırın maliyet kaynağı (#112). stock: fiziki stoktan ayrılan kesin tutar; legacy: geçiş öncesi tarihsel/manuel maliyet;
+ * pending: maliyet bekliyor (neden: unknown-cost, shortage, late, review, currency, package, no-allocation).
+ */
+export type CostSource = {kind:"stock"|"legacy"|"pending"|"none"; reason?:string|null; movement?:string; productId?:string};
 export type ReportRow = {
   shipment:Shipment; line:SalesLine; product?:Product; productKey:string; costEntry?:ReportEntry;
-  unitCost:number|null; cost:number|null; shipping:number|null; profit:number|null;
+  unitCost:number|null; cost:number|null; shipping:number|null; profit:number|null; costSource:CostSource;
 };
+const perUnitCost=(cost:number|null,units:number|null)=>cost===null||!units?null:Number(divideRound(BigInt(Math.abs(cost)),BigInt(units)))*Math.sign(cost);
 const entryKey=(r:Pick<ReportEntry,"channel"|"account"|"currency"|"kind"|"key">) =>
   JSON.stringify([r.channel,r.account,r.currency,r.kind,r.key]);
 
@@ -58,6 +67,33 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
     matches.set(shop,(matches.get(shop)??0)+1);matchesBySku.set(p.sku,matches);
   }
   const ambiguousSkus=new Set([...matchesBySku].filter(([,counts])=>[...counts.values()].some(n=>n>1)).map(([sku])=>sku));
+  // #112: stok tahsisleri ve fiziki SKU kesim anları. Pazaryeri tahsisi sipariş + SKU düzeyindedir; aynı siparişin bütün
+  // paket satırlarına adetle (sabit sıra) bölünür. Satır adetleri tahsis adedine eşit değilse satır maliyeti bekler.
+  const stockKey=(channel:string,account:string,key:string)=>JSON.stringify([channel,account,key]);
+  const stock=new Map<string,ReportEntry>(), cutover=new Map<string,number>();
+  for(const e of entries){
+    if(e.kind==="stock")stock.set(stockKey(e.channel,e.account,e.key),e);
+    else if(e.kind==="stock-cutover")cutover.set(e.key,e.effective);
+  }
+  const shopShares=new Map<string,{entry:ReportEntry;rows:{at:string;units:number|null}[];costs?:Map<string,number>|null}>();
+  if(stock.size)for(const s of shipments){
+    if(s.channel==="manual"||s.status==="pending"||s.status==="cancelled")continue;
+    for(const l of s.lines??[]){
+      const key=s.number&&l.sku?stockKey(s.channel,s.account,JSON.stringify([s.number,l.sku])):undefined;
+      const entry=key?stock.get(key):undefined;
+      if(!key||!entry)continue;
+      const group=shopShares.get(key)??{entry,rows:[]};
+      group.rows.push({at:lineKey(s.id,l.id),units:l.units});shopShares.set(key,group);
+    }
+  }
+  for(const group of shopShares.values()){
+    const units=group.rows.map(r=>r.units);
+    const meta=group.entry.stock;
+    if(!meta||meta.state!=="final"||units.some(u=>u===null)||units.reduce<number>((a,b)=>a+b!,0)!==meta.units){group.costs=null;continue;}
+    group.rows.sort((a,b)=>a.at<b.at?-1:a.at>b.at?1:0);
+    const parts=splitAmount(BigInt(group.entry.amount),group.rows.map(r=>BigInt(r.units!)));
+    group.costs=new Map(group.rows.map((r,i)=>[r.at,Number(parts[i])]));
+  }
   const rows:ReportRow[]=[];
   for(const s of shipments) {
     if (s.status==="pending") continue;
@@ -95,15 +131,33 @@ export function reportRows(shipments:Shipment[], products:Product[], entries:Rep
       const historicalCost=key&&matches.length<=1&&(!l.currency||l.currency===s.currency)
         ? inputs.get(entryKey({...s,kind:"cost",key}))?.find(e=>e.effective<=s.at):undefined;
       const costEntry=inputs.get(entryKey({...s,kind:"cost-line",key:rowKey}))?.[0] ?? historicalCost;
-      const unitCost=s.channel==="manual"?l.unitCost??null:costEntry?.amount??null;
-      const cost=l.units===0?0:l.units===null||unitCost===null?null:unitCost*l.units;
+      let unitCost=s.channel==="manual"?l.unitCost??null:costEntry?.amount??null;
+      let cost=l.units===0?0:l.units===null||unitCost===null?null:unitCost*l.units;
+      let costSource:CostSource=cost===null?{kind:"pending",reason:"missing"}:{kind:l.units===0?"none":"legacy"};
+      // #112: stok tahsisi varsa kesin tutar esastır; geçiş sonrası fiziki SKU'da tahsis yoksa eski/manuel maliyete düşülmez.
+      const allocation=s.channel==="manual"?stock.get(stockKey("manual",s.account,JSON.stringify([s.id,l.id]))):undefined;
+      const shopKey=s.channel!=="manual"&&s.number&&l.sku?stockKey(s.channel,s.account,JSON.stringify([s.number,l.sku])):undefined;
+      const shopShare=shopKey?shopShares.get(shopKey):undefined;
+      const stockEntry=allocation??shopShare?.entry;
+      const physicalSku=l.sku||key;
+      const cut=physicalSku?cutover.get(physicalSku):undefined;
+      if(stockEntry?.stock){
+        const meta=stockEntry.stock;
+        const exact=s.currency!=="TRY"?null:allocation?(meta.state==="final"?stockEntry.amount:null):shopShare?.costs?.get(rowKey)??null;
+        const reason=s.currency!=="TRY"?"currency":meta.state!=="final"?meta.reason??meta.state:allocation?null:"package";
+        cost=l.units===0&&s.channel!=="manual"?0:exact;
+        unitCost=perUnitCost(cost,l.units);
+        costSource=cost===null?{kind:"pending",reason,movement:meta.movement,productId:meta.productId}:{kind:"stock",movement:meta.movement,productId:meta.productId};
+      }else if(cut!==undefined&&s.at>=cut&&l.units!==0){
+        cost=null;unitCost=null;costSource={kind:"pending",reason:"no-allocation"};
+      }
       const shipping=s.channel==="manual"?0:direct[i]??common[i];
       // İptal edilen doğrudan satış (#106) rapora girmez (satır değerleri sıfır; ürün listesinde boş kayıt oluşmaz).
       if(s.status==="cancelled"&&(shipping===null||s.channel==="manual"))continue;
       const profit=l.sales===null||cost===null||shipping===null?null:l.sales-cost-shipping;
       const unambiguous=key&&matches.length<=1&&!ambiguousSkus.has(key);
       const productKey=unambiguous?"sku:"+key:JSON.stringify([shop,product?.id||l.variant||l.barcode||lineKey(s.id,l.id)]);
-      rows.push({shipment:s,line:l,product,productKey,costEntry,unitCost,cost,shipping,profit});
+      rows.push({shipment:s,line:l,product,productKey,costEntry,unitCost,cost,shipping,profit,costSource});
     }
   }
   return rows;
