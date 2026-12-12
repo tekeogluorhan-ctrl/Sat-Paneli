@@ -4,7 +4,7 @@
  */
 import type { ReportEntry } from "./management";
 import { salesNames, type SalesChannel } from "./model";
-import { moneyText, parseMoney, returnShare, safeNumber, splitAmount, type AllocationState } from "./stock-ledger";
+import { moneyText, parseMoney, returnShare, safeNumber, simulate, splitAmount, type AllocationState, type LedgerEvent } from "./stock-ledger";
 import type { MovementLine, StockMovement } from "./stock-plan";
 
 export type StockAllocation = {
@@ -120,4 +120,33 @@ export function stockReportEntries(summary: StockSummary, skus: Map<string, stri
       source: "stock", revision: productId});
   }
   return entries;
+}
+
+/**
+ * Kartın hareketlerini kronolojik simülasyon olaylarına çevirir (#112). Kayıp ve düzeltme hareketleri havuzu etkilemez;
+ * değer mutabakatı hedef değeri belirler. `openingValue`: maliyetsiz açılışın belgeli değeri (yalnız bilinmeyen açılışa).
+ */
+export function simulateMovements(movements: StockMovement[], openingValue: bigint | null) {
+  const fixes = new Map<string, bigint>();
+  for (const m of movements) if (m.kind === "cost-fix" && m.reverses && m.cost !== null) fixes.set(m.reverses, parseMoney(m.cost)!);
+  const events: LedgerEvent[] = [];
+  for (const m of movements) {
+    const base = {id: m.id, seq: m.seq, occurredAt: m.occurredAt, units: BigInt(Math.abs(m.units))};
+    if (m.kind === "opening" || m.kind === "receipt" || m.kind === "return") {
+      if (m.units <= 0) continue;
+      const value = m.kind === "opening" && m.value === null && openingValue !== null ? openingValue : parseMoney(m.value);
+      events.push({...base, kind: "in", value});
+    } else if (m.kind === "count") {
+      if (m.units > 0) events.push({...base, kind: "in", value: null});
+      else events.push({...base, kind: "out", value: null, recorded: {cost: parseMoney(m.cost), state: m.costState ?? "pending"}});
+    } else if (m.kind === "sale") {
+      const fixed = fixes.get(m.id);
+      events.push({...base, kind: "out", value: null,
+        recorded: fixed !== undefined ? {cost: fixed, state: "final"} : {cost: parseMoney(m.cost), state: m.costState ?? "pending"}});
+    } else if (m.kind === "revalue") {
+      events.push({...base, kind: "revalue", value: parseMoney(m.cost)});
+    }
+  }
+  const simulation = simulate(events);
+  return {simulation, pending: simulation.exits.filter(x => x.state !== "final")};
 }

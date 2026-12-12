@@ -20,12 +20,19 @@ const noControls=(s:string)=>!/[\u0000-\u001f\u007f]/.test(s);
 const importRowNumber=z.number().int().min(2).max(1_048_576);
 const importSku=z.string().trim().min(1).max(150).refine(noControls);
 const importQuantity=z.number().int().nonnegative().max(maxDirectStock);
+/** Kanonik kuruş metni (#112): baştaki sıfır yok, negatif yok, en çok 18 hane (BigInt ile işlenir). */
+export const stockMoney=z.string().regex(/^(0|[1-9]\d{0,17})$/);
+const stockNote=z.string().trim().min(3).max(300).refine(noControls);
 export const directCommand=z.discriminatedUnion("action",[
+  // #112: ilk stoklu kartta toplam KDV hariç alış maliyeti zorunlu (açık 0 geçerli; sunucu `checkNewCard` ile denetler);
+  // adetsiz kart maliyetsiz açılabilir.
   z.object({action:z.literal("add-product"),id:uuid,sku:z.string().trim().min(1).max(150),
     name:z.string().trim().min(1).max(180),barcode:z.string().trim().max(100),
-    quantity:z.number().int().nonnegative().max(maxDirectStock),price:directAmount,unitCost:directAmount.nullable()}).strict(),
-  z.object({action:z.literal("add-stock"),id:uuid,revision:uuid,units:directUnits}).strict(),
-  z.object({action:z.literal("set-cost"),id:uuid,revision:uuid,unitCost:directAmount.nullable()}).strict(),
+    quantity:z.number().int().nonnegative().max(maxDirectStock),price:directAmount,totalCost:stockMoney.nullable()}).strict(),
+  z.object({action:z.literal("add-stock"),id:uuid,revision:uuid,requestId:uuid,units:directUnits.max(maxDirectStock),totalCost:stockMoney}).strict(),
+  z.object({action:z.literal("revalue-stock"),id:uuid,revision:uuid,value:stockMoney,note:stockNote}).strict(),
+  z.object({action:z.literal("return-stock"),allocation:z.string().min(10).max(1200),requestId:uuid,units:directUnits,sellable:z.boolean(),note:stockNote}).strict(),
+  z.object({action:z.literal("resolve-stock"),id:uuid,revision:uuid,openingValue:stockMoney.nullable(),note:stockNote}).strict(),
   z.object({action:z.literal("set-replacement"),id:uuid,revision:uuid,replacementCost:directAmount.nullable()}).strict(),
   // Tedarik süresi (#71): 1–180 gün veya temizleme.
   z.object({action:z.literal("set-lead-time"),id:uuid,revision:uuid,leadDays:z.number().int().min(1).max(180).nullable()}).strict(),
@@ -52,7 +59,7 @@ export const directCommand=z.discriminatedUnion("action",[
     source:z.object({channel:z.enum(salesChannelIds),account:z.string().min(1).max(255)}).strict(),
     currency:z.string().regex(/^[A-Z]{3}$/),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     lines:z.array(z.object({productId:z.string().min(1).max(400),units:directUnits,price:directAmount,
-      vatBp:z.number().int().min(0).max(10_000).nullable(),unitCost:directAmount.nullable()}).strict())
+      vatBp:z.number().int().min(0).max(10_000).nullable(),unitCost:directAmount.nullable().optional()}).strict())
       .min(1).max(maxDirectLines).refine(lines=>new Set(lines.map(line=>line.productId)).size===lines.length),
   }).strict(),
 ]);

@@ -1,6 +1,11 @@
 import type { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { addDirectProduct, addDirectStock, cancelDirectSale, countPhysicalStock, importStockRows, matchMarketPrice, resetPriceTolerance, setPriceTolerance, readDirectPanel, recordDirectSale, setDirectProductCost, setDirectProductPrice, setLeadTime, setReplacementCost } from "@/lib/commerce/direct-store";
+import { addDirectProduct, addDirectStock, cancelDirectSale, countPhysicalStock, importStockRows, matchMarketPrice, resetPriceTolerance, resolveStock,
+  returnStock, revalueStock, setPriceTolerance, readDirectPanel, recordDirectSale, setDirectProductPrice, setLeadTime, setReplacementCost, StockChanged,
+  stockSimulation } from "@/lib/commerce/direct-store";
+import { moneyText } from "@/lib/commerce/stock-ledger";
+import { readProductMovements } from "@/lib/commerce/stock-store";
+import { stockMoney } from "@/lib/commerce/panel-commands";
 import type { ImportResult } from "@/lib/commerce/stock-import";
 import { directCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
@@ -12,11 +17,36 @@ const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{
 }});
 const command=directCommand;
 
-export async function GET() {
+const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/**
+ * GET: panel. `?movements=<kart>&before=<seq>`: kartın stok hareketleri (sayfalı, yalnız oturum sahibinin kaydı).
+ * `?simulate=<kart>&opening=<kuruş>`: kronolojik düzeltme önizlemesi (yazmaz).
+ */
+export async function GET(request:Request) {
   const user=await getChatGPTUser();
   if(!user)return json({error:"Doğrudan satışları görmek için oturum açın."},401);
-  try{return json({panel:await readDirectPanel(user.userId)});}
-  catch{return json({error:"Doğrudan satış kayıtları yüklenemedi."},503);}
+  const url=new URL(request.url),movements=url.searchParams.get("movements"),simulate=url.searchParams.get("simulate");
+  try{
+    if(movements!==null){
+      const before=url.searchParams.get("before");
+      if(!uuidPattern.test(movements)||(before!==null&&!/^[1-9]\d{0,9}$/.test(before)))return json({error:"İstek geçersiz."},400);
+      return json(await readProductMovements(user.userId,movements,before===null?null:Number(before)));
+    }
+    if(simulate!==null){
+      const opening=url.searchParams.get("opening");
+      if(!uuidPattern.test(simulate)||(opening!==null&&!stockMoney.safeParse(opening).success))return json({error:"İstek geçersiz."},400);
+      const {balance,simulation,pending}=await stockSimulation(user.userId,simulate,opening);
+      const text=(v:bigint|null)=>v===null?null:moneyText(v);
+      return json({revision:balance.revision,units:balance.units,resolvable:simulation.resolvable&&simulation.pool.units===BigInt(balance.units),
+        pool:{units:Number(simulation.pool.units),value:text(simulation.pool.value),state:simulation.pool.state},current:{value:balance.value,state:balance.costState},
+        exits:simulation.exits.map(x=>({id:x.id,state:x.state,recorded:text(x.recorded),simulated:text(x.simulated),difference:text(x.difference)})),
+        pending:pending.length});
+    }
+    return json({panel:await readDirectPanel(user.userId)});
+  }catch(e){
+    if(e instanceof PanelError)return json({error:e.message},e.status);
+    return json({error:"Doğrudan satış kayıtları yüklenemedi."},503);
+  }
 }
 
 export async function POST(request:Request) {
@@ -43,9 +73,12 @@ export async function POST(request:Request) {
       if(input.restock)triggerStockSync(owner);
       return json({panel:await readDirectPanel(owner),saleId,repeated});
     }
-    else if(input.action==="add-stock")await addDirectStock(owner,input.id,input.revision,input.units);
+    else if(input.action==="add-stock")await addDirectStock(owner,input.id,input.revision,input.requestId,input.units,input.totalCost);
     else if(input.action==="count-stock")await countPhysicalStock(owner,input.id,input.revision,input.balance,input.quantity);
-    else if(input.action==="set-cost")await setDirectProductCost(owner,input.id,input.revision,input.unitCost);
+    // #112: değer mutabakatı ve kronolojik düzeltme adet değiştirmez; depoya satılabilir dönüş adedi artırır.
+    else if(input.action==="revalue-stock")await revalueStock(owner,input.id,input.revision,input.value,input.note);
+    else if(input.action==="resolve-stock")await resolveStock(owner,input.id,input.revision,input.openingValue,input.note);
+    else if(input.action==="return-stock")await returnStock(owner,input.allocation,input.requestId,input.units,input.sellable,input.note);
     // Tedarik yazmaları kendi UPDATE … RETURNING revizyonunu ayrı alanda döner (#86 inceleme 7580735789); panel ayrıca okunur.
     else if(input.action==="set-replacement")revision=await setReplacementCost(owner,input.id,input.revision,input.replacementCost);
     else if(input.action==="set-lead-time")revision=await setLeadTime(owner,input.id,input.revision,input.leadDays);
@@ -58,11 +91,13 @@ export async function POST(request:Request) {
     else await addDirectProduct(owner,input);
     // Maliyet, tedarik ve satış fiyatı güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.
     // Excel sayımı (#100) yalnız en az bir satır yazıldıysa bağlı ilanları mevcut SKU eşitleme akışına alır.
-    const priceOnly=input.action==="set-cost"||input.action==="set-replacement"||input.action==="set-lead-time"||input.action==="set-price"||input.action==="match-market"||input.action==="set-tolerance"||input.action==="reset-tolerance";
+    const priceOnly=input.action==="revalue-stock"||input.action==="resolve-stock"||(input.action==="return-stock"&&!input.sellable)||input.action==="set-replacement"||input.action==="set-lead-time"||input.action==="set-price"||input.action==="match-market"||input.action==="set-tolerance"||input.action==="reset-tolerance";
     if(input.action==="import-stock"?imported!.some(r=>(r.status==="counted"||r.status==="created")&&!r.repeated):!priceOnly)triggerStockSync(owner);
     return json({panel:await readDirectPanel(owner),saleId,revision,imported});
   }catch(e){
     // İptal çakışmasında (#106) güncel iptal panelle birlikte döner.
+    // Stok önizlemesi değiştiyse (#112) güncel bakiye ve panel döner; istemci yeniden onay ister.
+    if(e instanceof StockChanged)return json({error:e.message,current:e.current,panel:await readDirectPanel(owner).catch(()=>undefined)},409);
     if(e instanceof PanelError&&input.action==="cancel-sale"&&e.status===409)
       return json({error:e.message,panel:await readDirectPanel(owner).catch(()=>undefined)},409);
     if(e instanceof PanelError)return json({error:e.message},e.status);
