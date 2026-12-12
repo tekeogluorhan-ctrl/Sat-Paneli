@@ -509,7 +509,7 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Gönderim sürerken düğme kapalıdır. Pazaryeri siparişinde ve örnek hesapta işlem yoktur.
   - İptal edilen satış listede **İptal edildi** durumunda kalır. Detayda neden, zaman, stok kararı, orijinal kalemler ve tutar görünür; **Teslim edildi** kartı ve aktif gönderim denetimleri gösterilmez.
   - Sonuç `saveDirectPanel` ile aynı oturumda listeyi, açık detayı, envanteri ve raporları günceller.
-- **Okuma:** `readDirectPanel` fiziki stok, mağaza stoğu, satışlar ve iptalleri tek SQL deyiminden okur (#106 inceleme). Panel yanıtı tek bir veritabanı durumunu gösterir: eşzamanlı iptalde ya "aktif + eski adet" ya "iptal + yeni adet" döner.
+- **Okuma:** `readDirectPanel` fiziki stok, mağaza stoğu ve satış+iptal satırlarını tek D1 `batch`ında (tek işlem, aynı veritabanı görünümü) üç satır bazlı sorguyla okur. Satış geçmişi tek bir JSON değerine toplanmaz; D1'in 2 MB değer sınırı uzun geçmişte okumayı kırmaz (#106 inceleme 4898177993). Eşzamanlı iptalde yanıt ya "aktif + eski adet" ya "iptal + yeni adet" döner.
 - **Veri (D1, migration 0018):** `direct_sale_cancellations` (owner, sale_id, reason, restock, cancelled_at). Kullanıcı ve satış başına tek kayıt. `direct_sales` satırları değişmez; iptal kaydı olmayan mevcut satışlar aktif okunur.
 - **Komut:** `cancel-sale {id, reason, restock}` (`/api/direct-sales`).
   - Tek koşullu yazma: `INSERT … SELECT FROM direct_sales WHERE owner AND id [AND bütün kalemler çözülür] ON CONFLICT DO NOTHING`.
@@ -521,6 +521,8 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Sayım formu bakiye denetimi korunur: iptalden önce açılmış sayım, bakiye değiştiyse 409 alır.
   - Stok eşitlemesi (`triggerStockSync`) yalnız stoğa dönüşte tetiklenir ve güncel bakiyeyi yazar. Mağaza eşitleme sorunu yerel iptali geri almaz.
   - **Eşitleme durumu (#106 inceleme):** İptal edilen satışın detayında yerel iptalden ayrı "Mağaza stok eşitlemesi" bölümü vardır (`cancelSyncView`, `CancelSyncStatus`).
+  - **Doğrulanmış adet (#106 inceleme 4898177997):** Mağaza kaydı iptalden sonra `matched` yazılmış olsa bile "Eşitlendi" yalnız ilgili her bağlı ilanın mağazanın bildirdiği adedi panelin güncel fiziki adedine (`storeStock`) eşitse gösterilir. İptalden önce 8 okuyan bir çalışmanın geç sonucu "bekliyor" olarak kalır ve yeniden deneme sunulur. Yeni bir çalışma bittiğinde ekran mağaza adetlerini yeniden okur.
+  - **Durum kontrolü (#106 inceleme 4898178001):** Mağaza işlemi `pending` iken çalışma durmuşsa iptal ekranında "Mağaza durumunu kontrol et" vardır. Aynı eşitleme ucu kayıtlı batch'i sorgular; batch sürerken aynı güncelleme ikinci kez gönderilmez.
     - Yalnız iptal edilen kalemlerin SKU'sunu taşıyan mağazalar listelenir.
     - Bir mağazanın durumu ancak iptal zamanından sonra güncellendiyse bu iptalin sonucu sayılır; önceki çalışma "henüz çalışmadı" görünür.
     - Bekleyen veya başarısız eşitlemede "Eşitlemeyi yeniden dene" mevcut `stockSync.run` akışını çalıştırır; Bağlantılar'a bağlantı da vardır.

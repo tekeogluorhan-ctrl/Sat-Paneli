@@ -1063,3 +1063,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Tek SQL panel sorgusu SQLite'ta 0000–0018 migration'larıyla elle denendi.
   - `panel-api.mjs`'e eşzamanlı okuma/iptal tutarlılığı ve mağaza yazma hatası → iptal kalıcı → yeniden deneme adedi bir kez yazar regresyonları eklendi.
 - Dikkat: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.
+
+## 2026-12-12 · #106 ikinci inceleme turu (PR #107, inceleme 6312477016)
+
+- `readDirectPanel` artık satış geçmişini tek JSON alanına toplamıyor: ürün, mağaza stoğu ve satış+iptal satırları tek D1 `batch`ında (aynı görünüm) satır bazlı okunuyor. SQLite'ta 2 MB değer sınırıyla eski toplama hata verdi, yeni sorgular 1.100 satışla geçti. `panel-api.mjs`: 2 MB'ı aşan 1.200 satışlık geçmiş + eşzamanlı iptal tutarlılığı.
+- "Eşitlendi" doğrulanmış güncel adede bağlandı: geç gelen `matched` ile mağaza 8, fiziki 10 ise durum "bekliyor" ve yeniden deneme açık (birim regresyonu).
+- `pending` + durmuş çalışmada "Mağaza durumunu kontrol et"; Worker testi yeniden deneme ve kontrol turlarında mağaza başına tek gönderimi doğruluyor.
+- Kontroller: birim 396/397 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), `sale-cancel.test.ts` 11/11, esbuild derlemeli demo e2e 635/635. npm kayıt defteri kapalı olduğundan `tsc`, `build`, `test:api`, `db:generate` burada çalışmadı.
