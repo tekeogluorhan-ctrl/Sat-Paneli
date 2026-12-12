@@ -588,11 +588,18 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Aktarım aynı `op_key`'leri kullanır, tek yazıcıyla atomiktir ve tekrar etmez. Sonuçta eski hesap ile defter mutabıktır.
   - Eski alım/sayım farkının işlem kimliği kartın kalıcı defter sırasından türer (inceleme 4899834667). Tekrarlanan aynı miktar değişimleri (10 → 15 → 10 → 15) ayrı hareket alır.
   - Aktarım tamamlanamazsa (`PanelError` 503) panel okuması, stok yazmaları ve mağaza stok eşitlemesi eski defteri güncel kabul etmez.
+  - **Eşzamanlı aktarım (inceleme 4899978386):** kaynak kayıtlar, işaretler ve beklenen bakiye revizyonları tek D1 batch'inde (aynı görünüm) okunur.
+    - Yazma batch'i bakiye revizyonlarını, `received_units`/`received_mark` çiftini, pazaryeri `ledger_units` tabanını ve satış/iptal işaretlerinin parmak izini doğrular.
+    - Aynı farkı başka istek işlediyse batch geri alınır ve güncel görünümle yeniden denenir. İkinci giriş, ara fazla bakiye veya yapay sayım farkı oluşmaz.
+  - **Parametre sınırı (inceleme 4899978391):** D1 sorgu başına en çok 100 bağlı parametre kabul eder; `stock-store.ts` aynı sınırı yerelde de uygular.
+    - Aktarım her geçişte tür başına en çok 25 kaydı (rowid/kimlik sırasıyla) işler. Okuma sorguları kimlik listesi bağlamaz, alt sorgu kullanır.
+    - İşaretler yalnız işlenen kayıtlara kadar ve bakiye/hareketlerle aynı batch'te ilerler. İptaller satış dilimi bittikten sonra işlenir.
+    - `commitStock` koruma koşullarını sınıra göre birden çok koruma ifadesine böler; hepsi aynı işlemdedir. `readBalances` kimlik listesini sorguya bağlamaz.
   - `physicalStock` bakiyeyi defterden okur; eski tüketim ikinci kez düşülmez. `received_units` ve `cost_minor` geri dönüşte eski hesabın defterle aynı adedi vermesi için güncel tutulur.
   - Eski satış ve iptal kayıtları ile geçiş öncesi rapor maliyetleri korunur.
 - **Demo:** `demo-backend.ts` aynı `StockPlan` kurallarını bellekte uygular. Pazaryeri tüketimi demoda modellenmez.
 - **Testler:**
   - `tests/stock-ledger.test.ts`: saf hesap, kabul örneği, yuvarlama, bölme, iade payı, simülasyon.
   - `tests/stock-cost.test.ts`: demo + rapor; üç ekran aynı tutar; 318,18 TL; paket bölme; 7/100; tekrar; geç satış; iptal; sayım/Excel.
-  - `tests/panel-api.mjs`: yerel D1 migration + API; atomiklik, yarıda kesilen batch, kullanıcı ayrımı, pazaryeri, açılış ve eski hesap eşitliği.
+  - `tests/panel-api.mjs`: yerel D1 migration + API; atomiklik, yarıda kesilen batch, kullanıcı ayrımı, pazaryeri, açılış ve eski hesap eşitliği; eşzamanlı aktarım ve 100+ kayıtlık dilimli aktarım.
   - `tests/demo-e2e.mjs`: 1280 ve 360 px arayüz akışları.

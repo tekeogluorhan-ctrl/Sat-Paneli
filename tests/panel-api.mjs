@@ -1818,6 +1818,87 @@ try {
       assert.deepEqual([sold2.result.panel.products.find(p=>p.id===y).quantity,sold2.result.panel.products.find(p=>p.id===y).stock.value],[12,"840000"]);
       await parity(val);
     }
+
+    // ── İnceleme 6314682779 ─────────────────────────────────────────────────────────────────────────────────────────────
+    {
+      const now=Date.now();
+      const oldProduct=(owner,id,sku,received)=>db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(owner,id,crypto.randomUUID(),sku,sku,"",received,now-86_400_000,1000,60000);
+      const oldAdd=(owner,id,n)=>db.prepare("UPDATE direct_products SET received_units=received_units+?,revision=? WHERE owner=? AND id=?").bind(n,crypto.randomUUID(),owner,id);
+      const oldSale=(owner,saleId,id,units,at=now)=>db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(owner,saleId,"old","manual","İşletme stoğu","TRY",at,JSON.stringify([{productId:id,physicalProductId:id,units,price:1000,vatBp:0,unitCost:60000,name:"x",sku:"x",barcode:""}]));
+      const oldCancel=(owner,saleId,restock)=>db.prepare("INSERT INTO direct_sale_cancellations (owner,sale_id,reason,restock,cancelled_at) VALUES (?,?,?,?,?)").bind(owner,saleId,"Eski iptal",restock?1:0,now);
+      const oldShop=(owner,order,id,units)=>db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?)").bind(owner,"trendyol","9",order,id,units);
+      const count=async(owner,where)=>(await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=? AND "+where).bind(owner).first()).n;
+
+      // 1) 4899978386: A eski farkı okur ve bekletilir → B aynı +5'i (ve eski satış, iptal, pazaryeri tüketimini) işleyip tamamlar →
+      //    A devam eder. Defterde tek +5; ara bakiye 20'ye çıkmaz, yapay sayım farkı yok; satış/iptal/pazaryeri birer kez.
+      const raceRun=async(owner,writes)=>{
+        await db.batch(writes);
+        await db.prepare("CREATE TABLE IF NOT EXISTS qa_pause (point TEXT PRIMARY KEY, state TEXT NOT NULL)").run();
+        await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES ('legacy_reconcile','armed')").run();
+        const a=direct(owner);
+        for(let i=0;i<500&&(await db.prepare("SELECT state FROM qa_pause WHERE point='legacy_reconcile'").first()).state!=="held";i++)await new Promise(r=>setTimeout(r,10));
+        assert.equal((await db.prepare("SELECT state FROM qa_pause WHERE point='legacy_reconcile'").first()).state,"held","A eski farkı okudu ve bekliyor");
+        const b=await direct(owner);
+        assert.equal(b.status,200,"B aktarımı tamamlar");
+        await db.prepare("UPDATE qa_pause SET state='released' WHERE point='legacy_reconcile'").run();
+        const aDone=await a;
+        await db.prepare("DROP TABLE qa_pause").run();
+        assert.equal(aDone.status,200,"A güncel görünümle devam eder: "+JSON.stringify(aDone.result).slice(0,160));
+      };
+      // a) Yalnız eski +5 (incelemedeki sıra).
+      const race="wac-race",x=crypto.randomUUID();
+      await oldProduct(race,x,"RACE",10).run();
+      for(const statement of migration)await db.prepare(statement).run();
+      await raceRun(race,[oldAdd(race,x,5)]);
+      const raceMoves=(await db.prepare("SELECT kind,units,units_after AS after FROM stock_movements WHERE owner=? ORDER BY seq").bind(race).all()).results;
+      assert.deepEqual(raceMoves,[{kind:"opening",units:10,after:10},{kind:"receipt",units:5,after:15}],
+        "defterde tek +5; ara 20 ve yapay sayım farkı yok: "+JSON.stringify(raceMoves));
+      await parity(race);
+      // b) Eski satış, iptal ve pazaryeri tüketimi aynı yarışta: her biri birer kez, pazaryeri işareti tek kez ilerler.
+      const race2="wac-race-2",z=crypto.randomUUID(),raceSale=crypto.randomUUID(),cancelSale=crypto.randomUUID();
+      await oldProduct(race2,z,"RACE-2",10).run();
+      for(const statement of migration)await db.prepare(statement).run();
+      await raceRun(race2,[oldSale(race2,raceSale,z,2),oldSale(race2,cancelSale,z,1),oldCancel(race2,cancelSale,true),oldShop(race2,"R-1",z,1)]);
+      assert.deepEqual([await count(race2,`kind='sale' AND source_ref='${raceSale}'`),await count(race2,`kind='sale' AND source_ref='${cancelSale}'`),
+        await count(race2,`source_type='cancel'`),await count(race2,"kind='sale' AND source_type='shop-order'"),await count(race2,"kind='count'")],[1,1,1,1,0],
+        "satış, iptal ve pazaryeri birer kez");
+      assert.equal((await db.prepare("SELECT ledger_units AS l FROM shop_stock_sales WHERE owner=?").bind(race2).first()).l,1);
+      assert.deepEqual(await legacyUnits(race2),{[z]:[10-2-1,7]});
+      await parity(race2);
+
+      // 2) 4899978391: 105 eski satış, 30 eski iptal, 30 pazaryeri satırı ve 17 kartta adet farkı (100 parametre sınırı).
+      const bulk="wac-bulk",cards=Array.from({length:17},()=>crypto.randomUUID()),sales=Array.from({length:105},()=>crypto.randomUUID());
+      await db.batch(cards.map((id,i)=>oldProduct(bulk,id,"BULK-"+i,300)));
+      for(const statement of migration)await db.prepare(statement).run();
+      await db.batch([...cards.map(id=>oldAdd(bulk,id,2)),...sales.map((id,i)=>oldSale(bulk,id,cards[0],1,now+i)),
+        ...sales.slice(0,30).map((id,i)=>oldCancel(bulk,id,i%2===0)),...Array.from({length:30},(_,i)=>oldShop(bulk,"B-"+i,cards[1],1))]);
+      // İlerleme yalnız işlenen kayıtlar için: 30. satışın işlemi engellenir; ilk dilim (25 satış) aynı işlemde işaretiyle yazılır.
+      const rid=async saleId=>(await db.prepare("SELECT rowid AS r FROM direct_sales WHERE owner=? AND id=?").bind(bulk,saleId).first()).r;
+      await db.prepare("INSERT INTO stock_movements (owner,id,product_id,seq,kind,occurred_at,recorded_at,units,source_type,op_key,request_hash,units_after,state_after) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(bulk,crypto.randomUUID(),"qa-blocker",1,"opening",now,now,0,"migration","sale:"+sales[29]+":"+cards[0],"",0,"known").run();
+      assert.equal((await direct(bulk)).status,503,"engellenen dilim tamamlanamaz");
+      const marks=await db.prepare("SELECT MIN(direct_mark) AS d, MIN(cancel_mark) AS c FROM stock_balances WHERE owner=?").bind(bulk).first();
+      assert.equal(marks.d,await rid(sales[24]),"satış işareti yalnız işlenen ilk 25 satışa kadar ilerledi");
+      assert.equal(await count(bulk,"kind='sale' AND source_type='direct-sale'"),25,"işaretle aynı işlemde 25 satış hareketi");
+      assert.equal(await count(bulk,"source_type='cancel'"),0,"iptaller satış dilimi bitmeden işlenmez");
+      await db.prepare("DELETE FROM stock_movements WHERE owner=? AND product_id='qa-blocker'").bind(bulk).run();
+      assert.equal((await direct(bulk)).status,200,"engel kalkınca aktarım kayıpsız tamamlanır");
+      assert.deepEqual([await count(bulk,"kind='sale' AND source_type='direct-sale'"),await count(bulk,"source_type='cancel'"),
+        await count(bulk,"kind='sale' AND source_type='shop-order'"),await count(bulk,"source_type='legacy-sync'"),await count(bulk,"kind='count'")],
+        [105,30,30,17,0],"105 satış, 30 iptal, 30 pazaryeri satırı ve 17 kart farkı birer kez");
+      const done=await db.prepare("SELECT MIN(direct_mark) AS d, MIN(cancel_mark) AS c FROM stock_balances WHERE owner=?").bind(bulk).first();
+      assert.equal(done.d,await rid(sales[104]));
+      await parity(bulk);
+      const total=await count(bulk,"1");
+      await direct(bulk);await direct(bulk);
+      assert.equal(await count(bulk,"1"),total,"tekrar aktarım ek hareket yazmaz");
+      // Ortak yazma yolu: 17 kartlı tek satış (17 bakiye koşulu, 17 hareket) tek batch'te yazılır.
+      const wide=await direct(bulk,{action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:cards.map(id=>({productId:id,units:1,price:1000,vatBp:0}))});
+      assert.equal(wide.status,200,JSON.stringify(wide.result).slice(0,200));
+      await parity(bulk);
+    }
   }
 
   console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104), direct sale cancellation (#106), weighted average stock cost ledger (#112)");

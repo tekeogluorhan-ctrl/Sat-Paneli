@@ -18,20 +18,30 @@ import { stockSummary, type StockSummary } from "./stock-view";
 
 const dialect = new SQLiteAsyncDialect();
 export type Statement = ReturnType<ReturnType<typeof getD1>["prepare"]>;
-export const statement = (query: SQL): Statement => {
-  const {sql: text, params} = dialect.sqlToQuery(query);
+/**
+ * D1 sorgu başına en çok 100 bağlı parametre kabul eder (https://developers.cloudflare.com/d1/platform/limits/). Yerel SQLite
+ * bu sınırı uygulamadığından sınır burada da denetlenir: aşan sorgu yerelde de canlıdaki gibi hata verir (#112 inceleme 4899978391).
+ */
+export const D1_MAX_BINDS = 100;
+const prepare = (text: string, params: unknown[]) => {
+  if (params.length > D1_MAX_BINDS) throw new Error(`D1 bağlı parametre sınırı aşıldı: ${params.length} > ${D1_MAX_BINDS}`);
   return getD1().prepare(text).bind(...params);
 };
+export const statement = (query: SQL): Statement => {
+  const {sql: text, params} = dialect.sqlToQuery(query);
+  return prepare(text, params);
+};
+const bindCount = (query: SQL) => dialect.sqlToQuery(query).params.length;
 /** Drizzle sorgu kurucusunu (insert/update/delete) native D1 ifadesine çevirir. */
 export const builderStatement = (builder: {toSQL(): {sql: string; params: unknown[]}}): Statement => {
   const {sql: text, params} = builder.toSQL();
-  return getD1().prepare(text).bind(...params);
+  return prepare(text, params);
 };
 
 /** Aynı işlemin ikinci kez yazılması (op_key) — çağıran önceki sonucu döndürür. */
 export class StockReplay extends Error {}
 
-const legacyOpening = (owner: string, ids?: string[]) => sql`
+const legacyOpening = (owner: string) => sql`
   INSERT INTO stock_balances (owner,product_id,units,value_minor,cost_state,revision,seq,cutover_at,valued_since,
     received_mark,direct_mark,cancel_mark)
   WITH direct_usage AS (
@@ -51,7 +61,7 @@ const legacyOpening = (owner: string, ids?: string[]) => sql`
     FROM direct_products AS p
     LEFT JOIN direct_usage AS d ON d.product_id=p.id
     LEFT JOIN shop_usage AS s ON s.product_id=p.id
-    WHERE p.owner=${owner} ${ids ? sql`AND p.id IN (${sql.join(ids.map(id => sql`${id}`), sql`,`)})` : sql``}
+    WHERE p.owner=${owner}
       AND NOT EXISTS (SELECT 1 FROM stock_balances AS b WHERE b.owner=p.owner AND b.product_id=p.id)
   )
   SELECT owner, id, units,
@@ -92,24 +102,40 @@ export async function ensureBalances(owner: string) {
 
 type BalanceRow = {productId: string; units: number; value: string | null; costState: StockBalance["costState"]; revision: string;
   seq: number; cutoverAt: number; valuedSince: number | null; lastCostAt: number | null};
-const balanceQuery = (owner: string, ids?: string[]) => sql`
+const balanceQuery = (owner: string) => sql`
   SELECT b.product_id AS productId, b.units, b.value_minor AS value, b.cost_state AS costState, b.revision, b.seq,
     b.cutover_at AS cutoverAt, b.valued_since AS valuedSince,
     (SELECT MAX(m.occurred_at) FROM stock_movements AS m WHERE m.owner=b.owner AND m.product_id=b.product_id
       AND (m.kind IN ('opening','receipt','return','revalue') OR (m.kind='count' AND m.units>0))) AS lastCostAt
-  FROM stock_balances AS b WHERE b.owner=${owner}
-  ${ids ? sql`AND b.product_id IN (${sql.join(ids.map(id => sql`${id}`), sql`,`)})` : sql``}`;
+  FROM stock_balances AS b WHERE b.owner=${owner}`;
 
 export async function readBalances(owner: string, ids?: string[]): Promise<Map<string, StockBalance>> {
   if (ids && !ids.length) return new Map();
   await ensureBalances(owner);
-  const {results} = await statement(balanceQuery(owner, ids)).all<BalanceRow>();
-  return new Map(results.map(r => [r.productId, {...r, lastCostAt: r.lastCostAt ?? 0}]));
+  // Kimlik listesi sorguya bağlanmaz (100 parametre sınırı); sahibin bakiyeleri okunur ve süzülür.
+  const all = await readBalancesRaw(owner);
+  return ids ? new Map(ids.filter(id => all.has(id)).map(id => [id, all.get(id)!])) : all;
 }
 
 /** Koruma ifadesi: bütün koşullar doğruysa 1 yazar, değilse CHECK ihlaliyle batch'i geri alır. */
 const guard = (conditions: SQL[]) => sql`INSERT INTO stock_write_guard (ok) SELECT CASE WHEN ${conditions.length
   ? sql.join(conditions.map(c => sql`(${c})`), sql` AND `) : sql`1`} THEN 1 ELSE 0 END`;
+/**
+ * Koşulları sorgu başına parametre sınırına göre birden çok koruma ifadesine böler (inceleme 4899978391). Hepsi aynı batch'te
+ * (aynı işlemde) çalışır; biri tutmazsa bütün batch geri alınır. Sıra ve anlam tek ifadeyle aynıdır.
+ */
+const guards = (conditions: SQL[]): Statement[] => {
+  const chunks: SQL[][] = [[]];
+  let binds = 0;
+  for (const c of conditions) {
+    const n = bindCount(c);
+    if (n > D1_MAX_BINDS) throw new Error(`Tek stok koşulu parametre sınırını aşıyor: ${n}`);
+    if (binds + n > D1_MAX_BINDS && chunks.at(-1)!.length) { chunks.push([]); binds = 0; }
+    chunks.at(-1)!.push(c);
+    binds += n;
+  }
+  return chunks.map(c => statement(guard(c)));
+};
 
 const insertMovement = (owner: string, m: StockMovement) => sql`
   INSERT INTO stock_movements (owner,id,product_id,seq,kind,occurred_at,recorded_at,units,value_minor,cost_minor,cost_state,reason,
@@ -160,12 +186,13 @@ export async function commitStock(owner: string, plan: StockPlan, options: Commi
       statement(sql`UPDATE direct_products SET cost_minor=${legacyUnitCost(b)} WHERE owner=${owner} AND id=${b.productId}`)];
   });
   const before = options.before ?? [], after = options.after ?? [];
-  const post = options.postConditions?.length ? [statement(guard(options.postConditions))] : [];
-  const batch = [statement(guard(conditions)), ...before, ...balances,
+  const post = options.postConditions?.length ? guards(options.postConditions) : [];
+  const pre = guards(conditions);
+  const batch = [...pre, ...before, ...balances,
     ...plan.movements.map(m => statement(insertMovement(owner, m))), ...post, ...after, statement(sql`DELETE FROM stock_write_guard`)];
   try {
     const results = await getD1().batch(batch);
-    return {before: results.slice(1, 1 + before.length), after: results.slice(batch.length - 1 - after.length, batch.length - 1), writes};
+    return {before: results.slice(pre.length, pre.length + before.length), after: results.slice(batch.length - 1 - after.length, batch.length - 1), writes};
   } catch (e) {
     const message = String((e as Error)?.message ?? e);
     if (/stock_write_guard_ok|CHECK constraint/i.test(message)) throw new StockConflict();
@@ -229,6 +256,10 @@ type MarkRow = {productId: string; directMark: number; cancelMark: number};
 type SaleLine = {productId: string; physicalProductId?: string; units: number; unitCost?: number | null};
 const saleProduct = (sale: {sourceChannel: string}, line: SaleLine) => line.physicalProductId ?? (sale.sourceChannel === "manual" ? line.productId : undefined);
 
+/** Bir aktarım geçişinde işlenen en çok kayıt (tür başına). Sorgu ve batch boyutu sınırlı kalır; kalan kayıtlar sonraki geçişte. */
+export const LEGACY_PASS = 25;
+const LEGACY_MAX_PASSES = 400;
+
 /**
  * Eski sürüm yazımlarının deftere aktarımı (#112 inceleme 4899727151). Migration ile yeni kod yayını arasında veya geri
  * dönüşten sonra eski sürümün yaptığı yazmalar bakiyeyi değiştirmez; kesim işaretleri bu yazmaları bulur ve tek yazıcıyla
@@ -236,58 +267,87 @@ const saleProduct = (sale: {sourceChannel: string}, line: SaleLine) => line.phys
  * - Satış: bakiyenin `direct_mark`ından sonra yazılmış, çıkış hareketi olmayan doğrudan satış → tahsisli çıkış (aynı op_key).
  * - İptal: `cancel_mark`tan sonra yazılmış, iptal hareketi olmayan iptal → stoğa dönüşte orijinal maliyetle dönüş, değilse kayıp.
  * - Pazaryeri: `units` > `ledger_units` → yalnız fark çıkış (aynı op_key biçimi), sonra `ledger_units` = `units`.
- * - Alım/sayım: `received_units` ≠ `received_mark` → artış giriş (eski birim maliyet varsa adet × maliyet, "doğrulanmalı"
- *   işaretli; yoksa maliyet bekler), azalış sayım farkı. İşaret aynı işlemde ilerler.
- * Sıra: satışlar ve iptaller olay tarihiyle, pazaryeri farkları sipariş tarihiyle, alım farkı kayıt anıyla. Eşzamanlı eski/yeni
- * yazma koşul tutmazsa aktarım geri alınır ve bir sonraki okumada yeniden denenir.
+ * - Alım/sayım: `received_units` ≠ `received_mark` → artış değeri bilinmeyen giriş (havuz mutabakat bekler), azalış sayım farkı.
+ *
+ * Eşzamanlılık (inceleme 4899978386): kaynak kayıtlar, işaretler ve beklenen bakiye revizyonları tek batch'te (aynı veritabanı
+ * görünümünde) okunur. Yazma batch'i bakiye revizyonlarını, `received_mark`/`received_units` çiftini, pazaryeri `ledger_units`
+ * tabanını ve satış/iptal işaretlerinin parmak izini doğrular; başka bir istek aynı farkı işlediyse batch geri alınır ve
+ * güncel görünümle yeniden denenir (ikinci giriş, ara 20 veya yapay sayım farkı oluşmaz).
+ *
+ * Sınır (inceleme 4899978391): her geçiş tür başına en çok `LEGACY_PASS` kaydı rowid/kimlik sırasıyla işler; okuma sorguları
+ * kimlik listesi bağlamaz (alt sorgu), koruma koşulları parametre sınırına göre bölünür. İşaretler yalnız işlenen kayıtlara kadar
+ * ve bakiye/hareketlerle aynı batch'te ilerler. Geçişler kayıt kalmayana kadar sürer.
  */
 export async function reconcileLegacy(owner: string) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { if (!await reconcileOnce(owner)) return; }
-    catch (e) { if (!(e instanceof StockConflict || e instanceof StockReplay)) throw e; }
+  for (let pass = 0, conflicts = 0; pass < LEGACY_MAX_PASSES; pass++) {
+    try {
+      if (!await reconcileOnce(owner)) return;
+      conflicts = 0;
+    } catch (e) {
+      if (!(e instanceof StockConflict || e instanceof StockReplay)) throw e;
+      if (++conflicts >= 3) break;
+    }
   }
   // İnceleme 4899834667: aktarım tamamlanamadıysa eski defter güncel kabul edilmez. Panel okuması ve mağaza stok eşitlemesi
   // (quantities → ensureBalances) hata alır; mağazaya adet yazılmaz, panel eski bakiyeyi göstermez.
   throw new PanelError("Fiziki stok defteri eski sürüm kayıtlarıyla eşitlenemedi. Biraz sonra yeniden deneyin.", 503);
 }
+
+type MarkFingerprint = {n: number; direct: number; cancel: number};
+const markFingerprint = (owner: string) => sql`SELECT COUNT(*) AS n, COALESCE(SUM(direct_mark),0) AS direct,
+  COALESCE(SUM(cancel_mark),0) AS cancel FROM stock_balances WHERE owner=${owner}`;
+
 async function reconcileOnce(owner: string): Promise<boolean> {
   const d1 = getD1();
-  const [receivedRes, shopRes, salesRes, cancelsRes, marksRes] = await d1.batch([
-    statement(sql`SELECT p.id, p.received_units AS received, b.received_mark AS mark, p.cost_minor AS cost FROM direct_products AS p
-      JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id WHERE p.owner=${owner} AND p.received_units<>b.received_mark`),
+  // Bu geçişin dilimleri: kimlik listesi bağlanmaz, aynı alt sorgular hem kayıtları hem ilgili hareketleri seçer.
+  const saleChunk = sql`SELECT rowid FROM direct_sales WHERE owner=${owner}
+    AND rowid>(SELECT COALESCE(MIN(direct_mark),0) FROM stock_balances WHERE owner=${owner}) ORDER BY rowid LIMIT ${LEGACY_PASS}`;
+  const cancelChunk = sql`SELECT rowid FROM direct_sale_cancellations WHERE owner=${owner}
+    AND rowid>(SELECT COALESCE(MIN(cancel_mark),0) FROM stock_balances WHERE owner=${owner}) ORDER BY rowid LIMIT ${LEGACY_PASS}`;
+  const refIds = sql`SELECT id FROM direct_sales WHERE owner=${owner} AND rowid IN (${saleChunk})
+    UNION SELECT sale_id FROM direct_sale_cancellations WHERE owner=${owner} AND rowid IN (${cancelChunk})`;
+  const [receivedRes, shopRes, salesRes, cancelsRes, marksRes, fingerprintRes, balanceRes, moveRes, cancelSalesRes, fixRes] = await d1.batch([
+    statement(sql`SELECT p.id, p.received_units AS received, b.received_mark AS mark FROM direct_products AS p
+      JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id WHERE p.owner=${owner} AND p.received_units<>b.received_mark
+      ORDER BY p.id LIMIT ${LEGACY_PASS}`),
     statement(sql`SELECT s.channel, s.account, s.order_number AS orderNumber, s.product_id AS productId, s.units, COALESCE(s.ledger_units,0) AS ledger
       FROM shop_stock_sales AS s WHERE s.owner=${owner} AND s.units>COALESCE(s.ledger_units,0)
-        AND EXISTS (SELECT 1 FROM stock_balances AS b WHERE b.owner=s.owner AND b.product_id=s.product_id)`),
+        AND EXISTS (SELECT 1 FROM stock_balances AS b WHERE b.owner=s.owner AND b.product_id=s.product_id)
+      ORDER BY s.rowid LIMIT ${LEGACY_PASS}`),
     statement(sql`SELECT s.rowid AS rid, s.id, s.source_channel AS sourceChannel, s.source_account AS sourceAccount, s.sold_at AS at, s.lines
-      FROM direct_sales AS s WHERE s.owner=${owner} AND s.rowid>(SELECT COALESCE(MIN(direct_mark),0) FROM stock_balances WHERE owner=${owner})`),
+      FROM direct_sales AS s WHERE s.owner=${owner} AND s.rowid IN (${saleChunk}) ORDER BY s.rowid`),
     statement(sql`SELECT c.rowid AS rid, c.sale_id AS saleId, c.restock FROM direct_sale_cancellations AS c
-      WHERE c.owner=${owner} AND c.rowid>(SELECT COALESCE(MIN(cancel_mark),0) FROM stock_balances WHERE owner=${owner})`),
+      WHERE c.owner=${owner} AND c.rowid IN (${cancelChunk}) ORDER BY c.rowid`),
     statement(sql`SELECT product_id AS productId, direct_mark AS directMark, cancel_mark AS cancelMark FROM stock_balances WHERE owner=${owner}`),
-  ]);
-  const received = receivedRes.results as {id: string; received: number; mark: number; cost: number | null}[];
-  const shop = shopRes.results as {channel: string; account: string; orderNumber: string; productId: string; units: number; ledger: number}[];
-  const sales = salesRes.results as LegacySale[], cancels = cancelsRes.results as LegacyCancel[];
-  const marks = new Map((marksRes.results as MarkRow[]).map(m => [m.productId, m]));
-  if (!received.length && !shop.length && !sales.length && !cancels.length) return false;
-  // İlgili hareketler ve iptal edilen satışlar (aynı görünümde).
-  const saleIds = [...new Set([...sales.map(x => x.id), ...cancels.map(c => c.saleId)])];
-  const inList = (ids: string[]) => ids.length ? sql.join(ids.map(id => sql`${id}`), sql`,`) : sql`NULL`;
-  const [moveRes, cancelSalesRes] = await d1.batch([
+    statement(markFingerprint(owner)),
+    statement(balanceQuery(owner)),
     statement(sql`SELECT id, product_id AS productId, kind, source_type AS sourceType, source_ref AS sourceRef, units, cost_minor AS cost,
-      cost_state AS costState FROM stock_movements WHERE owner=${owner} AND source_ref IN (${inList(saleIds)})
-      AND (kind='sale' OR source_type='cancel' OR kind='cost-fix')`),
+      cost_state AS costState FROM stock_movements WHERE owner=${owner} AND source_ref IN (${refIds})
+      AND (kind='sale' OR source_type='cancel')`),
     statement(sql`SELECT rowid AS rid, id, source_channel AS sourceChannel, source_account AS sourceAccount, sold_at AS at, lines
-      FROM direct_sales WHERE owner=${owner} AND id IN (${inList(cancels.map(c => c.saleId))})`),
+      FROM direct_sales WHERE owner=${owner} AND id IN (SELECT sale_id FROM direct_sale_cancellations WHERE owner=${owner} AND rowid IN (${cancelChunk}))`),
+    statement(sql`SELECT reverses, cost_minor AS cost FROM stock_movements WHERE owner=${owner} AND kind='cost-fix'
+      AND reverses IN (SELECT id FROM stock_movements WHERE owner=${owner} AND kind='sale' AND source_ref IN (${refIds})) ORDER BY seq`),
   ]);
+  const received = receivedRes.results as {id: string; received: number; mark: number}[];
+  const shop = shopRes.results as {channel: string; account: string; orderNumber: string; productId: string; units: number; ledger: number}[];
+  const sales = salesRes.results as LegacySale[];
+  // İptaller, satış dilimi bitince işlenir: iptal edilen eski satışın çıkışı önce deftere girer (sıra korunur).
+  const cancels = sales.length < LEGACY_PASS ? cancelsRes.results as LegacyCancel[] : [];
+  if (!received.length && !shop.length && !sales.length && !cancelsRes.results.length) return false;
+  await testPause("legacy_reconcile");
+  const marks = new Map((marksRes.results as MarkRow[]).map(m => [m.productId, m]));
+  const fingerprint = fingerprintRes.results[0] as MarkFingerprint;
+  const balances = new Map((balanceRes.results as BalanceRow[]).map(r => [r.productId, {...r, lastCostAt: r.lastCostAt ?? 0}]));
   const moves = moveRes.results as {id: string; productId: string; kind: string; sourceType: string; sourceRef: string; units: number; cost: string | null; costState: string | null}[];
   const fixes = new Map<string, string>();
-  const fixRows = await statement(sql`SELECT reverses, cost_minor AS cost FROM stock_movements WHERE owner=${owner} AND kind='cost-fix'
-    AND reverses IN (${inList(moves.filter(m => m.kind === "sale").map(m => m.id))}) ORDER BY seq`).all<{reverses: string; cost: string}>();
-  for (const f of fixRows.results) fixes.set(f.reverses, f.cost);
+  for (const f of fixRes.results as {reverses: string; cost: string}[]) fixes.set(f.reverses, f.cost);
   const allSales = new Map([...sales, ...(cancelSalesRes.results as LegacySale[])].map(x => [x.id, x]));
-  const balances = await readBalancesRaw(owner);
   const plan = new StockPlan(balances, Date.now(), () => crypto.randomUUID(), "legacy-sync");
-  const conditions: SQL[] = [], after: Statement[] = [], receivedDelta = new Map<string, number>();
+  // Okunan görünüm yazmaya kadar geçerli olmalı: işaret parmak izi (satış/iptal işaretleri, kart sayısı) değişmemiş.
+  const conditions: SQL[] = [sql`EXISTS (SELECT 1 FROM (${markFingerprint(owner)}) WHERE n=${fingerprint.n} AND direct=${fingerprint.direct}
+    AND cancel=${fingerprint.cancel})`];
+  const after: Statement[] = [], receivedDelta = new Map<string, number>();
   const exitFor = new Map<string, {id: string; cost: bigint | null; units: number}>();
   for (const m of moves) if (m.kind === "sale" && m.sourceType === "direct-sale")
     exitFor.set(m.sourceRef + "|" + m.productId, {id: m.id, units: -m.units, cost: parseMoney(fixes.get(m.id) ?? (m.costState === "final" ? m.cost : null))});
@@ -343,8 +403,9 @@ async function reconcileOnce(owner: string): Promise<boolean> {
     const at = snapshots.get(storeKey)!.get(row.orderNumber) ?? Date.now();
     plan.exit(row.productId, row.units - row.ledger, at, {type: "shop-order", channel: row.channel, account: row.account, ref: row.orderNumber},
       "shop:" + JSON.stringify([row.channel, row.account, row.orderNumber, row.productId, row.units]));
+    // Okunan taban (deftere aktarılmış adet) ve eski adet yazmaya kadar aynı olmalı.
     conditions.push(sql`EXISTS (SELECT 1 FROM shop_stock_sales WHERE owner=${owner} AND channel=${row.channel} AND account=${row.account}
-      AND order_number=${row.orderNumber} AND product_id=${row.productId} AND units=${row.units})`);
+      AND order_number=${row.orderNumber} AND product_id=${row.productId} AND units=${row.units} AND COALESCE(ledger_units,0)=${row.ledger})`);
     after.push(statement(sql`UPDATE shop_stock_sales SET ledger_units=${row.units} WHERE owner=${owner} AND channel=${row.channel}
       AND account=${row.account} AND order_number=${row.orderNumber} AND product_id=${row.productId}`));
   }
@@ -360,11 +421,14 @@ async function reconcileOnce(owner: string): Promise<boolean> {
     if (delta > 0) plan.receipt(r.id, delta, null, {type: "legacy-sync"}, key, {note});
     else plan.count(r.id, plan.units(r.id) + delta, {type: "legacy-sync"}, key);
     receivedDelta.set(r.id, delta);
-    conditions.push(sql`EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${r.id} AND received_units=${r.received})`);
+    // İnceleme 4899978386: kaynak değer ve kaynak işareti okunduğu gibi olmalı (başka istek aynı farkı işlediyse geri alınır).
+    conditions.push(sql`EXISTS (SELECT 1 FROM direct_products AS p JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id
+      WHERE p.owner=${owner} AND p.id=${r.id} AND p.received_units=${r.received} AND b.received_mark=${r.mark})`);
   }
-  // Satış/iptal işaretleri: okunan en büyük rowid'e kadar her kayıt artık defterde (ya da kartı yok).
+  // Satış/iptal işaretleri: yalnız bu geçişte işlenen en büyük rowid'e kadar (aynı batch'te).
   const maxSale = Math.max(0, ...sales.map(x => x.rid)), maxCancel = Math.max(0, ...cancels.map(c => c.rid));
-  after.push(statement(sql`UPDATE stock_balances SET direct_mark=MAX(direct_mark,${maxSale}),cancel_mark=MAX(cancel_mark,${maxCancel}) WHERE owner=${owner}`));
+  if (maxSale || maxCancel)
+    after.push(statement(sql`UPDATE stock_balances SET direct_mark=MAX(direct_mark,${maxSale}),cancel_mark=MAX(cancel_mark,${maxCancel}) WHERE owner=${owner}`));
   await commitStock(owner, plan, {conditions, after, receivedDelta});
   return true;
 }

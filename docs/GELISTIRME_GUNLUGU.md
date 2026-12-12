@@ -1149,3 +1149,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - 10 / 6.000 + belgesiz 5 → 15 adet, maliyet bekler. Aradaki satış beklemede kalıyor.
   - Belgeli mutabakat (14 adet = 9.800 TL) sonrası 2 adetlik satış 1.400 TL.
 - Kontroller: aşağıdaki PR kontrol tablosunda.
+
+## 2026-12-12 · #112 üçüncü inceleme turu (PR #113, inceleme 6314682779)
+
+- Eşzamanlı aktarım (4899978386): eski fark, işaretler ve beklenen bakiye revizyonları tek D1 görünümünden okunuyor. Yazma; revizyonu, `received_units`/`received_mark` çiftini, pazaryeri `ledger_units` tabanını ve satış/iptal işaret parmak izini doğruluyor.
+  - A okuyup bekletildi, B aynı +5'i işledi, A devam etti: defter `açılış 10 → +5 (15)`; ara 20 ve sayım farkı yok.
+  - Satış, iptal ve pazaryeri tüketimi aynı yarışta birer kez yazıldı.
+  - Deney: eski kodla test incelemedeki sırayı üretti (`+5 → +5 (20) → sayım −5`).
+- Parametre sınırı (4899978391): `stock-store.ts` 100 bağlı parametre sınırını yerelde de uyguluyor.
+  - Aktarım tür başına 25 kayıtlık dilimlerle ilerliyor; okumalar alt sorgu kullanıyor; koruma koşulları bölünüyor.
+  - 105 eski satış, 30 iptal, 30 pazaryeri satırı ve 17 kart farkı kayıpsız ve tekrar güvenli aktarıldı. 17 satırlı satış da geçti.
+  - Engellenen ikinci dilimde işaret yalnız işlenen 25 satışa kadar ilerledi.
+- Kontroller: PR kontrol tablosunda.
