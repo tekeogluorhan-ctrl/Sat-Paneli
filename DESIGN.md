@@ -124,7 +124,7 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 Grafik renkleri yalnız açık çizim yüzeyinde (`surface`, `surface-sunken`, `canvas`) kullanılır. Koyu satış grafiği ayrı
 tokenlarla çizilir (aşağıda).
 
-- **Kanal renkleri sabittir** ve kanal işaretiyle aynı renk ailesindedir: Doğrudan satış `chart-1`, n11 `chart-2`,
+- **Kanal renkleri sabittir** (Trendyol ve Hepsiburada artık iki farklı turuncu değil, birbirinden ayrılır): Doğrudan satış `chart-1`, n11 `chart-2`,
   Trendyol `chart-3`, Hepsiburada `chart-4`, Shopify `chart-6`, "Diğer" `chart-other`. Kanal payı çubuğunda
   dilimler `surface` zemininde 2px ayraçla ayrılır ve her kanal altındaki listede ad, tutar ve yüzdeyle yazılır.
 - Kanal dışı seriler `chart-1` … `chart-6` sırasıyla atanır; aynı seri her grafikte aynı rengi alır.
