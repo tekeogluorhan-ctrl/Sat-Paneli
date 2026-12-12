@@ -9,7 +9,7 @@ colors:
   primary-tint: "#efecfc"     # ikincil düğme zemini, seçili satır, rozet zemini
   primary-line: "#beb0e9"     # seçili/üzerine gelinen kart çizgisi
   focus: "#9578f0"            # klavye odak halkası
-  accent: "#d1f895"           # yalnız sol menüde etkin öğe ve marka işareti
+  accent: "#d1f895"           # sol menü/alt menü etkin öğesi, marka işareti, koyu grafikte seçili değer
   # Sol menü
   rail: "#23213d"
   rail-raised: "#2e2c49"      # üzerine gelme
@@ -17,6 +17,12 @@ colors:
   rail-text: "#d5d2e4"
   rail-muted: "#b4b1c9"
   rail-line: "#424053"
+  # Koyu satış grafiği (Günlük satışlar; açık tema tokenlarından ayrı)
+  chart-dark-bg: "#2b274b"    # düz zemin, gradyan yok
+  chart-dark-line: "#352f57"  # kart çizgisi (süs)
+  chart-dark-bar: "#a99cea"   # çubuk (zeminde 5,77:1)
+  chart-dark-text: "#d5cde3"  # eksen günleri, birim (9,15:1)
+  chart-dark-muted: "#c6bfd9" # y ekseni, üst etiket (7,93:1)
   # Yüzeyler
   canvas: "#f6f6fa"           # sayfa zemini
   surface: "#ffffff"          # kart, tablo, iletişim kutusu
@@ -38,6 +44,8 @@ colors:
   danger: "#b42318"
   danger-bg: "#fdecea"
   danger-line: "#efc4c4"
+  info: "#3f5a95"             # kargoda / gönderildi
+  info-bg: "#e9effa"
   neutral-bg: "#f1eff5"       # nötr durum etiketi zemini
   # Grafik (kategorik, sırası sabit)
   chart-1: "#5841ba"
@@ -89,7 +97,8 @@ hemen okunur** olmalı. Görsel ilgi süsten değil; net hiyerarşiden, hizalı 
 ### Marka ve eylem
 - `primary` yalnız: ana düğme, seçili sekme/segment metni, bağlantı, odak halkası, seçili göstergenin çizgisi.
 - `primary-tint` ikincil düğme ve seçili satır zemini. Büyük alanları mora boyamayın.
-- `accent` (lime) **yalnız sol menüde**: etkin öğe simgesi, etkin öğenin sol çizgisi, marka işareti. İçerik alanında lime metin veya düğme yok.
+- `accent` (lime) **yalnız koyu yüzeylerde**: sol menü ve telefon alt menüsünde etkin öğe simgesi ve çizgisi, marka işareti,
+  koyu satış grafiğinde seçili çubuk ve nokta, koyu yüzeyde odak halkası. Açık içerik alanında lime metin veya düğme yok.
 
 ### Yüzey ve metin
 - Sayfa `canvas`, kart ve tablo `surface`, kart içi ikincil bölüm `surface-sunken`.
@@ -104,13 +113,21 @@ Her durum üç değerle kullanılır: metin rengi, zemin (`-bg`), çizgi (`-line
 | success | Tamamlandı, eşitlendi, kâr | "Eşitlendi", pozitif kâr |
 | warning | Dikkat, bekliyor, eksik bilgi | "Komisyon tahmini", "Bekliyor" |
 | danger | Hata, zarar, başarısız | "Başarısız", negatif kâr |
+| info (`info-bg` + `info`) | Yolda, gönderildi | "Kargoda", "Gönderildi" |
+| yeni (`primary-tint` + `primary`) | Yeni sipariş | "Yeni" |
 | nötr (`neutral-bg` + `muted`) | Bilgi, iptal edildi, henüz çalışmadı | "İptal edildi" |
 
 Renk tek başına anlam taşımaz: durum her zaman yazı veya simgeyle de söylenir (renk körlüğü, siyah-beyaz çıktı).
 Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 
 ### Grafik paleti
-- Seriler `chart-1` … `chart-6` sırasıyla atanır; aynı kanal/mağaza her grafikte aynı rengi alır (sıra kanal listesine göre sabit).
+Grafik renkleri yalnız açık çizim yüzeyinde (`surface`, `surface-sunken`, `canvas`) kullanılır. Koyu satış grafiği ayrı
+tokenlarla çizilir (aşağıda).
+
+- **Kanal renkleri sabittir** ve kanal işaretiyle aynı renk ailesindedir: Doğrudan satış `chart-1`, n11 `chart-2`,
+  Trendyol `chart-3`, Hepsiburada `chart-4`, Shopify `chart-6`, "Diğer" `chart-other`. Kanal payı çubuğunda
+  dilimler `surface` zemininde 2px ayraçla ayrılır ve her kanal altındaki listede ad, tutar ve yüzdeyle yazılır.
+- Kanal dışı seriler `chart-1` … `chart-6` sırasıyla atanır; aynı seri her grafikte aynı rengi alır.
 - Altıdan fazla seri varsa en büyük beşi gösterilir, kalanlar `chart-other` ile "Diğer" olur.
 - Karşılaştırma dönemi (geçen ay vb.) `chart-other` ile tam opaklıkta çizilir: çizgi grafikte 2px kesikli çizgi, çubuk
   grafikte `surface` dolgulu, 2px `chart-other` konturlu boş çubuk. Seri renkleri **saydamlık veya soluklaştırma ile
@@ -123,6 +140,13 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 - Çizgi grafikte seriler yalnız renkle değil, çizgi sonundaki etiketle veya lejantla da ayrılır; üzerine gelme durumunda
   diğer serileri soluklaştırmak yerine seçili seri kalınlaştırılır (2px → 3px).
 - Grafik renkleri arayüz zemininde, düğmede veya durum etiketinde kullanılmaz; durum renkleri de seri rengi olmaz.
+
+### Koyu satış grafiği (Günlük satışlar)
+- Satış özetindeki **Günlük satışlar** kartı koyu kalır: `chart-dark-bg` düz zemin, `chart-dark-line` çizgi, `rounded.lg`.
+- Çubuklar `chart-dark-bar`; seçili gün `accent` ile çizilir. Seçili çubuk diğer çubuklardan yalnız renkle ayrılmaz: seçili
+  günün tarihi ve tutarı kartın üstünde (`accent` nokta + değer + tarih) her zaman yazılır ve düğme `aria-pressed` taşır.
+- Başlık beyaz, üst etiket ve y ekseni `chart-dark-muted`, gün adları ve birim `chart-dark-text`. Izgara çizgileri süstür.
+- Koyu kart içinde odak halkası `accent` (zeminde 11,76:1).
 
 ## Yazı
 
@@ -139,13 +163,17 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
   Bileşen istisnası yoktur; çizgi, ayraç ve odak halkası kalınlıkları `stroke` listesinden gelir.
 - İçerik en fazla 1560px genişlik; masaüstünde sol menü 218px.
 - Sayfa düzeni: başlık + kısa açıklama → dönem/filtre satırı → göstergeler → ayrıntı (tablo/grafik).
-- Göstergeler masaüstünde 4'lü, tablette 2'li, telefonda tek sütun ızgara.
+- Masaüstünde koyu sol menü (218px; 1150px altında 184px, 1500px üstünde 242px). 640px altında sol menü sekmeleri gizlenir,
+  koyu telefon alt menüsü (`rail` zemin, 5 öğe) ekranın altına sabitlenir. Bu yerleşim korunur.
+- Satış özeti göstergeleri (Sipariş tutarı, Sipariş sayısı) her genişlikte **iki sütundur**; 360px ve 390px dahil.
+- Mobilde (≤640px) bilgi yoğunluğu korunur: kart içi dolgu 12px, kartlar ve göstergeler arası 8–12px, sayfa kenarı 12px.
+  Dolgular mobilde kaydırmayı artırmayacak şekilde masaüstünden küçüktür.
 - Yoğun tablolarda satırları ince `line` çizgileri ayırır; zebra deseni yok. Başlık satırı `surface-sunken` ve `label` boyutunda.
 
 ## Şekiller ve derinlik
 
 - `rounded.sm` (6px): durum etiketi, segment içi düğme, küçük rozet.
-- `rounded.md` (10px): düğme, girdi, seçim kutusu, ikon düğme.
+- `rounded.md` (10px): düğme, girdi, seçim kutusu, ikon düğme, dönem seçicinin dış kabı (içindeki seçenekler `rounded.sm`).
 - `rounded.lg` (16px): kart, panel, iletişim kutusu.
 - `rounded.pill`: yalnız mod göstergesi (Demo/Canlı) ve sayaç rozeti.
 - Gölge yalnız üç değer: `card` (kart), `popover` (açılır menü), `dialog` (iletişim kutusu).
@@ -178,8 +206,11 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 - `surface-sunken` zemin, ortalanmış kısa başlık, bir cümle açıklama, en fazla bir eylem düğmesi. Görsel süs yok.
 
 ### Formlar
+- Dönem seçici: dış kap `neutral-bg` zemin + 1px `line-input`; seçili seçenek `surface` zemin, 1px `line-input` çizgi,
+  `primary` metin ve 650 kalınlık (seçim yalnız renkle verilmez). Seçenekler en az 32px yüksek; kap ile birlikte ≥40px.
 - Etiket girdinin üstünde (`ui` boyutu); yardım ve hata metni altında (`small`). Hata metni `danger` rengi + simge.
-- Girdi, seçim kutusu ve onay kutusu `rounded.md` (onay kutusu `rounded.sm`), 1px `line-input` çizgi. Bu çizgi düzenlenebilir
+- Girdi, arama kutusu, seçim kutusu, filtre düğmesi, dönem seçicinin dış kabı ve onay kutusu `rounded.md` (onay kutusu
+  `rounded.sm`), 1px `line-input` çizgi. Bu çizgi düzenlenebilir
   alanı tanıtan gerekli göstergedir: `surface` 3,64:1, `surface-sunken` 3,47:1, `canvas` 3,38:1, `primary-tint` 3,14:1.
   Girdi `line-strong` veya `line` ile çizilmez (beyazda 1,42:1). Hatalı girdide çizgi `danger`. Odakta odak halkası (aşağıda).
 
@@ -192,7 +223,9 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
   arkasındaki zeminle en az 3:1 ayrılmalıdır; rengi zemine göre seçilir:
   - `canvas`, `surface`, `surface-sunken` üzerinde `focus` (3,13–3,37:1).
   - `primary-tint`, `neutral-bg` ve durum zeminleri (`-bg`) üzerinde `primary` (6,28–6,50:1); `focus` burada 2,90–3,01:1 kalır.
-  - Sol menüde (`rail`, `rail-raised`, `rail-active`) `accent` (8,59–12,95:1).
+  - Dönem seçici (`segmented`, `neutral-bg` zemin) içinde `primary`.
+  - Sol menüde ve telefon alt menüsünde (`rail`, `rail-raised`, `rail-active`) ve koyu satış grafiğinde `accent` (8,59–12,95:1).
+  - Uygulama: halka rengi `--focus-ring` değişkeniyle bağlama göre verilir; varsayılan `focus`.
   - Dolu `primary` düğmede halka 3px boşlukla dışarıda, sayfa zemininde durur; zemin kuralı aynen uygulanır.
 - Dokunma hedefi en az 44×44px; 360px genişlikte yatay kaydırma olmaz (tablolar hariç, kendi içinde kayar).
 - Hareket kısa ve işlevsel (≤150ms); `prefers-reduced-motion` açıksa kayma ve geçişler kapanır.
@@ -216,8 +249,9 @@ Negatif tutarlar `danger` rengiyle **ve** eksi işaretiyle yazılır.
 
 ## Geçiş notu
 
-Bugünkü CSS'te 245 farklı renk kodu, 45 yazı boyutu ve 14 köşe yuvarlaklığı var. Bu dosya eklendiğinde mevcut CSS
-değişmez. Değerler ayrı işlerde, ekran ekran bu ölçeğe taşınır (`:root` değişkenleri → ortak bileşenler → ekranlar).
+Bugünkü CSS'te 245 farklı renk kodu, 45 yazı boyutu ve 14 köşe yuvarlaklığı var. İlk uygulama (#110) `:root`
+değişkenlerini, ortak kontrolleri (düğme, girdi, arama, seçim, filtre, dönem seçici, durum etiketi, kart, odak) ve Satış
+özetini taşıdı; yazı boyutları ve diğer ekranların özel CSS'i sonraki işlerdedir. Değerler ayrı işlerde, ekran ekran bu ölçeğe taşınır (`:root` değişkenleri → ortak bileşenler → ekranlar).
 Her taşıma görsel olarak eşdeğer olmalı ve demo e2e ile 1280/360px'de denetlenmelidir. Bilinen bilinçli farklar:
 tablo hücresi dikey dolgusu 10px → 12px (tek satırlık satır 44px alt sınırda kaldığı için yükseklik değişmez), durum
 etiketi yatay dolgusu 9px → 8px, girdi kenarlığı `line-strong` → `line-input` (erişilebilirlik düzeltmesi).
