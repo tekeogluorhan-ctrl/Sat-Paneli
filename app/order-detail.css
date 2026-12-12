@@ -93,6 +93,7 @@
   .detail-lines td[data-head="Ürün kodu"]::before,.detail-lines td.num::before{content:attr(data-head) ": ";color:var(--muted);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
   .address-grid{grid-template-columns:1fr}
   .package-form{grid-template-columns:1fr}
+  .order-table .fulfill-tags{justify-content:flex-end}
   .fulfill-form > .btn,.fulfill-actions .btn,.dispatch-box .btn,.add-package,.file-pick{width:100%;justify-content:center}
   .order-detail-dialog .dialog-actions .btn{width:100%;justify-content:center}
 }
