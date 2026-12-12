@@ -1,12 +1,14 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Search, Download, ShoppingBag } from "lucide-react";
 import { salesNames, recordKey, storeKey, amountText, countText, states, dateTime, type SalesChannel, type Order, type Connected } from "@/lib/commerce/model";
 import { orderPivot } from "@/lib/commerce/order-filters";
 import { directOrderCharges, directOrderProfit, exampleOrderProfit, initialOrderProfit, orderProfitKey, type OrderCharges, type OrderProfit, type OrderProfitReport } from "@/lib/commerce/order-profit";
 import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import { ChannelMark, ChannelName, StatusTag, saveCsv, type OrderFilter } from "./panel-ui";
-import { DetailRequestError, NetProfit, OrderDetailView, type OrderPartInfo } from "./order-detail-view";
+import { DetailRequestError, NetProfit, OrderDetailView, type FulfillmentSlots, type OrderPartInfo } from "./order-detail-view";
+import { FulfillmentMarks, InvoiceEditor, ShippingEditor, hasPanelCargo, useFulfillment, type FulfillmentStore } from "./fulfillment";
+import { orderSiblings, targetKey, fulfillmentTarget } from "@/lib/commerce/fulfillment";
 import { Pagination, SearchBox } from "./list-controls";
 import { usePanelClient, type PanelClient } from "./panel-client";
 // Ortak liste denetimleri ağ kodu içermeyen ayrı modülde (statik demo bu modülü kullanır, #35).
@@ -16,11 +18,11 @@ const stamp=(at:number)=> dateTime(at,{day:"2-digit",month:"short",hour:"2-digit
 function Empty({onClear,kind="sipariş"}:{onClear?:()=>void;kind?:string}) {
   return <div className="empty"><Search size={25}/><h3>Gösterilecek {kind} yok</h3><p>Seçili dönemi veya filtreleri kontrol edin.</p>{onClear&&<button className="text-btn" onClick={onClear}>Filtreleri temizle</button>}</div>;
 }
-function OrderTable({rows,onDetail,netProfit}:{rows:Order[];onDetail:(row:Order)=>void;netProfit?:(row:Order)=>OrderProfit}) {
+function OrderTable({rows,onDetail,netProfit,marks}:{rows:Order[];onDetail:(row:Order)=>void;netProfit?:(row:Order)=>OrderProfit;marks?:(row:Order)=>ReactNode}) {
   return <div className="table-wrap"><table className="order-table"><thead><tr><th>Sipariş / ilk ürün</th><th>Kanal</th><th>Tarih</th><th>Durum</th><th className="num">Tutar</th>{netProfit&&<th className="num">Net kâr</th>}</tr></thead>
     <tbody>{rows.map(o=><tr key={recordKey(o)} className="order-row" onClick={()=>onDetail(o)}><td data-head="Sipariş"><button className="order-link" type="button" aria-haspopup="dialog"
       onClick={event=>{event.stopPropagation();onDetail(o);}}>{o.number}</button><small className="truncate">{o.title||"Ürün bilgisi yok"}</small></td>
-      <td data-head="Kanal"><ChannelName channel={o.channel}/>{o.account&&<small className="store-identity">{o.account}</small>}</td><td data-head="Tarih" className="date-cell">{stamp(o.at)}</td><td data-head="Durum"><StatusTag status={o.status}/></td><td data-head="Tutar" className="num amount">{amountText(o.amount,o.currency,true)}</td>
+      <td data-head="Kanal"><ChannelName channel={o.channel}/>{o.account&&<small className="store-identity">{o.account}</small>}</td><td data-head="Tarih" className="date-cell">{stamp(o.at)}</td><td data-head="Durum"><StatusTag status={o.status}/>{marks?.(o)}</td><td data-head="Tutar" className="num amount">{amountText(o.amount,o.currency,true)}</td>
       {netProfit&&<td className="num order-net-cell"><div className="order-net-line">
         <span className="order-net-mobile-label">Net kâr</span><NetProfit profit={netProfit(o)} currency={o.currency}/>
       </div></td>}</tr>)}</tbody></table></div>;
@@ -50,6 +52,14 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
   const [detailKey,setDetailKey]=useState<string|null>(null);
   const [profitFeed,setProfitFeed]=useState<{connections:Connected[];data:OrderProfitReport|null}|null>(null);
   const [attempt,setAttempt]=useState(0);
+  // Fatura ve kargo kayıtları (#104): örnek hesapta tutulmaz.
+  const records=useFulfillment(client.fulfillment,!demo);
+  const byOrder=useMemo(()=>{
+    const map=new Map<string,Order[]>();
+    for(const o of orders){const key=targetKey(fulfillmentTarget(o));map.set(key,[...(map.get(key)??[]),o]);}
+    return map;
+  },[orders]);
+  const siblings=(o:Order)=>byOrder.get(targetKey(fulfillmentTarget(o)))??[o];
 
   useEffect(()=>{
     if(demo||!connections.length)return;
@@ -119,13 +129,16 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
       {feed?"Net kâr kayıtları yüklenemedi.":"Net kâr kayıtları yükleniyor…"}
       {feed&&<button className="text-btn" type="button" onClick={()=>{setProfitFeed(null);setAttempt(n=>n+1);}}>Tekrar dene</button>}
     </div>}
+    {records?.failed&&<div className="order-net-notice" role="status">Fatura ve kargo kayıtları yüklenemedi.
+      <button className="text-btn" type="button" onClick={records.reload}>Tekrar dene</button></div>}
     {rows.length?<OrderTable rows={rows.slice((current-1)*12,current*12)} netProfit={netProfit}
+      marks={records?.data?o=>records.data&&<FulfillmentMarks row={o} rows={siblings(o)} data={records.data}/>:undefined}
       onDetail={order=>setDetailKey(orderProfitKey(order))}/>:<Empty onClear={clear}/>}
     <Pagination total={rows.length} page={current} setPage={setPage}/>
     <p className="table-note">Net kâr paket bazında, KDV hariç satıştan ürün maliyeti, satıcı kargosu ve komisyon düşülerek hesaplanır.
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
     {/* Aynı siparişin panelde bulunan paketleri; kapsam kanal yanıtıyla karşılaştırılarak ayrıntıda seçilir. */}
-    {detail&&<OrderDetail o={detail} remote={!demo&&remote} close={()=>setDetailKey(null)}
+    {detail&&<OrderDetail o={detail} remote={!demo&&remote} close={()=>setDetailKey(null)} example={demo} records={records}
       parts={(detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number))
         .map(o=>({order:o,profit:netProfit(o),charges:sellerCharges(o)}))}/>}
   </section>;
@@ -139,7 +152,20 @@ export async function loadOrderDetail(client:PanelClient,o:Order,signal:AbortSig
   if(!response.ok||!body?.detail)throw new DetailRequestError(body?.error||detailFailure);
   return body.detail;
 }
-export function OrderDetail({remote=true,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];remote?:boolean}) {
+/**
+ * Sipariş detayı. `records`: liste ekranının fatura/kargo kayıtları; verilmezse (Son siparişler) pencere kendisi okur.
+ * `example`: örnek hesap; fatura ve kargo kaydı tutulmaz.
+ */
+export function OrderDetail({remote=true,example=false,records,siblings,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
+  remote?:boolean;example?:boolean;records?:FulfillmentStore|null;siblings?:Order[]}) {
   const client=usePanelClient();
-  return <OrderDetailView {...props} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
+  const own=useFulfillment(client.fulfillment,!example&&records===undefined);
+  const store=records===undefined?own:records;
+  const rows=orderSiblings(props.o,siblings??props.parts?.map(p=>p.order)??[props.o]);
+  const slots:FulfillmentSlots|undefined=store?{
+    invoice:<InvoiceEditor store={store} order={props.o} rows={rows}/>,
+    shipping:live=><ShippingEditor store={store} order={props.o} rows={rows} live={live}/>,
+    replacesHandover:props.o.channel==="manual"&&hasPanelCargo(store.data,props.o),
+  }:example&&client.fulfillment?{invoice:<p className="detail-empty order-detail-section">Örnek siparişlerde fatura ve kargo kaydı tutulmaz.</p>,shipping:()=>null}:undefined;
+  return <OrderDetailView {...props} fulfillment={slots} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
 }

@@ -12,6 +12,42 @@ const orderDetailRequests=[];
 const marketRequests=[];
 const serpApiKey="serpapi-test-key";
 const ev207={code:"8690000000207",mode:"ok",holds:[],rows:[]};
+// #104 inceleme: Shopify sipariş listesi (aktarımda ilk gönderiler) ve canlı sipariş detayı (bütün gönderiler).
+const shopifyDetailRequests=[];
+const shopMoney=amount=>({shopMoney:{amount:String(amount),currencyCode:"TRY"}});
+const shopifyOrder=(id,name,fulfillments)=>({id,name,createdAt:new Date(Date.now()-3_600_000).toISOString(),processedAt:null,
+  updatedAt:new Date().toISOString(),cancelledAt:null,test:false,displayFinancialStatus:"PAID",displayFulfillmentStatus:"FULFILLED",
+  currentTotalPriceSet:shopMoney(100),currentShippingPriceSet:shopMoney(0),fulfillments,
+  lineItems:{nodes:[{id:id+"/line",title:"Kupa",sku:"SH-1",quantity:1,currentQuantity:1,variant:null,originalTotalSet:shopMoney(100),
+    priceAfterAllDiscountsBeforeTaxesSet:shopMoney(100),discountAllocations:[]}],pageInfo:{hasNextPage:false,endCursor:null}}});
+const shopifyFixture={
+  orders:[shopifyOrder("gid://shopify/Order/501","#501",[{id:"gid://shopify/Fulfillment/5011",trackingInfo:[{company:"UPS",number:"1Z5011"}]},
+    {id:"gid://shopify/Fulfillment/5012",trackingInfo:[]}]),
+    shopifyOrder("gid://shopify/Order/502","#502",[{id:"gid://shopify/Fulfillment/5021",trackingInfo:[]}]),
+    // Altı gönderi: aktarım ilk beşini saklar ve fazlasını işaretler.
+    shopifyOrder("gid://shopify/Order/503","#503",Array.from({length:6},(_,i)=>({id:"gid://shopify/Fulfillment/503"+i,
+      trackingInfo:i<5?[{company:"UPS",number:"1Z503"+i}]:[]})))],
+  // Canlı ayrıntı 501 için üçüncü bir gönderi de bilir (aktarım sonrası oluşmuş).
+  detail:{"gid://shopify/Order/501":["gid://shopify/Fulfillment/5011","gid://shopify/Fulfillment/5012","gid://shopify/Fulfillment/5013"],
+    "gid://shopify/Order/502":["gid://shopify/Fulfillment/5021"]},
+};
+async function shopifyMock(request){
+  const url=new URL(request.url);
+  if(url.pathname==="/admin/oauth/access_token")return Response.json({access_token:"shopify-test-token"});
+  const {query,variables}=await request.json();
+  if(query.startsWith("query Orders"))return Response.json({data:{orders:{nodes:shopifyFixture.orders,pageInfo:{hasNextPage:false,endCursor:null}}}});
+  if(query.startsWith("query Products"))return Response.json({data:{shop:{currencyCode:"TRY"},productVariants:{nodes:[],pageInfo:{hasNextPage:false,endCursor:null}}}});
+  if(query.startsWith("query OrderDetail(")){
+    shopifyDetailRequests.push(variables.id);
+    const ids=shopifyFixture.detail[variables.id];
+    if(!ids)return Response.json({data:{order:null}});
+    return Response.json({data:{order:{id:variables.id,name:"#x",cancelledAt:null,lineItems:{nodes:[],pageInfo:{hasNextPage:false,endCursor:null}},
+      fulfillments:ids.map(id=>({id,status:"SUCCESS",displayStatus:"FULFILLED",trackingInfo:[],fulfillmentLineItems:{nodes:[],pageInfo:{hasNextPage:false}},events:{nodes:[]}})),
+      refunds:[]}}});
+  }
+  if(query.startsWith("query OrderContact"))return Response.json({data:{order:null}});
+  return new Response("unexpected shopify query",{status:502});
+}
 const mf = new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root,
@@ -49,6 +85,7 @@ const mf = new Miniflare({
         item(1,"Trendyol",1000,"+₺90,00 kargo"),item(2,"Hepsiburada",1050,"Ücretsiz kargo"),item(3,"n11.com",980,undefined)]});
     }
     const url=new URL(request.url);
+    if(url.hostname==="ff-shop.myshopify.com")return shopifyMock(request);
     const account=url.pathname.match(/\/sellers\/(\d+)\//)?.[1];
     const shop=shopFixtures.get(account);
     if(url.hostname!=="apigw.trendyol.com"||!shop)return new Response("unexpected test request",{status:502});
@@ -80,6 +117,8 @@ const mf = new Miniflare({
     return new Response("unexpected test path",{status:502});
   },
   d1Databases: ["DB"],
+  // #104: fatura PDF'leri için özel R2 bağlantısı (yerel, bellek içi).
+  r2Buckets: ["BUCKET"],
   cf: false,
 });
 try {
@@ -1057,7 +1096,210 @@ try {
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM price_tolerances WHERE owner=?").bind(seller).first()).n,0);
   }
 
-  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102)");
+  // #104 Sipariş faturası, paket kargosu ve ortak gönderim kuyruğu: D1 kaydı, özel R2 PDF, sahiplik, revizyon ve tekil iş.
+  {
+    const ffUser="fulfillment-qa", ffRival="fulfillment-rival";
+    const ff=(user,payload,requestOrigin)=>api(user,payload,requestOrigin,"fulfillment");
+    const headersFor=user=>user?{"oai-authenticated-user-id":user,"oai-authenticated-user-email":user+"@example.test"}:{};
+    // Gerçek, açılabilir PDF (nesne konumları ve startxref hesaplanır). İçerik akışı ASCII işaret taşır (PDF dizesi Latin-1
+    // dışı karakteri doğrudan taşımaz); doğrulama geri okunan baytların yüklenenle aynı olmasıdır.
+    const pdfBytes=text=>{
+      assert.match(text,/^[\x20-\x7e]*$/,"PDF işareti ASCII olmalı");
+      const stream="BT /F1 18 Tf 72 770 Td ("+text+") Tj ET";
+      const objs=["<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        "<< /Length "+Buffer.byteLength(stream,"latin1")+" >>\nstream\n"+stream+"\nendstream","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+      let out="%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";const offsets=[];
+      objs.forEach((o,i)=>{offsets.push(Buffer.byteLength(out,"latin1"));out+=(i+1)+" 0 obj\n"+o+"\nendobj\n";});
+      const xref=Buffer.byteLength(out,"latin1");
+      out+="xref\n0 "+(objs.length+1)+"\n0000000000 65535 f \n"+offsets.map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("");
+      out+="trailer\n<< /Size "+(objs.length+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";
+      return Buffer.from(out,"latin1");
+    };
+    const upload=async (user,target,revision,bytes,{type="application/pdf",requestOrigin=origin,name="Fatura.pdf"}={})=>{
+      const res=await mf.dispatchFetch(origin+"/api/fulfillment/file?"+new URLSearchParams({...target,revision:revision??"",name}),{method:"POST",
+        headers:{...headersFor(user),Origin:requestOrigin,"Content-Type":type},body:bytes});
+      return {status:res.status,result:await res.json()};
+    };
+    const openPdf=async (user,target)=>{
+      const res=await mf.dispatchFetch(origin+"/api/fulfillment/file?"+new URLSearchParams(target),{headers:headersFor(user)});
+      const bytes=Buffer.from(await res.arrayBuffer());
+      return {status:res.status,type:res.headers.get("content-type"),cache:res.headers.get("cache-control"),bytes,text:bytes.toString("latin1")};
+    };
+    const r2Keys=async ()=>(await (await mf.getR2Bucket("BUCKET")).list()).objects.map(o=>o.key).sort();
+    // İki mağaza, aynı sipariş numarası; 4301'de iki paket.
+    shopFixtures.set("4301",{quantity:1,orders:[tracked("4301","ff-a","Shipped",{orderNumber:"DUP-1"}),tracked("4301","ff-b","Created",{orderNumber:"DUP-1",cargoTrackingNumber:null})]});
+    shopFixtures.set("4302",{quantity:1,orders:[tracked("4302","ff-c","Created",{orderNumber:"DUP-1",cargoTrackingNumber:null})]});
+    for(const account of ["4301","4302"])
+      assert.equal((await links(ffUser,{action:"connect",channel:"trendyol",values:{account,key:"fixture-key",secret:"fixture-secret"}})).status,200);
+    const A={channel:"trendyol",account:"4301",order:"DUP-1"}, B={channel:"trendyol",account:"4302",order:"DUP-1"};
+    assert.equal((await ff(null)).status,401);
+    assert.deepEqual((await ff(ffUser)).result,{invoices:[],packages:[],jobs:[]});
+    assert.equal((await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"F-1"},"https://evil.example")).status,403);
+    assert.equal((await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"-bozuk"})).status,400);
+    assert.equal((await ff(ffRival,{action:"set-invoice-number",...A,revision:null,number:"F-1"})).status,404,"başka kullanıcının mağazası");
+    // Numara ve PDF ayrı kaydedilir.
+    const numbered=await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"F-2026-1"});
+    assert.equal(numbered.status,200,JSON.stringify(numbered.result));
+    const inv1=numbered.result.invoices[0];
+    assert.deepEqual([inv1.account,inv1.order,inv1.number,inv1.file],["4301","DUP-1","F-2026-1",null]);
+    assert.equal((await ff(ffUser,{action:"set-invoice-number",...A,revision:null,number:"F-X"})).status,409,"ikinci oturum eski durumla");
+    assert.equal((await upload(ffUser,A,inv1.revision,Buffer.from("<html>"))).status,400,"PDF imzası yok");
+    assert.equal((await upload(ffUser,A,inv1.revision,pdfBytes("x"),{type:"text/html"})).status,415);
+    assert.equal((await upload(ffUser,A,inv1.revision,Buffer.alloc(5*1024*1024+10,0x25))).status,413);
+    assert.equal((await upload(ffUser,A,inv1.revision,pdfBytes("x"),{requestOrigin:"https://evil.example"})).status,403);
+    assert.equal((await upload(ffRival,A,null,pdfBytes("x"))).status,404,"başka kullanıcı yükleyemez");
+    const uploaded=await upload(ffUser,A,inv1.revision,pdfBytes("ilk belge"));
+    assert.equal(uploaded.status,200,JSON.stringify(uploaded.result));
+    const inv2=uploaded.result.invoices[0];
+    assert.deepEqual([inv2.number,inv2.file.name,inv2.file.size],["F-2026-1","Fatura.pdf",pdfBytes("ilk belge").length]);
+    assert.equal(JSON.stringify(uploaded.result).includes("invoices/"),false,"depo anahtarı yanıtta yok");
+    const opened=await openPdf(ffUser,A);
+    assert.deepEqual([opened.status,opened.type,opened.cache],[200,"application/pdf","private, no-store"]);
+    assert.ok(opened.bytes.equals(pdfBytes("ilk belge")),"geri okunan baytlar yüklenenle aynı");
+    assert.match(opened.text,/ilk belge/);
+    // Yetkisiz erişim: başka kullanıcı, aynı numaralı başka mağaza, oturumsuz.
+    assert.equal((await openPdf(ffRival,A)).status,404);
+    assert.equal((await openPdf(ffUser,B)).status,404,"aynı numaralı başka mağaza siparişi belgeyi açmaz");
+    assert.equal((await openPdf(null,A)).status,401);
+    // Başarısız değiştirme (eski revizyon, geçersiz dosya): önceki belge açılır, yarım nesne kalmaz.
+    const keysBefore=await r2Keys();
+    assert.equal((await upload(ffUser,A,inv1.revision,pdfBytes("eski revizyon"))).status,409);
+    assert.equal((await upload(ffUser,A,inv2.revision,Buffer.from("bozuk"))).status,400);
+    assert.match((await openPdf(ffUser,A)).text,/ilk belge/);
+    assert.deepEqual(await r2Keys(),keysBefore,"reddedilen yükleme depoda nesne bırakmaz");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM invoice_file_cleanup WHERE owner=?").bind(ffUser).first()).n,0);
+    // Başarılı değiştirme: yeni belge açılır, eski nesne silinir.
+    const replaced=await upload(ffUser,A,inv2.revision,pdfBytes("ikinci belge"),{name:"Ekim faturası.pdf"});
+    assert.equal(replaced.status,200);
+    assert.match((await openPdf(ffUser,A)).text,/ikinci belge/);
+    assert.equal((await r2Keys()).length,keysBefore.length,"eski nesne silindi");
+    // İnceleme 4897655024: geçerli PDF'den sonra kesik PDF (yalnız başlık, yarım dosya, %%EOF'suz) 4xx; revizyon ve belge değişmez.
+    const good=pdfBytes("ikinci belge"), current=replaced.result.invoices[0], keysNow=await r2Keys();
+    for(const cut of [Buffer.from("%PDF-"),good.subarray(0,Math.floor(good.length/2)),good.subarray(0,good.length-8)]){
+      const attempt=await upload(ffUser,A,current.revision,cut);
+      assert.ok(attempt.status>=400&&attempt.status<500,"kesik PDF reddedilir: "+cut.length+" bayt → "+attempt.status);
+    }
+    const afterCut=(await ff(ffUser)).result.invoices.find(r=>r.account==="4301");
+    assert.deepEqual([afterCut.revision,afterCut.file.size],[current.revision,good.length],"kayıt revizyonu ve dosya korunur");
+    assert.ok((await openPdf(ffUser,A)).bytes.equals(good),"önceki belge bayt bayt aynı açılır");
+    assert.deepEqual(await r2Keys(),keysNow,"kesik dosya depoya yazılmaz");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM invoice_file_cleanup").first()).n,0);
+    // Paketler: iki kanal paketi ayrı takip; başka mağazanın paketi bağlanmaz; kanal paketi varken panel paketi yok.
+    const pkg=(target,id,revision,delivery,carrier,tracking)=>ff(ffUser,{action:"save-package",...target,id,revision,delivery,carrier,tracking});
+    const pa=await pkg(A,"ch:ff-a",null,"cargo","Aras Kargo","PANEL0001");
+    const pb=await pkg(A,"ch:ff-b",null,"cargo","MNG Kargo","PANEL0002");
+    assert.equal(pb.status,200,JSON.stringify(pb.result));
+    assert.deepEqual(pb.result.packages.map(p=>[p.id,p.tracking]).sort(),[["ch:ff-a","PANEL0001"],["ch:ff-b","PANEL0002"]]);
+    assert.equal((await pkg(A,"ch:ff-c",null,"cargo",null,"PANEL0003")).status,404);
+    assert.equal((await pkg(A,null,null,"cargo",null,null)).status,409);
+    assert.equal((await pkg(B,"ch:ff-c",null,"handover",null,null)).status,200,"elden teslim; takip aranmaz");
+    // Kanal aktarımı elle girilen bilgiyi ezmez; başka oturumun güncel kaydının üzerine yazılmaz.
+    const storeRev=async account=>(await links(ffUser)).result.channels.find(c=>c.label===account).revision;
+    shopFixtures.get("4301").orders=[tracked("4301","ff-a","Delivered",{orderNumber:"DUP-1",cargoTrackingNumber:"KANAL-9"}),tracked("4301","ff-b","Shipped",{orderNumber:"DUP-1"})];
+    assert.equal((await links(ffUser,{action:"sync",channel:"trendyol",account:"4301",revision:await storeRev("4301")})).status,200);
+    const afterSync=(await ff(ffUser)).result;
+    assert.deepEqual(afterSync.packages.filter(p=>p.account==="4301").map(p=>[p.id,p.tracking]).sort(),[["ch:ff-a","PANEL0001"],["ch:ff-b","PANEL0002"]]);
+    assert.equal(afterSync.invoices.find(r=>r.account==="4301").number,"F-2026-1");
+    const aRev=pa.result.packages.find(p=>p.id==="ch:ff-a").revision;
+    const newer=await pkg(A,"ch:ff-a",aRev,"cargo","Aras Kargo","PANEL1111");
+    assert.equal(newer.status,200);
+    assert.equal((await pkg(A,"ch:ff-a",aRev,"cargo","Aras Kargo","PANEL2222")).status,409);
+    assert.equal((await ff(ffUser)).result.packages.find(p=>p.id==="ch:ff-a").tracking,"PANEL1111");
+    // Ortak gönderim kuyruğu: aynı hedef ve revizyon tek iş; doğru mağaza/sipariş/paket; yeni revizyon eskisini geçersiz kılar.
+    const invRev=replaced.result.invoices.find(r=>r.account==="4301").revision;
+    const writesBefore=stockWrites.length;
+    const ask=(target,kind,pkgId,revision,user=ffUser)=>ff(user,{action:"request-dispatch",...target,kind,package:pkgId,revision});
+    const [j1,j2]=await Promise.all([ask(A,"invoice",null,invRev),ask(A,"invoice",null,invRev)]);
+    assert.deepEqual([j1.status,j2.status],[200,200],JSON.stringify([j1.result,j2.result]));
+    assert.equal(j1.result.job.id,j2.result.job.id);
+    assert.deepEqual([j1.result.repeated,j2.result.repeated].sort(),[false,true]);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM dispatch_jobs WHERE owner=? AND kind='invoice'").bind(ffUser).first()).n,1);
+    assert.deepEqual([j1.result.job.account,j1.result.job.order,j1.result.job.package,j1.result.job.status],["4301","DUP-1",null,"queued"]);
+    const bRev=(await ff(ffUser)).result.packages.find(p=>p.id==="ch:ff-b").revision;
+    const tj=await ask(A,"tracking","ch:ff-b",bRev);
+    assert.deepEqual([tj.status,tj.result.job.package,tj.result.job.kind],[200,"ch:ff-b","tracking"]);
+    assert.equal((await ask(B,"invoice",null,invRev)).status,409,"başka mağazanın siparişinde kayıt yok");
+    assert.equal((await ask(B,"tracking","ch:ff-c",(await ff(ffUser)).result.packages.find(p=>p.id==="ch:ff-c").revision)).status,422,"elden teslimde gönderilecek takip yok");
+    assert.equal((await ask(A,"invoice",null,invRev,ffRival)).status,404);
+    const renumbered=await ff(ffUser,{action:"set-invoice-number",...A,revision:invRev,number:"F-2026-2"});
+    assert.equal(renumbered.result.jobs.find(j=>j.id===j1.result.job.id).status,"superseded");
+    assert.equal(renumbered.result.jobs.find(j=>j.id===tj.result.job.id).status,"queued");
+    assert.equal((await ask(A,"invoice",null,invRev)).status,409,"eski revizyon için iş açılmaz");
+    assert.deepEqual((await ff(ffRival)).result,{invoices:[],packages:[],jobs:[]},"kuyruk ve kayıtlar yetkili kullanıcıya sınırlı");
+    assert.equal(stockWrites.length,writesBefore,"gönderim talebi mağazaya yazmaz");
+    // İnceleme 4897655026: Shopify gönderileri gerçek fulfillment kimlikleriyle ayrı düzenlenir. Kimlik siparişin aktarımındaki
+    // veya canlı kanal ayrıntısındaki gönderi olmalı; başka siparişin veya bilinmeyen gönderi 404.
+    const shopConnect=await links(ffUser,{action:"connect",channel:"shopify",values:{account:"ff-shop.myshopify.com",key:"fixture-key",secret:"fixture-secret"}});
+    assert.equal(shopConnect.status,200,JSON.stringify(shopConnect.result));
+    const shopStore=(await links(ffUser)).result.channels.find(c=>c.channel==="shopify");
+    assert.deepEqual(shopStore.orders.find(o=>o.number==="#501").shipments,
+      [{id:"gid://shopify/Fulfillment/5011",trackingNumber:"1Z5011",carrier:"UPS"},{id:"gid://shopify/Fulfillment/5012"}],"aktarım gönderileri taşır");
+    const six=shopStore.orders.find(o=>o.number==="#503");
+    assert.deepEqual([six.shipments.length,six.shipmentsMore,shopStore.orders.find(o=>o.number==="#501").shipmentsMore],[5,true,undefined],
+      "altıncı gönderi aktarımda işaretlenir");
+    const S={channel:"shopify",account:"ff-shop.myshopify.com",order:"gid://shopify/Order/501"};
+    const detailsBefore=shopifyDetailRequests.length;
+    const s1=await pkg(S,"ch:gid://shopify/Fulfillment/5011",null,"cargo","UPS","1Z5011B");
+    const s2=await pkg(S,"ch:gid://shopify/Fulfillment/5012",null,"cargo","Aras Kargo","ARAS5012");
+    assert.deepEqual([s1.status,s2.status],[200,200],JSON.stringify(s2.result));
+    assert.equal(shopifyDetailRequests.length,detailsBefore,"aktarımda bulunan gönderi için kanal çağrısı yok");
+    assert.deepEqual(s2.result.packages.filter(p=>p.channel==="shopify").map(p=>[p.id,p.tracking]),
+      [["ch:gid://shopify/Fulfillment/5011","1Z5011B"],["ch:gid://shopify/Fulfillment/5012","ARAS5012"]]);
+    const s3=await pkg(S,"ch:gid://shopify/Fulfillment/5013",null,"cargo",null,"PTT5013");
+    assert.equal(s3.status,200,"canlı ayrıntıdaki yeni gönderi doğrulanır");
+    assert.deepEqual(shopifyDetailRequests.slice(detailsBefore),["gid://shopify/Order/501"]);
+    assert.equal((await pkg(S,"ch:gid://shopify/Fulfillment/5021",null,"cargo",null,"X12345")).status,404,"başka siparişin gönderisi");
+    assert.equal((await pkg(S,"ch:gid://shopify/Fulfillment/9999",null,"cargo",null,"X12345")).status,404,"siparişe ait olmayan kimlik");
+    assert.equal((await pkg(S,null,null,"cargo",null,"X12345")).status,409,"gönderisi olan Shopify siparişine panel paketi açılmaz");
+    assert.equal((await ff(ffRival,{action:"save-package",...S,id:"ch:gid://shopify/Fulfillment/5011",revision:null,delivery:"cargo",carrier:null,tracking:null})).status,404);
+    const shopRec=s3.result.packages.find(p=>p.id==="ch:gid://shopify/Fulfillment/5013");
+    assert.equal((await ask(S,"tracking",shopRec.id,shopRec.revision)).result.job.package,"ch:gid://shopify/Fulfillment/5013");
+    // İnceleme 4897655030: paketsiz n11 siparişi → panel takibi → aktarımda kanal paketi gelir: panel kaydı okunur, düzenlenir, kaldırılır;
+    // hiçbir kanal paketine kendiliğinden bağlanmaz. Aktarım, mağaza satırının anlık görüntüsü değiştirilerek taklit edilir.
+    const n11Order=id=>({id,number:"N-55",channel:"n11",at:Date.now()-3_600_000,status:"shipped",amount:100,currency:"TRY",raw:"",title:"Kupa",sku:"N-1"});
+    const n11Snapshot=id=>JSON.stringify({orders:[n11Order(id)],products:[],partial:false});
+    await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?)")
+      .bind(ffUser,"n11","5501","opaque-fixture",n11Snapshot("direct:N-55"),Date.now(),crypto.randomUUID()).run();
+    const N={channel:"n11",account:"5501",order:"N-55"};
+    const manual55=await pkg(N,null,null,"cargo","Yurtiçi Kargo","YK550001");
+    assert.equal(manual55.status,200,JSON.stringify(manual55.result));
+    const p55=manual55.result.packages.find(p=>p.channel==="n11");
+    await db.prepare("UPDATE channels SET snapshot=? WHERE owner=? AND channel='n11' AND label='5501'").bind(n11Snapshot("778"),ffUser).run();
+    const kept55=(await ff(ffUser)).result.packages.filter(p=>p.channel==="n11");
+    assert.deepEqual(kept55.map(p=>[p.id,p.source,p.tracking]),[[p55.id,"panel","YK550001"]],"panel kaydı okunur; kanal paketine bağlanmaz");
+    assert.equal((await pkg(N,null,null,"cargo",null,"YK550002")).status,409,"yeni panel paketi açılmaz");
+    const edited55=await pkg(N,p55.id,p55.revision,"cargo","Yurtiçi Kargo","YK550003");
+    assert.equal(edited55.status,200,"mevcut panel kaydı düzenlenir");
+    assert.equal((await pkg(N,"ch:778",null,"cargo","n11 Kargo","N11778")).status,200,"doğru kanal paketine ayrıca girilir");
+    assert.equal((await pkg(N,"ch:779",null,"cargo",null,"N11779")).status,404);
+    const e55=edited55.result.packages.find(p=>p.id===p55.id);
+    assert.equal((await ff(ffUser,{action:"remove-package",...N,id:p55.id,revision:e55.revision})).status,200,"panel kaydı kaldırılır");
+    // Doğrudan satış: mağaza yok; panel paketi elle eklenir, kuyruğa iş açılmaz.
+    const ffProduct={action:"add-product",id:crypto.randomUUID(),sku:"FF-1",name:"Fatura ürünü",barcode:"",quantity:3,price:10000,unitCost:4000};
+    assert.equal((await direct(ffUser,ffProduct)).status,200);
+    const ffSale={action:"sell",id:crypto.randomUUID(),source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",
+      date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date()),lines:[{productId:ffProduct.id,units:1,price:10000,vatBp:2000,unitCost:4000}]};
+    assert.equal((await direct(ffUser,ffSale)).status,200);
+    const M={channel:"manual",account:"",order:ffSale.id};
+    assert.equal((await ff(ffRival,{action:"save-package",...M,id:null,revision:null,delivery:"cargo",carrier:null,tracking:null})).status,404);
+    const manualPkg=await ff(ffUser,{action:"save-package",...M,id:null,revision:null,delivery:"cargo",carrier:"PTT Kargo",tracking:"PTT123456"});
+    assert.equal(manualPkg.status,200,JSON.stringify(manualPkg.result));
+    const mp=manualPkg.result.packages.find(p=>p.channel==="manual");
+    assert.match(mp.id,/^pn:/);
+    assert.equal((await ask(M,"tracking",mp.id,mp.revision)).status,422);
+    const manualBytes=pdfBytes("elden satis DS-1");
+    const manualPdf=await upload(ffUser,M,null,manualBytes);
+    assert.equal(manualPdf.status,200,JSON.stringify(manualPdf.result));
+    const manualOpened=await openPdf(ffUser,M);
+    assert.equal(manualOpened.status,200);
+    assert.ok(manualOpened.bytes.equals(manualBytes),"doğrudan satış PDF'i bayt bayt aynı açılır");
+    assert.match(manualOpened.text,/elden satis DS-1/);
+    assert.equal((await openPdf(ffRival,M)).status,404);
+    assert.equal((await ff(ffUser,{action:"remove-package",...M,id:mp.id,revision:mp.revision})).status,200);
+  }
+
+  console.log("PASS Worker and D1 checks for lead time, order history, business expenses (recurring), payout terms, shared stock, order deduplication, marketplace batch readback, authorized job access, store-scoped order details, market search and sale prices (#98), offer details, market price match and Excel stock import (#100), price tolerance (#102), order invoices, package tracking and dispatch queue (#104)");
 } finally {
   await mf.dispose();
 }

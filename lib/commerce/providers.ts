@@ -208,7 +208,7 @@ const shopMoneyFields="{shopMoney{amount currencyCode}}";
 const pageFields="pageInfo{hasNextPage endCursor}";
 const shopLineFields="id title sku quantity currentQuantity variant{id} originalTotalSet"+shopMoneyFields+
   " taxLines{priceSet"+shopMoneyFields+"} discountAllocations{allocatedAmountSet"+shopMoneyFields+"} priceAfterAllDiscountsBeforeTaxesSet"+shopMoneyFields;
-const queryOrders = 'query Orders($cursor:String,$filter:String!) { orders(first:25,after:$cursor,sortKey:CREATED_AT,reverse:true,query:$filter) { nodes { id name createdAt processedAt updatedAt cancelledAt test displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet { shopMoney { amount currencyCode } } currentShippingPriceSet { shopMoney { amount currencyCode } } lineItems(first:10) { nodes { '+shopLineFields+' } '+pageFields+' } } '+pageFields+' } }';
+const queryOrders = 'query Orders($cursor:String,$filter:String!) { orders(first:25,after:$cursor,sortKey:CREATED_AT,reverse:true,query:$filter) { nodes { id name createdAt processedAt updatedAt cancelledAt test displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet { shopMoney { amount currencyCode } } currentShippingPriceSet { shopMoney { amount currencyCode } } fulfillments(first:6) { id trackingInfo(first:2) { company number } } lineItems(first:10) { nodes { '+shopLineFields+' } '+pageFields+' } } '+pageFields+' } }';
 const queryLines='query OrderLines($id:ID!,$cursor:String){order(id:$id){lineItems(first:75,after:$cursor){nodes{'+shopLineFields+'} '+pageFields+'}}}';
 const queryRefundAdjustments="query OrderAdjustments($id:ID!){order(id:$id){refunds{orderAdjustments(first:1){nodes{id}}}}}";
 const queryProducts = 'query Products($cursor:String) { shop { currencyCode } productVariants(first:100,after:$cursor,query:"product_status:ACTIVE") { nodes { id displayName price inventoryQuantity inventoryItem { sku tracked } product { category { id name } } } pageInfo { hasNextPage endCursor } } }';
@@ -223,7 +223,19 @@ const spOrder = z.object({
   processedAt:z.string().datetime({offset:true}).nullish(),updatedAt:z.string().datetime({offset:true}).optional(),
   test:z.boolean(), displayFinancialStatus:z.string().nullable(), displayFulfillmentStatus:z.string(),
   currentTotalPriceSet:moneyBag,currentShippingPriceSet:moneyBag,lineItems:shopLines,
+  // #104 inceleme: gönderi kimlikleri ve takip bilgisi. Sorgu 6 gönderi ister: ilk 5'i saklanır, altıncının varlığı
+  // "başka gönderi var" işaretidir (`shipmentsMore`); hepsi sipariş detayında canlı okunur.
+  fulfillments:z.array(z.object({id:z.string(),trackingInfo:z.array(z.object({company:z.string().nullish(),number:z.string().nullish()})).nullish()})).nullish(),
 });
+export const shopShipmentLimit=5;
+/** Shopify gönderileri: ilk 5 gönderinin fulfillment kimliği, ilk dolu takip numarası ve firması. */
+export function shopShipments(rows:z.infer<typeof spOrder>["fulfillments"]):Order["shipments"] {
+  if(!rows?.length)return undefined;
+  return rows.slice(0,shopShipmentLimit).map(f=>{
+    const info=(f.trackingInfo??[]).find(t=>t.number?.trim());
+    return {id:f.id,...(info?.number?{trackingNumber:short(info.number.trim())}:{}),...(info?.company?{carrier:short(info.company)}:{})};
+  });
+}
 export function shopSalesLine(l:z.infer<typeof shopLine>, expected:string, status:Status):SalesLine{
   const cancelled=status==="cancelled", returned=status==="returned";
   const ordered=cancelled?0:l.quantity, units=cancelled?0:l.currentQuantity;
@@ -317,7 +329,8 @@ async function loadShopify(c: Credentials, now: number): Promise<Snapshot> {
       const shipping=row.currentShippingPriceSet.shopMoney;
       orders.set(row.id,{id:row.id,number:short(row.name),channel:"shopify",at:Date.parse(row.createdAt),amount:money.amount,
         currency:money.currencyCode,status,lines,commissionAt:row.processedAt?Date.parse(row.processedAt):undefined,customerShipping:shipping.currencyCode===money.currencyCode?shipping.amount:null,
-        raw:[row.displayFinancialStatus,row.displayFulfillmentStatus].filter(Boolean).join(" / "),title:short(line?.title),sku:short(line?.sku)});
+        raw:[row.displayFinancialStatus,row.displayFulfillmentStatus].filter(Boolean).join(" / "),title:short(line?.title),sku:short(line?.sku),
+        shipments:shopShipments(row.fulfillments),...((row.fulfillments?.length??0)>shopShipmentLimit?{shipmentsMore:true}:{})});
     }
     if (!connection.pageInfo.hasNextPage) break;
     if (!connection.pageInfo.endCursor || cursor === connection.pageInfo.endCursor) throw invalidReply();

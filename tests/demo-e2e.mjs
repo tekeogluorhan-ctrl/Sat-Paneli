@@ -561,6 +561,132 @@ async function run(label, options) {
   await page.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara").fill("");
   await page.getByRole("group", {name: "Satış kanalı"}).getByRole("button", {name: /Tüm kanallar/}).click();
   log(await orderRows.count() > 2, tag + "Siparişler: arama ve kanal filtresi geri alınır");
+  // #104 Fatura ve kargo: iki paketli ÖRN-2045, örnek PDF, başarısız değiştirme, paket bazlı takip, elden teslim, doğrudan satışta
+  // kargolu paket ve yinelenen gönderim talebi. Kayıtlar bellekte; ağ isteği ve dosya yüklemesi yoktur.
+  {
+    const search = page.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara");
+    const marks = async (row) => (await row.locator(".fulfill-tag").allTextContents()).map(squash);
+    await search.fill("ÖRN-2045");
+    const two = orderRows.filter({hasText: "ÖRN-2045"});
+    log(await two.count() === 2 && JSON.stringify(await marks(two.nth(0))) === '["Fatura eksik"]' && JSON.stringify(await marks(two.nth(1))) === '["Fatura eksik"]',
+      tag + "#104 iki paketli ÖRN-2045: her satırda Fatura eksik, kanal takibi olan paketlerde Takip eksik yok " + JSON.stringify([await marks(two.nth(0)), await marks(two.nth(1))]));
+    await two.nth(0).getByRole("button", {name: "ÖRN-2045"}).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    const invoice = dialog.locator("[data-fulfillment='invoice']");
+    log(/Fatura eksik/.test(await text(invoice.locator("h3"))) && /Kanal gönderimi henüz etkin değil/.test(await text(invoice.locator(".dispatch-box")))
+      && /Kanalın fatura bilgileri/.test(await text(dialog)), tag + "#104 Fatura bölümü: eksik durumu, kanal gönderimi etkin değil, kanalın fatura bilgileri ayrı");
+    await invoice.getByLabel("Fatura numarası").fill("ÖRN-F-2045");
+    await invoice.getByRole("button", {name: "Numarayı kaydet"}).click();
+    await invoice.getByRole("status").filter({hasText: "Fatura numarası kaydedildi."}).waitFor();
+    log(/Fatura PDF eksik/.test(await text(invoice.locator("h3"))), tag + "#104 numara PDF'siz kaydedildi: Fatura PDF eksik");
+    // Gerçek, açılabilir PDF (nesne konumları ve startxref hesaplanır); kesik hâli tam dosya denetiminde reddedilir.
+    const realPdf = (title) => {
+      const stream = "BT /F1 18 Tf 72 770 Td (" + title + ") Tj ET";
+      const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+      let out = "%PDF-1.4\n"; const offsets = [];
+      objs.forEach((o, i) => { offsets.push(out.length); out += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+      const xref = out.length;
+      out += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n" + offsets.map(n => String(n).padStart(10, "0") + " 00000 n \n").join("");
+      return Buffer.from(out + "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n", "latin1");
+    };
+    const pdf = realPdf("Ornek fatura 2045");
+    await invoice.getByLabel("PDF yükle").setInputFiles({name: "örnek fatura.pdf", mimeType: "application/pdf", buffer: pdf});
+    await invoice.getByRole("status").filter({hasText: "PDF yüklendi."}).waitFor();
+    const link = invoice.getByRole("link", {name: /PDF'yi aç/});
+    const href = await link.getAttribute("href");
+    log(/^blob:/.test(href ?? "") && /Fatura tamam/.test(await text(invoice.locator("h3"))) && /örnek fatura\.pdf/.test(await text(invoice.locator(".fulfill-file"))),
+      tag + "#104 örnek PDF bellekte (blob), numara korunur: Fatura tamam");
+    // Başsız Chromium PDF'i görüntülemek yerine indirir: bağlantının açtığı belge indirme olarak okunur ve yüklenenle karşılaştırılır.
+    const openedPdf = async (url) => {
+      const viewer = await page.context().newPage();
+      const [download] = await Promise.all([viewer.waitForEvent("download", {timeout: 10_000}).catch(() => null), viewer.goto(url).catch(() => undefined)]);
+      let body = "";
+      if (download) for await (const chunk of await download.createReadStream()) body += chunk;
+      await viewer.close();
+      return body;
+    };
+    log(await link.getAttribute("target") === "_blank" && await openedPdf(href) === pdf.toString(), tag + "#104 PDF'yi aç yeni sekmede bellekteki belgeyi açar");
+    const savedAt = await text(invoice.locator(".fulfill-file p"));
+    await invoice.getByLabel("PDF'yi değiştir").setInputFiles({name: "kesik.pdf", mimeType: "application/pdf", buffer: pdf.subarray(0, Math.floor(pdf.length / 2))});
+    const cutRefused = await text(invoice.getByRole("alert"));
+    log(/Belge kaydedilmedi: PDF eksik veya bozuk/.test(cutRefused) && /Önceki belge korunuyor/.test(cutRefused) && await link.getAttribute("href") === href
+      && await text(invoice.locator(".fulfill-file p")) === savedAt && await openedPdf(href) === pdf.toString(),
+      tag + "#104 inceleme: kesik PDF ile değiştirme reddedilir; önceki belge ve kayıt aynı — " + cutRefused);
+    await invoice.getByLabel("PDF'yi değiştir").setInputFiles({name: "sahte.pdf", mimeType: "application/pdf", buffer: Buffer.from("<html>sahte</html>")});
+    await invoice.getByRole("alert").filter({hasText: "Dosya PDF değil"}).waitFor();
+    const refused = await text(invoice.getByRole("alert"));
+    log(/Belge kaydedilmedi/.test(refused) && /Önceki belge korunuyor ve açılabilir/.test(refused) && await link.getAttribute("href") === href
+      && await openedPdf(href) === pdf.toString(),
+      tag + "#104 başarısız değiştirme: önceki PDF açılabilir kalır — " + refused);
+    // Paketler: iki kanal paketi ayrı kayıt; ikinci pakete ayrı firma ve takip numarası.
+    const shipping = dialog.locator("[data-fulfillment='shipping']");
+    const cards = shipping.locator("li.fulfill-package");
+    log(await cards.count() === 2 && /ÖRN-TAKİP-7002/.test(await text(cards.nth(0))) && /ÖRN-TAKİP-7003/.test(await text(cards.nth(1))),
+      tag + "#104 iki kanal paketi ayrı kartta, kanal takip numaralarıyla");
+    await cards.nth(1).getByLabel("Kargo firması").fill("Aras Kargo");
+    await cards.nth(1).getByLabel("Takip numarası").fill("DEMO-2045-2");
+    await cards.nth(1).getByRole("button", {name: "Kargo bilgisini kaydet"}).click();
+    await cards.nth(1).getByRole("status").filter({hasText: "Kargo bilgisi kaydedildi."}).waitFor();
+    const fields = async (i) => [await cards.nth(i).getByLabel("Kargo firması").inputValue(), await cards.nth(i).getByLabel("Takip numarası").inputValue()];
+    log(JSON.stringify(await fields(0)) === '["",""]' && JSON.stringify(await fields(1)) === '["Aras Kargo","DEMO-2045-2"]',
+      tag + "#104 ikinci paketin takip numarası birinci pakete yazılmaz");
+    // Gönderim talebi: aynı revizyon için ikinci istek ikinci iş açmaz; hiçbir yerde "Mağazaya gönderildi" yok.
+    const ask = invoice.getByRole("button", {name: "Mağazaya gönderim talebi oluştur: fatura"});
+    await ask.click();
+    await invoice.getByRole("status").filter({hasText: "Talep sıraya alındı. Mağazaya gönderilmedi."}).waitFor();
+    await ask.click();
+    await invoice.getByRole("status").filter({hasText: "ikinci iş açılmadı"}).waitFor();
+    log(/Gönderim talebi sırada/.test(await text(invoice.locator(".dispatch-box"))) && !/Mağazaya gönderildi|Mağazada doğrulandı/.test(await text(dialog)),
+      tag + "#104 yinelenen gönderim talebi tek iş; ekran kanal gönderiminin etkin olmadığını yazar");
+    log(await page.evaluate(() => { const d = document.querySelector("dialog[open]"); return d ? d.scrollWidth - d.clientWidth : 0; }) <= 0,
+      tag + "#104 sipariş detayı yatay taşmadan okunur");
+    await page.screenshot({path: path.join(shotDir, label + "-fatura-kargo.png"), fullPage: true});
+    await dialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+    log(JSON.stringify(await marks(two.nth(0))) === "[]" && JSON.stringify(await marks(two.nth(1))) === "[]",
+      tag + "#104 kayıttan sonra listede ÖRN-2045 eksikleri kalktı");
+    // Elden teslim: takip eksik uyarısı üretmez.
+    await search.fill("HB-3002");
+    const hb = orderRows.filter({hasText: "HB-3002"});
+    const hbBefore = await marks(hb);
+    await hb.getByRole("button", {name: "HB-3002"}).click();
+    await dialog.waitFor();
+    const hbCard = dialog.locator("[data-fulfillment='shipping'] li.fulfill-package").first();
+    await hbCard.getByRole("radio", {name: "Elden teslim"}).check();
+    await hbCard.getByRole("button", {name: "Kargo bilgisini kaydet"}).click();
+    await hbCard.getByRole("status").filter({hasText: "Kargo bilgisi kaydedildi."}).waitFor();
+    await dialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+    const hbAfter = await marks(hb);
+    log(hbBefore.includes("Takip eksik") && !hbAfter.includes("Takip eksik") && hbAfter.includes("Elden teslim") && hbAfter.includes("Fatura eksik"),
+      tag + "#104 elden teslim: Takip eksik kalkar " + JSON.stringify([hbBefore, hbAfter]));
+    // Doğrudan satış: varsayılan elden teslim; kargolu gönderim eklenince takip beklenir; mağazaya gönderim yok.
+    await search.fill(saleNo);
+    const ds = orderRows.filter({hasText: saleNo});
+    const dsBefore = await marks(ds);
+    await ds.getByRole("button", {name: saleNo}).click();
+    await dialog.waitFor();
+    await dialog.getByRole("button", {name: "Kargolu gönderim ekle"}).click();
+    const newCard = dialog.locator("[data-fulfillment='shipping'] li.fulfill-package");
+    await newCard.getByLabel("Kargo firması").fill("PTT Kargo");
+    await newCard.getByRole("button", {name: "Paketi ekle"}).click();
+    await dialog.locator("[data-fulfillment='shipping'] li.fulfill-package[aria-label='Paket']").waitFor();
+    const noDispatch = await dialog.getByRole("button", {name: /Mağazaya gönderim talebi/}).count() === 0;
+    await dialog.getByRole("button", {name: "Kapat", exact: true}).last().click();
+    const dsAfter = await marks(ds);
+    log(dsBefore.includes("Elden teslim") && !dsBefore.includes("Takip eksik") && dsAfter.includes("Takip eksik") && noDispatch,
+      tag + "#104 doğrudan satış: elden teslim → kargolu paket eklenince Takip eksik; mağaza gönderimi yok " + JSON.stringify([dsBefore, dsAfter]));
+    await search.fill("");
+    // Kayıtlar geçicidir: yeni sekmede örnek çalışma alanı başa döner.
+    const fresh = await page.context().newPage();
+    await fresh.goto(origin + "/#siparisler");
+    await fresh.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara").fill("ÖRN-2045");
+    await fresh.locator("tr.order-row .fulfill-tag").nth(1).waitFor();
+    const freshTags = (await fresh.locator("tr.order-row .fulfill-tag").allTextContents()).map(squash);
+    log(JSON.stringify(freshTags) === '["Fatura eksik","Fatura eksik"]', tag + "#104 yeni sekmede kayıtlar yok (geçici) " + JSON.stringify(freshTags));
+    await fresh.close();
+  }
   // Yönetim raporu: Kârlılık ve Satış satırları. #84: Kârlılık Net kârı ve satır sayısı kokpitle aynı (aynı son 7 gün, TRY).
   // #84: Birleşik envanter süzgeçleri mağaza ilanını sayar ve fiziki stok durumlarından farklı adlıdır.
   await open("urunler");

@@ -45,6 +45,39 @@
 .address-block h4{margin:0 0 5px;font-size:.84rem;color:var(--muted);font-weight:600}
 .address-block p{margin:0 0 2px}
 
+
+/* Fatura ve kargo kaydı (#104) */
+.fulfill-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.fulfill-tag{display:inline-block;border-radius:999px;padding:1px 8px;font-size:.72rem;font-weight:600;line-height:1.5;white-space:nowrap;vertical-align:middle}
+.fulfill-tag.warn{background:#fff1e0;color:#8a4b00;border:1px solid #f1d3a8}
+.fulfill-tag.info{background:var(--lav);color:#473c76}
+.fulfill-tag.ok{background:#e9f6ee;color:#25683f}
+.order-detail-section h3 .fulfill-tag{margin-left:6px}
+.fulfill-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 10px}
+.fulfill-form .field{margin:6px 0;flex:1 1 220px;min-width:0}
+.fulfill-form > .btn{margin-bottom:6px}
+.package-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px;align-items:end}
+.package-form .delivery-choice,.package-form .fulfill-actions,.package-form > .detail-empty{grid-column:1/-1}
+.delivery-choice{border:0;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 16px;font-size:.86rem}
+.delivery-choice legend{font-weight:600;font-size:.84rem;padding:0;margin-bottom:4px}
+.delivery-choice label{display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer}
+.fulfill-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:4px 0 2px}
+.fulfill-file{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:6px 0 0;font-size:.86rem;overflow-wrap:anywhere}
+.fulfill-file p{margin:0;flex-basis:100%}
+.fulfill-file svg{vertical-align:-2px}
+.file-pick{position:relative;cursor:pointer}
+.file-pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.file-pick:focus-within{outline:2px solid var(--purple);outline-offset:2px}
+.file-pick.disabled{opacity:.6;pointer-events:none}
+.dispatch-box{margin-top:10px;padding:9px 12px;border:1px dashed #cfc9e4;border-radius:9px;background:#fbfaff;font-size:.84rem;display:grid;gap:6px;justify-items:start}
+.dispatch-state{margin:0}
+.dispatch-hint{color:var(--muted);font-size:.78rem}
+.dispatch-note{margin:6px 0 0;font-size:.84rem;color:#25683f}
+.fulfill-shipping{margin-top:12px}
+.detached-note{margin:6px 0;padding:8px 10px;border-radius:8px;background:#fff7ec;border:1px solid #f4e2c6;font-size:.82rem}
+.fulfill-shipping .package-list{margin-top:6px}
+.add-package{margin-top:8px}
+
 /* Mobilde uzun detay tam ekran okunur. */
 @media(max-width:640px){
   .dialog.order-detail-dialog{width:100%;max-width:100%;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0;
@@ -60,5 +93,8 @@
   .detail-lines td.num{text-align:left}
   .detail-lines td[data-head="Ürün kodu"]::before,.detail-lines td.num::before{content:attr(data-head) ": ";color:var(--muted);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
   .address-grid{grid-template-columns:1fr}
+  .package-form{grid-template-columns:1fr}
+  .order-table .fulfill-tags{justify-content:flex-end}
+  .fulfill-form > .btn,.fulfill-actions .btn,.dispatch-box .btn,.add-package,.file-pick{width:100%;justify-content:center}
   .order-detail-dialog .dialog-actions .btn{width:100%;justify-content:center}
 }

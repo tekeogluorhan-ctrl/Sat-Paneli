@@ -987,3 +987,45 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Gerçek `SalePrices` bileşeniyle yerel Chromium düzeneği: önceki head'de başarısız, yeni head'de geçti.
   - Esbuild derlemeli demo e2e: 587/587.
 - Dikkat / açık kalan: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api`, vite derlemeli `npm run test:demo-e2e` ve `npm run db:generate` çalıştırılamadı.
+
+## 2026-12-12 · #104 Siparişlerde manuel fatura ve kargo, özel PDF saklama ve ortak gönderim kuyruğu · PR #105 · Yazan: Claude
+- Ne değişti:
+  - Sipariş detayı → **Fatura**: numara ve PDF ayrı kaydedilir, PDF açılır ve değiştirilir. Kanalın fatura adresi "Kanalın fatura bilgileri" olarak ayrı kalır.
+  - **Paketler ve kargo → Panel kargo kaydı**: kanal paketi başına gönderim türü (Kargolu / Elden teslim), firma ve takip numarası. Kanal paketi yoksa panel içi paket eklenir. Doğrudan satışta "Kargolu gönderim ekle".
+  - Sipariş listesinde eksik işaretleri: fatura siparişe, takip pakete bağlı. Elden teslim ve kanalın doğrulanmış takip numarası eksik sayılmaz.
+  - **Ortak gönderim kuyruğu**: "Mağazaya gönderim talebi oluştur" kullanıcı, mağaza, tür, sipariş, paket ve kayıt revizyonuna bağlı tek iş açar. Yinelenen talep aynı işi döner. Yeni revizyon eski işi `superseded` yapar. Yürütücü, zamanlayıcı ve mağaza yazması yok; ekran "Kanal gönderimi henüz etkin değil" yazar.
+  - Statik demo aynı ekran ve kurallarla bellekte (`fulfillment-memory.ts`); örnek PDF `blob:` olarak tarayıcıda kalır.
+- Mimari kararlar: `MIMARI.md` → "Siparişlerde fatura, kargo ve ortak gönderim kuyruğu (#104)". Kararlı sipariş kimliği `orderRef`, kanal paketi `ch:`, panel paketi `pn:`. PDF değiştirme sırası `replaceFile` (önceki belge, yeni belge kayda bağlanana kadar korunur; yarım nesne `invoice_file_cleanup` listesinde kalır).
+- Şema: `drizzle/0017_order_fulfillment.sql` (`order_invoices`, `order_packages`, `dispatch_jobs` + benzersiz dizin, `invoice_file_cleanup`). drizzle-kit kurulamadığı için SQL ve `0017_snapshot.json` elle üretildi; `npm run db:generate` ile fark çıkmadığı doğrulanmalı.
+- Yayın: `.openai/hosting.json` `"r2": "BUCKET"` (özel kova). Demo paket kapısına `env.BUCKET` yasak ifadesi eklendi.
+- Dikkat / açık kalan:
+  - Canlı D1'e 0017 uygulanmalı ve üretim projesine özel R2 kovası `BUCKET` bağlanmalı (operatör). Kova genel erişime açılmamalı.
+  - `invoice_file_cleanup` için zamanlanmış temizlik bu aşamada yok; yalnız hiçbir faturanın göstermediği anahtar silinmeli.
+  - Mağaza bağlantısı kaldırılınca fatura/kargo kayıtları ve PDF'ler silinmez; aynı mağaza yeniden bağlanırsa görünür. Mağaza bağlı değilken PDF açılmaz.
+  - npm kayıt defterine erişim yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` çalıştırılamadı. Birim testleri 380/381 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), demo e2e esbuild derlemesi ve yerel ikon taklidiyle 615/615.
+
+## 2026-12-12 · #104 inceleme düzeltmesi (4 bulgu) · PR #105 · Yazan: Claude
+- Ne değişti:
+  - PDF yükleme istemcisi (4897655016): yanıt `Reply<FulfillmentReply>` olarak döner. Bozuk veya nesne olmayan JSON boş gövde sayılır; başarı HTTP durumundan okunur.
+  - Tam PDF denetimi (4897655024): istemci ön kontrolü `pdfHeaderProblem` (boyut + ilk 1024 bayt) ve kayıt öncesi tam dosya denetimi `pdfFileProblem` (sürüm, `startxref` + `%%EOF`, konumdaki `xref`/`trailer` veya çapraz başvuru nesnesi) ayrıldı. Sunucu ve demo kaydı tam denetimi kullanır. Kesik PDF 400 alır; revizyon, kayıt ve önceki belge değişmez, depoya nesne yazılmaz.
+  - Shopify gönderileri (4897655026): aktarım ilk 5 gönderiyi `Order.shipments` olarak saklar (fulfillment kimliği, takip numarası, firma). Detay canlı ayrıntıdaki gönderileri de düzenleyiciye verir. Her gönderi ayrı düzenlenir; Shopify'ın takip numarası eksik sayılmaz. Sunucu kimliği aktarımda, yoksa canlı Shopify ayrıntısında doğrular; başka siparişin veya bilinmeyen gönderi 404.
+  - Sonradan gelen kanal paketi (4897655030): paketsiz siparişin panel kaydı, kanal paketi gelince "Bağlanmamış panel kaydı" olarak görünür, düzenlenir ve kaldırılır. Hiçbir kanal paketine bağlanmaz ve kanal paketinin durumunu tamamlamaz.
+- Düzeltme commit'i: `169cdf8bfb046ccd5a26f8baa8162241ddedb2b1`.
+- Şema: değişiklik yok (`Order.shipments` mağaza anlık görüntüsünün JSON alanıdır).
+- Doğrulama:
+  - Birim testleri 383/384 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle). `fulfillment.test.ts` 11/11; pdf.js ile açılabildiği doğrulanan gerçek PDF üretici kullanılır.
+  - Demo e2e esbuild derlemesiyle 617/617 (kesik PDF adımı × 1280/360 px).
+  - `panel-api.mjs`'e Worker+D1+R2 regresyonları eklendi: gerçek PDF → kesik PDF 4xx, aynı revizyon ve belge; iki Shopify gönderisi, canlı doğrulanan üçüncü gönderi, başka siparişin ve bilinmeyen kimlik 404; paketsiz n11 → panel takibi → kanal paketi.
+- Dikkat / açık kalan:
+  - npm kayıt defterine erişim yine yoktu: `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.
+  - Shopify sipariş listesi sorgusuna gönderi alanı eklendi. Canlı mağazada ilk yenilemede sorgu maliyeti ve izin kontrol edilmeli.
+
+## 2026-12-12 · #104 inceleme düzeltmesi, 2. tur (3 bulgu) · PR #105 · Yazan: Claude
+- Ne değişti:
+  - Canlı Shopify takibi (4897700342): aynı fulfillment kimliği aktarımda ve canlı ayrıntıda varsa canlı takip numarası ve firma esas alınır. Sonradan eklenen veya değişen takip gösterilir ve eksik sayılmaz. Elle girilmiş panel kaydı değişmez.
+  - Altıncı gönderi (4897700344): Shopify aktarımı 6 gönderi ister, ilk 5'ini saklar ve fazlasını `shipmentsMore` ile işaretler. Bilinen gönderilerde eksik yoksa liste "Takip kısmen doğrulandı" gösterir; tamam izlenimi vermez. Detay canlı veriyle bütün gönderileri gösterir.
+  - PDF fixture (4897700339): Worker testindeki PDF işareti ASCII'dir (Latin-1 dışı karakter PDF dizesine yazılmaz). Geri okunan baytların yüklenenle aynı olduğu doğrulanır. Doğrudan satış PDF'i, yetkisiz erişim ve paket silme adımları korundu.
+- Düzeltme commit'i: `18a4643c6655b4210d9b38df051c1610cc76dd2d`.
+- Şema: değişiklik yok.
+- Doğrulama: birim 385/386 (`history.test.ts` yalnız `drizzle-orm` eksikliğiyle), `fulfillment.test.ts` 13/13, esbuild derlemeli demo e2e 617/617.
+- Dikkat: npm kayıt defterine erişim yine yoktu. `npx tsc --noEmit`, `npm run build`, `npm run test:api` ve `npm run db:generate` bu oturumda çalıştırılamadı.

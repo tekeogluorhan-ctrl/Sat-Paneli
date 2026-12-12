@@ -23,6 +23,8 @@ import { importMessages, type ImportResult, type ImportRow } from "@/lib/commerc
 import { monthOf, shiftMonth, type CoverageWindow as HistoryWindow } from "@/lib/commerce/insights";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
+import { orderRef } from "@/lib/commerce/fulfillment";
+import { createMemoryFulfillment } from "@/lib/commerce/fulfillment-memory";
 
 // ── Örnek veriler ─────────────────────────────────────────────────────────────────────────────────────────────
 /** Komut gövdesinden `action` alanını çıkarır (kayıt yalnızca veri alanlarını tutar). */
@@ -93,7 +95,9 @@ export function demoSeed(start: number) {
   // Shopify: USD mağaza; toplamlar TRY ile birleşmez.
   const usd = lines.shipments.find(s => s.channel === "shopify")!;
   const shopify: Snapshot = {partial: false, products: [listing("shopify", "sh-", "EV-405", 34, 12, "USD"), listing("shopify", "sh-", "EV-104", 30, 22, "USD")],
-    orders: [{...usd, account: demoAccounts.shopify, amount: 48, lines: usd.lines!.map(l => ({...l, variant: "sh-EV-405"}))}]};
+    orders: [{...usd, account: demoAccounts.shopify, amount: 48, lines: usd.lines!.map(l => ({...l, variant: "sh-EV-405"})),
+      // #104: Shopify gönderisi (gerçek fulfillment kimliği biçiminde) ve kanalın takip numarası.
+      shipments: [{id: "gid://shopify/Fulfillment/1901001", trackingNumber: "ÖRNSHP1901", carrier: "UPS"}]}]};
   // n11: başlangıçta bağlı değil; Bağlantılar'dan örnek mağaza olarak eklenebilir.
   const n11: Snapshot = {partial: false, products: [listing("n11", "n11-", "EV-502", 40, 549), listing("n11", "n11-", "EV-118", 26, 339)],
     orders: [shipment("n11", "n11-4001", "N11-4001", at(1, 16), "delivered", [line("1", "EV-502", "Bambu düzenleyici", 1, 45000, {variant: "n11-EV-502"})])]};
@@ -407,7 +411,13 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       return {...base, status: "created"};
     });
   }
+  // Fatura ve kargo (#104): geçici bellek kayıtları; sipariş sahipliği bu çalışma alanının mağaza ve satış kayıtlarından.
+  const fulfillment = createMemoryFulfillment({now: clock, newId, orders: t => t.channel === "manual"
+    ? (t.account === "" ? s.sales.filter(sale => sale.id === t.order).map(sale => ({channel: "manual" as const, id: sale.id})) : [])
+    : (s.stores.find(c => c.channel === t.channel && c.label === t.account)?.orders ?? [])
+      .filter(o => orderRef({...o, channel: t.channel}) === t.order).map(o => ({channel: t.channel, id: o.id, shipments: o.shipments}))});
   const client: PanelClient = {
+    fulfillment,
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),
       async act(command) {
