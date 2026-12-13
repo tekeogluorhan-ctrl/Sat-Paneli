@@ -1181,3 +1181,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - PDF okuma: Claude API (`claude-opus-5-5`) belge bloğu ve JSON şeması; işaretli alanlar, stok dışı kalemler, koli/adet farkı, belirsiz eşleşme. Anahtar yoksa manuel yol. Gerçek modelle okuma canlı anahtar gerektirir (test edilmedi; testte sahte yanıt).
 - Kontroller: PR kontrol tablosunda.
 
+## 2026-12-13 · #114 inceleme turu (PR #115, inceleme 6318669411)
+
+- Onay kullanıcının gördüğü bakiye revizyonlarına bağlandı (4903021531): plan bu revizyonlarla kuruluyor, revizyonlar yazma batch'inde de zorunlu. Araya giriş/satış/sayım girerse 409 ve güncel önizleme; fatura taslak, yeni kart ve hareket yok. Yerel D1'de bekletmeyle zorlanan sıra ve satış/sayım senaryoları; güncel önizlemeyle yeniden onay tek giriş yazıyor. Deney: eski kodla aynı sırada onay 200 dönüp yazıyordu.
+- PDF okununca boş taslak otomatik doluyor, taslak kaydedilip önizleme hazırlanıyor; eksiksiz faturada tek "Onayla ve stoğa dahil et" (4903021532). Elle girilmiş farklı değer korunuyor ve işaretleniyor ("Okunanı kullan"). Eşleşen satırda gerçek kart adı/SKU/varyant, faturadaki ad ayrıca. Panel e2e (üretim Worker + R2 + sahte model, 1280/360) PDF yüklemeden tek onaya kadar akışı doğruluyor.
+- Kontroller: PR kontrol tablosunda.
+
