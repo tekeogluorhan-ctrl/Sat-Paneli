@@ -1,0 +1,173 @@
+// #114 Satın alma: saf kurallar (normalizasyon, kontrol, önizleme), PDF okuma sonucunun dönüşümü ve statik demonun bellek
+// istemcisiyle kabul örneği. Test verileri kişisel veri içermez.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createDemoBackend } from "../demo/demo-backend";
+import { directAccount } from "../lib/commerce/direct-sale";
+import { istanbulDate } from "../lib/commerce/management";
+import { purchaseCommand } from "../lib/commerce/panel-commands";
+import {
+  docKey, fold, invoiceKey, packageUnit, purchasePreview, purchaseProblems, unitCost,
+  type PurchaseDraftInput, type PurchaseLine,
+} from "../lib/commerce/purchase";
+import { moneyFromText, readSchema, suggestionFromRead, type InvoiceRead } from "../lib/commerce/purchase-read";
+import { demoReaderMessage } from "../lib/commerce/purchase-memory";
+
+const uuid = (n: number) => "20000000-0000-4000-8000-" + String(n).padStart(12, "0");
+const line = (over: Partial<PurchaseLine> = {}): PurchaseLine => ({id: uuid(900), docName: "Kalem", docCode: "", docUnit: "ADET", units: 1, total: "100",
+  match: {product: uuid(1)}, link: null, review: [], product: null, movementId: null, ...over});
+
+test("normalizasyon: Türkçe harf katlama, fatura no anahtarı, tedarikçi anahtarı ve paket birimi", () => {
+  assert.equal(fold("  ÇAY  Bardağı İNCE ılık "), "cay bardagi ince ilik");
+  assert.equal(invoiceKey("ftr 2026-000001"), invoiceKey("FTR2026000001"));
+  assert.equal(invoiceKey("ABC/12"), "ABC12");
+  assert.equal(docKey({docCode: " 869 0001 ", docName: "x"}), "code:8690001");
+  assert.equal(docKey({docCode: "", docName: "Silikon KAP"}), "name:silikon kap");
+  assert.deepEqual(["KOLİ", "Paket", "12'li kutu", "ADET", "KG", "düzine"].map(packageUnit), [true, true, true, false, false, true]);
+});
+
+test("birim alış = toplam matrah ÷ adet (yalnız gösterim, kuruşa yuvarlanır)", () => {
+  assert.equal(unitCost("150000", 5), "30000");
+  assert.equal(unitCost("96000", 8), "12000");
+  assert.equal(unitCost("100", 3), "33");
+  assert.equal(unitCost("200", 3), "67");
+  assert.equal(unitCost(null, 3), null);
+  assert.equal(unitCost("100", 0), null);
+});
+
+test("kabul örneği önizlemesi: 10/6.000 + 5/1.500 → 15/7.500/500; yeni ürün 8/960/120; aynı ürünün iki satırı tek etki", () => {
+  const balances = new Map([[uuid(1), {units: 10, value: "600000", costState: "known" as const, revision: uuid(50)}]]);
+  const items = purchasePreview([
+    line({id: uuid(901), units: 2, total: "60000", product: {id: uuid(1), name: "Cam kavanoz 1 L", sku: "CK-100", barcode: "", variant: ""}}),
+    line({id: uuid(902), units: 3, total: "90000"}),
+    line({id: uuid(903), units: 8, total: "96000", match: {new: {id: uuid(2), name: "Silikon saklama kabı", sku: "SSK-750", barcode: "", variant: "750 ml"}}}),
+  ], balances);
+  assert.deepEqual(items.map(i => [i.productId, i.lines.length, i.units, i.total, i.revision, i.before, i.after]), [
+    [uuid(1), 2, 5, "150000", uuid(50), {units: 10, value: "600000", costState: "known", average: "60000"}, {units: 15, value: "750000", costState: "known", average: "50000"}],
+    [uuid(2), 1, 8, "96000", null, {units: 0, value: "0", costState: "known", average: null}, {units: 8, value: "96000", costState: "known", average: "12000"}],
+  ]);
+  // Bağlanan satır stok etkisi taşımaz.
+  const linked = purchasePreview([line({units: 5, total: "150000", link: uuid(70)})], balances);
+  assert.deepEqual([linked[0].linked, linked[0].after.units], [5, 10]);
+  // Maliyetsiz stoklu kartta ortalama bekler (mevcut defter kuralı).
+  const unknown = purchasePreview([line({units: 5, total: "150000"})], new Map([[uuid(1), {units: 4, value: null, costState: "unknown" as const, revision: uuid(51)}]]));
+  assert.deepEqual(unknown[0].after, {units: 9, value: null, costState: "unknown", average: null});
+});
+
+test("kontrol: eksik bilgi, tutar uyuşmazlığı, döviz, PDF ve işaretler onayı kapatır; bir satır atlanamaz", () => {
+  const base: Pick<PurchaseDraftInput, "supplierId" | "invoiceNo" | "invoiceDate" | "currency" | "stockTotal" | "review" | "lines"> = {
+    supplierId: uuid(3), invoiceNo: "A-1", invoiceDate: "2026-12-01", currency: "TRY", stockTotal: "246000", review: [],
+    lines: [line({units: 5, total: "150000"}), line({id: uuid(904), units: 8, total: "96000"})]};
+  assert.deepEqual(purchaseProblems(base, {hasFile: true}), []);
+  const texts = (p: Partial<typeof base>, hasFile = true) => purchaseProblems({...base, ...p}, {hasFile}).map(x => x.text);
+  assert.match(texts({}, false).join(), /PDF/);
+  assert.match(texts({stockTotal: "250000"}).join(), /uyuşmuyor/);
+  assert.match(texts({stockTotal: null}).join(), /toplam matrahını/);
+  assert.match(texts({currency: "EUR"}).join(), /TRY/);
+  assert.match(texts({supplierId: null, invoiceNo: " ", invoiceDate: null}).join(), /Satıcıyı.*Fatura numarasını.*Fatura tarihini/);
+  assert.match(texts({review: ["invoiceNo"]}).join(), /Fatura no kontrol gerekli/);
+  assert.match(texts({lines: [base.lines[0], line({id: uuid(905), match: null, units: null, total: null, review: ["unit"]})], stockTotal: "150000"}).join(),
+    /Gelen adedi.*Toplam matrahı.*Panel ürününü.*Koli/);
+  assert.match(texts({lines: []}).join(), /En az bir stok satırı/);
+});
+
+test("PDF okuma sonucu: tutar biçimleri, stok dışı kalemler, koli işareti ve belirsiz alanlar", () => {
+  assert.deepEqual(["1.500,00", "1500.00", "1,500.00", "1.500", "960", "12,5", "₺ 2.460,00", "abc", "1.2.3,456", null].map(moneyFromText),
+    ["150000", "150000", "150000", "150000", "96000", "1250", "246000", null, null, null]);
+  const f = (value: string | null, sure = true) => ({value, sure, page: 1});
+  const read: InvoiceRead = {supplierName: f("Örnek Tedarik"), supplierTaxNo: f("123 456 7890"), invoiceNo: f("A-1"), invoiceDate: f("2026-12-01"),
+    currency: f("TL"), stockNetTotal: f("2.460,00"), warnings: ["2. sayfa kısmen okunamıyor"], lines: [
+      {kind: "stock", name: "Kavanoz", code: "869", unit: "ADET", quantity: 5, netTotal: "1500.00", vatRate: 20, sure: true, page: 1, note: ""},
+      {kind: "stock", name: "Silikon kap", code: "", unit: "KOLİ", quantity: 1, netTotal: "960.00", vatRate: 20, sure: true, page: 2, note: ""},
+      {kind: "stock", name: "Bulanık", code: "", unit: "ADET", quantity: 2.5, netTotal: null, vatRate: null, sure: false, page: 2, note: ""},
+      {kind: "service", name: "Kargo", code: "", unit: "", quantity: 1, netTotal: "90.00", vatRate: 20, sure: true, page: 2, note: ""},
+      {kind: "subtotal", name: "Nakli yekün", code: "", unit: "", quantity: null, netTotal: "1500.00", vatRate: null, sure: true, page: 2, note: ""},
+      {kind: "discount", name: "İskonto", code: "", unit: "", quantity: null, netTotal: "10.00", vatRate: null, sure: true, page: 2, note: ""}]};
+  assert.equal(readSchema.safeParse(read).success, true);
+  const s = suggestionFromRead(read);
+  assert.deepEqual([s.supplierName, s.supplierTaxNo, s.invoiceNo, s.currency, s.stockTotal, s.review], ["Örnek Tedarik", "1234567890", "A-1", "TRY", "246000", []]);
+  assert.deepEqual(s.lines.map(l => [l.docName, l.units, l.total, l.review.sort()]), [
+    ["Kavanoz", 5, "150000", []], ["Silikon kap", 1, "96000", ["unit"]], ["Bulanık", null, null, ["total", "units"]]]);
+  assert.deepEqual(s.skipped.map(x => x.kind), ["service", "subtotal", "discount"]);
+  assert.deepEqual(s.pages.lines, [1, 2, 2]);
+  // Belirsiz kritik başlık alanları tahminle doldurulmaz, işaretlenir.
+  const unsure = suggestionFromRead({...read, invoiceNo: f(null, false), invoiceDate: f("01.12.2026"), currency: f("TRY", false), supplierName: f("X", false)});
+  assert.deepEqual(unsure.review.sort(), ["currency", "invoiceDate", "invoiceNo", "supplier"]);
+  assert.equal(unsure.invoiceDate, null);
+  assert.equal(readSchema.safeParse({...read, lines: [{...read.lines[0], kind: "yorum"}]}).success, false, "şemaya uymayan çıktı reddedilir");
+});
+
+test("komut şeması: platform yalnız internet alımında; satır tekrarı ve geçersiz tutar reddedilir", () => {
+  const draft = {id: uuid(10), revision: null, source: "online", platform: "trendyol", supplierId: null, invoiceNo: "", invoiceDate: null, purchaseDate: null,
+    deliveredDate: null, currency: "TRY", stockTotal: null, waybillNo: null, waybillDate: null, review: [], lines: []};
+  assert.equal(purchaseCommand.safeParse({action: "save-draft", draft}).success, true);
+  assert.equal(purchaseCommand.safeParse({action: "save-draft", draft: {...draft, platform: null}}).success, false);
+  assert.equal(purchaseCommand.safeParse({action: "save-draft", draft: {...draft, source: "offline"}}).success, false);
+  const l = {id: uuid(11), docName: "a", docCode: "", docUnit: "", units: 1, total: "1,5", match: null, link: null, review: []};
+  assert.equal(purchaseCommand.safeParse({action: "save-draft", draft: {...draft, lines: [l]}}).success, false, "kuruş metni");
+  assert.equal(purchaseCommand.safeParse({action: "save-draft", draft: {...draft, lines: [{...l, total: "150"}, {...l, total: "150"}]}}).success, false, "aynı satır kimliği");
+  assert.equal(purchaseCommand.safeParse({action: "save-supplier", id: uuid(12), name: "X", taxNo: "12"}).success, false, "vergi no 10-11 hane");
+});
+
+function realPdf(text: string): Uint8Array {
+  const stream = "BT /F1 18 Tf 72 770 Td (" + text + ") Tj ET";
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+  const xref = out.length;
+  out += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n" + offsets.map(n => String(n).padStart(10, "0") + " 00000 n \n").join("");
+  out += "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+  return Uint8Array.from(out, c => c.charCodeAt(0));
+}
+
+test("demo: aynı faturada mevcut ve yeni ürün tek onayla; tekrar onay ikinci giriş yazmaz; sonraki 2 adet satış 1.000 TL; geçmiş", async () => {
+  const start = Date.now();
+  const b = createDemoBackend(start, () => Date.now());
+  const p = b.client.purchases!;
+  const card = uuid(20), fresh = uuid(21), inv = uuid(22);
+  assert.equal((await b.client.direct.save({action: "add-product", id: card, sku: "CK-100", name: "Cam kavanoz 1 L", barcode: "", quantity: 10, price: 50000, totalCost: "600000"})).ok, true);
+  const supplier = (await p.save({action: "save-supplier", id: uuid(23), name: "Örnek Tedarik", taxNo: null})).body.supplier!;
+  const draft = {id: inv, revision: null, source: "offline", platform: null, supplierId: supplier.id, invoiceNo: "A-77", invoiceDate: "2026-12-01",
+    purchaseDate: "2026-12-01", deliveredDate: "2026-12-02", currency: "TRY", stockTotal: "246000", waybillNo: null, waybillDate: null, review: [],
+    lines: [{id: uuid(24), docName: "Büyük kapaklı cam kavanoz", docCode: "", docUnit: "ADET", units: 5, total: "150000", match: {product: card}, link: null, review: []},
+      {id: uuid(25), docName: "Silikon saklama kabı 750 ml", docCode: "", docUnit: "ADET", units: 8, total: "96000",
+        match: {new: {id: fresh, name: "Silikon saklama kabı 750 ml", sku: "SSK-750", barcode: "", variant: "750 ml"}}, link: null, review: []}]};
+  let r = await p.save({action: "save-draft", draft});
+  assert.equal(r.ok, true, JSON.stringify(r.body));
+  assert.equal((await b.client.direct.read()).body.panel!.products.find(x => x.id === card)!.quantity, 10, "taslak stoğu değiştirmez");
+  // Arama: ilk 20, tam SKU üstte
+  const found = (await p.search("ck-100", 0)).body.items!;
+  assert.deepEqual([found[0].sku, found[0].exact], ["CK-100", true]);
+  r = await p.upload(inv, "invoice", r.body.purchase!.revision, new File([realPdf("Fatura A-77") as BlobPart], "fatura.pdf", {type: "application/pdf"}));
+  assert.equal(r.ok, true, JSON.stringify(r.body));
+  assert.equal((await p.upload(inv, "invoice", r.body.purchase!.revision, new File([new Uint8Array([37, 80, 68, 70, 45])], "kesik.pdf"))).status, 400, "bozuk PDF");
+  assert.deepEqual([(await p.read(inv)).status, (await p.read(inv)).body.error], [503, demoReaderMessage], "demoda okuma yok, manuel yol");
+  const check = (await p.check(inv)).body.check!;
+  assert.deepEqual(check.problems, []);
+  assert.equal(check.nearby.length, 1, "kart açılışı elle giriş sayılır");
+  const post = {action: "post", id: inv, revision: r.body.purchase!.revision, stock: {[card]: check.items.find(i => i.productId === card)!.revision!}, acknowledge: true};
+  r = await p.save(post);
+  assert.deepEqual([r.ok, r.body.repeated], [true, false], JSON.stringify(r.body));
+  assert.equal((await p.save(post)).body.repeated, true, "çift tıklama");
+  const panel = (await b.client.direct.read()).body.panel!;
+  const ck = panel.products.find(x => x.id === card)!, ssk = panel.products.find(x => x.id === fresh)!;
+  assert.deepEqual([ck.quantity, ck.stock?.value, ck.unitCost, ssk.quantity, ssk.stock?.value, ssk.unitCost], [15, "750000", 50000, 8, "96000", 12000]);
+  const sold = await b.client.direct.save({action: "sell", id: uuid(26), source: {channel: "manual", account: directAccount}, currency: "TRY",
+    date: istanbulDate(Date.now()), lines: [{productId: card, units: 2, price: 60000, vatBp: 0}]});
+  const alloc = sold.body.panel!.stock!.allocations.find(a => a.ref === uuid(26))!;
+  assert.deepEqual([alloc.state, alloc.cost], ["final", "100000"]);
+  const history = (await p.history({product: card})).body.rows!;
+  assert.deepEqual(history.map(h => [h.supplierName, h.invoiceNo, h.docName, h.units, h.total]), [["Örnek Tedarik", "A-77", "Büyük kapaklı cam kavanoz", 5, "150000"]]);
+  assert.ok((await p.history({q: "silikon"})).body.rows!.length === 1);
+  // Mükerrer fatura
+  const dup = {...draft, id: uuid(27), invoiceNo: "a 77", lines: [{...draft.lines[0], id: uuid(28)}], stockTotal: "150000"};
+  r = await p.save({action: "save-draft", draft: dup});
+  r = await p.upload(uuid(27), "invoice", r.body.purchase!.revision, new File([realPdf("A 77") as BlobPart], "f.pdf"));
+  const dc = (await p.check(uuid(27))).body.check!;
+  assert.ok(dc.duplicate);
+  assert.equal((await p.save({action: "post", id: uuid(27), revision: r.body.purchase!.revision, stock: {[card]: dc.items[0].revision!}, acknowledge: true})).status, 409);
+  assert.equal((await b.client.direct.read()).body.panel!.products.find(x => x.id === card)!.quantity, 13, "mükerrer fatura stok eklemez");
+});

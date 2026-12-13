@@ -110,6 +110,8 @@ export const directProducts = sqliteTable("direct_products", {
   replacementAt:integer("replacement_at"),
   /** Tedarik süresi (#71): sipariş verildikten teslime gün (1–180); sipariş önerisi bununla hesaplanır. */
   leadDays:integer("lead_days"),
+  /** Varyant bilgisi (#114): renk, boy, hacim gibi; aynı adlı benzer kartları ayırt eder. Boş olabilir. */
+  variant:text("variant").notNull().default(""),
 }, t=>[
   primaryKey({columns:[t.owner,t.id]}),
   uniqueIndex("direct_products_sku").on(t.owner,t.sku),
@@ -418,6 +420,119 @@ export const dispatchJobs = sqliteTable("dispatch_jobs", {
  * anahtarları. Temizlik yalnız hiçbir `order_invoices.file_key` tarafından gösterilmeyen anahtarı siler.
  */
 export const invoiceFileCleanup = sqliteTable("invoice_file_cleanup", {
+  key:text("key").primaryKey(),
+  owner:text("owner").notNull(),
+  reason:text("reason",{enum:["pending","replaced"]}).notNull(),
+  createdAt:integer("created_at").notNull(),
+});
+
+/**
+ * Satın alma (#114): tedarikçi/satıcı. Ad zorunlu, vergi numarası isteğe bağlı. `name_key` Türkçe küçük harfe
+ * normalize edilmiş addır; aynı sahipte aynı adlı ikinci satıcı açılmaz.
+ */
+export const suppliers = sqliteTable("suppliers", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  name:text("name").notNull(),
+  nameKey:text("name_key").notNull(),
+  taxNo:text("tax_no"),
+  createdAt:integer("created_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("suppliers_name").on(t.owner,t.nameKey),
+]);
+
+/**
+ * Satın alma faturası (#114). `draft` taslağın stok etkisi yoktur; `posted` stoğa dahil edilmiştir ve tutarları doğrudan
+ * değişmez. Aynı satıcının aynı normalize fatura numarası (`invoice_key`) ve aynı haricî belge kimliği yalnız bir kez stoğa
+ * dahil edilebilir (kısmi benzersiz dizinler). Fatura ve irsaliye PDF'leri özel R2'dedir (`purchases/…`); `*_sha` belgenin
+ * SHA-256 özetidir, okuma sonucu (`read_json`) yalnız aynı özetteki belge için geçerlidir.
+ */
+export const purchaseInvoices = sqliteTable("purchase_invoices", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  revision:text("revision").notNull(),
+  status:text("status",{enum:["draft","posted"]}).notNull(),
+  source:text("source",{enum:["online","offline"]}).notNull(),
+  platform:text("platform"),
+  supplierId:text("supplier_id"),
+  invoiceNo:text("invoice_no").notNull().default(""),
+  invoiceKey:text("invoice_key").notNull().default(""),
+  invoiceDate:text("invoice_date"),
+  purchaseDate:text("purchase_date"),
+  deliveredDate:text("delivered_date"),
+  currency:text("currency").notNull().default("TRY"),
+  /** Faturadaki stok ürünlerinin KDV hariç toplam matrahı (kuruş metni); satır toplamıyla karşılaştırılır. */
+  stockTotal:text("stock_total"),
+  waybillNo:text("waybill_no"),
+  waybillDate:text("waybill_date"),
+  fileKey:text("file_key"),
+  fileName:text("file_name"),
+  fileSize:integer("file_size"),
+  fileSha:text("file_sha"),
+  waybillKey:text("waybill_key"),
+  waybillName:text("waybill_name"),
+  waybillSize:integer("waybill_size"),
+  /** İleride otomatik aktarım: kaynak (örn. pazaryeri) ve o kaynaktaki belge/sipariş kimliği. */
+  externalSource:text("external_source"),
+  externalRef:text("external_ref"),
+  /** Taslağın açık kontrol işaretleri (JSON dizi): okuma veya kurallardan gelen, kullanıcı doğrulayınca kalkan başlık işaretleri. */
+  review:text("review").notNull().default("[]"),
+  readJson:text("read_json"),
+  readSha:text("read_sha"),
+  readAt:integer("read_at"),
+  /** Taslak ile okunan PDF arasındaki farkları kullanıcının doğruladığı parmak izi (PDF özeti + farklar); farklar değişince geçersiz. */
+  readAck:text("read_ack"),
+  createdAt:integer("created_at").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+  postedAt:integer("posted_at"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("purchase_invoices_posted").on(t.owner,t.supplierId,t.invoiceKey).where(sql`status = 'posted'`),
+  uniqueIndex("purchase_invoices_external").on(t.owner,t.externalSource,t.externalRef).where(sql`external_ref IS NOT NULL`),
+  index("purchase_invoices_status").on(t.owner,t.status,t.updatedAt),
+]);
+
+/**
+ * Fatura satırı (#114). Faturadaki ad/kod/birim saklanır. Eşleşme: `product_id` (mevcut kart) veya `new_product` (JSON;
+ * kart stok onayında açılır). `link_movement`: aynı ürün/adet/tutardaki önceki elle stok girişine bağlama (ikinci giriş
+ * yazılmaz). Onayda `movement_id` stok hareketini gösterir; bir hareket yalnız bir satıra bağlanır.
+ */
+export const purchaseLines = sqliteTable("purchase_lines", {
+  owner:text("owner").notNull(),
+  invoiceId:text("invoice_id").notNull(),
+  id:text("id").notNull(),
+  position:integer("position").notNull(),
+  docName:text("doc_name").notNull(),
+  docCode:text("doc_code").notNull().default(""),
+  docUnit:text("doc_unit").notNull().default(""),
+  units:integer("units"),
+  total:text("total_minor"),
+  productId:text("product_id"),
+  newProduct:text("new_product"),
+  linkMovement:text("link_movement"),
+  movementId:text("movement_id"),
+  review:text("review").notNull().default("[]"),
+  externalRef:text("external_ref"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.invoiceId,t.id]}),
+  uniqueIndex("purchase_lines_movement").on(t.owner,t.movementId).where(sql`movement_id IS NOT NULL`),
+  index("purchase_lines_product").on(t.owner,t.productId),
+]);
+
+/** Tedarikçi ürün eşleşmesi (#114): stoğa dahil edilen satırın faturadaki kodu/adı → panel ürünü. Okuma önerisinde öncelikli. */
+export const supplierProductMatches = sqliteTable("supplier_product_matches", {
+  owner:text("owner").notNull(),
+  supplierId:text("supplier_id").notNull(),
+  docKey:text("doc_key").notNull(),
+  productId:text("product_id").notNull(),
+  confirmedAt:integer("confirmed_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.supplierId,t.docKey]}),
+]);
+
+/** Temizlenecek satın alma belgeleri (#114): yarım kalan veya yerine yenisi geçen R2 anahtarları (#104 ile aynı kural). */
+export const purchaseFileCleanup = sqliteTable("purchase_file_cleanup", {
   key:text("key").primaryKey(),
   owner:text("owner").notNull(),
   reason:text("reason",{enum:["pending","replaced"]}).notNull(),

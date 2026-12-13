@@ -7,6 +7,7 @@ import { expenseCategoryIds, monthPattern } from "./expenses";
 import { maxPayoutDays } from "./payout";
 import { channelIds, salesChannelIds, startOfDay } from "./model";
 import { maxLowerBp, maxMoney, maxUnits, maxUpperBp } from "./profit";
+import { headerFlags, lineFlags, maxPurchaseLines, purchasePlatforms, purchaseSources } from "./purchase";
 
 // ── Mağaza bağlantıları (`/api/channels`) ─────────────────────────────────────────────────────────────────────
 export const channelCommand = z.object({action:z.enum(["connect","sync","disconnect"]),channel:z.enum(channelIds),values:z.unknown().optional(),
@@ -151,3 +152,30 @@ export const fulfillmentCommand=z.discriminatedUnion("action",[
 export const fulfillmentFileQuery=z.object({...fulfillmentTarget,revision:z.union([uuid,z.literal("")]),name:z.string().max(255).optional()})
   .refine(c=>(c.channel==="manual")===(c.account===""));
 export const fulfillmentFileTarget=z.object(fulfillmentTarget).refine(c=>(c.channel==="manual")===(c.account===""));
+
+// ── Satın alma (`/api/purchases`, #114) ───────────────────────────────────────────────────────────────────────
+const isoDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(d=>!Number.isNaN(Date.parse(d+"T00:00:00Z")));
+const docText=(max:number)=>z.string().trim().max(max).refine(noControls);
+const purchaseNewProduct=z.object({id:uuid,name:z.string().trim().min(1).max(180).refine(noControls),sku:z.string().trim().min(1).max(150).refine(noControls),
+  barcode:z.string().trim().max(100).refine(noControls),variant:z.string().trim().max(120).refine(noControls)}).strict();
+const purchaseLine=z.object({id:uuid,docName:docText(300),docCode:docText(100),docUnit:docText(40),
+  units:z.number().int().min(1).max(maxDirectStock).nullable(),total:stockMoney.nullable(),
+  match:z.union([z.object({product:uuid}).strict(),z.object({new:purchaseNewProduct}).strict(),z.null()]),
+  link:uuid.nullable(),review:z.array(z.enum(lineFlags)).max(lineFlags.length)}).strict();
+export const purchaseDraft=z.object({id:uuid,revision:uuid.nullable(),source:z.enum(purchaseSources),platform:z.enum(purchasePlatforms).nullable(),
+  supplierId:uuid.nullable(),invoiceNo:docText(60),invoiceDate:isoDate.nullable(),purchaseDate:isoDate.nullable(),deliveredDate:isoDate.nullable(),
+  currency:z.string().regex(/^[A-Z]{3}$/),stockTotal:stockMoney.nullable(),waybillNo:docText(60).nullable(),waybillDate:isoDate.nullable(),
+  review:z.array(z.enum(headerFlags)).max(headerFlags.length),
+  lines:z.array(purchaseLine).max(maxPurchaseLines).refine(lines=>new Set(lines.map(l=>l.id)).size===lines.length)}).strict()
+  .refine(p=>(p.source==="online")===(p.platform!==null),{message:"İnternet alımında platform seçilir; dışarıdan alımda platform yoktur."});
+export const purchaseCommand=z.discriminatedUnion("action",[
+  z.object({action:z.literal("save-draft"),draft:purchaseDraft}).strict(),
+  z.object({action:z.literal("save-supplier"),id:uuid,name:z.string().trim().min(1).max(160).refine(noControls),
+    taxNo:z.string().trim().regex(/^\d{10,11}$/).nullable()}).strict(),
+  z.object({action:z.literal("delete-draft"),id:uuid,revision:uuid}).strict(),
+  // Stoğa dahil et: fatura revizyonu, önizlenen bakiye revizyonları (ürün → revizyon) ve olası ikinci stok etkisinin bilinçli onayı.
+  z.object({action:z.literal("post"),id:uuid,revision:uuid,stock:z.record(uuid,uuid),acknowledge:z.boolean()}).strict(),
+  // PDF ile taslak farklarını doğrula (#114 inceleme): gösterilen farkların parmak izi; farklar veya PDF değişince geçersiz.
+  z.object({action:z.literal("accept-read"),id:uuid,revision:uuid,fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict(),
+]);
+export const purchaseFileQuery=z.object({id:uuid,kind:z.enum(["invoice","waybill"]),revision:uuid,name:z.string().max(255).optional()}).strict();

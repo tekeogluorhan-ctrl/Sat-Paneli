@@ -151,6 +151,21 @@ const legacyUnitCost = (b: StockBalance) => {
   return average === null || average > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(average);
 };
 
+/**
+ * Stok dışı koşullu yazma (#114, satın alma taslağı): koşullar tutmazsa bütün batch geri alınır (`StockConflict`).
+ * Koşullar parametre sınırına göre bölünür; dönen değer yazma ifadelerinin sonuçlarıdır.
+ */
+export async function guardedBatch(conditions: SQL[], statements: Statement[]) {
+  const pre = guards(conditions);
+  try {
+    const results = await getD1().batch([...pre, ...statements, statement(sql`DELETE FROM stock_write_guard`)]);
+    return results.slice(pre.length, pre.length + statements.length);
+  } catch (e) {
+    if (/stock_write_guard_ok|CHECK constraint/i.test(String((e as Error)?.message ?? e))) throw new StockConflict();
+    throw e;
+  }
+}
+
 export type CommitOptions = {
   /** Ek koşullar (hepsi doğru olmalı), örn. mağaza aktarım revizyonu. */
   conditions?: SQL[];

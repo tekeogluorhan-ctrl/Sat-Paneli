@@ -53,6 +53,8 @@ export type SimulationReply = {revision: string; units: number; resolvable: bool
 export type StockLinks = {
   summary: StockSummary | undefined; products: DirectProduct[]; client: StockClient | null;
   openMovements: (productId: string) => void; openOrder?: (channel: string, account: string, ref: string) => void;
+  /** Satın alma (#114): ürünün alış geçmişi ve stok hareketinden faturaya. */
+  openPurchases?: (productId: string) => void; openInvoice?: (invoiceId: string) => void;
 };
 export const StockLinksContext = createContext<StockLinks | null>(null);
 export const useStockLinks = () => useContext(StockLinksContext);
@@ -164,12 +166,13 @@ export function RevalueDialog({product, close, save}: {product: DirectProduct; c
 
 const kindLabel: Record<string, string> = {opening: "Açılış", receipt: "Alım", sale: "Satış çıkışı", count: "Sayım farkı", return: "Fiziki dönüş",
   loss: "Stok kaybı", revalue: "Değer mutabakatı", "cost-fix": "Maliyet düzeltmesi"};
+const safeNote = (note: string): {invoiceNo?: string} => { try { const v = JSON.parse(note); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
 const sourceLabel = (m: StockMovement) => {
   if (m.sourceType === "direct-sale" || m.sourceType === "cancel") return "Doğrudan satış " + (m.sourceRef ? "DS-" + m.sourceRef.replaceAll("-", "").slice(0, 12).toUpperCase() : "");
   if (m.sourceType === "shop-order" || m.sourceType === "stock-return")
     return (salesNames[m.sourceChannel as SalesChannel] ?? m.sourceChannel) + " · " + (m.sourceAccount ?? "") + " · " + (m.sourceRef ?? "");
   return ({migration: "Eski kayıttan açılış", form: "Panel", excel: "Excel", reconcile: "Mutabakat", review: "Kronolojik düzeltme",
-    "legacy-sync": "Eski sürüm yazımı (deftere aktarıldı)"} as Record<string, string>)[m.sourceType] ?? m.sourceType;
+    "legacy-sync": "Eski sürüm yazımı (deftere aktarıldı)", purchase: "Satın alma faturası" + (m.note ? (n => n.invoiceNo ? " " + n.invoiceNo : "")(safeNote(m.note)) : "")} as Record<string, string>)[m.sourceType] ?? m.sourceType;
 };
 
 /** Kartın stok hareketleri (yeniden eskiye, sayfalı); satış satırından siparişe gidilir. */
@@ -212,6 +215,8 @@ export function MovementsDialog({product, close}: {product: DirectProduct; close
         <small>Sonra {countText(m.unitsAfter)} adet · {m.stateAfter === "known" ? kurusText(m.valueAfter) : "değer bekliyor"}</small>
         {(m.sourceType === "shop-order" || m.sourceType === "direct-sale") && links?.openOrder && m.sourceRef &&
           <button className="text-btn" type="button" onClick={() => links.openOrder!(m.sourceType === "direct-sale" ? "manual" : m.sourceChannel ?? "", m.sourceAccount ?? "", m.sourceRef!)}>Siparişi aç</button>}
+        {m.sourceType === "purchase" && m.sourceRef && links?.openInvoice &&
+          <button className="text-btn" type="button" onClick={() => links.openInvoice!(m.sourceRef!)}>Faturayı aç</button>}
       </div></li>)}</ol>
     {state === "loading" && <p className="dialog-help" role="status">Hareketler yükleniyor…</p>}
     {state === "error" && <p className="inline-error" role="alert">Hareketler yüklenemedi. <button className="text-btn" type="button" onClick={() => void load(null)}>Tekrar dene</button></p>}

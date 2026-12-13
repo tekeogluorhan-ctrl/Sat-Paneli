@@ -13,7 +13,7 @@ import { Dialog } from "./panel-ui";
 import { SupplyDialog, type SaveSupply } from "./supply-dialog";
 import { StockImportDialog, type ImportStock } from "./stock-import";
 import { Pagination, SearchBox } from "./records";
-import { MovementsDialog, parseKurus, ResolveDialog, RevalueDialog, StockFigures, StockReceiptDialog } from "./stock-ledger-ui";
+import { MovementsDialog, parseKurus, ResolveDialog, RevalueDialog, StockFigures, StockReceiptDialog, useStockLinks } from "./stock-ledger-ui";
 
 type Save = (command:DirectCommand)=>Promise<Order|undefined>;
 type Draft = {key:number; productId:string; units:string; price:string; vat:string};
@@ -197,6 +197,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
   /** Excel'den stok yükleme (#100): onaylanan planın bir parçasını yazar. */
   importStock:ImportStock}) {
   const [importing,setImporting]=useState(false);
+  const links=useStockLinks();
   const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
   const [stockDialog,setStockDialog]=useState<{product:DirectProduct;kind:"receipt"|"revalue"|"movements"|"resolve"}|null>(null);
   const [replacing,setReplacing]=useState<DirectProduct|null>(null);
@@ -239,6 +240,8 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
               onClick={()=>setEditing({product,counting:true})}>Sayım gir</button>
             <button className="text-btn" type="button" aria-label={product.name+" için stok hareketlerini göster"}
               onClick={()=>setStockDialog({product,kind:"movements"})}>Stok hareketleri</button>
+            {links?.openPurchases&&<button className="text-btn" type="button" aria-label={product.name+" için alış geçmişini göster"}
+              onClick={()=>links.openPurchases!(product.id)}>Alış geçmişi</button>}
             {product.quantity>0&&product.stock?.costState!=="review"&&<button className="text-btn" type="button" aria-label={product.name+" için değer mutabakatı"}
               onClick={()=>setStockDialog({product,kind:"revalue"})}>Değer mutabakatı</button>}
             <button className="text-btn" type="button" aria-label={product.name+" için kronolojik maliyet düzeltmesi"}

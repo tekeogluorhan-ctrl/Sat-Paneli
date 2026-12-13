@@ -21,6 +21,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { textInvoicePdf } from "./pdf-fixtures.mjs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -201,6 +202,7 @@ try { ({chromium} = require("playwright")); } catch { console.error("Playwright 
 const browser = await chromium.launch();
 // Dokuz sekme (#48): üretimdeki menü sırası ve sayfa başlıkları.
 const tabs = [["ozet", "Genel bakış", "Satış özeti"], ["siparisler", "Siparişler", "Siparişler"], ["dogrudan-satis", "Doğrudan satış", "Doğrudan satış"],
+  ["satin-alma", "Satın alma", "Satın alma"],
   ["urunler", "Ürünler ve stok", "Ürünler ve stok"], ["karlilik", "Fiyat ve maliyet planı", "Fiyat ve maliyet planı"], ["piyasa", "Piyasa Analizi", "Piyasa Analizi"],
   ["yonetim", "Yönetim raporu", "Yönetim raporu"], ["komisyonlar", "Komisyon oranları", "Komisyon oranları"], ["kanallar", "Bağlantılar", "Mağaza bağlantıları"]];
 const heading = Object.fromEntries(tabs.map(([id, , h1]) => [id, h1]));
@@ -223,7 +225,7 @@ async function run(label, options) {
   const nav = page.locator("nav[aria-label='Ana menü'] a");
   // #89: 640 px altında yan menü gizlidir; gezinme alt çubuktan (Özet · Siparişler · Ürünler · Rapor · Diğer) yapılır.
   const phoneNav = page.getByRole("navigation", {name: "Telefon menüsü"});
-  const phoneMoreIds = ["dogrudan-satis", "karlilik", "piyasa", "komisyonlar", "kanallar"];
+  const phoneMoreIds = ["dogrudan-satis", "satin-alma", "karlilik", "piyasa", "komisyonlar", "kanallar"];
   const open = async (id) => {
     if (await nav.first().isVisible()) await nav.and(page.locator(`[href='#${id}']`)).click();
     else {
@@ -259,8 +261,8 @@ async function run(label, options) {
     log(box && Math.abs(box.y + box.height - page.viewportSize().height) <= 1 && box.width >= 359, tag + "#89 alt çubuk ekranın altına sabit " + JSON.stringify(box));
     await phoneNav.getByRole("button", {name: "Diğer"}).click();
     const moreLabels = (await more.locator("a").allTextContents()).map(squash);
-    log(await more.isVisible() && JSON.stringify(moreLabels) === JSON.stringify(["Doğrudan satış", "Fiyat ve maliyet planı", "Piyasa Analizi", "Komisyon oranları", "Bağlantılar"]),
-      tag + "#89 Diğer menüsü kalan beş sekme " + JSON.stringify(moreLabels));
+    log(await more.isVisible() && JSON.stringify(moreLabels) === JSON.stringify(["Doğrudan satış", "Satın alma", "Fiyat ve maliyet planı", "Piyasa Analizi", "Komisyon oranları", "Bağlantılar"]),
+      tag + "#89 Diğer menüsü kalan altı sekme " + JSON.stringify(moreLabels));
     await page.keyboard.press("Escape");
     log(!(await more.isVisible()) && await phoneNav.getByRole("button", {name: "Diğer"}).getAttribute("aria-expanded") === "false", tag + "#89 Escape Diğer menüsünü kapatır");
     await phoneNav.getByRole("link", {name: "Rapor"}).click();
@@ -1837,6 +1839,90 @@ async function run(label, options) {
   await page.keyboard.press("Escape");
   log(await overflow() <= 0, tag + "#112 taşma yok");
   log(errors.length === 0, tag + "#112 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // #114 Satın alma: satıcı, klavyeyle ürün arama, yeni ürün, PDF, kontrol, tek onay, Faturalar ve ürün kartından alış geçmişi.
+  await open("satin-alma");
+  const pp = page.locator(".purchase-panel");
+  await pp.first().waitFor();
+  log(await page.getByRole("tab", {name: "Yeni satın alma"}).getAttribute("aria-selected") === "true" && /taslak · stok değişmez/i.test(await text(pp.locator(".status-tag"))),
+    tag + "#114 Yeni satın alma açılır; taslak stok değiştirmez");
+  log(await page.locator(".main-cta").count() === 0 && await page.locator(".purchase-panel .btn.primary").count() === 1, tag + "#114 görünümde tek ana düğme");
+  await pp.getByRole("button", {name: "Yeni satıcı"}).click();
+  await pp.getByRole("textbox", {name: "Satıcı adı"}).fill("Örnek Tedarik");
+  await pp.getByRole("button", {name: "Satıcıyı ekle"}).click();
+  await page.waitForFunction(() => document.querySelector("#purchase-supplier")?.selectedOptions[0]?.textContent === "Örnek Tedarik");
+  await pp.getByRole("textbox", {name: /^Fatura no/}).fill("A-114");
+  await pp.getByLabel(/^Fatura tarihi/).fill("2026-12-01");
+  await pp.getByRole("textbox", {name: /Faturadaki stok ürünleri matrahı/}).fill("2.460,00");
+  await pp.getByRole("button", {name: "Satır ekle"}).click();
+  const line1 = pp.locator(".purchase-line").nth(0);
+  await line1.getByRole("textbox", {name: "Faturadaki ürün adı"}).fill("Servis tahtası (faturadaki ad)");
+  const search1 = line1.getByRole("combobox");
+  await search1.fill("mt-306");
+  await line1.getByRole("option").first().waitFor();
+  const first114 = await text(line1.getByRole("option").first());
+  await search1.press("ArrowDown");
+  log(await search1.getAttribute("aria-activedescendant") !== null, tag + "#114 arama sonuçlarında ok tuşuyla gezinme");
+  await search1.press("Enter");
+  await line1.locator(".picked").waitFor();
+  log(/MT-306/.test(first114) && /Tam eşleşme/.test(first114) && /MT-306/.test(await text(line1.locator(".picked"))), tag + "#114 tam SKU üstte; Enter ile seçildi " + first114);
+  await line1.getByRole("textbox", {name: "Gelen adet"}).fill("5");
+  await line1.getByRole("textbox", {name: /Toplam matrah/}).fill("1.500,00");
+  log(squash(await line1.locator(".line-unit b").textContent()) === "₺300,00", tag + "#114 birim alış = toplam ÷ adet");
+  await pp.getByRole("button", {name: "Satır ekle"}).click();
+  const line2 = pp.locator(".purchase-line").nth(1);
+  await line2.getByRole("textbox", {name: "Faturadaki ürün adı"}).fill("Silikon saklama kabı 750 ml");
+  await line2.getByRole("combobox").fill("silikon");
+  await line2.getByText("Eşleşen ürün yok.").waitFor();
+  await line2.getByRole("button", {name: "Yeni ürün"}).click();
+  log(await line2.getByRole("textbox", {name: "Ürün adı", exact: true}).inputValue() === "Silikon saklama kabı 750 ml", tag + "#114 + Yeni ürün: faturadaki ad forma taşınır");
+  await line2.getByRole("textbox", {name: "SKU", exact: true}).fill("SSK-750");
+  await line2.getByRole("textbox", {name: /Varyant/}).fill("750 ml");
+  await line2.getByRole("button", {name: "Satıra ekle"}).click();
+  await line2.getByRole("textbox", {name: "Gelen adet"}).fill("8");
+  await line2.getByRole("textbox", {name: /Toplam matrah/}).fill("960,00");
+  log(/Yeni ürün, onayda açılır/.test(await text(line2.locator(".picked"))), tag + "#114 yeni ürün kartı onaya kadar açılmaz");
+  await pp.locator(".doc-slot input[type=file]").first().setInputFiles({name: "fatura-a114.pdf", mimeType: "application/pdf", buffer: textInvoicePdf([["Fatura A-114"]])});
+  await pp.getByText("fatura-a114.pdf").waitFor();
+  await pp.getByText(/Örnek çalışma alanında PDF okuma yok/).waitFor();
+  log(true, tag + "#114 PDF yüklendi; demoda okuma kapalı, manuel taslak yolu çalışır");
+  await pp.getByRole("button", {name: "Kontrol et"}).click();
+  await pp.locator(".purchase-check").waitFor();
+  const checkRows = await pp.locator(".purchase-preview tbody tr").all();
+  const cells = async row => (await row.locator("td").allTextContents()).map(squash);
+  const mt = await cells(checkRows[0]), ssk = await cells(checkRows[1]);
+  const kurus = t => Math.round(Number(t.replace(/[₺.]/g, "").replace(",", ".")) * 100);
+  log(/MT-306/.test(mt[0]) && Number(mt[6]) === Number(mt[3]) + 5 && kurus(mt[7]) === kurus(mt[4]) + 150000,
+    tag + "#114 kontrol: mevcut ürün işlem öncesi/sonrası adet ve değer " + JSON.stringify(mt));
+  log(/SSK-750 · yeni ürün/.test(ssk[0]) && ssk[6] === "8" && ssk[7] === "₺960,00" && ssk[8] === "₺120,00", tag + "#114 kontrol: yeni ürün 8 adet / ₺960,00 / ₺120,00 " + JSON.stringify(ssk));
+  log(await line1.getByRole("textbox", {name: /Toplam matrah/}).inputValue() === "1.500,00" && squash(await line1.locator(".line-unit b").textContent()) === "₺300,00",
+    tag + "#114 kayıttan sonra tutar alanı geri okunabilir biçimde; birim alış korunur");
+  await page.screenshot({path: path.join(shotDir, label + "-satin-alma-kontrol.png"), fullPage: true});
+  await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
+  await pp.getByText("Fatura stoğa dahil edildi.", {exact: false}).waitFor();
+  log(/İşlendi/.test(await text(pp.locator(".status-tag"))) && await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 0, tag + "#114 tek onayla stoğa dahil edildi; işlenmiş faturada onay yok");
+  await page.getByRole("tab", {name: "Faturalar"}).click();
+  const invRow = page.locator(".purchase-table tbody tr").filter({hasText: "A-114"});
+  await invRow.waitFor();
+  log(/Örnek Tedarik/.test(await text(invRow)) && /İşlendi/.test(await text(invRow)), tag + "#114 Faturalar listesinde işlendi");
+  await page.screenshot({path: path.join(shotDir, label + "-satin-alma-faturalar.png"), fullPage: true});
+  await open("urunler");
+  await page.getByRole("textbox", {name: "Fiziki envanterde ara"}).fill("SSK-750");
+  const sskLine = page.locator(".direct-stock-list > li").filter({hasText: "SSK-750"});
+  await sskLine.waitFor();
+  log(squash(await sskLine.locator(".direct-stock-actions b").textContent()) === "8 adet", tag + "#114 yeni ürün kartı onayla açıldı: 8 adet");
+  await sskLine.locator(".direct-more summary").click();
+  await sskLine.getByRole("button", {name: /alış geçmişini göster/}).click();
+  await page.getByRole("heading", {name: /Alış geçmişi · Silikon saklama kabı 750 ml/}).waitFor();
+  const histRow = page.locator(".history-table tbody tr").filter({hasText: "A-114"}).first();
+  await histRow.waitFor();
+  const hist = await cells(histRow);
+  log(/Örnek Tedarik/.test(hist[1]) && /A-114/.test(hist[1]) && hist[3] === "8" && hist[4] === "₺120,00" && hist[5] === "₺960,00",
+    tag + "#114 ürün kartından alış geçmişi: satıcı, fatura, adet, birim ve toplam " + JSON.stringify(hist));
+  log(await page.locator(".history-summary").count() === 1 && /Son alış fiyatı\s*₺120,00/.test(await text(".history-summary")), tag + "#114 son alış fiyatı ve güncel ortalama ayrı");
+  await page.screenshot({path: path.join(shotDir, label + "-alis-gecmisi.png"), fullPage: true});
+  log(await overflow() <= 0, tag + "#114 taşma yok " + await overflow());
+  log(errors.length === 0, tag + "#114 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];

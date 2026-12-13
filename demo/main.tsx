@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import "../app/globals.css";
 import "../app/inventory.css";
 import "../app/direct-sales.css";
+import "../app/purchases.css";
 import "../app/order-detail.css";
 import "../app/market-analysis.css";
 import "../app/profit/profit.css";

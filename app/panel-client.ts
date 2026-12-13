@@ -16,6 +16,7 @@ import type { Channel, Connected, Credentials, Order } from "@/lib/commerce/mode
 import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import type { DispatchJob, FulfillmentCommand, FulfillmentData, FulfillmentTarget } from "@/lib/commerce/fulfillment";
 import type { OrderProfitReport } from "@/lib/commerce/order-profit";
+import type { HistoryRow, Purchase, PurchaseCheck, PurchaseSummary, ReadReply, SearchItem, Supplier } from "@/lib/commerce/purchase";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
@@ -62,6 +63,28 @@ export type FulfillmentClient = {
   fileUrl: (target: FulfillmentTarget) => string | null;
 };
 
+/** Satın alma (#114): her yanıt ilgili güncel kaydı taşır. `check`: 409/422'de güncel kontrol. */
+export type PurchaseReply = {purchase?: Purchase; suppliers?: Supplier[]; supplier?: Supplier; invoices?: PurchaseSummary[]; check?: PurchaseCheck;
+  repeated?: boolean; deleted?: string; items?: SearchItem[]; next?: number | null; rows?: HistoryRow[]; read?: ReadReply; error?: string};
+export type PurchaseDocKind = "invoice" | "waybill";
+/**
+ * Satın alma istemcisi (#114). Üretim: oturuma bağlı `/api/purchases` (D1 + özel R2 + PDF okuma). Statik demo: bellek içi
+ * geçici kayıtlar, ağ isteği ve PDF okuma yoktur. `fileUrl`: belgeyi açacak adres (üretimde her açılışta sahiplik denetlenir).
+ */
+export type PurchaseClient = {
+  persistent: boolean;
+  list: (query: Record<string, string>, signal?: AbortSignal) => Promise<Reply<PurchaseReply>>;
+  get: (id: string) => Promise<Reply<PurchaseReply>>;
+  check: (id: string) => Promise<Reply<PurchaseReply>>;
+  save: (command: unknown) => Promise<Reply<PurchaseReply>>;
+  /** Ürün arama yardımı: sunucuda yalnız sahibin fiziki kartları, ilk 20 ve devamı. */
+  search: (q: string, offset: number, signal?: AbortSignal) => Promise<Reply<PurchaseReply>>;
+  history: (query: Record<string, string>, signal?: AbortSignal) => Promise<Reply<PurchaseReply>>;
+  upload: (id: string, kind: PurchaseDocKind, revision: string, file: File) => Promise<Reply<PurchaseReply>>;
+  read: (id: string) => Promise<Reply<PurchaseReply>>;
+  fileUrl: (id: string, kind: PurchaseDocKind) => string | null;
+};
+
 export type PanelClient = {
   channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
   direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>;
@@ -82,6 +105,8 @@ export type PanelClient = {
   orderDetail?: (order: Pick<Order, "channel" | "account" | "id">, signal: AbortSignal) => Promise<Reply<{detail?: OrderDetailData; error?: string}>>;
   /** Sipariş faturası ve paket kargosu (#104). */
   fulfillment?: FulfillmentClient;
+  /** Satın alma (#114). */
+  purchases?: PurchaseClient;
   market: MarketClient;
   scenario: (signal: AbortSignal) => Promise<ScenarioData>;
   /**

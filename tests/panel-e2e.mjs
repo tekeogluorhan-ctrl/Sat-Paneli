@@ -11,19 +11,33 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Miniflare, Response } from "miniflare";
+import { textInvoicePdf } from "./pdf-fixtures.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { chromium } = createRequire(import.meta.url)("playwright");
 const server = path.join(root, "dist/server");
 const modules = (await readdir(server, {recursive: true})).filter(p => p.endsWith(".js") && p !== "index.js" && !p.startsWith("."));
 const outbound = [];
+// #114: PDF okuma için sahte model yanıtı (gerçek anahtar ve ağ yok); çağrılar ayrıca sayılır.
+const readerCalls = [];
+let readerReply = null;
 const mf = new Miniflare({
   modules: ["index.js", ...modules].map(file => ({type: "ESModule", path: path.join(server, file)})),
   modulesRoot: server, compatibilityDate: "2026-05-15", compatibilityFlags: ["nodejs_compat"],
   assets: {directory: path.join(root, "dist/client"), routerConfig: {has_user_worker: true}},
-  bindings: {PANEL_OWNER_EMAIL: "panel-owner@example.test", PANEL_OWNER_ACCOUNT_ID: "qa-owner", CHANNEL_VAULT_KEY: Buffer.alloc(32, 7).toString("base64")},
-  outboundService: async request => { outbound.push(request.method + " " + request.url); return new Response("blocked", {status: 502}); },
-  d1Databases: ["DB"], cf: false, port: 0,
+  bindings: {PANEL_OWNER_EMAIL: "panel-owner@example.test", PANEL_OWNER_ACCOUNT_ID: "qa-owner", CHANNEL_VAULT_KEY: Buffer.alloc(32, 7).toString("base64"),
+    ANTHROPIC_API_KEY: "test-reader-key"},
+  outboundService: async request => {
+    const u = new URL(request.url);
+    if (u.hostname === "api.anthropic.com" && u.pathname === "/v1/messages" && readerReply) {
+      const body = await request.json();
+      readerCalls.push(body.model);
+      return Response.json({id: "msg_test", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn", stop_details: null,
+        content: [{type: "text", text: JSON.stringify(readerReply)}], usage: {input_tokens: 1, output_tokens: 1}});
+    }
+    outbound.push(request.method + " " + request.url); return new Response("blocked", {status: 502});
+  },
+  d1Databases: ["DB"], r2Buckets: ["BUCKET"], cf: false, port: 0,
 });
 const results = [];
 const log = (ok, message) => { results.push(ok); console.log((ok ? "PASS " : "FAIL ") + message); };
@@ -78,6 +92,10 @@ try {
   // Başka oturumun fiyat değişikliği: fiyat ve revizyon birlikte değişir (set-price ile aynı etki).
   const setPrice = minor => db.prepare("UPDATE direct_products SET sale_minor=?, revision=? WHERE id=?").bind(minor, crypto.randomUUID(), cardId).run();
   const salePrice = async () => (await db.prepare("SELECT sale_minor AS p FROM direct_products WHERE id=?").bind(cardId).first()).p;
+  // #114: satın alma uçtan uca için mevcut fiziki kart (eski kayıttan açılış: 10 adet / 6.000 TL).
+  const ckId = crypto.randomUUID();
+  await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .bind("qa-owner", ckId, crypto.randomUUID(), "CK-100", "Cam kavanoz 1 L", "8680000000100", 10, now, 50000, 60000).run();
   const browser = await chromium.launch();
   for (const width of [1280, 360]) {
     const tag = `[${width}] `;
@@ -303,6 +321,110 @@ try {
     log(overflow98 <= 0, tag + "#98 Satış fiyatları yatay taşma yok (" + overflow98 + ")");
     log(errors.length === 0, tag + "konsol ve sayfa hatası yok " + JSON.stringify(errors.slice(0, 3)));
     await context.close();
+
+    // #114 PDF yükle → otomatik doldurulmuş taslak ve stok önizlemesi → tek stok onayı (sahte model yanıtı; ayrı bağlam, gerçek saat).
+    {
+      const ctx = await browser.newContext({viewport: {width, height: 900},
+        extraHTTPHeaders: {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage();
+      const errs = [];
+      pg.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
+      pg.on("pageerror", e => errs.push(String(e)));
+      const f = (value, sure = true, page = 1) => ({value, sure, page});
+      const invoiceRead = no => ({supplierName: f("Panel Tedarik A.Ş."), supplierTaxNo: f("1234567890"), invoiceNo: f(no), invoiceDate: f("2026-12-01"),
+        currency: f("TRY"), stockNetTotal: f("1800.00", true, 2), warnings: [], lines: [
+          {kind: "stock", name: "BÜYÜK KAPAKLI CAM KAVANOZ 1L", code: "8680000000100", unit: "ADET", quantity: 5, netTotal: "1500.00", vatRate: 20, sure: true, page: 1, note: ""},
+          {kind: "stock", name: "Bambu tahta", code: "8690000000132", unit: "ADET", quantity: 2, netTotal: "300.00", vatRate: 20, sure: true, page: 2, note: ""},
+          {kind: "service", name: "Kargo", code: "", unit: "", quantity: 1, netTotal: "90.00", vatRate: 20, sure: true, page: 2, note: ""}]});
+      const purchaseState = async no => db.prepare("SELECT i.status, (SELECT COUNT(*) FROM stock_movements m WHERE m.owner=i.owner AND m.source_type='purchase' AND m.source_ref=i.id) AS moves FROM purchase_invoices i WHERE i.owner='qa-owner' AND i.invoice_no=?").bind(no).first();
+      const ckUnits = async () => (await db.prepare("SELECT units FROM stock_balances WHERE owner='qa-owner' AND product_id=?").bind(ckId).first())?.units ?? 0;
+      const pdfFile = no => ({name: "fatura-" + no + ".pdf", mimeType: "application/pdf", buffer: textInvoicePdf([["Fatura " + no], ["Sayfa 2"]])});
+
+      // a) Boş taslak: okuma alanları doldurur, önizleme hazırlanır; tek "Onayla ve stoğa dahil et".
+      const no = "PE-" + width;
+      readerReply = invoiceRead(no);
+      await pg.goto(url.href + "#satin-alma");
+      const pp = pg.locator(".purchase-panel");
+      await pp.first().waitFor({timeout: 30_000});
+      const before = await ckUnits(), calls = readerCalls.length;
+      await pp.locator(".doc-slot input[type=file]").first().setInputFiles(pdfFile(no));
+      await pp.getByText("Fatura kontrolden geçti.", {exact: false}).waitFor({timeout: 30_000});
+      const picked = (await pp.locator(".picked").allTextContents()).map(squash);
+      log(await pp.getByRole("textbox", {name: /^Fatura no/}).inputValue() === no && await pp.locator("#purchase-supplier option:checked").textContent() === "Panel Tedarik A.Ş. · 1234567890"
+        && await pp.getByRole("textbox", {name: /Faturadaki stok ürünleri matrahı/}).inputValue() === "1.800,00" && readerCalls.length === calls + 1,
+        tag + "#114 PDF okununca boş taslak dolar (satıcı, fatura no, stok matrahı)");
+      log(/Cam kavanoz 1 L/.test(picked[0]) && /CK-100/.test(picked[0]) && /Faturadaki ad: BÜYÜK KAPAKLI CAM KAVANOZ 1L/.test(picked[0]) && /Bambu kesme tahtası MT-132/.test(picked[1]),
+        tag + "#114 eşleşen ürünün gerçek kart adı/SKU'su; faturadaki ad ayrıca " + JSON.stringify(picked));
+      const draftState = await purchaseState(no);
+      log(draftState.status === "draft" && draftState.moves === 0 && await ckUnits() === before && await pp.locator(".purchase-preview tbody tr").count() === 2,
+        tag + "#114 önizleme hazır; taslak ve okuma stok yazmaz " + JSON.stringify(draftState));
+      log(await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 1 && await pp.getByRole("button", {name: "Kontrol et"}).count() === 0
+        && await pp.locator(".btn.primary").count() === 1, tag + "#114 tek ana eylem: Onayla ve stoğa dahil et");
+      await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
+      await pp.getByText("Fatura stoğa dahil edildi.", {exact: false}).waitFor();
+      const postedState = await purchaseState(no);
+      log(postedState.status === "posted" && postedState.moves === 2 && await ckUnits() === before + 5, tag + "#114 tek onayla stoğa dahil edildi: 2 hareket, +5 adet " + JSON.stringify(postedState));
+
+      // b) Elle girilmiş fatura no korunur; okunan farklı değer işaretlenir, kullanıcı seçer.
+      const manual = "MANUEL-" + width, read2 = "PE2-" + width;
+      readerReply = invoiceRead(read2);
+      await pg.getByRole("tab", {name: "Faturalar"}).click();
+      await pg.getByRole("tab", {name: "Yeni satın alma"}).click();
+      const p2 = pg.locator(".purchase-panel");
+      await p2.getByRole("textbox", {name: /^Fatura no/}).fill(manual);
+      await p2.locator(".doc-slot input[type=file]").first().setInputFiles(pdfFile(read2));
+      const conflict = p2.locator(".read-conflicts li").filter({hasText: "Fatura no"});
+      await conflict.waitFor({timeout: 30_000});
+      log(await p2.getByRole("textbox", {name: /^Fatura no/}).inputValue() === manual && /PE2-/.test(squash(await conflict.textContent()))
+        && await p2.locator(".purchase-flag").filter({hasText: "Fatura no kontrol gerekli"}).count() === 1, tag + "#114 elle girilen fatura no sessizce değişmez; çakışma işaretli");
+      await conflict.getByRole("button", {name: "Okunanı kullan"}).click();
+      log(await p2.getByRole("textbox", {name: /^Fatura no/}).inputValue() === read2, tag + "#114 kullanıcı okunan değeri seçebilir");
+      // c) İnceleme 4903060975: elle 6 adet / 1.500 TL girilmiş taslak, PDF 5 adet / 1.500 TL → onay kapalı; yenilemede de kapalı;
+      //    "PDF'deki değeri uygula" ile fark kalkar ve tek onayla 5 adet girer.
+      const diffNo = "DIFF-" + width;
+      readerReply = {...invoiceRead(diffNo), stockNetTotal: f("1500.00"), lines: [invoiceRead(diffNo).lines[0]]};
+      await pg.getByRole("tab", {name: "Faturalar"}).click();
+      await pg.getByRole("tab", {name: "Yeni satın alma"}).click();
+      const p3 = pg.locator(".purchase-panel");
+      await p3.getByRole("button", {name: "Satır ekle"}).click();
+      const ln = p3.locator(".purchase-line").first();
+      await ln.getByRole("textbox", {name: "Faturadaki ürün adı"}).fill("Kavanoz (elle)");
+      await ln.getByRole("combobox").fill("CK-100");
+      await ln.getByRole("option").first().waitFor();
+      await ln.getByRole("combobox").press("ArrowDown");
+      await ln.getByRole("combobox").press("Enter");
+      await ln.locator(".picked").waitFor();
+      await ln.getByRole("textbox", {name: "Gelen adet"}).fill("6");
+      await ln.getByRole("textbox", {name: /Toplam matrah/}).fill("1.500,00");
+      const beforeDiff = await ckUnits();
+      await p3.locator(".doc-slot input[type=file]").first().setInputFiles(pdfFile(diffNo));
+      const diffs = p3.locator(".read-diffs");
+      await diffs.waitFor({timeout: 30_000});
+      const diffRow = squash(await diffs.locator("tbody tr").first().textContent());
+      log(/Satır 1 · Adet/.test(diffRow) && /Taslak6PDF5|6.*5/.test(diffRow.replace(/\s/g, "")) && await diffs.locator("tbody tr").count() === 1
+        && await p3.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 0 && await ln.getByRole("textbox", {name: "Gelen adet"}).inputValue() === "6",
+        tag + "#114 PDF 5 / taslak 6 adet (aynı toplam): fark satırda, elle değer korunur, onay kapalı " + diffRow);
+      // Sayfa yenilenir; fatura listeden açılır, kontrol farkı yine gösterir.
+      await pg.reload();
+      await pg.getByRole("tab", {name: "Faturalar"}).click();
+      await pg.locator(".purchase-table tbody tr").filter({hasText: diffNo}).getByRole("button").first().click();
+      const p4 = pg.locator(".purchase-panel");
+      await p4.getByRole("button", {name: "Kontrol et"}).click();
+      await p4.locator(".read-diffs").waitFor();
+      log(await p4.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 0, tag + "#114 sayfa yenilemede fark ve onay kilidi korunur");
+      await p4.locator(".read-diffs").getByRole("button", {name: "PDF'deki değeri uygula"}).first().click();
+      await p4.getByText("Fatura kontrolden geçti.", {exact: false}).waitFor({timeout: 30_000});
+      log(await p4.locator(".purchase-line").first().getByRole("textbox", {name: "Gelen adet"}).inputValue() === "5" && await p4.locator(".read-diffs").count() === 0,
+        tag + "#114 PDF değeri uygulandı: fark kalmadı");
+      await p4.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
+      await p4.getByText("Fatura stoğa dahil edildi.", {exact: false}).waitFor();
+      log(await ckUnits() === beforeDiff + 5 && (await purchaseState(diffNo)).moves === 1, tag + "#114 tek onayla PDF'deki 5 adet girdi");
+      const overflow114 = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      log(overflow114 <= 0, tag + "#114 yatay taşma yok (" + overflow114 + ")");
+      log(errs.length === 0, tag + "#114 konsol ve sayfa hatası yok " + JSON.stringify(errs.slice(0, 3)));
+      await ctx.close();
+    }
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));

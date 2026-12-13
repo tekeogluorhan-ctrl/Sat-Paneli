@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, ShoppingBag, Boxes, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
+import { LayoutGrid, ShoppingBag, Boxes, PackagePlus, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
 import { type Connected, type Order, type Product, type SalesChannel, countOrders, names, dateTime, since, storeKey } from "@/lib/commerce/model";
 import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
@@ -20,6 +20,7 @@ import { Inventory } from "./inventory";
 import type { ScenarioSource } from "./stock-scenario";
 import DirectSales, { PhysicalInventory } from "./direct-sales";
 import { MovementsDialog, StockChangedError, StockLinksContext, type StockLinks } from "./stock-ledger-ui";
+import Purchases, { type PurchaseTarget } from "./purchases";
 import { Channels, type ConnectionAction, type ConnectOptions } from "./channel-settings";
 import ManagementTab, { type ManagementTarget } from "./management/tab";
 import CommissionsTab from "./commissions/tab";
@@ -38,7 +39,7 @@ import type { PayoutTerm } from "@/lib/commerce/payout";
 
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
-  {id:"dogrudan-satis",label:"Doğrudan satış",icon:Banknote},
+  {id:"dogrudan-satis",label:"Doğrudan satış",icon:Banknote}, {id:"satin-alma",label:"Satın alma",icon:PackagePlus},
   {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Fiyat ve maliyet planı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
 ] as const;
 // Telefon alt menüsü (#89): 640 px altında yan menü yerine sabit alt çubuk. Aynı `nav` listesinden üretilir: dört ana sekme kısa adla,
@@ -49,6 +50,7 @@ const headings: Record<View,[string,string]> = {
   ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
   siparisler:["Siparişler","Tüm satış kanallarındaki siparişleri ve paket durumlarını inceleyin."],
   "dogrudan-satis":["Doğrudan satış","Elden teslim ettiğiniz ürünlerin satışını ve stok düşümünü kaydedin."],
+  "satin-alma":["Satın alma","Alış faturasını taslağa alın, kontrol edin ve tek onayla stoğa dahil edin."],
   urunler:["Ürünler ve stok","Mağazalarınızın ürünlerini, stoklarını ve satış fiyatlarını izleyin."],
   karlilik:["Fiyat ve maliyet planı","Planlanan satış fiyatı, birim maliyet ve analiz adediyle beklenen kârı hesaplayın. Gerçekleşen kâr Yönetim raporundadır."],
   piyasa:["Piyasa Analizi","Bir ürünü arayın; Türkiye’deki pazaryeri ve mağaza tekliflerini kargo dahil toplamla karşılaştırın."],
@@ -309,6 +311,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   }
   // Stok hareketi ↔ sipariş bağlantıları (#112): hareketler penceresi, siparişten karta ve karttan siparişe.
   const [movementsFor,setMovementsFor]=useState<string|null>(null);
+  const [purchaseTarget,setPurchaseTarget]=useState<PurchaseTarget>({tab:"yeni",nonce:0});
   const stockLinks=useMemo<StockLinks>(()=>({summary:direct.stock,products:direct.products,
     client:signedIn?{save:saveDirectPanel,
       movements:client.direct.movements?async(id,before)=>{const r=await client.direct.movements!(id,before);
@@ -316,6 +319,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       simulate:client.direct.simulate?async(id,opening)=>{const r=await client.direct.simulate!(id,opening);
         if(!r.ok||!r.body.exits)throw new Error(r.body.error??"Önizleme alınamadı.");return r.body;}:undefined}:null,
     openMovements:id=>setMovementsFor(id),
+    openPurchases:client.purchases&&signedIn?id=>{setMovementsFor(null);setPurchaseTarget(t=>({tab:"gecmis",product:id,nonce:t.nonce+1}));go("satin-alma","gecmis");}:undefined,
+    openInvoice:client.purchases&&signedIn?id=>{setMovementsFor(null);setPurchaseTarget(t=>({tab:"yeni",invoice:id,nonce:t.nonce+1}));go("satin-alma");}:undefined,
     openOrder:(channel,account,ref)=>{
       const found=data.orders.find(o=>channel==="manual"?o.channel==="manual"&&o.id===ref:o.channel===channel&&o.account===account&&o.number===ref);
       if(found){setMovementsFor(null);setDetail(found);}
@@ -342,7 +347,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
       <h1>{headings[page][0]}</h1><p>{headings[page][1]}</p></div>
       {(page==="siparisler"||page==="urunler")?<button className="btn primary main-cta" onClick={()=>go("dogrudan-satis")}><Plus size={17}/> Doğrudan satış</button>:
-        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&page!=="piyasa"&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
+        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&page!=="piyasa"&&page!=="satin-alma"&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
     {sandbox&&<p className="notice demo-notice" role="note"><FlaskConical size={17}/>{sandbox.notice}</p>}
     {initialProblem&&<div className="notice warning" role="alert"><CircleAlert size={18}/>{initialProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button></div>}
     {directProblem&&page!=="kanallar"&&page!=="komisyonlar"&&page!=="piyasa"&&<div className="notice warning" role="alert">
@@ -362,6 +367,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
+    {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>
+      :<section className="panel record-panel purchase-panel"><p className="empty">Satın alma kaydetmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}
     {page==="urunler"&&signedIn&&!directProblem&&<ProductTabs tab={productTab}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply} importStock={importStock}/>}
