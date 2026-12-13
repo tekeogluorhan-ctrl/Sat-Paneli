@@ -1187,3 +1187,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - PDF okununca boş taslak otomatik doluyor, taslak kaydedilip önizleme hazırlanıyor; eksiksiz faturada tek "Onayla ve stoğa dahil et" (4903021532). Elle girilmiş farklı değer korunuyor ve işaretleniyor ("Okunanı kullan"). Eşleşen satırda gerçek kart adı/SKU/varyant, faturadaki ad ayrıca. Panel e2e (üretim Worker + R2 + sahte model, 1280/360) PDF yüklemeden tek onaya kadar akışı doğruluyor.
 - Kontroller: PR kontrol tablosunda.
 
+## 2026-12-13 · #114 ikinci inceleme turu (PR #115, inceleme 6318716685)
+
+- PDF ile taslak satırları çelişirse onay kapalı (4903060975). Karşılaştırma sunucuda yapılıyor: ürün, adet, net matrah, satır sayısı ve başlık alanları.
+  - Farklar satırda; kullanıcı "PDF'deki değeri uygula" veya "Taslaktaki değerlerimi doğruladım" diyor.
+  - Doğrulama `read_ack` alanında PDF sürümü ve farkların parmak iziyle saklanıyor; taslak veya PDF değişince geçersiz.
+  - Sayfa yenileme ve doğrudan API onayı bu kontrolü atlamıyor.
+  - Migration 0020 yeniden üretildi (dalda, hiçbir yerde uygulanmamış).
+- Yerel D1: PDF 5 / taslak 6 adet (aynı 1.500 TL) → onay 422; yanlış parmak izi, eski revizyon ve başka kullanıcı 409; taslak değişince doğrulama geçersiz; doğrulanan değer ve PDF değeri yolu; ürün ve satır sayısı farkı.
+- Panel e2e: elle 6 adet + PDF 5 adet → fark satırda, onay kapalı, sayfa yenilemede kilit korunuyor; PDF değeri uygulanınca tek onayla 5 adet giriyor. Bu sırada kayıtlı taslağı yeniden kaydetmenin 400 verdiği hata (görünüm alanı `movementId` istekte) bulunup düzeltildi.
+
