@@ -203,7 +203,9 @@ export type PurchaseCheck = {
   duplicate: {id: string; postedAt: number} | null;
 };
 export type ReadLine = {docName: string; docCode: string; docUnit: string; units: number | null; total: string | null; review: LineFlag[];
-  match: LineMatch; candidates: SearchItem[]};
+  match: LineMatch; candidates: SearchItem[];
+  /** Önerilen eşleşmenin gerçek kartı (ad, SKU, barkod, varyant); faturadaki ad `docName` olarak ayrıca korunur. */
+  product: {id: string; name: string; sku: string; barcode: string; variant: string} | null};
 export type ReadReply = {
   supplierName: string | null; supplierTaxNo: string | null; supplierId: string | null; invoiceNo: string; invoiceDate: string | null;
   currency: string; stockTotal: string | null; review: HeaderFlag[]; lines: ReadLine[];

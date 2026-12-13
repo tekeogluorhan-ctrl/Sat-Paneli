@@ -104,3 +104,7 @@
   .table-wrap table.labelled td[data-label] { display: flex; justify-content: space-between; gap: var(--space-2); border: 0; font-size: .8125rem; }
   .table-wrap table.labelled td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 500; }
 }
+.read-conflicts { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); }
+.read-conflicts li { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; font-size: .8125rem; color: var(--warning); background: var(--warning-bg);
+  border-radius: var(--rounded-sm); padding: var(--space-1) var(--space-2); --focus-ring: var(--primary); }
+.picked .picked-doc { color: var(--ink-2); }

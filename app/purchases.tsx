@@ -5,7 +5,7 @@
  * Tutarlar KDV hariç TRY. Ağ adresi bilmez; veri `PanelClient.purchases` ile gelir.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { CircleAlert, CircleCheck, FileText, Info, Plus, Search, Trash2, Upload, X } from "lucide-react";
+import { CircleAlert, CircleCheck, FileText, Info, Plus, Search, Trash2, Upload } from "lucide-react";
 import { minorText } from "@/lib/commerce/inventory";
 import { countText, dateTime } from "@/lib/commerce/model";
 import {
@@ -30,6 +30,12 @@ const emptyLine = (): LineState => ({id: crypto.randomUUID(), docName: "", docCo
 type Head = Omit<PurchaseDraftInput, "lines" | "revision" | "id"> & {stockTotalText: string};
 const emptyHead = (): Head => ({source: "offline", platform: null, supplierId: null, invoiceNo: "", invoiceDate: null, purchaseDate: today(),
   deliveredDate: today(), currency: "TRY", stockTotal: null, stockTotalText: "", waybillNo: null, waybillDate: null, review: []});
+
+type Conflict = {field: HeaderFlag | "lines"; label: string; value: string; supplierId?: string};
+/** Okunan satırlar düzenlenebilir satırlara: eşleşen kartın gerçek adı, SKU'su ve varyantı; faturadaki ad ayrıca korunur. */
+const linesFromRead = (r: ReadReply): LineState[] => r.lines.map(l => ({...emptyLine(), docName: l.docName, docCode: l.docCode, docUnit: l.docUnit,
+  units: l.units, total: l.total, review: l.review, match: l.match, unitsText: l.units === null ? "" : String(l.units), totalText: textOfKurus(l.total),
+  candidates: l.candidates, product: l.product}));
 
 async function must(reply: Promise<Reply<PurchaseReply>>): Promise<PurchaseReply> {
   const r = await reply;
@@ -153,13 +159,17 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [message, setMessage] = useState("");
   const [check, setCheck] = useState<PurchaseCheck | null>(null), [ack, setAck] = useState(false);
   const [read, setRead] = useState<ReadReply | null>(null), [readProblem, setReadProblem] = useState("");
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  // Güncel fatura revizyonu: yükle → oku → kaydet → kontrol zincirinde eski çizimin değeri kullanılmaz.
+  const revRef = useRef<string | null>(null);
+  const setRev = (r: string | null) => { revRef.current = r; setRevision(r); };
   const [newSupplier, setNewSupplier] = useState<{name: string; taxNo: string} | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
   const [searching, setSearching] = useState<string | null>(null);
   const dirty = useRef(false);
 
   const apply = useCallback((p: Purchase) => {
-    setRevision(p.revision); setStatus(p.status); setDocs({file: p.file, waybill: p.waybill});
+    revRef.current = p.revision; setRevision(p.revision); setStatus(p.status); setDocs({file: p.file, waybill: p.waybill});
     setHead({source: p.source, platform: p.platform, supplierId: p.supplierId, invoiceNo: p.invoiceNo, invoiceDate: p.invoiceDate, purchaseDate: p.purchaseDate,
       deliveredDate: p.deliveredDate, currency: p.currency, stockTotal: p.stockTotal, stockTotalText: textOfKurus(p.stockTotal), waybillNo: p.waybillNo,
       waybillDate: p.waybillDate, review: p.review});
@@ -179,20 +189,22 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     return () => { live = false; };
   }, [client, id, apply]);
 
-  const draft = (): PurchaseDraftInput => {
-    return {...omit(head, "stockTotalText"), id: invoiceId, revision, stockTotal: parseKurus(head.stockTotalText), lines: lines.map(l => ({
+  const draft = (h: Head, ls: LineState[]): PurchaseDraftInput => {
+    return {...omit(h, "stockTotalText"), id: invoiceId, revision: revRef.current, stockTotal: parseKurus(h.stockTotalText), lines: ls.map(l => ({
       ...omit(l, "unitsText", "totalText", "product", "candidates"), units: /^\d{1,10}$/.test(l.unitsText.trim()) && Number(l.unitsText) > 0 ? Number(l.unitsText) : null,
       total: parseKurus(l.totalText)}))};
   };
-  async function save(quiet = false): Promise<string | null> {
+  /** `state`: henüz çizilmemiş güncel başlık ve satırlar (otomatik doldurma); verilmezse ekrandaki değerler. */
+  async function save(quiet = false, state?: {head: Head; lines: LineState[]}): Promise<string | null> {
+    const head0 = state?.head ?? head, lines0 = state?.lines ?? lines;
     setError(""); if (!quiet) setMessage("");
-    const lineProblem = lines.find(l => (l.unitsText.trim() && !/^\d{1,10}$/.test(l.unitsText.trim())) || (l.totalText.trim() && parseKurus(l.totalText) === null));
+    const lineProblem = lines0.find(l => (l.unitsText.trim() && !/^\d{1,10}$/.test(l.unitsText.trim())) || (l.totalText.trim() && parseKurus(l.totalText) === null));
     if (lineProblem) { setError((lineProblem.docName || "Satır") + ": adedi tam sayı, tutarı 1.500,00 biçiminde girin."); return null; }
-    if (head.stockTotalText.trim() && parseKurus(head.stockTotalText) === null) { setError("Stok matrahını 1.500,00 biçiminde girin."); return null; }
+    if (head0.stockTotalText.trim() && parseKurus(head0.stockTotalText) === null) { setError("Stok matrahını 1.500,00 biçiminde girin."); return null; }
     setBusy("save");
     try {
-      const r = await must(client.save({action: "save-draft", draft: draft()}));
-      if (r.purchase) { const keep = lines; apply(r.purchase); setLines(r.purchase.lines.map((l, i) => ({...l, unitsText: l.units === null ? "" : String(l.units),
+      const r = await must(client.save({action: "save-draft", draft: draft(head0, lines0)}));
+      if (r.purchase) { const keep = lines0; apply(r.purchase); setLines(r.purchase.lines.map((l, i) => ({...l, unitsText: l.units === null ? "" : String(l.units),
         totalText: textOfKurus(l.total), candidates: keep[i]?.candidates}))); }
       setCheck(null);
       if (!quiet) setMessage("Taslak kaydedildi. Stok değişmedi.");
@@ -201,36 +213,78 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     finally { setBusy(""); }
   }
   async function upload(kind: "invoice" | "waybill", file: File) {
-    const rev = revision === null || dirty.current ? await save(true) : revision;
+    const rev = revRef.current === null || dirty.current ? await save(true) : revRef.current;
     if (!rev) return;
     setBusy(kind); setError(""); setMessage("");
     try {
       const r = await must(client.upload(invoiceId, kind, rev, file));
-      if (r.purchase) { setRevision(r.purchase.revision); setDocs({file: r.purchase.file, waybill: r.purchase.waybill}); }
+      if (r.purchase) { setRev(r.purchase.revision); setDocs({file: r.purchase.file, waybill: r.purchase.waybill}); }
       setCheck(null);
-      if (kind === "invoice") await readDocument();
+      if (kind === "invoice") { setBusy(""); await readDocument(); }
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(""); }
   }
   async function readDocument() {
-    setBusy("read"); setReadProblem(""); setRead(null);
-    try {
-      const r = await must(client.read(invoiceId));
-      if (r.read) setRead(r.read);
-    } catch (e) { setReadProblem((e as Error).message); }
+    setBusy("read"); setReadProblem(""); setRead(null); setConflicts([]);
+    let reply: ReadReply | undefined;
+    try { reply = (await must(client.read(invoiceId))).read; }
+    catch (e) { setReadProblem((e as Error).message); }
     finally { setBusy(""); }
+    if (reply) await autoFill(reply);
   }
-  function applyRead(r: ReadReply) {
-    dirty.current = true;
-    setHead(h => ({...h, supplierId: r.supplierId ?? h.supplierId, invoiceNo: r.invoiceNo || h.invoiceNo, invoiceDate: r.invoiceDate ?? h.invoiceDate,
-      currency: r.currency, stockTotal: r.stockTotal, stockTotalText: textOfKurus(r.stockTotal), review: r.supplierId ? r.review.filter(f => f !== "supplier") : r.review}));
-    if (!r.supplierId && r.supplierName) setNewSupplier({name: r.supplierName, taxNo: r.supplierTaxNo ?? ""});
-    setLines(r.lines.map(l => ({...emptyLine(), docName: l.docName, docCode: l.docCode, docUnit: l.docUnit, units: l.units, total: l.total, review: l.review,
-      match: l.match, unitsText: l.units === null ? "" : String(l.units), totalText: textOfKurus(l.total), candidates: l.candidates,
-      product: l.match && "product" in l.match ? (c => c ? {id: c.id, name: c.name, sku: c.sku, barcode: c.barcode, variant: c.variant} : null)(l.candidates.find(c => c.id === (l.match as {product: string}).product))
-        ?? {id: l.match.product, name: l.docName, sku: "", barcode: "", variant: ""} : null})));
-    setRead(null); setCheck(null);
-    setMessage("Okunan bilgiler taslağa aktarıldı. İşaretli alanları kontrol edip taslağı kaydedin.");
+  /**
+   * PDF okuması taslağa: boş alanlar doldurulur; kullanıcının girdiği farklı değer korunur, alan işaretlenir ve "Okunanı kullan"
+   * seçeneği sunulur. Satırlar yalnız taslakta dolu satır yoksa gelir. Ardından taslak kaydedilir ve stok önizlemesi hazırlanır;
+   * stok yalnız "Onayla ve stoğa dahil et" ile değişir.
+   */
+  async function autoFill(r: ReadReply) {
+    setRead(r);
+    const h: Head = {...head, review: [...head.review]};
+    const found: Conflict[] = [];
+    const flag = (f: HeaderFlag) => { if (!h.review.includes(f)) h.review.push(f); };
+    const field = <K extends "invoiceNo" | "invoiceDate" | "currency" | "stockTotalText">(key: K, value: Head[K] | null, f: HeaderFlag, label: string, empty: boolean) => {
+      if (value === null || value === "" || h[key] === value) return;
+      if (empty) { h[key] = value as Head[K]; if (key === "stockTotalText") h.stockTotal = parseKurus(String(value)); return; }
+      found.push({field: f, label, value: String(value)}); flag(f);
+    };
+    for (const f of r.review) flag(f);
+    field("invoiceNo", r.invoiceNo || null, "invoiceNo", "Fatura no", !h.invoiceNo.trim());
+    field("invoiceDate", r.invoiceDate, "invoiceDate", "Fatura tarihi", !h.invoiceDate);
+    field("stockTotalText", r.stockTotal === null ? null : textOfKurus(r.stockTotal), "stockTotal", "Stok matrahı", !h.stockTotalText.trim());
+    field("currency", r.currency, "currency", "Para birimi", h.currency === "TRY" && r.currency !== "TRY" && !h.invoiceNo.trim() && !lines.length);
+    let supplierId = r.supplierId;
+    if (!supplierId && r.supplierName && !r.review.includes("supplier") && !h.supplierId) {
+      try {
+        const s = await must(client.save({action: "save-supplier", id: crypto.randomUUID(), name: r.supplierName, taxNo: r.supplierTaxNo}));
+        setSuppliers(s.suppliers ?? []); supplierId = s.supplier?.id ?? null;
+      } catch { supplierId = null; }
+    }
+    if (supplierId) {
+      if (!h.supplierId) { h.supplierId = supplierId; h.review = h.review.filter(f => f !== "supplier"); }
+      else if (h.supplierId !== supplierId) { found.push({field: "supplier", label: "Satıcı", value: r.supplierName ?? "", supplierId}); flag("supplier"); }
+    } else if (r.supplierName && !h.supplierId) { setNewSupplier({name: r.supplierName, taxNo: r.supplierTaxNo ?? ""}); flag("supplier"); }
+    const readLines = linesFromRead(r);
+    const filled = lines.some(l => l.docName.trim() || l.unitsText.trim() || l.totalText.trim() || l.match);
+    if (filled && readLines.length) found.push({field: "lines", label: "Satırlar", value: readLines.length + " okunan satır"});
+    const ls = filled ? lines : readLines;
+    dirty.current = true; setHead(h); setLines(ls); setConflicts(found);
+    setMessage(found.length ? "PDF okundu. Var olan bilgileriniz korundu; farklı okunan alanlar işaretli." : "PDF okundu ve taslak dolduruldu. İşaretli alanları kontrol edin.");
+    // Doldurulan taslak kaydedilir ve stok önizlemesi hazırlanır (stok değişmez).
+    await runCheck({head: h, lines: ls});
+  }
+  function takeConflict(c: Conflict) {
+    if (!read) return;
+    if (c.field === "lines") { dirty.current = true; setCheck(null); setLines(linesFromRead(read)); }
+    else change(h => {
+      const next = {...h, review: h.review.filter(f => f !== c.field)};
+      if (c.field === "invoiceNo") next.invoiceNo = c.value;
+      if (c.field === "invoiceDate") next.invoiceDate = c.value;
+      if (c.field === "currency") next.currency = c.value;
+      if (c.field === "stockTotal") { next.stockTotalText = c.value; next.stockTotal = parseKurus(c.value); }
+      if (c.field === "supplier" && c.supplierId) next.supplierId = c.supplierId;
+      return next;
+    });
+    setConflicts(cs => cs.filter(x => x !== c));
   }
   async function addSupplier() {
     if (!newSupplier?.name.trim()) return;
@@ -244,8 +298,8 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(""); }
   }
-  async function runCheck() {
-    const rev = dirty.current || revision === null ? await save(true) : revision;
+  async function runCheck(state?: {head: Head; lines: LineState[]}) {
+    const rev = state || dirty.current || revRef.current === null ? await save(true, state) : revRef.current;
     if (!rev) return;
     setBusy("check"); setError("");
     try { const r = await must(client.check(invoiceId)); setCheck(r.check ?? null); setAck(false); }
@@ -253,11 +307,12 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     finally { setBusy(""); }
   }
   async function post() {
-    if (!check || !revision) return;
+    if (!check || !revRef.current) return;
     setBusy("post"); setError("");
     try {
+      // Kullanıcının gördüğü önizlemenin bakiye revizyonları: arada stok değiştiyse sunucu 409 ve güncel önizleme döner.
       const stock = Object.fromEntries(check.items.filter(i => !i.isNew && i.revision).map(i => [i.productId, i.revision!]));
-      const r = await must(client.save({action: "post", id: invoiceId, revision, stock, acknowledge: ack}));
+      const r = await must(client.save({action: "post", id: invoiceId, revision: revRef.current, stock, acknowledge: ack}));
       setCheck(r.check ?? null); setStatus("posted");
       setMessage(r.repeated ? "Bu fatura zaten stoğa dahil edilmişti; ikinci giriş yazılmadı." : "Fatura stoğa dahil edildi. Mağaza stokları eşitleniyor.");
       if (r.check?.purchase) apply(r.check.purchase);
@@ -265,14 +320,14 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
       onStockChanged?.();
     } catch (e) {
       const body = (e as {body?: PurchaseReply}).body;
-      if (body?.check) setCheck(body.check);
+      if (body?.check) { setCheck(body.check); setAck(false); }
       setError((e as Error).message);
     } finally { setBusy(""); }
   }
   async function remove() {
-    if (!revision) return;
+    if (!revRef.current) return;
     setBusy("delete");
-    try { await must(client.save({action: "delete-draft", id: invoiceId, revision})); onPosted(); }
+    try { await must(client.save({action: "delete-draft", id: invoiceId, revision: revRef.current})); onPosted(); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(""); }
   }
@@ -333,7 +388,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           <FileText size={16} aria-hidden="true"/>{busy === "read" ? "Okunuyor…" : "Taslağı PDF'den doldur"}</button>}
       </div>
       {readProblem && <p className="notice warning" role="status"><CircleAlert size={16} aria-hidden="true"/>{readProblem}</p>}
-      {read && <ReadPreview read={read} onUse={() => applyRead(read)} onDismiss={() => setRead(null)}/>}
+      {read && <ReadSummary read={read} conflicts={conflicts} onUse={takeConflict}/>}
 
       <h3 className="purchase-subtitle">Fatura satırları</h3>
       <ul className="purchase-lines" aria-label="Fatura satırları">{lines.map((l, index) => <li key={l.id} className="purchase-line" data-flagged={l.review.length > 0}>
@@ -348,6 +403,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           <span className="field-label">Paneldeki ürün</span>
           {l.product && searching !== l.id ? <div className="picked">
             <strong>{l.product.name}</strong><span>{l.product.sku}{l.product.variant ? " · " + l.product.variant : ""}{l.match && "new" in l.match ? " · Yeni ürün, onayda açılır" : ""}</span>
+            {l.docName && l.docName !== l.product.name && <span className="picked-doc">Faturadaki ad: {l.docName}</span>}
             {!locked && <button className="text-btn" type="button" onClick={() => setSearching(l.id)}>Değiştir</button>}
           </div> : creating === l.id ? <NewProductForm initial={{name: l.docName, barcode: /^\d{8,14}$/.test(l.docCode) ? l.docCode : ""}}
             onCancel={() => setCreating(null)} onSave={n => { changeLine(l.id, x => ({...x, match: {new: n}, product: {...n}, review: x.review.filter(f => f !== "match")})); setCreating(null); setSearching(null); }}/>
@@ -397,15 +453,16 @@ function DocSlot({label, doc, url, disabled, busy, onFile}: {label: string; doc:
   </div>;
 }
 
-function ReadPreview({read, onUse, onDismiss}: {read: ReadReply; onUse: () => void; onDismiss: () => void}) {
+function ReadSummary({read, conflicts, onUse}: {read: ReadReply; conflicts: Conflict[]; onUse: (c: Conflict) => void}) {
   const flagged = read.lines.filter(l => l.review.length).length + read.review.length;
   return <div className="read-preview" role="region" aria-label="PDF okuma sonucu">
     <p><b>PDF okundu{read.cached ? " (aynı belgenin önceki okuması)" : ""}.</b> {read.lines.length} stok satırı{read.skipped.length ? ", " + read.skipped.length + " stok dışı kalem" : ""}.
       {flagged ? " " + flagged + " alan kontrol gerekli." : " Kontrol gerektiren alan yok."}</p>
     {read.skipped.length > 0 && <p className="field-help">Stok satırı sayılmayanlar: {read.skipped.map(s => s.name + (s.netTotal ? " (" + kurusText(s.netTotal) + ")" : "")).join("; ")}</p>}
     {read.warnings.map(w => <p key={w} className="field-help"><Info size={14} aria-hidden="true"/> {w}</p>)}
-    <div className="dialog-actions"><button className="btn subtle" type="button" onClick={onDismiss}><X size={16} aria-hidden="true"/>Kullanma</button>
-      <button className="btn subtle" type="button" onClick={onUse}>Taslağa aktar</button></div>
+    {conflicts.length > 0 && <ul className="read-conflicts" aria-label="Okunan ve girilen bilgi farklı">{conflicts.map(c => <li key={c.field}>
+      <CircleAlert size={14} aria-hidden="true"/><span>{c.label}: faturadan okunan <b>{c.value}</b>; girdiğiniz bilgi korundu.</span>
+      <button className="text-btn" type="button" onClick={() => onUse(c)}>Okunanı kullan</button></li>)}</ul>}
   </div>;
 }
 

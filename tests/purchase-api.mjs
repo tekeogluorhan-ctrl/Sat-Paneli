@@ -361,6 +361,8 @@ try{
     ["Silikon saklama kabı 750 ml",1,"96000",["unit"],{product:silicone}],
     ["Cam kavanoz",2,null,["match","total","units"],null]],"barkodla benzersiz eşleşme; aynı satıcının onaylı eşleşmesi; koli adet dönüşümü yok; belirsiz satır işaretli");
   assert.deepEqual(rr.lines[2].candidates.map(c=>c.sku),["CK-100","CK-200"],"belirsiz ad için adaylar");
+  assert.deepEqual([rr.lines[0].product?.sku,rr.lines[0].product?.name,rr.lines[1].product?.variant,rr.lines[2].product],["CK-100","Cam kavanoz 1 L","750 ml",null],
+    "eşleşen ürünün gerçek kart adı, SKU ve varyantı");
   assert.deepEqual(rr.skipped.map(x=>x.kind),["service","subtotal"],"kargo ve toplam satırı stok satırı olmaz");
   assert.equal(await count(buyer,"source_type='purchase' AND source_ref='"+rd+"'"),0,"okuma stok hareketi üretmez");
   assert.deepEqual((await purchases(buyer,"?id="+rd)).result.purchase.lines,[],"okuma taslağı değiştirmez");

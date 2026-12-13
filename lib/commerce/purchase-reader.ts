@@ -85,7 +85,9 @@ async function suggestMatches(owner: string, supplierId: string | null, lines: R
       candidates = (await searchProducts(owner, fold(l.docName).split(" ").slice(0, 3).join(" "))).items.slice(0, 5);
       if (candidates.length) review.push("match");
     }
-    out.push({...l, review: [...new Set(review)], match, candidates});
+    const product = match && "product" in match ? await statement(sql`SELECT id, name, sku, barcode, variant FROM direct_products
+      WHERE owner=${owner} AND id=${match.product}`).first<{id: string; name: string; sku: string; barcode: string; variant: string}>() : null;
+    out.push({...l, review: [...new Set(review)], match, candidates, product});
   }
   return out;
 }
