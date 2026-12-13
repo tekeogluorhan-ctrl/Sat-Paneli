@@ -1202,3 +1202,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Onay ve fark doğrulaması PDF okuma durumuna bağlandı (4903398494): kontrolün gördüğü `file_sha`, `read_sha`, `read_at`, `read_ack` yazma batch'inde koşul. A onayı kontrolden sonra bekletildi, B PDF'yi 5 adet olarak okudu, A devam etti: 409, güncel fark (taslak 6, PDF 5), fatura taslak, hareket yok. Fark çözülünce tek onay, tek hareket; okunamayan PDF'de manuel onay çalışıyor. Deney: eski kodla aynı sırada onay 200 dönüp yazıyordu.
 - Kontroller: PR kontrol tablosunda.
 
+## 2026-12-13 · #114 yayın bulgusu: işlenmiş fatura görünümü
+
+- Demo yayınında DEMO-115-001 (EV-405, 34 adet / 7.480 TL + 5 adet / 1.500 TL) işlendikten sonra detay girişi yeniden önizleyip 39 → 44 / 10.480 TL gösteriyordu; bakiye ve geçmiş doğruydu. Aynı yol üretimde de vardı.
+- İşlenmiş faturanın stok etkisi artık faturanın hareketlerinden okunuyor: 34 → 39 adet, 8.980 TL, 230,26 TL ortalama. Sonraki satışlar bu görünümü değiştirmiyor; işlenmiş faturada yeni ürün SKU çakışması uyarısı da çıkmıyor. Fatura listeden açılınca aynı görünüm yükleniyor.
+- Testler: demo birim testi (tek hareket, tek geçmiş satırı, tekrar onayda bakiye aynı), yerel D1 (10 → 15, sonraki satıştan sonra da), panel ve demo e2e (onay yanıtı ve listeden yeniden açılış).
+

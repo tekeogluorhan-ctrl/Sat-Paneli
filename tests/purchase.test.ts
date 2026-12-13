@@ -171,3 +171,40 @@ test("demo: aynı faturada mevcut ve yeni ürün tek onayla; tekrar onay ikinci 
   assert.equal((await p.save({action: "post", id: uuid(27), revision: r.body.purchase!.revision, stock: {[card]: dc.items[0].revision!}, acknowledge: true})).status, 409);
   assert.equal((await b.client.direct.read()).body.panel!.products.find(x => x.id === card)!.quantity, 13, "mükerrer fatura stok eklemez");
 });
+
+test("işlenmiş fatura yeniden önizlenmez (yayın bulgusu DEMO-115-001): EV-405 34 / 7.480 + 5 / 1.500 → 34 → 39, 8.980 TL, 230,26 TL; tek hareket; tekrar onay bakiyeyi değiştirmez", async () => {
+  const b = createDemoBackend(Date.now(), () => Date.now());
+  const p = b.client.purchases!;
+  const ev = (await b.client.direct.read()).body.panel!.products.find(x => x.sku === "EV-405")!;
+  assert.deepEqual([ev.quantity, ev.stock?.value], [34, "748000"]);
+  const supplier = (await p.save({action: "save-supplier", id: uuid(60), name: "Demo Tedarik", taxNo: null})).body.supplier!;
+  const inv = uuid(61);
+  let r = await p.save({action: "save-draft", draft: {id: inv, revision: null, source: "offline", platform: null, supplierId: supplier.id, invoiceNo: "DEMO-115-001",
+    invoiceDate: "2026-12-13", purchaseDate: null, deliveredDate: null, currency: "TRY", stockTotal: "150000", waybillNo: null, waybillDate: null, review: [],
+    lines: [{id: uuid(62), docName: "Amber kokulu mum", docCode: "", docUnit: "ADET", units: 5, total: "150000", match: {product: ev.id}, link: null, review: []}]}});
+  r = await p.upload(inv, "invoice", r.body.purchase!.revision, new File([realPdf("DEMO-115-001") as BlobPart], "f.pdf"));
+  const draft = (await p.check(inv)).body.check!;
+  const side = (s: {units: number; value: string | null; average: string | null}) => [s.units, s.value, s.average];
+  assert.deepEqual([side(draft.items[0].before), side(draft.items[0].after)], [[34, "748000", "22000"], [39, "898000", "23026"]], "onay önizlemesi");
+  const post = {action: "post", id: inv, revision: r.body.purchase!.revision, stock: {[ev.id]: draft.items[0].revision!}, acknowledge: true};
+  r = await p.save(post);
+  assert.equal(r.ok, true, JSON.stringify(r.body));
+  const shown = r.body.check!.items[0];
+  assert.deepEqual([side(shown.before), side(shown.after)], [[34, "748000", "22000"], [39, "898000", "23026"]], "onay yanıtında işlenmiş görünüm 34 → 39");
+  const reopened = (await p.check(inv)).body.check!.items[0];
+  assert.deepEqual([side(reopened.before), side(reopened.after), reopened.revision], [[34, "748000", "22000"], [39, "898000", "23026"], null],
+    "yeniden açılan işlenmiş fatura 39 → 44 göstermez");
+  const repeated = await p.save(post);
+  assert.equal(repeated.body.repeated, true);
+  assert.deepEqual(side(repeated.body.check!.items[0].after), [39, "898000", "23026"]);
+  const after = (await b.client.direct.read()).body.panel!.products.find(x => x.id === ev.id)!;
+  assert.deepEqual([after.quantity, after.stock?.value, after.unitCost], [39, "898000", 23026], "tekrar onayda bakiye değişmedi");
+  const moves = (await b.client.direct.movements!(ev.id, null)).body.items!.filter(m => m.sourceType === "purchase");
+  assert.deepEqual(moves.map(m => [m.units, m.value, m.unitsAfter, m.valueAfter]), [[5, "150000", 39, "898000"]], "tek stok hareketi");
+  const history = (await p.history({product: ev.id})).body.rows!;
+  assert.deepEqual(history.map(h => [h.invoiceNo, h.units, h.total]), [["DEMO-115-001", 5, "150000"]], "alış geçmişinde tek satır");
+  // Sonraki satış işlenmiş faturanın görünümünü değiştirmez (tarihî değerler).
+  await b.client.direct.save({action: "sell", id: uuid(63), source: {channel: "manual", account: directAccount}, currency: "TRY", date: istanbulDate(Date.now()),
+    lines: [{productId: ev.id, units: 2, price: 46500, vatBp: 2000}]});
+  assert.deepEqual(side((await p.check(inv)).body.check!.items[0].after), [39, "898000", "23026"]);
+});

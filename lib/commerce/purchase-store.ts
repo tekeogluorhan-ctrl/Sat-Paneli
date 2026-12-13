@@ -14,7 +14,7 @@ import { maxDirectStock } from "./direct-sale";
 import { maxPdfBytes, pdfFileProblem, pdfType, replaceFile, safeFileName } from "./fulfillment";
 import { PanelError } from "./provider-http";
 import {
-  diffFieldNames, docKey, fold, foldPairs, invoiceKey, purchasePreview, purchaseProblems, readDifferences, searchPage,
+  diffFieldNames, docKey, fold, postedPreview, type PostedMovement, foldPairs, invoiceKey, purchasePreview, purchaseProblems, readDifferences, searchPage,
   type ReadCompare, type ReadLine,
   type HeaderFlag, type LinkCandidate, type PurchaseCheck, type HistoryRow, type LineFlag, type LineMatch, type NewProduct, type Purchase,
   type PurchaseDraftInput, type PurchaseLine, type PurchasePlatform, type PurchaseSource, type PurchaseStatus, type PurchaseSummary,
@@ -413,6 +413,18 @@ export async function acceptRead(owner: string, id: string, revision: string, fi
   } catch (e) { if (e instanceof StockConflict) throw new PanelError(changedMessage, 409); throw e; }
 }
 
+/** Faturanın satırlarına bağlı hareketler (sahibin defterinden; parametre sınırı için 90'lık parçalar). */
+async function postedMovements(owner: string, lines: PurchaseLine[]): Promise<PostedMovement[]> {
+  const ids = [...new Set(lines.flatMap(l => l.movementId ? [l.movementId] : []))], out: PostedMovement[] = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const {results} = await statement(sql`SELECT id, product_id AS productId, seq, units, value_minor AS value, units_after AS unitsAfter,
+      value_after AS valueAfter, state_after AS stateAfter FROM stock_movements WHERE owner=${owner}
+      AND id IN (${sql.join(ids.slice(i, i + 90).map(x => sql`${x}`), sql`,`)})`).all<PostedMovement>();
+    out.push(...results);
+  }
+  return out;
+}
+
 // ── Kontrol ve önizleme ────────────────────────────────────────────────────────────────────────────────────────
 const manualReceipts = (owner: string, invoiceId: string, since: number) => statement(sql`
   SELECT m.id, m.product_id AS productId, m.units, m.value_minor AS value, m.recorded_at AS at, m.source_type AS source FROM stock_movements AS m
@@ -426,16 +438,18 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
   const purchase = await readPurchase(owner, id);
   if (!purchase) throw new PanelError("Fatura bulunamadı.", 404);
   const balances = await readBalances(owner);
-  const items = purchasePreview(purchase.lines, balances);
+  // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden okunur (yayın bulgusu, DEMO-115-001).
+  const items = purchase.status === "posted" ? postedPreview(purchase.lines, await postedMovements(owner, purchase.lines))
+    : purchasePreview(purchase.lines, balances);
   const problems = purchase.status === "posted" ? [] : purchaseProblems(purchase, {hasFile: !!purchase.file});
   // Yeni kart SKU/barkod çakışması: mevcut ürün gösterilir.
-  for (const l of purchase.lines) if (l.match && "new" in l.match) {
+  if (purchase.status === "draft") for (const l of purchase.lines) if (l.match && "new" in l.match) {
     const n = l.match.new;
     const clash = await statement(sql`SELECT name, sku FROM direct_products WHERE owner=${owner} AND (sku=${n.sku} OR (${n.barcode}<>'' AND barcode=${n.barcode})) LIMIT 1`)
       .first<{name: string; sku: string}>();
     if (clash) problems.push({line: l.id, text: `${l.docName}: Yeni ürünün SKU/barkodu "${clash.name} · ${clash.sku}" kartında kullanılıyor. Mevcut ürünü seçin veya kodu değiştirin.`});
   }
-  for (const item of items) if (item.after.units > maxDirectStock) problems.push({line: null, text: item.name + ": fiziki stok üst sınırı aşılıyor."});
+  if (purchase.status === "draft") for (const item of items) if (item.after.units > maxDirectStock) problems.push({line: null, text: item.name + ": fiziki stok üst sınırı aşılıyor."});
   const since = Date.now() - 60 * 86_400_000;
   const receipts = purchase.status === "draft" ? (await manualReceipts(owner, id, since).all<LinkCandidate>()).results : [];
   const links: Record<string, LinkCandidate[]> = {};

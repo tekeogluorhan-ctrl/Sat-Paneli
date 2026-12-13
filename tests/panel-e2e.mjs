@@ -363,6 +363,14 @@ try {
         && await pp.locator(".btn.primary").count() === 1, tag + "#114 tek ana eylem: Onayla ve stoğa dahil et");
       await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
       await pp.getByText("Fatura stoğa dahil edildi.", {exact: false}).waitFor();
+      // Yayın bulgusu: işlenmiş görünüm onaylanan önizlemeyle aynı (girişi ikinci kez önizlemez); yeniden açılınca da.
+      const previewCells = async () => (await pp.locator(".purchase-preview tbody tr").first().locator("td").allTextContents()).map(squash);
+      const postedCells = await previewCells();
+      log(Number(postedCells[3]) === before && Number(postedCells[6]) === before + 5, tag + "#114 işlenmiş fatura: CK-100 " + before + " → " + (before + 5) + " " + JSON.stringify(postedCells.slice(3)));
+      await pg.getByRole("tab", {name: "Faturalar"}).click();
+      await pg.locator(".purchase-table tbody tr").filter({hasText: no}).getByRole("button").first().click();
+      await pp.locator(".purchase-preview tbody tr").first().waitFor();
+      log(JSON.stringify(await previewCells()) === JSON.stringify(postedCells), tag + "#114 listeden açılan işlenmiş fatura aynı stok etkisini gösterir");
       const postedState = await purchaseState(no);
       log(postedState.status === "posted" && postedState.moves === 2 && await ckUnits() === before + 5, tag + "#114 tek onayla stoğa dahil edildi: 2 hareket, +5 adet " + JSON.stringify(postedState));
 

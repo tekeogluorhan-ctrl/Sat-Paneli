@@ -1901,10 +1901,20 @@ async function run(label, options) {
   await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
   await pp.getByText("Fatura stoğa dahil edildi.", {exact: false}).waitFor();
   log(/İşlendi/.test(await text(pp.locator(".status-tag"))) && await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 0, tag + "#114 tek onayla stoğa dahil edildi; işlenmiş faturada onay yok");
+  // Yayın bulgusu: işlenmiş fatura girişi yeniden önizlemez; önce/sonra değerleri onaylanan önizlemeyle aynı (12 → 17, 17 → 22 değil).
+  const postedMt = await cells(pp.locator(".purchase-preview tbody tr").first());
+  log(JSON.stringify(postedMt.slice(3)) === JSON.stringify(mt.slice(3)) && /Stok etkisi \(işlendi\)/.test(await text(pp.locator(".purchase-check h3"))),
+    tag + "#114 işlenmiş fatura: stok etkisi onaylanan önizlemeyle aynı " + JSON.stringify(postedMt));
   await page.getByRole("tab", {name: "Faturalar"}).click();
   const invRow = page.locator(".purchase-table tbody tr").filter({hasText: "A-114"});
   await invRow.waitFor();
   log(/Örnek Tedarik/.test(await text(invRow)) && /İşlendi/.test(await text(invRow)), tag + "#114 Faturalar listesinde işlendi");
+  await invRow.getByRole("button", {name: "A-114"}).click();
+  await pp.locator(".purchase-preview tbody tr").first().waitFor();
+  const reopenedMt = await cells(pp.locator(".purchase-preview tbody tr").first());
+  log(JSON.stringify(reopenedMt.slice(3)) === JSON.stringify(mt.slice(3)) && await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 0,
+    tag + "#114 listeden açılan işlenmiş fatura yeniden stok girişi önizlemesi göstermez " + JSON.stringify(reopenedMt));
+  await page.getByRole("tab", {name: "Faturalar"}).click();
   await page.screenshot({path: path.join(shotDir, label + "-satin-alma-faturalar.png"), fullPage: true});
   await open("urunler");
   await page.getByRole("textbox", {name: "Fiziki envanterde ara"}).fill("SSK-750");

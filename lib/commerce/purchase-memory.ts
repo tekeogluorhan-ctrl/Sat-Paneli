@@ -5,7 +5,7 @@
  */
 import { pdfFileProblem } from "./fulfillment";
 import {
-  docKey, fold, invoiceKey, omit, purchasePreview, purchaseProblems, searchPage,
+  docKey, fold, invoiceKey, omit, postedPreview, purchasePreview, purchaseProblems, searchPage,
   type HistoryRow, type LinkCandidate, type NewProduct, type Purchase, type PurchaseCheck, type PurchaseDraftInput, type PurchaseLine,
   type PurchaseSummary, type SearchItem, type Supplier,
 } from "./purchase";
@@ -41,9 +41,11 @@ export function createMemoryPurchases(d: MemoryDeps) {
   function check(id: string): PurchaseCheck {
     const p = withProducts(invoices.get(id)!);
     const balances = d.balances();
-    const items = purchasePreview(p.lines, balances);
+    // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden.
+    const items = p.status === "posted" ? postedPreview(p.lines, d.movements().filter(m => p.lines.some(l => l.movementId === m.id)))
+      : purchasePreview(p.lines, balances);
     const problems = p.status === "posted" ? [] : purchaseProblems(p, {hasFile: !!p.file});
-    for (const l of p.lines) if (l.match && "new" in l.match) {
+    if (p.status === "draft") for (const l of p.lines) if (l.match && "new" in l.match) {
       const n = l.match.new, clash = d.cards().find(c => c.sku === n.sku || (n.barcode && c.barcode === n.barcode));
       if (clash) problems.push({line: l.id, text: `${l.docName}: Yeni ürünün SKU/barkodu "${clash.name} · ${clash.sku}" kartında kullanılıyor. Mevcut ürünü seçin veya kodu değiştirin.`});
     }

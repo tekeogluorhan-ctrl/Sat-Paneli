@@ -191,6 +191,50 @@ export function purchasePreview(lines: PurchaseLine[], balances: Map<string, {un
   return [...items.values()].map(item => omit(item, "pool"));
 }
 
+/**
+ * İşlenmiş faturanın stok etkisi: güncel bakiyeden yeniden önizlenmez (giriş zaten bakiyede), faturanın yazdığı hareketlerden
+ * okunur. Ürün başına önce = ilk hareketin öncesi (sonra − hareket), sonra = son hareketin sonrası. Bağlanan elle giriş bu
+ * faturada stok eklemediğinden önce = sonra = o girişin sonucu.
+ */
+export type PostedMovement = {id: string; productId: string; seq: number; units: number; value: string | null; unitsAfter: number;
+  valueAfter: string | null; stateAfter: CostState};
+export function postedPreview(lines: PurchaseLine[], movements: PostedMovement[]): PreviewItem[] {
+  const byId = new Map(movements.map(m => [m.id, m]));
+  const items = new Map<string, PreviewItem & {first: PostedMovement | null; last: PostedMovement | null}>();
+  const sideOf = (units: number, value: string | null, state: CostState): PreviewSide => {
+    const pool: Pool = {units: BigInt(units), value: state === "known" ? parseMoney(value) : null, state};
+    return side(pool);
+  };
+  for (const l of lines) {
+    if (!l.match || !l.units) continue;
+    const id = "new" in l.match ? l.match.new.id : l.match.product, m = l.movementId ? byId.get(l.movementId) ?? null : null;
+    let item = items.get(id);
+    if (!item) {
+      item = {productId: id, name: l.product?.name ?? ("new" in l.match ? l.match.new.name : ""), sku: l.product?.sku ?? ("new" in l.match ? l.match.new.sku : ""),
+        isNew: "new" in l.match, lines: [], units: 0, total: "0", revision: null, before: sideOf(0, "0", "known"), after: sideOf(0, "0", "known"), linked: 0,
+        first: null, last: null};
+      items.set(id, item);
+    }
+    item.lines.push(l.id);
+    item.units += l.units;
+    item.total = moneyText(BigInt(item.total) + (parseMoney(l.total) ?? BigInt(0)));
+    if (l.link) item.linked += l.units;
+    if (!m) continue;
+    if (!item.first || m.seq < item.first.seq) item.first = m;
+    if (!item.last || m.seq > item.last.seq) item.last = m;
+  }
+  return [...items.values()].map(({first, last, ...item}) => {
+    if (!first || !last) return item;
+    // Bağlanan giriş bu faturada stok eklemez: önce = sonra = o girişin sonucu.
+    const linkedOnly = item.linked === item.units;
+    const beforeUnits = linkedOnly ? first.unitsAfter : first.unitsAfter - first.units;
+    const beforeValue = linkedOnly ? first.valueAfter : first.valueAfter === null || first.value === null ? null : moneyText(BigInt(first.valueAfter) - BigInt(first.value));
+    const beforeState: CostState = beforeValue === null ? (beforeUnits === 0 ? "known" : "unknown") : first.stateAfter === "review" ? "review" : "known";
+    return {...item, before: sideOf(beforeUnits, beforeUnits === 0 && beforeValue === null ? "0" : beforeValue, beforeUnits === 0 && beforeValue === null ? "known" : beforeState),
+      after: sideOf(last.unitsAfter, last.valueAfter, last.stateAfter)};
+  });
+}
+
 // ── Kontrol yanıtı ve okuma önerisi (sunucu, demo ve arayüz ortak tipleri) ─────────────────────────────────────
 export type LinkCandidate = {id: string; productId: string; units: number; value: string | null; at: number; source: string};
 export type PurchaseCheck = {

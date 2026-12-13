@@ -185,7 +185,12 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
       try {
         const list = await must(client.list({status: "draft"}));
         if (live) setSuppliers(list.suppliers ?? []);
-        if (id) { const r = await must(client.get(id)); if (live && r.purchase) apply(r.purchase); }
+        if (id) {
+          const r = await must(client.get(id));
+          if (live && r.purchase) apply(r.purchase);
+          // İşlenmiş fatura: stok etkisi faturanın hareketlerinden (yeniden stok girişi önizlemesi değil).
+          if (live && r.purchase?.status === "posted") { const c = await must(client.check(id)); if (live) setCheck(c.check ?? null); }
+        }
       } catch (e) { if (live) setError((e as Error).message); }
       finally { if (live) setLoading(false); }
     })();
@@ -516,7 +521,8 @@ function CheckPanel({check, ack, setAck, posted, onLink, onOpenHistory, busy, on
   const lineName = (id: string) => check.purchase.lines.find(l => l.id === id)?.docName ?? "";
   const links = useStockLinks();
   return <div className="purchase-check" aria-label="Kontrol">
-    <h3 className="purchase-subtitle">Kontrol</h3>
+    <h3 className="purchase-subtitle">{posted ? "Stok etkisi (işlendi)" : "Kontrol"}</h3>
+    {posted && <p className="field-help">Faturanın yazdığı stok hareketlerinden: işlem öncesi ve sonrası adet, değer ve ortalama.</p>}
     {!posted && check.read && check.read.diffs.length > 0 && <ReadDiffs read={check.read} purchase={check.purchase} busy={busy} onApply={onApplyDiff} onAccept={onAcceptRead}/>}
     {check.problems.length ? <ul className="check-problems" aria-label="Onayı engelleyen sorunlar">{check.problems.map((p, i) =>
       <li key={i}><CircleAlert size={14} aria-hidden="true"/>{p.text}</li>)}</ul>

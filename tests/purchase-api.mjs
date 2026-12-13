@@ -167,6 +167,10 @@ try{
   assert.deepEqual([a.status,b.status],[200,200],JSON.stringify([a.result,b.result]).slice(0,300));
   assert.deepEqual([a.result.repeated,b.result.repeated].sort(),[false,true],"ikinci onay tekrar sayılır");
   assert.equal((await purchases(buyer,"",post)).result.repeated,true,"ağ sonrası tekrar");
+  // Yayın bulgusu: işlenmiş fatura yeniden stok girişi önizlemesine girmez; stok etkisi faturanın hareketlerinden.
+  const postedSide=async()=>{const c=(await purchases(buyer,"?check="+inv)).result.check,i=c.items.find(x=>x.productId===ck),n=c.items.find(x=>x.productId===silicone);
+    return [i.before.units,i.before.value,i.after.units,i.after.value,i.after.average,i.revision,n.before.units,n.after.units,n.after.value,c.problems.length];};
+  assert.deepEqual(await postedSide(),[10,"600000",15,"750000","50000",null,0,8,"96000",0],"işlenmiş fatura: 10 → 15 (15 → 20 değil)");
   assert.equal(await count(buyer,"source_type='purchase'"),2,"her satır tek hareket");
   assert.deepEqual(await balance(buyer,ck),{units:15,value:"750000"},"15 adet / 7.500 TL");
   assert.deepEqual(await balance(buyer,silicone),{units:8,value:"96000"},"yeni ürün 8 adet / 960 TL");
@@ -177,6 +181,7 @@ try{
   const sold=await direct(buyer,{action:"sell",id:sale,source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",date:new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date()),lines:[{productId:ck,units:2,price:60000,vatBp:0}]});
   assert.equal(sold.status,200,JSON.stringify(sold.result).slice(0,200));
   const alloc=sold.result.panel.stock.allocations.find(x=>x.ref===sale);
+  assert.deepEqual((await postedSide()).slice(0,5),[10,"600000",15,"750000","50000"],"sonraki satış işlenmiş görünümü değiştirmez");
   assert.deepEqual([alloc.state,alloc.cost,alloc.reason],["final","100000",null],"2 adet satış maliyeti 1.000 TL: "+JSON.stringify(alloc));
   // İşlenmiş fatura doğrudan değişmez
   assert.equal((await purchases(buyer,"",{action:"save-draft",draft:{...draft,revision:(await purchases(buyer,"?id="+inv)).result.purchase.revision}})).status,409);
