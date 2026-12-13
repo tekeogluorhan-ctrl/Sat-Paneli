@@ -13,10 +13,10 @@ import Anthropic from "@anthropic-ai/sdk";
 import { env } from "cloudflare:workers";
 import { sql } from "drizzle-orm";
 import { PanelError } from "./provider-http";
-import { docKey, fold, type LineMatch, type ReadLine, type ReadReply, type SearchItem } from "./purchase";
-import { readInstructions, readJsonSchema, readSchema, suggestionFromRead, type InvoiceRead, type ReadSuggestion } from "./purchase-read";
+import { fold, type ReadReply } from "./purchase";
+import { readInstructions, readJsonSchema, readSchema, suggestionFromRead, type InvoiceRead } from "./purchase-read";
 export type { ReadReply };
-import { readPurchase, searchProducts } from "./purchase-store";
+import { readPurchase, suggestMatches } from "./purchase-store";
 import { statement } from "./stock-store";
 
 export const readerModel = "claude-opus-5-5";
@@ -63,34 +63,6 @@ export async function callReader(bytes: Uint8Array, apiKey: string): Promise<Inv
   return result.data;
 }
 
-
-/** Ürün önerisi: benzersiz SKU/barkod → önceden onaylanmış tedarikçi eşleşmesi → (öneri yok) ad adayları. */
-async function suggestMatches(owner: string, supplierId: string | null, lines: ReadSuggestion["lines"]): Promise<ReadLine[]> {
-  const out: ReadLine[] = [];
-  for (const l of lines) {
-    let match: LineMatch = null, candidates: SearchItem[] = [];
-    const code = l.docCode.trim();
-    if (code) {
-      const {results} = await statement(sql`SELECT id FROM direct_products WHERE owner=${owner} AND (barcode=${code} OR sku=${code}) LIMIT 2`).all<{id: string}>();
-      if (results.length === 1) match = {product: results[0].id};
-    }
-    if (!match && supplierId) {
-      const prior = await statement(sql`SELECT m.product_id AS id FROM supplier_product_matches AS m JOIN direct_products AS p ON p.owner=m.owner AND p.id=m.product_id
-        WHERE m.owner=${owner} AND m.supplier_id=${supplierId} AND m.doc_key=${docKey(l)}`).first<{id: string}>();
-      if (prior) match = {product: prior.id};
-    }
-    const review = [...l.review];
-    if (!match && l.docName) {
-      // Ad yalnız aday getirir; birden çok benzer kart (varyant) varsa satır belirsiz işaretlenir, kullanıcı seçer.
-      candidates = (await searchProducts(owner, fold(l.docName).split(" ").slice(0, 3).join(" "))).items.slice(0, 5);
-      if (candidates.length) review.push("match");
-    }
-    const product = match && "product" in match ? await statement(sql`SELECT id, name, sku, barcode, variant FROM direct_products
-      WHERE owner=${owner} AND id=${match.product}`).first<{id: string; name: string; sku: string; barcode: string; variant: string}>() : null;
-    out.push({...l, review: [...new Set(review)], match, candidates, product});
-  }
-  return out;
-}
 
 /** Faturanın kayıtlı PDF'ini okur (veya aynı belgenin kayıtlı sonucunu döner) ve öneriyi hazırlar. Taslağı değiştirmez. */
 export async function readPurchaseDocument(owner: string, id: string): Promise<ReadReply> {

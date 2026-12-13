@@ -201,6 +201,8 @@ export type PurchaseCheck = {
   nearby: LinkCandidate[];
   /** Aynı satıcı + fatura no ile stoğa dahil edilmiş fatura. */
   duplicate: {id: string; postedAt: number} | null;
+  /** Güncel PDF sürümünün okuması varsa taslakla karşılaştırma; farklar doğrulanmadıkça onay kapalı. */
+  read?: ReadCompare;
 };
 export type ReadLine = {docName: string; docCode: string; docUnit: string; units: number | null; total: string | null; review: LineFlag[];
   match: LineMatch; candidates: SearchItem[];
@@ -212,4 +214,39 @@ export type ReadReply = {
   skipped: {name: string; kind: string; netTotal: string | null}[]; warnings: string[];
   pages: {invoiceNo: number | null; lines: (number | null)[]}; cached: boolean;
 };
+
+// ── Taslak ↔ okunan PDF karşılaştırması (#114 inceleme 4903060975) ────────────────────────────────────────────
+export type ReadDiffField = "lines" | "product" | "units" | "total" | "invoiceNo" | "invoiceDate" | "currency" | "stockTotal";
+/** `line`: satır sırası (0'dan); başlık alanında null. `draft`/`read`: karşılaştırılan değerler (kuruş metni, adet, ürün kimliği). */
+export type ReadDiff = {line: number | null; field: ReadDiffField; draft: string | null; read: string | null};
+export type ReadSide = {invoiceNo: string; invoiceDate: string | null; currency: string; stockTotal: string | null;
+  lines: {units: number | null; total: string | null; match: LineMatch}[]};
+/**
+ * PDF'den okunan değerle taslaktaki değer çelişiyorsa fark. Okunamayan (null) değer çelişki sayılmaz; okunan ürün önerisi
+ * yoksa ürün karşılaştırılmaz. Satır sayısı farklıysa ortak satırlar yine karşılaştırılır.
+ */
+export function readDifferences(read: ReadSide, draft: ReadSide): ReadDiff[] {
+  const out: ReadDiff[] = [];
+  const head = (field: ReadDiffField, r: string | null, d: string | null, same = r === d) => { if (r !== null && r !== "" && !same) out.push({line: null, field, draft: d, read: r}); };
+  head("invoiceNo", read.invoiceNo || null, draft.invoiceNo || null, invoiceKey(read.invoiceNo) === invoiceKey(draft.invoiceNo));
+  head("invoiceDate", read.invoiceDate, draft.invoiceDate);
+  head("currency", read.currency, draft.currency);
+  head("stockTotal", read.stockTotal, draft.stockTotal);
+  if (read.lines.length !== draft.lines.length) out.push({line: null, field: "lines", draft: String(draft.lines.length), read: String(read.lines.length)});
+  const id = (m: LineMatch) => !m ? null : "product" in m ? m.product : "new:" + m.new.sku;
+  read.lines.forEach((r, i) => {
+    const d = draft.lines[i];
+    if (!d) return;
+    if (r.units !== null && r.units !== d.units) out.push({line: i, field: "units", draft: d.units === null ? null : String(d.units), read: String(r.units)});
+    if (r.total !== null && r.total !== d.total) out.push({line: i, field: "total", draft: d.total, read: r.total});
+    if (r.match && "product" in r.match && id(r.match) !== id(d.match)) out.push({line: i, field: "product", draft: id(d.match), read: r.match.product});
+  });
+  return out;
+}
+export const diffFieldNames: Record<ReadDiffField, string> = {lines: "Satır sayısı", product: "Ürün", units: "Adet", total: "Toplam matrah",
+  invoiceNo: "Fatura no", invoiceDate: "Fatura tarihi", currency: "Para birimi", stockTotal: "Stok matrahı"};
+/** Kontrol yanıtındaki karşılaştırma: farklar, parmak izi ve kullanıcının bu farkları doğrulayıp doğrulamadığı. */
+export type ReadCompare = {diffs: ReadDiff[]; fingerprint: string; accepted: boolean;
+  /** Okunan satırlar (ürün önerisi ve gerçek kart bilgisiyle): "PDF'deki değeri uygula" için. */
+  lines: ReadLine[]} | null;
 

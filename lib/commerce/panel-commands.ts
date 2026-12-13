@@ -175,5 +175,7 @@ export const purchaseCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("delete-draft"),id:uuid,revision:uuid}).strict(),
   // Stoğa dahil et: fatura revizyonu, önizlenen bakiye revizyonları (ürün → revizyon) ve olası ikinci stok etkisinin bilinçli onayı.
   z.object({action:z.literal("post"),id:uuid,revision:uuid,stock:z.record(uuid,uuid),acknowledge:z.boolean()}).strict(),
+  // PDF ile taslak farklarını doğrula (#114 inceleme): gösterilen farkların parmak izi; farklar veya PDF değişince geçersiz.
+  z.object({action:z.literal("accept-read"),id:uuid,revision:uuid,fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict(),
 ]);
 export const purchaseFileQuery=z.object({id:uuid,kind:z.enum(["invoice","waybill"]),revision:uuid,name:z.string().max(255).optional()}).strict();

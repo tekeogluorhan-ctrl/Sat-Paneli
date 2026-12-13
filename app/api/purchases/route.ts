@@ -4,7 +4,7 @@ import { purchaseCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
 import { purchasePlatforms, type PurchasePlatform } from "@/lib/commerce/purchase";
 import {
-  checkPurchase, deleteDraft, isUuid, listPurchases, postPurchase, PurchaseBlocked, purchaseHistory, readPurchase, readSuppliers, saveDraft,
+  acceptRead, checkPurchase, deleteDraft, isUuid, listPurchases, postPurchase, PurchaseBlocked, purchaseHistory, readPurchase, readSuppliers, saveDraft,
   saveSupplier, searchProducts,
 } from "@/lib/commerce/purchase-store";
 import { triggerStockSync } from "@/lib/commerce/stock-sync";
@@ -75,6 +75,10 @@ export async function POST(request: Request) {
   try {
     if (input.action === "save-supplier") return json({supplier: await saveSupplier(owner, input.id, input.name, input.taxNo), suppliers: await readSuppliers(owner)});
     if (input.action === "delete-draft") { await deleteDraft(owner, input.id, input.revision); return json({deleted: input.id}); }
+    if (input.action === "accept-read") {
+      await acceptRead(owner, input.id, input.revision, input.fingerprint);
+      return json({purchase: await readPurchase(owner, input.id), check: await checkPurchase(owner, input.id)});
+    }
     if (input.action === "save-draft") {
       await saveDraft(owner, input.draft);
       return json({purchase: await readPurchase(owner, input.draft.id)});

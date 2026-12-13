@@ -108,3 +108,8 @@
 .read-conflicts li { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; font-size: .8125rem; color: var(--warning); background: var(--warning-bg);
   border-radius: var(--rounded-sm); padding: var(--space-1) var(--space-2); --focus-ring: var(--primary); }
 .picked .picked-doc { color: var(--ink-2); }
+.read-diffs { border: 1px solid var(--warning-line); background: var(--warning-bg); border-radius: var(--rounded-md); padding: var(--space-3) var(--space-4);
+  display: grid; gap: var(--space-2); --focus-ring: var(--primary); }
+.read-diffs-title { display: flex; gap: var(--space-2); align-items: center; margin: 0; font-size: .875rem; font-weight: 550; color: var(--warning); }
+.read-diffs .purchase-table { background: var(--surface); border-radius: var(--rounded-sm); }
+.read-diffs .btn { justify-self: start; }

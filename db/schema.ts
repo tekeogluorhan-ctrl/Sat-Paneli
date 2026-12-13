@@ -481,6 +481,8 @@ export const purchaseInvoices = sqliteTable("purchase_invoices", {
   readJson:text("read_json"),
   readSha:text("read_sha"),
   readAt:integer("read_at"),
+  /** Taslak ile okunan PDF arasındaki farkları kullanıcının doğruladığı parmak izi (PDF özeti + farklar); farklar değişince geçersiz. */
+  readAck:text("read_ack"),
   createdAt:integer("created_at").notNull(),
   updatedAt:integer("updated_at").notNull(),
   postedAt:integer("posted_at"),

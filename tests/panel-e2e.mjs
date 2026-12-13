@@ -380,6 +380,46 @@ try {
         && await p2.locator(".purchase-flag").filter({hasText: "Fatura no kontrol gerekli"}).count() === 1, tag + "#114 elle girilen fatura no sessizce değişmez; çakışma işaretli");
       await conflict.getByRole("button", {name: "Okunanı kullan"}).click();
       log(await p2.getByRole("textbox", {name: /^Fatura no/}).inputValue() === read2, tag + "#114 kullanıcı okunan değeri seçebilir");
+      // c) İnceleme 4903060975: elle 6 adet / 1.500 TL girilmiş taslak, PDF 5 adet / 1.500 TL → onay kapalı; yenilemede de kapalı;
+      //    "PDF'deki değeri uygula" ile fark kalkar ve tek onayla 5 adet girer.
+      const diffNo = "DIFF-" + width;
+      readerReply = {...invoiceRead(diffNo), stockNetTotal: f("1500.00"), lines: [invoiceRead(diffNo).lines[0]]};
+      await pg.getByRole("tab", {name: "Faturalar"}).click();
+      await pg.getByRole("tab", {name: "Yeni satın alma"}).click();
+      const p3 = pg.locator(".purchase-panel");
+      await p3.getByRole("button", {name: "Satır ekle"}).click();
+      const ln = p3.locator(".purchase-line").first();
+      await ln.getByRole("textbox", {name: "Faturadaki ürün adı"}).fill("Kavanoz (elle)");
+      await ln.getByRole("combobox").fill("CK-100");
+      await ln.getByRole("option").first().waitFor();
+      await ln.getByRole("combobox").press("ArrowDown");
+      await ln.getByRole("combobox").press("Enter");
+      await ln.locator(".picked").waitFor();
+      await ln.getByRole("textbox", {name: "Gelen adet"}).fill("6");
+      await ln.getByRole("textbox", {name: /Toplam matrah/}).fill("1.500,00");
+      const beforeDiff = await ckUnits();
+      await p3.locator(".doc-slot input[type=file]").first().setInputFiles(pdfFile(diffNo));
+      const diffs = p3.locator(".read-diffs");
+      await diffs.waitFor({timeout: 30_000});
+      const diffRow = squash(await diffs.locator("tbody tr").first().textContent());
+      log(/Satır 1 · Adet/.test(diffRow) && /Taslak6PDF5|6.*5/.test(diffRow.replace(/\s/g, "")) && await diffs.locator("tbody tr").count() === 1
+        && await p3.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 0 && await ln.getByRole("textbox", {name: "Gelen adet"}).inputValue() === "6",
+        tag + "#114 PDF 5 / taslak 6 adet (aynı toplam): fark satırda, elle değer korunur, onay kapalı " + diffRow);
+      // Sayfa yenilenir; fatura listeden açılır, kontrol farkı yine gösterir.
+      await pg.reload();
+      await pg.getByRole("tab", {name: "Faturalar"}).click();
+      await pg.locator(".purchase-table tbody tr").filter({hasText: diffNo}).getByRole("button").first().click();
+      const p4 = pg.locator(".purchase-panel");
+      await p4.getByRole("button", {name: "Kontrol et"}).click();
+      await p4.locator(".read-diffs").waitFor();
+      log(await p4.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count() === 0, tag + "#114 sayfa yenilemede fark ve onay kilidi korunur");
+      await p4.locator(".read-diffs").getByRole("button", {name: "PDF'deki değeri uygula"}).first().click();
+      await p4.getByText("Fatura kontrolden geçti.", {exact: false}).waitFor({timeout: 30_000});
+      log(await p4.locator(".purchase-line").first().getByRole("textbox", {name: "Gelen adet"}).inputValue() === "5" && await p4.locator(".read-diffs").count() === 0,
+        tag + "#114 PDF değeri uygulandı: fark kalmadı");
+      await p4.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
+      await p4.getByText("Fatura stoğa dahil edildi.", {exact: false}).waitFor();
+      log(await ckUnits() === beforeDiff + 5 && (await purchaseState(diffNo)).moves === 1, tag + "#114 tek onayla PDF'deki 5 adet girdi");
       const overflow114 = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       log(overflow114 <= 0, tag + "#114 yatay taşma yok (" + overflow114 + ")");
       log(errs.length === 0, tag + "#114 konsol ve sayfa hatası yok " + JSON.stringify(errs.slice(0, 3)));

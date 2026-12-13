@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0aa22beb-e506-4d0f-a587-41bb3242a2d6",
+  "id": "cb62d6e8-39f3-4964-9df9-40ef111259dd",
   "prevId": "900f2c18-5a59-4134-b845-01e88a2ca609",
   "tables": {
     "business_expenses": {
@@ -1928,6 +1928,13 @@
         "read_at": {
           "name": "read_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "read_ack": {
+          "name": "read_ack",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

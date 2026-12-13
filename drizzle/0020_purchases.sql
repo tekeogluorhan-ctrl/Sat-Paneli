@@ -35,6 +35,7 @@ CREATE TABLE `purchase_invoices` (
 	`read_json` text,
 	`read_sha` text,
 	`read_at` integer,
+	`read_ack` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	`posted_at` integer,

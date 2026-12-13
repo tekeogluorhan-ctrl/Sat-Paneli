@@ -390,6 +390,62 @@ try{
   }
   assert.equal((await read("other",rd)).status,404,"başka kullanıcı okuyamaz");
 
+  // ── İnceleme 4903060975: PDF ile taslak satırları çelişirse (toplam aynı olsa bile) onay kapalı ──────────────────────
+  {
+    const diffRead=(no)=>({...readJson,invoiceNo:field(no),stockNetTotal:field("1500.00"),lines:[readJson.lines[0]]});
+    const ckRev=async()=>(await purchases(buyer,"?check="+dv)).result.check.items.find(i=>i.productId===ck).revision;
+    const dv=uuid(),dl=uuid();
+    const dvDraft={...draft,id:dv,invoiceNo:"DIFF-1",stockTotal:"150000",lines:[{id:dl,docName:"Cam kavanoz",docCode:"",docUnit:"ADET",units:6,total:"150000",match:{product:ck},link:null,review:[]}]};
+    saved=await purchases(buyer,"",{action:"save-draft",draft:dvDraft});
+    up=await upload(buyer,dv,saved.result.purchase.revision,textInvoicePdf([["DIFF-1 kavanoz 5 ADET 1500.00"]]));
+    readerReply={json:diffRead("DIFF-1")};
+    assert.equal((await read(buyer,dv)).status,200);
+    let dc=(await purchases(buyer,"?check="+dv)).result.check;
+    assert.deepEqual(dc.read.diffs,[{line:0,field:"units",draft:"6",read:"5"}],"yalnız adet farkı (toplam aynı)");
+    assert.equal(dc.read.accepted,false);
+    assert.ok(dc.problems.some(p=>/PDF ile taslak farklı: satır 1 adet \(taslak 6, PDF 5\)/.test(p.text)),JSON.stringify(dc.problems));
+    let rev=(await purchases(buyer,"?id="+dv)).result.purchase.revision;
+    let res=await purchases(buyer,"",{action:"post",id:dv,revision:rev,stock:{[ck]:await ckRev()},acknowledge:true});
+    assert.equal(res.status,422,"API'den doğrudan onay kontrolü atlamaz");
+    assert.equal((await purchases(buyer,"?check="+dv)).result.check.read.accepted,false,"yeniden okumada (sayfa yenileme) blok sürer");
+    assert.equal(await count(buyer,"source_ref='"+dv+"'"),0);
+    // Doğrulama yalnız gösterilen farklar ve güncel revizyon için
+    assert.equal((await purchases(buyer,"",{action:"accept-read",id:dv,revision:rev,fingerprint:"0".repeat(64)})).status,409,"başka farkların parmak izi");
+    assert.equal((await purchases(buyer,"",{action:"accept-read",id:dv,revision:uuid(),fingerprint:dc.read.fingerprint})).status,409,"eski revizyon");
+    assert.equal((await purchases("other","",{action:"accept-read",id:dv,revision:rev,fingerprint:dc.read.fingerprint})).status,409,"başka kullanıcı");
+    res=await purchases(buyer,"",{action:"accept-read",id:dv,revision:rev,fingerprint:dc.read.fingerprint});
+    assert.equal(res.status,200,JSON.stringify(res.result).slice(0,200));
+    assert.deepEqual([res.result.check.read.accepted,res.result.check.problems],[true,[]],"kullanıcı kendi değerini doğruladı");
+    // Taslak değişirse doğrulama geçersiz (farklar değişti)
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...dvDraft,revision:res.result.purchase.revision,lines:[{...dvDraft.lines[0],units:7}]}});
+    dc=(await purchases(buyer,"?check="+dv)).result.check;
+    assert.deepEqual([dc.read.accepted,dc.read.diffs[0].draft],[false,"7"],"taslak değişince doğrulama geçersiz");
+    // Kendi değerini doğrulayıp onaylar: 6 adet yazılır
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...dvDraft,revision:saved.result.purchase.revision}});
+    dc=(await purchases(buyer,"?check="+dv)).result.check;
+    res=await purchases(buyer,"",{action:"accept-read",id:dv,revision:saved.result.purchase.revision,fingerprint:dc.read.fingerprint});
+    const unitsBefore=(await balance(buyer,ck)).units;
+    res=await purchases(buyer,"",{action:"post",id:dv,revision:res.result.purchase.revision,stock:{[ck]:await ckRev()},acknowledge:true});
+    assert.equal(res.status,200,JSON.stringify(res.result).slice(0,200));
+    assert.equal((await balance(buyer,ck)).units,unitsBefore+6,"doğrulanan taslak değeri yazıldı");
+    // PDF değerini uygulama: taslak PDF ile aynı olunca fark kalmaz, doğrulama gerekmez
+    const dv2=uuid();
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...dvDraft,id:dv2,invoiceNo:"DIFF-2"}});
+    up=await upload(buyer,dv2,saved.result.purchase.revision,textInvoicePdf([["DIFF-2"]]));
+    readerReply={json:diffRead("DIFF-2")};
+    await read(buyer,dv2);
+    assert.equal((await purchases(buyer,"?check="+dv2)).result.check.read.diffs.length,1);
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...dvDraft,id:dv2,invoiceNo:"DIFF-2",revision:(await purchases(buyer,"?id="+dv2)).result.purchase.revision,lines:[{...dvDraft.lines[0],units:5}]}});
+    dc=(await purchases(buyer,"?check="+dv2)).result.check;
+    assert.deepEqual([dc.read.diffs,dc.read.accepted,dc.problems],[[],true,[]],"PDF değeri uygulandı: fark yok");
+    // Ürün farkı ve satır sayısı farkı da gösterilir
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...dvDraft,id:dv2,invoiceNo:"DIFF-2",revision:saved.result.purchase.revision,
+      lines:[{...dvDraft.lines[0],units:5,match:{product:ck2}},{id:uuid(),docName:"Ek",docCode:"",docUnit:"ADET",units:1,total:"0",match:{product:ck},link:null,review:[]}]}});
+    dc=(await purchases(buyer,"?check="+dv2)).result.check;
+    assert.deepEqual(dc.read.diffs.map(d=>d.field).sort(),["lines","product"],"ürün ve satır sayısı farkı");
+    assert.ok(dc.problems.some(p=>/ürün \(taslak Cam kavanoz 2 L · CK-200, PDF Cam kavanoz 1 L · CK-100\)/.test(p.text)),JSON.stringify(dc.problems.map(p=>p.text)));
+  }
+
   console.log("PASS #114 satın alma: arama (1.000 kart), taslak, kontrol, atomik onay, mükerrer/eşzamanlı onay, geri alma, bağlama, geçmiş, PDF okuma");
 }finally{
   await mf.dispose();

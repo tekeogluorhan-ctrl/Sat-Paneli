@@ -14,11 +14,13 @@ import { maxDirectStock } from "./direct-sale";
 import { maxPdfBytes, pdfFileProblem, pdfType, replaceFile, safeFileName } from "./fulfillment";
 import { PanelError } from "./provider-http";
 import {
-  docKey, fold, foldPairs, invoiceKey, purchasePreview, purchaseProblems, searchPage,
+  diffFieldNames, docKey, fold, foldPairs, invoiceKey, purchasePreview, purchaseProblems, readDifferences, searchPage,
+  type ReadCompare, type ReadLine,
   type HeaderFlag, type LinkCandidate, type PurchaseCheck, type HistoryRow, type LineFlag, type LineMatch, type NewProduct, type Purchase,
   type PurchaseDraftInput, type PurchaseLine, type PurchasePlatform, type PurchaseSource, type PurchaseStatus, type PurchaseSummary,
   type SearchItem, type Supplier,
 } from "./purchase";
+import { readSchema, suggestionFromRead, type ReadSuggestion } from "./purchase-read";
 import { parseMoney } from "./stock-ledger";
 import { newBalance, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
 import { commitStock, guardedBatch, readBalances, statement, StockReplay, testPause, type Statement } from "./stock-store";
@@ -338,6 +340,69 @@ export async function readPurchaseFile(owner: string, id: string, kind: DocKind)
   return {body: object.body, size: object.size, name: row.name ?? "belge.pdf"};
 }
 
+/** Ürün önerisi: benzersiz SKU/barkod → önceden onaylanmış tedarikçi eşleşmesi → (öneri yok) ad adayları. */
+export async function suggestMatches(owner: string, supplierId: string | null, lines: ReadSuggestion["lines"]): Promise<ReadLine[]> {
+  const out: ReadLine[] = [];
+  for (const l of lines) {
+    let match: LineMatch = null, candidates: SearchItem[] = [];
+    const code = l.docCode.trim();
+    if (code) {
+      const {results} = await statement(sql`SELECT id FROM direct_products WHERE owner=${owner} AND (barcode=${code} OR sku=${code}) LIMIT 2`).all<{id: string}>();
+      if (results.length === 1) match = {product: results[0].id};
+    }
+    if (!match && supplierId) {
+      const prior = await statement(sql`SELECT m.product_id AS id FROM supplier_product_matches AS m JOIN direct_products AS p ON p.owner=m.owner AND p.id=m.product_id
+        WHERE m.owner=${owner} AND m.supplier_id=${supplierId} AND m.doc_key=${docKey(l)}`).first<{id: string}>();
+      if (prior) match = {product: prior.id};
+    }
+    const review = [...l.review];
+    if (!match && l.docName) {
+      // Ad yalnız aday getirir; birden çok benzer kart (varyant) varsa satır belirsiz işaretlenir, kullanıcı seçer.
+      candidates = (await searchProducts(owner, fold(l.docName).split(" ").slice(0, 3).join(" "))).items.slice(0, 5);
+      if (candidates.length) review.push("match");
+    }
+    const product = match && "product" in match ? await statement(sql`SELECT id, name, sku, barcode, variant FROM direct_products
+      WHERE owner=${owner} AND id=${match.product}`).first<{id: string; name: string; sku: string; barcode: string; variant: string}>() : null;
+    out.push({...l, review: [...new Set(review)], match, candidates, product});
+  }
+  return out;
+}
+
+/**
+ * Güncel PDF sürümünün okuması ile taslağın karşılaştırması (inceleme 4903060975). Okuma yoksa veya PDF değiştiyse null (manuel
+ * yol). Parmak izi PDF özetine ve farkların kendisine bağlıdır: taslak veya PDF değişince önceki doğrulama geçersiz olur.
+ */
+async function compareRead(owner: string, purchase: Purchase): Promise<ReadCompare> {
+  const row = await statement(sql`SELECT read_json AS json, read_sha AS readSha, file_sha AS fileSha, read_ack AS ack FROM purchase_invoices
+    WHERE owner=${owner} AND id=${purchase.id}`).first<{json: string | null; readSha: string | null; fileSha: string | null; ack: string | null}>();
+  if (!row?.json || !row.fileSha || row.readSha !== row.fileSha) return null;
+  const parsed = readSchema.safeParse(JSON.parse(row.json));
+  if (!parsed.success) return null;
+  const suggestion = suggestionFromRead(parsed.data);
+  let supplierId = purchase.supplierId;
+  if (suggestion.supplierName) {
+    const named = await statement(sql`SELECT id FROM suppliers WHERE owner=${owner} AND name_key=${fold(suggestion.supplierName)}`).first<{id: string}>();
+    supplierId = named?.id ?? supplierId;
+  }
+  const lines = await suggestMatches(owner, supplierId, suggestion.lines);
+  const diffs = readDifferences({invoiceNo: suggestion.invoiceNo, invoiceDate: suggestion.invoiceDate, currency: suggestion.currency, stockTotal: suggestion.stockTotal, lines},
+    {invoiceNo: purchase.invoiceNo, invoiceDate: purchase.invoiceDate, currency: purchase.currency, stockTotal: purchase.stockTotal, lines: purchase.lines});
+  const fingerprint = await sha256(new TextEncoder().encode(JSON.stringify({pdf: row.fileSha, diffs})));
+  return {diffs, fingerprint, accepted: !diffs.length || row.ack === fingerprint, lines};
+}
+
+/** Kullanıcı taslaktaki değerlerini doğruladı: yalnız gösterilen farklar (aynı parmak izi) ve güncel fatura revizyonu için kaydedilir. */
+export async function acceptRead(owner: string, id: string, revision: string, fingerprint: string): Promise<void> {
+  const purchase = await readPurchase(owner, id);
+  if (!purchase || purchase.status !== "draft" || purchase.revision !== revision) throw new PanelError(changedMessage, 409);
+  const compare = await compareRead(owner, purchase);
+  if (!compare || compare.fingerprint !== fingerprint) throw new PanelError("Taslak veya PDF bu arada değişti. Farkları yeniden kontrol edin.", 409);
+  try {
+    await guardedBatch([sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${id} AND revision=${revision} AND status='draft')`],
+      [statement(sql`UPDATE purchase_invoices SET read_ack=${fingerprint}, revision=${crypto.randomUUID()}, updated_at=${Date.now()} WHERE owner=${owner} AND id=${id}`)]);
+  } catch (e) { if (e instanceof StockConflict) throw new PanelError(changedMessage, 409); throw e; }
+}
+
 // ── Kontrol ve önizleme ────────────────────────────────────────────────────────────────────────────────────────
 const manualReceipts = (owner: string, invoiceId: string, since: number) => statement(sql`
   SELECT m.id, m.product_id AS productId, m.units, m.value_minor AS value, m.recorded_at AS at, m.source_type AS source FROM stock_movements AS m
@@ -377,7 +442,16 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
       AND invoice_key=${invoiceKey(purchase.invoiceNo)} AND status='posted' AND id<>${id}`).first<{id: string; postedAt: number}>();
     if (duplicate) problems.push({line: null, text: "Bu satıcının aynı numaralı faturası daha önce stoğa dahil edildi."});
   }
-  return {purchase, problems, items, links, nearby, duplicate};
+  // PDF ile taslak çelişiyorsa (ürün, adet, matrah, satır sayısı, başlık) kullanıcı PDF değerini uygulayana veya kendi değerini
+  // doğrulayana kadar onay kapalı. Doğrulama sunucuda saklanır; sayfa yenilemek veya API'den doğrudan onay bu kontrolü atlamaz.
+  const read = purchase.status === "draft" ? await compareRead(owner, purchase) : null;
+  if (read && !read.accepted) for (const d of read.diffs) {
+    const show = (v: string | null, side: "draft" | "read") => v === null ? "boş" : d.field === "total" || d.field === "stockTotal" ? moneyText2(v)
+      : d.field === "product" ? (p => p ? p.name + " · " + p.sku : v)(side === "read" ? read.lines[d.line!]?.product : purchase.lines[d.line!]?.product) : v;
+    problems.push({line: d.line === null ? null : purchase.lines[d.line]?.id ?? null, text: "PDF ile taslak farklı: " + (d.line === null ? "" : "satır " + (d.line + 1) + " ")
+      + diffFieldNames[d.field].toLocaleLowerCase("tr") + " (taslak " + show(d.draft, "draft") + ", PDF " + show(d.read, "read") + "). PDF değerini uygulayın veya kendi değerinizi doğrulayın."});
+  }
+  return {purchase, problems, items, links, nearby, duplicate, read};
 }
 
 // ── Stoğa dahil et ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -470,4 +544,6 @@ export async function postPurchase(owner: string, id: string, revision: string, 
   }
 }
 
+/** Kuruş metni → "1.500,00 TL". */
+const moneyText2 = (v: string) => { const s = v.padStart(3, "0"); return s.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + s.slice(-2) + " TL"; };
 export const isUuid = (s: string | null): s is string => !!s && uuidPattern.test(s);
