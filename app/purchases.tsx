@@ -21,7 +21,8 @@ export type PurchaseTarget = {tab: PurchaseTab; product?: string; invoice?: stri
 
 const today = () => new Intl.DateTimeFormat("sv-SE", {timeZone: "Europe/Istanbul"}).format(new Date());
 const dateText = (d: string | null) => d ? d.split("-").reverse().join(".") : "—";
-const textOfKurus = (v: string | null) => v === null ? "" : minorText(BigInt(v)).replace(/\s*₺$/, "").replace(/\s*TL$/, "");
+/** Kuruş metni → girdi metni ("1.500,00"); para simgesi ve boşluk atılır ki `parseKurus` geri okuyabilsin. */
+export const textOfKurus = (v: string | null) => v === null ? "" : minorText(BigInt(v)).replace(/[₺\s\u00a0]|TL/g, "");
 type LineState = PurchaseLineInput & {unitsText: string; totalText: string; product: {id: string; name: string; sku: string; barcode: string; variant: string} | null;
   candidates?: SearchItem[]};
 const emptyLine = (): LineState => ({id: crypto.randomUUID(), docName: "", docCode: "", docUnit: "ADET", units: null, total: null, match: null, link: null,
@@ -408,8 +409,9 @@ function ReadPreview({read, onUse, onDismiss}: {read: ReadReply; onUse: () => vo
   </div>;
 }
 
-function Side({units, value, average}: {units: number; value: string | null; average: string | null}) {
-  return <><td className="num">{countText(units)}</td><td className="num">{value === null ? "Bekliyor" : kurusText(value)}</td><td className="num">{average === null ? "—" : kurusText(average)}</td></>;
+function Side({when, units, value, average}: {when: string; units: number; value: string | null; average: string | null}) {
+  return <><td className="num" data-label={when + " adet"}>{countText(units)}</td><td className="num" data-label={when + " değer"}>{value === null ? "Bekliyor" : kurusText(value)}</td>
+    <td className="num" data-label={when + " ortalama"}>{average === null ? "—" : kurusText(average)}</td></>;
 }
 function CheckPanel({check, ack, setAck, posted, onLink, onOpenHistory}: {check: PurchaseCheck; ack: boolean; setAck: (v: boolean) => void; posted: boolean;
   onLink: (line: string, movement: string) => void; onOpenHistory: (product: string) => void}) {
@@ -420,15 +422,15 @@ function CheckPanel({check, ack, setAck, posted, onLink, onOpenHistory}: {check:
     {check.problems.length ? <ul className="check-problems" aria-label="Onayı engelleyen sorunlar">{check.problems.map((p, i) =>
       <li key={i}><CircleAlert size={14} aria-hidden="true"/>{p.text}</li>)}</ul>
       : !posted && <p className="notice success" role="status"><CircleCheck size={16} aria-hidden="true"/>Fatura kontrolden geçti. Onaylayınca stok tek işlemde güncellenir.</p>}
-    <div className="table-wrap"><table className="stock-preview purchase-preview" aria-label="Stok önizlemesi">
+    <div className="table-wrap"><table className="stock-preview purchase-preview labelled" aria-label="Stok önizlemesi">
       <thead><tr><th>Ürün</th><th className="num">Gelen</th><th className="num">Tutar</th><th className="num">Önce adet</th><th className="num">Değer</th><th className="num">Ortalama</th>
         <th className="num">Sonra adet</th><th className="num">Değer</th><th className="num">Ortalama</th></tr></thead>
       <tbody>{check.items.map(i => <tr key={i.productId}>
         <td><strong>{i.name}</strong><small>{i.sku}{i.isNew ? " · yeni ürün" : ""}{i.lines.length > 1 ? " · " + i.lines.length + " satır" : ""}{i.linked ? " · " + countText(i.linked) + " adet önceki girişe bağlı" : ""}</small>
           {posted && !i.isNew && <button className="text-btn" type="button" onClick={() => onOpenHistory(i.productId)}>Alış geçmişi</button>}
           {posted && links && <button className="text-btn" type="button" onClick={() => links.openMovements(i.productId)}>Stok hareketleri</button>}</td>
-        <td className="num">{countText(i.units)}</td><td className="num">{kurusText(i.total)}</td>
-        <Side {...i.before}/><Side {...i.after}/></tr>)}</tbody></table></div>
+        <td className="num" data-label="Gelen">{countText(i.units)}</td><td className="num" data-label="Tutar">{kurusText(i.total)}</td>
+        <Side when="Önce" {...i.before}/><Side when="Sonra" {...i.after}/></tr>)}</tbody></table></div>
     {check.items.some(i => i.after.costState !== "known") && <p className="field-help">Ortalama bekleyen kartta mevcut stokta değeri bilinmeyen birim var (maliyetsiz açılış veya belgesiz artış); defter kuralı aynen uygulanır, değer mutabakatıyla tamamlanır.</p>}
     {!posted && Object.entries(check.links).map(([lineId, cands]) => <div key={lineId} className="notice purchase-note" role="note">
       <Info size={16} aria-hidden="true"/><span>{lineName(lineId)}: aynı ürün, adet ve tutarda elle yapılmış stok girişi var ({cands.map(c => dateTime(c.at, {day: "numeric", month: "short"})).join(", ")}). Aynı malsa faturayı bu girişe bağlayın; stok ikinci kez artmaz.</span>

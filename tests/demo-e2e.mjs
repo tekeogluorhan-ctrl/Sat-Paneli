@@ -1895,6 +1895,8 @@ async function run(label, options) {
   log(/MT-306/.test(mt[0]) && Number(mt[6]) === Number(mt[3]) + 5 && kurus(mt[7]) === kurus(mt[4]) + 150000,
     tag + "#114 kontrol: mevcut ürün işlem öncesi/sonrası adet ve değer " + JSON.stringify(mt));
   log(/SSK-750 · yeni ürün/.test(ssk[0]) && ssk[6] === "8" && ssk[7] === "₺960,00" && ssk[8] === "₺120,00", tag + "#114 kontrol: yeni ürün 8 adet / ₺960,00 / ₺120,00 " + JSON.stringify(ssk));
+  log(await line1.getByRole("textbox", {name: /Toplam matrah/}).inputValue() === "1.500,00" && squash(await line1.locator(".line-unit b").textContent()) === "₺300,00",
+    tag + "#114 kayıttan sonra tutar alanı geri okunabilir biçimde; birim alış korunur");
   await page.screenshot({path: path.join(shotDir, label + "-satin-alma-kontrol.png"), fullPage: true});
   await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
   await pp.getByText("Fatura stoğa dahil edildi.", {exact: false}).waitFor();
