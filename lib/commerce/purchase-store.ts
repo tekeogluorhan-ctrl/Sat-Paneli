@@ -372,9 +372,17 @@ export async function suggestMatches(owner: string, supplierId: string | null, l
  * Güncel PDF sürümünün okuması ile taslağın karşılaştırması (inceleme 4903060975). Okuma yoksa veya PDF değiştiyse null (manuel
  * yol). Parmak izi PDF özetine ve farkların kendisine bağlıdır: taslak veya PDF değişince önceki doğrulama geçersiz olur.
  */
-async function compareRead(owner: string, purchase: Purchase): Promise<ReadCompare> {
-  const row = await statement(sql`SELECT read_json AS json, read_sha AS readSha, file_sha AS fileSha, read_ack AS ack FROM purchase_invoices
-    WHERE owner=${owner} AND id=${purchase.id}`).first<{json: string | null; readSha: string | null; fileSha: string | null; ack: string | null}>();
+/** Kontrolün değerlendirdiği PDF/okuma durumu (inceleme 4903398494): onay ve doğrulama yazmaları bu durumun aynı kalmasına bağlıdır. */
+type ReadState = {json: string | null; readSha: string | null; readAt: number | null; fileSha: string | null; ack: string | null};
+const readStateOf = (owner: string, id: string) => statement(sql`SELECT read_json AS json, read_sha AS readSha, read_at AS readAt, file_sha AS fileSha,
+  read_ack AS ack FROM purchase_invoices WHERE owner=${owner} AND id=${id}`).first<ReadState>();
+/** Yazma koşulu: belge, okuma sonucu (sürüm ve zaman) ve fark doğrulaması kontrol anındakiyle aynı (NULL güvenli `IS`). */
+const sameReadState = (owner: string, id: string, s: ReadState | null) => sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${id}
+  AND file_sha IS ${s?.fileSha ?? null} AND read_sha IS ${s?.readSha ?? null} AND read_at IS ${s?.readAt ?? null} AND read_ack IS ${s?.ack ?? null})`;
+/** Kontrol yanıtı → değerlendirdiği okuma durumu (yalnız sunucuda; yanıta girmez). */
+const checkedReads = new WeakMap<PurchaseCheck, ReadState | null>();
+
+async function compareRead(owner: string, purchase: Purchase, row: ReadState | null): Promise<ReadCompare> {
   if (!row?.json || !row.fileSha || row.readSha !== row.fileSha) return null;
   const parsed = readSchema.safeParse(JSON.parse(row.json));
   if (!parsed.success) return null;
@@ -395,10 +403,12 @@ async function compareRead(owner: string, purchase: Purchase): Promise<ReadCompa
 export async function acceptRead(owner: string, id: string, revision: string, fingerprint: string): Promise<void> {
   const purchase = await readPurchase(owner, id);
   if (!purchase || purchase.status !== "draft" || purchase.revision !== revision) throw new PanelError(changedMessage, 409);
-  const compare = await compareRead(owner, purchase);
+  const state = await readStateOf(owner, id);
+  const compare = await compareRead(owner, purchase, state ?? null);
   if (!compare || compare.fingerprint !== fingerprint) throw new PanelError("Taslak veya PDF bu arada değişti. Farkları yeniden kontrol edin.", 409);
   try {
-    await guardedBatch([sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${id} AND revision=${revision} AND status='draft')`],
+    await guardedBatch([sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${id} AND revision=${revision} AND status='draft')`,
+      sameReadState(owner, id, state ?? null)],
       [statement(sql`UPDATE purchase_invoices SET read_ack=${fingerprint}, revision=${crypto.randomUUID()}, updated_at=${Date.now()} WHERE owner=${owner} AND id=${id}`)]);
   } catch (e) { if (e instanceof StockConflict) throw new PanelError(changedMessage, 409); throw e; }
 }
@@ -444,14 +454,17 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
   }
   // PDF ile taslak çelişiyorsa (ürün, adet, matrah, satır sayısı, başlık) kullanıcı PDF değerini uygulayana veya kendi değerini
   // doğrulayana kadar onay kapalı. Doğrulama sunucuda saklanır; sayfa yenilemek veya API'den doğrudan onay bu kontrolü atlamaz.
-  const read = purchase.status === "draft" ? await compareRead(owner, purchase) : null;
+  const state = purchase.status === "draft" ? await readStateOf(owner, id) ?? null : null;
+  const read = purchase.status === "draft" ? await compareRead(owner, purchase, state) : null;
   if (read && !read.accepted) for (const d of read.diffs) {
     const show = (v: string | null, side: "draft" | "read") => v === null ? "boş" : d.field === "total" || d.field === "stockTotal" ? moneyText2(v)
       : d.field === "product" ? (p => p ? p.name + " · " + p.sku : v)(side === "read" ? read.lines[d.line!]?.product : purchase.lines[d.line!]?.product) : v;
     problems.push({line: d.line === null ? null : purchase.lines[d.line]?.id ?? null, text: "PDF ile taslak farklı: " + (d.line === null ? "" : "satır " + (d.line + 1) + " ")
       + diffFieldNames[d.field].toLocaleLowerCase("tr") + " (taslak " + show(d.draft, "draft") + ", PDF " + show(d.read, "read") + "). PDF değerini uygulayın veya kendi değerinizi doğrulayın."});
   }
-  return {purchase, problems, items, links, nearby, duplicate, read};
+  const result: PurchaseCheck = {purchase, problems, items, links, nearby, duplicate, read};
+  checkedReads.set(result, state);
+  return result;
 }
 
 // ── Stoğa dahil et ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -493,6 +506,8 @@ export async function postPurchase(owner: string, id: string, revision: string, 
   const received = new Map<string, number>(), conditions: SQL[] = [], after: Statement[] = [];
   const opened = new Set<string>(), moves = new Map<string, string>();
   conditions.push(sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${id} AND revision=${revision} AND status='draft')`);
+  // İnceleme 4903398494: onaylanan kontrolün PDF okuma durumu yazma içinde de aynı olmalı (araya okunan/değişen sonuç → 409).
+  conditions.push(sameReadState(owner, id, checkedReads.get(check) ?? null));
   // Yazma içinde de kullanıcının onayladığı revizyonlar zorunlu (bağlanan satırların kartları dahil); tutmazsa bütün batch geri alınır.
   for (const item of check.items) if (!item.isNew)
     conditions.push(sql`EXISTS (SELECT 1 FROM stock_balances WHERE owner=${owner} AND product_id=${item.productId} AND revision=${stock[item.productId]})`);

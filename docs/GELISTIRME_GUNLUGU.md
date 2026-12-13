@@ -1197,3 +1197,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Yerel D1: PDF 5 / taslak 6 adet (aynı 1.500 TL) → onay 422; yanlış parmak izi, eski revizyon ve başka kullanıcı 409; taslak değişince doğrulama geçersiz; doğrulanan değer ve PDF değeri yolu; ürün ve satır sayısı farkı.
 - Panel e2e: elle 6 adet + PDF 5 adet → fark satırda, onay kapalı, sayfa yenilemede kilit korunuyor; PDF değeri uygulanınca tek onayla 5 adet giriyor. Bu sırada kayıtlı taslağı yeniden kaydetmenin 400 verdiği hata (görünüm alanı `movementId` istekte) bulunup düzeltildi.
 
+## 2026-12-13 · #114 inceleme turu (PR #115, inceleme 6319092043)
+
+- Onay ve fark doğrulaması PDF okuma durumuna bağlandı (4903398494): kontrolün gördüğü `file_sha`, `read_sha`, `read_at`, `read_ack` yazma batch'inde koşul. A onayı kontrolden sonra bekletildi, B PDF'yi 5 adet olarak okudu, A devam etti: 409, güncel fark (taslak 6, PDF 5), fatura taslak, hareket yok. Fark çözülünce tek onay, tek hareket; okunamayan PDF'de manuel onay çalışıyor. Deney: eski kodla aynı sırada onay 200 dönüp yazıyordu.
+- Kontroller: PR kontrol tablosunda.
+

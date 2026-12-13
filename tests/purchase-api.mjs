@@ -446,6 +446,64 @@ try{
     assert.ok(dc.problems.some(p=>/ürün \(taslak Cam kavanoz 2 L · CK-200, PDF Cam kavanoz 1 L · CK-100\)/.test(p.text)),JSON.stringify(dc.problems.map(p=>p.text)));
   }
 
+  // ── İnceleme 4903398494: A onayı kontrolden sonra bekler; B PDF'yi okuyup çelişen sonucu kaydeder; A devam eder → 409 ──────
+  {
+    const rx=uuid(),rxl=uuid(),pause="purchase_post";
+    const rxDraft={...draft,id:rx,invoiceNo:"READ-RACE-1",stockTotal:"150000",lines:[{id:rxl,docName:"Cam kavanoz",docCode:"",docUnit:"ADET",units:6,total:"150000",match:{product:ck},link:null,review:[]}]};
+    saved=await purchases(buyer,"",{action:"save-draft",draft:rxDraft});
+    up=await upload(buyer,rx,saved.result.purchase.revision,textInvoicePdf([["READ-RACE-1 kavanoz 5 ADET 1500.00"]]));
+    const rev=up.result.purchase.revision;
+    const ckRev=async()=>(await purchases(buyer,"?check="+rx)).result.check.items.find(i=>i.productId===ck).revision;
+    const first=(await purchases(buyer,"?check="+rx)).result.check;
+    assert.deepEqual([first.read,first.problems],[null,[]],"PDF henüz okunmadı: karşılaştırma yok, onay açık");
+    const moves=async()=>count(buyer,"source_ref='"+rx+"'");
+    const unitsBefore=(await balance(buyer,ck)).units, callsBefore=readerCalls.length;
+    await db.prepare("CREATE TABLE IF NOT EXISTS qa_pause (point TEXT PRIMARY KEY, state TEXT NOT NULL)").run();
+    await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES (?, 'armed')").bind(pause).run();
+    const postA=purchases(buyer,"",{action:"post",id:rx,revision:rev,stock:{[ck]:await ckRev()},acknowledge:true});
+    for(let i=0;i<500&&(await db.prepare("SELECT state FROM qa_pause WHERE point=?").bind(pause).first()).state!=="held";i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal((await db.prepare("SELECT state FROM qa_pause WHERE point=?").bind(pause).first()).state,"held","A ilk kontrolden geçti ve bekliyor");
+    // B: aynı PDF 5 adet / 1.500 TL okunur ve kaydedilir.
+    readerReply={json:{...readJson,invoiceNo:field("READ-RACE-1"),stockNetTotal:field("1500.00"),lines:[readJson.lines[0]]}};
+    const readB=await read(buyer,rx);
+    assert.deepEqual([readB.status,readerCalls.length],[200,callsBefore+1],"B okumayı kaydetti");
+    await db.prepare("UPDATE qa_pause SET state='released' WHERE point=?").bind(pause).run();
+    const resA=await postA;
+    await db.prepare("DROP TABLE qa_pause").run();
+    assert.equal(resA.status,409,"A'nın stok girişi reddedilir: "+JSON.stringify(resA.result).slice(0,200));
+    assert.deepEqual(resA.result.check?.read?.diffs,[{line:0,field:"units",draft:"6",read:"5"}],"409 güncel farkı gösterir");
+    assert.deepEqual([(await purchases(buyer,"?id="+rx)).result.purchase.status,await moves(),(await balance(buyer,ck)).units],["draft",0,unitsBefore],
+      "fatura taslak; stok hareketi yok");
+    // Kullanıcı farkı çözer (PDF değeri) → tek onay, tek hareket.
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...rxDraft,revision:(await purchases(buyer,"?id="+rx)).result.purchase.revision,lines:[{...rxDraft.lines[0],units:5}]}});
+    const resolved=(await purchases(buyer,"?check="+rx)).result.check;
+    assert.deepEqual([resolved.read.diffs,resolved.problems],[[],[]],"fark çözüldü");
+    const ok=await purchases(buyer,"",{action:"post",id:rx,revision:saved.result.purchase.revision,stock:{[ck]:await ckRev()},acknowledge:true});
+    assert.deepEqual([ok.status,await moves(),(await balance(buyer,ck)).units],[200,1,unitsBefore+5],"tek onay, tek hareket");
+    // accept-read: kontrolden sonra okuma değişirse (yeni PDF + okuma) eski parmak izi ve okuma durumu reddedilir.
+    const ax=uuid();
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...rxDraft,id:ax,invoiceNo:"READ-RACE-2"}});
+    up=await upload(buyer,ax,saved.result.purchase.revision,textInvoicePdf([["READ-RACE-2 a"]]));
+    readerReply={json:{...readJson,invoiceNo:field("READ-RACE-2"),stockNetTotal:field("1500.00"),lines:[readJson.lines[0]]}};
+    await read(buyer,ax);
+    const axCheck=(await purchases(buyer,"?check="+ax)).result.check;
+    up=await upload(buyer,ax,(await purchases(buyer,"?id="+ax)).result.purchase.revision,textInvoicePdf([["READ-RACE-2 b"]]));
+    readerReply={json:{...readJson,invoiceNo:field("READ-RACE-2"),stockNetTotal:field("1500.00"),lines:[{...readJson.lines[0],quantity:4}]}};
+    await read(buyer,ax);
+    assert.equal((await purchases(buyer,"",{action:"accept-read",id:ax,revision:up.result.purchase.revision,fingerprint:axCheck.read.fingerprint})).status,409,
+      "eski okumanın doğrulaması yeni okumaya uygulanmaz");
+    // PDF okunamazsa (sağlayıcı hatası) manuel akış: karşılaştırma yok, onay açık.
+    const mx=uuid();
+    saved=await purchases(buyer,"",{action:"save-draft",draft:{...rxDraft,id:mx,invoiceNo:"READ-FAIL-1"}});
+    up=await upload(buyer,mx,saved.result.purchase.revision,textInvoicePdf([["READ-FAIL-1"]]));
+    readerReply={json:"{bozuk"};
+    assert.equal((await read(buyer,mx)).status,422);
+    const mc=(await purchases(buyer,"?check="+mx)).result.check;
+    assert.deepEqual([mc.read,mc.problems],[null,[]],"okunamayan PDF: manuel taslak onaylanabilir");
+    const mpost=await purchases(buyer,"",{action:"post",id:mx,revision:up.result.purchase.revision,stock:{[ck]:mc.items[0].revision},acknowledge:true});
+    assert.equal(mpost.status,200,JSON.stringify(mpost.result).slice(0,200));
+  }
+
   console.log("PASS #114 satın alma: arama (1.000 kart), taslak, kontrol, atomik onay, mükerrer/eşzamanlı onay, geri alma, bağlama, geçmiş, PDF okuma");
 }finally{
   await mf.dispose();
