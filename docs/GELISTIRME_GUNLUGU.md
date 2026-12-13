@@ -1119,3 +1119,54 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Telefonda (≤640px) Son 7 gün / Son 14 gün, para birimi seçimi ve Bağlantıları yönet gerçek dokunma alanı 32–35px → 44px; dönem seçici kabı 1px iç boşluk, seçenekler arası 2px. Masaüstü değişmedi. DESIGN.md dönem seçici kuralı güncellendi.
 - 360 ve 390 px'de ölçüldü (Playwright `isMobile`+`hasTouch`): dört hedef ≥44px yükseklik, merkez ve kenar ortalarında isabet, çakışma yok, yatay taşma 0; dokunmayla dönem ve para birimi filtreleri çalışıyor; klavye odağı görünür.
 - Kontroller (fd3fc9e): `npm test` 407/407, `npx tsc --noEmit`, `npm run build`, `npm run test:demo-e2e` 635/635.
+
+## 2026-12-12 · #112 Fiziki stokta hareketli ağırlıklı ortalama maliyet (PR #113)
+
+- Hesap (`stock-ledger.ts`): toplam adet + toplam KDV hariç tutarla giriş; yeni ortalama = (kalan değer + gelen tutar) ÷ (kalan adet + gelen adet); çıkış maliyeti en yakın kuruşa (eşitlikte yukarı), son adet kalan değerin tamamı; BigInt, kanonik kuruş metni. Kabul örneği: 10/6.000 → 4 satış (2.400) → 5/4.000 (11/7.600, 690,91) → 2 satış 1.381,82, kalan 9 / 6.218,18; pazaryeri siparişinde net kâr 318,18.
+- Veri (migration 0019): `stock_balances`, değişmez `stock_movements`, `stock_write_guard`. Açılış eski fiziki hesapla mutabık (maliyetli stok "Eski kayıttan açılış", maliyetsiz "Maliyet bekliyor"), tekrar çalıştırılabilir; geçiş sonrası açılmamış kart `ensureBalances` ile.
+- Tek yazıcı (`stock-store.ts` + `StockPlan`): alım, kart açılışı, sayım, Excel, doğrudan satış, iptal, pazaryeri aktarımı, depoya dönüş, değer mutabakatı, kronolojik düzeltme. Bakiye + hareket + tahsis + yerel kayıt tek D1 batch'inde; koruma satırı revizyon tutmazsa bütün batch'i geri alır; `op_key` ile tekrar güvenli.
+- Kurallar: doğrudan satış maliyeti sunucuda (form maliyeti yok sayılır); pazaryerinde yalnız yeni doğrulanmış adet farkı ayrı tahsis; paket değişimi/yeniden aktarım tekrar düşmez; geç tarihli çıkış incelemeye düşer ve kronolojik düzeltmeyle çözülür (kesinleşmiş tahsis değişmez); stok açığı/maliyetsiz açılış/belirsiz artı sayım "Maliyet bekliyor"; iptal/iade orijinal tahsis maliyetiyle döner; dönmeyen ürün stok kaybı.
+- Rapor: Siparişler (sunucu ve doğrudan satış), Kârlılık, Satış satırları, Dönemler aynı kesin tahsisi kullanır; geçiş sonrası tahsissiz fiziki SKU eski/manuel maliyete düşmez; TRY dışı siparişte maliyet bekler. Fiziki değer ve atıl stok sermayesi kesin toplamdan.
+- Arayüz: Stok ekle önizlemesi (409'da güncel önizlemeyle yeniden onay), kart alanları, stok hareketleri, değer mutabakatı, kronolojik düzeltme, sipariş detayında satılan malın maliyeti/kaynağı ve depoya dönüş; doğrudan satış formundan birim maliyet alanı kaldırıldı.
+- Kontroller (517c5b4): `npm test` 424/424, `npx tsc --noEmit`, `npm run build`, `npm run test:api` (yerel D1 migration + #112 senaryoları), `npm run test:panel-e2e` 62/62, `npm run test:demo-e2e` 655/655, `npx drizzle-kit generate` (ek şema farkı yok).
+
+## 2026-12-12 · #112 inceleme turu (PR #113, inceleme 6314405020)
+
+- Kısmi iade (4899727141): rapor tahsisi ilk fiziki çıkış kapsamıyla böler, satıra net adedin orijinal payı düşer. 2 adet / 1.200 TL ve net 1 adet → 600 TL. Eksik paket koruması, kuruş mutabakatı ve stok kaybının tek sayılması korundu. Regresyon: Siparişler, Kârlılık, Satış satırları.
+- Depoya dönüş eşzamanlılığı (4899727145): özet ve bakiye revizyonu tek D1 görünümünden okunuyor. Yazma içinde "dönen + kaybedilen ≤ çıkış" değişmezi denetleniyor. Yalnız testte açılan kancayla A okuyup bekletildi, B aynı son adedi kabul etti: tek hareket oluştu.
+  - Deney: eski iki aşamalı okumada denetim kapalıyken test ikinci hareketi yakaladı; denetim tek başına da korudu.
+- Geçiş aralığı (4899727151): 0019 yayımlanmadığı için yeniden üretildi; kesim işaretleri eklendi. Eski sürümün alım/sayım, satış, iptal ve pazaryeri tüketimi `reconcileLegacy` ile deftere aktarılıyor.
+  - 10 → migration → eski +5 → yeniden çalıştırma → yeni kod: eski hesap = defter = 15.
+  - Geri dönüşte eski satış, iptal, sayım ve pazaryeri yazımları yeniden yayında bir kez aktarıldı.
+- Kontroller (0062755): `npm test` 425/425, `npx tsc --noEmit`, `npm run build`, `npm run test:api`, `npm run test:panel-e2e` 62/62, `npm run test:demo-e2e` 655/655, `drizzle-kit generate` (fark yok).
+
+## 2026-12-12 · #112 ikinci inceleme turu (PR #113, inceleme 6314526203)
+
+- Eski sürüm alım/sayım farkının işlem kimliği artık kartın kalıcı defter sırasından türüyor (`legacy-received:<kart>:<seq>`). 10 → 15 → 10 → 15'te her değişim ayrı hareket alıyor; eski hesap ve defter 15; art arda aktarım ek hareket yazmıyor.
+- Aktarım üç denemede tamamlanamazsa 503 dönüyor; panel okuması, stok yazması ve mağaza stok eşitlemesi eski defteri kullanmıyor (4899834667).
+  - Deney: eski anahtarla test üçüncü adımda kırıldı.
+- Eski sürümün alış tutarı bilinmeyen artışı adet olarak aktarılıyor, değer bilinmiyor ve havuz değer mutabakatı bekliyor (4899834672).
+  - 10 / 6.000 + belgesiz 5 → 15 adet, maliyet bekler. Aradaki satış beklemede kalıyor.
+  - Belgeli mutabakat (14 adet = 9.800 TL) sonrası 2 adetlik satış 1.400 TL.
+- Kontroller: aşağıdaki PR kontrol tablosunda.
+
+## 2026-12-12 · #112 üçüncü inceleme turu (PR #113, inceleme 6314682779)
+
+- Eşzamanlı aktarım (4899978386): eski fark, işaretler ve beklenen bakiye revizyonları tek D1 görünümünden okunuyor. Yazma; revizyonu, `received_units`/`received_mark` çiftini, pazaryeri `ledger_units` tabanını ve satış/iptal işaret parmak izini doğruluyor.
+  - A okuyup bekletildi, B aynı +5'i işledi, A devam etti: defter `açılış 10 → +5 (15)`; ara 20 ve sayım farkı yok.
+  - Satış, iptal ve pazaryeri tüketimi aynı yarışta birer kez yazıldı.
+  - Deney: eski kodla test incelemedeki sırayı üretti (`+5 → +5 (20) → sayım −5`).
+- Parametre sınırı (4899978391): `stock-store.ts` 100 bağlı parametre sınırını yerelde de uyguluyor.
+  - Aktarım tür başına 25 kayıtlık dilimlerle ilerliyor; okumalar alt sorgu kullanıyor; koruma koşulları bölünüyor.
+  - 105 eski satış, 30 iptal, 30 pazaryeri satırı ve 17 kart farkı kayıpsız ve tekrar güvenli aktarıldı. 17 satırlı satış da geçti.
+  - Engellenen ikinci dilimde işaret yalnız işlenen 25 satışa kadar ilerledi.
+- Kontroller: PR kontrol tablosunda.
+
+## 2026-12-12 · #112 dördüncü inceleme turu (PR #113, inceleme 6315048280)
+
+- Belgesiz eski artış ve eski satış aynı aralıkta (4900313010): pozitif eski adet farkı artık eski çıkışlardan önce aktarılıyor; hareket tarihi kartın son maliyet hareketi.
+  - 10 / 6.000 → eski +5 → eski 2 adet satış → ilk okuma: 13 adet, satış "Maliyet bekliyor" (önceden kesin 1.200 TL yazılıyordu).
+  - Pazaryeri: önceden kesinleşmiş yeni satış (600 TL) değişmedi; eski pazaryeri çıkışı bekliyor.
+  - 30 kart farkı ve 60 eski satış (birden çok 25'lik dilim): hepsi bekliyor, kesin veya inceleme tahsisi yok.
+  - Deney: ad85887 koduyla test 2 adet / kesin 1.200 TL üretti.
+- Kontroller: PR kontrol tablosunda.

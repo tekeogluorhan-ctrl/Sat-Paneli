@@ -1,5 +1,6 @@
 "use client";
 
+import { minorText } from "@/lib/commerce/inventory";
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChartNoAxesCombined, ClipboardList, Coins, Package, ReceiptText, ShoppingBag, SlidersHorizontal,
   Truck, Wallet, ChevronDown } from "lucide-react";
@@ -25,7 +26,7 @@ import { calculateOrderCharges, calculateOrderProfits, orderProfitKey } from "@/
 import { focusSalesLines, panelReportInput, profitSummary, salesLineReport, type SalesLineRow } from "@/lib/commerce/sales-lines";
 import { Completeness } from "./insight-ui";
 
-type Draft={row:ReportRow;kind:EntryKind};
+type Draft={row:ReportRow;kind:Exclude<EntryKind,"stock"|"stock-cutover">};
 const value=(n:number|null,c:string)=>n===null?"—":money(n,c);
 const simplify=(s:string)=>s.trim().toLocaleLowerCase("tr");
 const orderTotal=(rows:ReportRow[],choose:(r:ReportRow)=>number|null)=>rows.every(r=>choose(r)!==null)
@@ -128,8 +129,10 @@ function Catalog({products,updates}:{products:Product[];updates:Map<string,numbe
 }
 
 /** Kârlılık özeti (#84): kokpitle aynı satır kuralından tek "Net kâr"; ara kademeler "Hesap dökümü" açılırında. */
-function ReportSummary({summary,currency,period,demo,onComplete}:{
+function ReportSummary({summary,currency,period,demo,onComplete,loss}:{
   summary:ReturnType<typeof profitSummary>; currency:string; period:string; demo:boolean; onComplete?:()=>void;
+  /** Stok kaybı (#112): satılabilir stoğa dönmeyen ürün ve eksi sayım farkı; yönetim toplamında bir kez (TRY). */
+  loss?:{total:string;pending:number;count:number};
 }){
   const {totals:t,breakdown:b}=summary;
   const missing=(k:{known:number})=>t.count-k.known;
@@ -171,6 +174,10 @@ function ReportSummary({summary,currency,period,demo,onComplete}:{
         <dt><span aria-hidden="true"><Icon size={17}/></span>{label}</dt>
         <dd>{value(k.known?k.amount:null,currency)}{missing(k)>0?<small>{countText(missing(k))} satır eksik</small>:caption&&<small>{caption}</small>}</dd>
       </div>)}
+      {loss&&loss.count>0&&currency==="TRY"&&<div className="management-metric" data-summary="stock-loss">
+        <dt><span aria-hidden="true"><Package size={17}/></span>Stok kaybı</dt>
+        <dd>{minorText(BigInt(loss.total))}<small>{loss.pending?countText(loss.pending)+" kayıt maliyet bekliyor · ":""}Sipariş kârından ayrı izlenir</small></dd>
+      </div>}
     </dl>
   </section>;
 }
@@ -432,7 +439,7 @@ export default function ManagementTab({connections,direct,now,demo,signedIn,repo
   }
   return <div className="view-stack management-view">
     {tabs}
-    <ReportSummary summary={summary} currency={currency} period={period} demo={demo}
+    <ReportSummary summary={summary} currency={currency} period={period} demo={demo} loss={direct.stock?.loss}
       onComplete={validDates?()=>openLines({start,end,currency,focus:"missing"}):undefined}/>
     <section className="panel management-filters" aria-label="Yönetim raporu filtreleri">
       <div className="management-filter-heading">

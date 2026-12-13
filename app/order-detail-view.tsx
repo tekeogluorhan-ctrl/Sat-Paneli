@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { salesNames, recordKey, countText, states, dateTime, type Order } from "@/lib/commerce/model";
 import { directOrderCharges, directOrderProfit, type OrderCharges, type OrderProfit } from "@/lib/commerce/order-profit";
+import { costSourceText, OrderStock, useStockEntries } from "./stock-ledger-ui";
 import { cargoCreated, orderMoneySummary, packageLabel, packageStatus, summaryOrderDetail, type DetailAddress, type DetailPackage, type OrderDetailData } from "@/lib/commerce/order-detail";
 import { money } from "@/lib/commerce/profit";
 import type { ChannelPackage } from "@/lib/commerce/fulfillment";
@@ -80,6 +81,7 @@ export const cancelledSaleLabel="İptal edildi";
  */
 export function OrderDetailView({o,close,net,charges,parts,load,fulfillment,cancel}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];load?:DetailLoader;fulfillment?:FulfillmentSlots;cancel?:ReactNode}) {
   const direct=o.channel==="manual";
+  const stockEntries=useStockEntries();
   const live=!!load&&!direct&&!!o.account;
   const key=recordKey(o);
   const [feed,setFeed]=useState<DetailFeed|null>(null);
@@ -106,7 +108,7 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment,canc
   const price=(value:number|null)=>value===null?"—":money(value,currency);
   // Satıcı giderleri ve net kâr, sipariş toplamıyla aynı paketleri kapsayabiliyorsa sipariş genelidir; yoksa yalnız seçilen paket.
   // Sipariş toplamı, satıcı giderleri ve net kâr aynı kapsamı anlatır; kural orderMoneySummary içinde ve test edilir.
-  const own:OrderPartInfo={order:o,profit:net??(direct?directOrderProfit(o):undefined),charges:charges??(direct?directOrderCharges(o):undefined)};
+  const own:OrderPartInfo={order:o,profit:net??(direct?directOrderProfit(o,stockEntries):undefined),charges:charges??(direct?directOrderCharges(o,stockEntries):undefined)};
   const totals=orderMoneySummary(o,parts?.some(part=>part.order===o)?parts:[own],current?.detail??null);
   const profit=totals.profit, cost=totals.charges;
   const charge=(value:number|null|undefined)=>value===undefined?"—":value===null
@@ -184,13 +186,16 @@ export function OrderDetailView({o,close,net,charges,parts,load,fulfillment,canc
       </dl>
       <h4 className="detail-subhead">Satıcı giderleri ve kâr <small className="detail-scope">{totals.scopeLabel}</small></h4>
       <dl className="details">
+        {cost?.goodsCost!==undefined&&<><dt>Satılan malın maliyeti</dt><dd>{charge(cost.goodsCost)}</dd>
+          <dt>Maliyet kaynağı</dt><dd className="cost-source">{costSourceText(cost.costSource)}</dd></>}
         <dt>Satıcı kargo gideri</dt><dd>{charge(cost?.sellerShipping)}</dd>
         <dt>Komisyon</dt><dd>{charge(cost?.commission)}</dd>
-        {profit&&<><dt>Net kâr</dt><dd><NetProfit profit={profit} currency={o.currency}/></dd></>}
+        {profit&&<><dt>Net kâr/zarar</dt><dd><NetProfit profit={profit} currency={o.currency}/></dd></>}
       </dl>
       {detail.notes.length>0&&<ul className="detail-notes" aria-label="İptal ve iade bilgileri">{detail.notes.map((note,i)=><li key={i}>{note}</li>)}</ul>}
       <p className="detail-footnote">{totals.note&&totals.note+" "}
         Satıcı giderleri ve net kâr KDV hariçtir ve Yönetim Raporu’ndaki doğrulanmış kayıtlardan hesaplanır.</p>
     </section>
+    <OrderStock channel={o.channel} account={o.account??""} number={o.number} saleId={direct?o.id:undefined} onLeave={close}/>
     <div className="dialog-actions"><button className="btn primary" type="button" onClick={close}>Kapat</button></div></Dialog>;
 }

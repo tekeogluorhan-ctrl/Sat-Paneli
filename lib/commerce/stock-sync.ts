@@ -6,6 +6,7 @@ import { stockSyncRuns, stockSyncStores } from "@/db/schema";
 import { type Connected, storeKey } from "./model";
 import { checkMarketplaceBatch, type StockTarget, writeMarketplaceStock } from "./marketplace-stock-api";
 import { physicalStock } from "./physical-stock";
+import { ensureBalances } from "./stock-store";
 import { PanelError } from "./provider-http";
 import { listChannels, stockWriteCredentials, updateChannel } from "./storage";
 import type { StockBatch, StockSyncState, StockSyncStatus, StoreStockSyncStatus } from "./stock-sync-model";
@@ -16,6 +17,8 @@ const checkedStatuses=new Set(["new","preparing","shipped","fulfilled","delivere
 const marketMessage=(error:unknown)=>error instanceof PanelError?error.message:"Mağaza yanıtı doğrulanamadı.";
 
 async function quantities(owner:string) {
+  // #112: mağazaya yazılacak adet defterden; önce eski sürüm yazımları deftere aktarılır.
+  await ensureBalances(owner);
   const rows=await getDb().all<{sku:string;quantity:number;countedAt:number}>(sql`
     WITH ${physicalStock(owner)}
     SELECT sku, MAX(0,balance) AS quantity, counted_at AS countedAt

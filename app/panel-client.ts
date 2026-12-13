@@ -6,6 +6,8 @@
 import { createContext, useContext } from "react";
 import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
 import type { DirectCommand, DirectPanel } from "@/lib/commerce/direct-sale";
+import type { StockMovement } from "@/lib/commerce/stock-plan";
+import type { SimulationReply, StockPreviewData } from "./stock-ledger-ui";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
 import type { ReportEntry, Shipment } from "@/lib/commerce/management";
@@ -28,7 +30,11 @@ export type ChannelCommand = {action: "connect"; channel: Channel; values: Crede
 /** `revision`: tedarik yazmasının (set-replacement, set-lead-time) kendi ürettiği ürün revizyonu (#86 inceleme). */
 /** `imported` (#100): Excel stok yüklemesinin satır sonuçları. */
 /** `repeated`: satış iptali (#106) aynı içerikle daha önce kaydedilmişti; durum değişmedi. */
-export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; repeated?: boolean; error?: string};
+/** `current` (#112): stok önizlemesi değiştiyse güncel bakiye (409). */
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; repeated?: boolean; error?: string;
+  current?: StockPreviewData};
+export type MovementsReply = {items?: StockMovement[]; next?: number | null; error?: string};
+export type SimulationResult = SimulationReply & {error?: string};
 export type ManagementReply = {entries?: ReportEntry[]; entry?: ReportEntry; amount?: number; commissions?: CommissionResult[];
   revisions?: Record<string, string>; error?: string} & Partial<OrderProfitReport>;
 /** Dönemler (#52): kalıcı geçmiş + son aktarım, salt okunur. */
@@ -58,7 +64,10 @@ export type FulfillmentClient = {
 
 export type PanelClient = {
   channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
-  direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>};
+  direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>;
+    /** Stok hareketleri (#112), yeniden eskiye sayfalı; kronolojik düzeltme önizlemesi (yazmaz). */
+    movements?: (productId: string, before: number | null) => Promise<Reply<MovementsReply>>;
+    simulate?: (productId: string, opening: string | null) => Promise<Reply<SimulationResult>>};
   stockSync: {read: (signal: AbortSignal) => Promise<Reply<StockSyncReply>>; run: () => Promise<Reply<StockSyncReply>>};
   /** `view: "cockpit"` salt okunur kokpit okuması; gövde varsa POST (kayıt, fatura, sipariş kârı). */
   management: (request: {view?: "cockpit"; body?: unknown; signal?: AbortSignal}) => Promise<Reply<ManagementReply>>;

@@ -185,6 +185,8 @@ const rank = (i: {state: CoverageState}) => stateOrder.indexOf(i.state);
 /** Satış hızının hesaplanabilmesi için gereken en az gözlem günü. */
 export const minCoverageDays = 7;
 export type CoverageCard = {id: string; sku: string; name: string; quantity: number; unitCost: number | null;
+  /** #112: kalan stokun kesin toplam değeri (kanonik kuruş metni, yalnız değer biliniyorsa); atıl sermaye bununla hesaplanır. */
+  stock?: {value: string | null; costState: string} | null;
   /** Kartın revizyonu; tedarik penceresi açılış revizyonu olarak taşır (#86 inceleme). */
   revision?: string;
   /** Sipariş önerisi (#71): tedarik süresi (gün) ve güncel tedarik fiyatı (kuruş, KDV hariç TRY). */
@@ -276,7 +278,8 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30, par
     const remaining = daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
     const level: Exclude<CoverageState, "order"> = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown || !verified ? "unknown" : "idle")
       : remaining! <= 7 ? "critical" : remaining! <= 14 ? "low" : "ok";
-    const idleValue = level === "idle" && card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
+    const exact = card.stock ? (card.stock.costState === "known" && card.stock.value !== null ? BigInt(card.stock.value) : null) : undefined;
+    const idleValue = level !== "idle" ? null : exact !== undefined ? exact : card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
     if (level === "idle") { if (idleValue === null) idle.missingCost++; else idle.amount += idleValue; }
     // Sipariş önerisi (#71): hedef = ⌈satış × (tedarik + güvenlik) ÷ gün⌉ tam sayı aritmetiğiyle; öneri = hedef − stok.
     let reorder: Reorder | null = null;

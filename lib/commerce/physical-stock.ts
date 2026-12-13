@@ -1,11 +1,11 @@
 import { sql } from "drizzle-orm";
-import { getDb } from "@/db";
-import { shopStockSales } from "@/db/schema";
 import { type Channel, type Snapshot } from "./model";
+import type { StockPlan } from "./stock-plan";
 
 /**
- * Fiziki bakiye: `received_units - direct_usage - shop_usage`. Doğrudan satış tüketimi satırın `physicalProductId` değeriyle
- * (eski fiziki kaynaklı kayıtlarda `productId`) bağlanır. Stoğa dönüşlü iptal edilmiş satış (#106) tüketime girmez.
+ * Fiziki bakiye (#112): stok defteri bakiyesi (`stock_balances.units`). Bakiyesi henüz açılmamış kart (geçiş penceresi)
+ * eski hesapla okunur: `received_units - direct_usage - shop_usage` (stoğa dönüşlü iptal tüketime girmez). Eski tüketim
+ * defter bakiyesinden ikinci kez düşülmez.
  */
 export function physicalStock(owner: string) {
   return sql`
@@ -16,7 +16,6 @@ export function physicalStock(owner: string) {
       ) AS product_id, SUM(json_extract(line.value,'$.units')) AS units
       FROM direct_sales AS sale, json_each(sale.lines) AS line
       WHERE sale.owner=${owner}
-        -- Stoğa dönüşlü iptal (#106) satışın fiziki tüketimini geri alır; stoğa dönüşsüz iptal tüketimi korur.
         AND NOT EXISTS (SELECT 1 FROM direct_sale_cancellations AS c
           WHERE c.owner=sale.owner AND c.sale_id=sale.id AND c.restock=1)
       GROUP BY 1
@@ -28,8 +27,9 @@ export function physicalStock(owner: string) {
       GROUP BY product_id
     ),
     physical_stock AS (
-      SELECT p.*, p.received_units-COALESCE(d.units,0)-COALESCE(s.units,0) AS balance
+      SELECT p.*, COALESCE(b.units,p.received_units-COALESCE(d.units,0)-COALESCE(s.units,0)) AS balance
       FROM direct_products AS p
+      LEFT JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id
       LEFT JOIN direct_usage AS d ON d.product_id=p.id
       LEFT JOIN shop_usage AS s ON s.product_id=p.id
       WHERE p.owner=${owner}
@@ -55,8 +55,10 @@ export function sharedStock(owner: string) {
 
 const bookedStatuses = new Set(["new","preparing","shipped","fulfilled","delivered","failed"]);
 
-function shopSales(snapshot: Snapshot) {
-  const sales = new Map<string, {orderNumber:string;sku:string;at:number;units:number}>();
+export type ShopSale = {orderNumber:string; sku:string; at:number; units:number};
+/** Aktarımdaki doğrulanmış fiziki tüketim: sipariş no + SKU başına (paket değişse de aynı sipariş tekrar düşmez). */
+export function shopSales(snapshot: Snapshot): ShopSale[] {
+  const sales = new Map<string, ShopSale>();
   const variants = new Map(snapshot.products.map(product=>[product.id,product.sku]));
   const seenPackages = new Set<string>();
   for (const order of snapshot.orders) {
@@ -77,24 +79,31 @@ function shopSales(snapshot: Snapshot) {
       }
     }
   }
-  return JSON.stringify([...sales.values()]);
+  return [...sales.values()];
 }
 
-export function bookShopSales(
-  db:ReturnType<typeof getDb>, owner:string, channel:Channel, account:string, revision:string, snapshot:Snapshot,
-) {
-  return db.insert(shopStockSales).select(sql`
-    SELECT ${owner},${channel},${account},json_extract(sale.value,'$.orderNumber'),
-           product.id,json_extract(sale.value,'$.units')
-    FROM json_each(${shopSales(snapshot)}) AS sale
-    JOIN direct_products AS product
-      ON product.owner=${owner} AND product.sku=json_extract(sale.value,'$.sku')
-    WHERE product.counted_at<=json_extract(sale.value,'$.at') AND EXISTS (
-      SELECT 1 FROM channels WHERE owner=${owner} AND channel=${channel}
-        AND label=${account} AND revision=${revision}
-    )`).onConflictDoUpdate({
-    target:[shopStockSales.owner,shopStockSales.channel,shopStockSales.account,shopStockSales.orderNumber,shopStockSales.productId],
-    // Older or partial imports cannot reverse a dispatched quantity.
-    set:{units:sql`MAX(${shopStockSales.units},excluded.units)`},
-  });
+export type PhysicalCard = {id:string; sku:string; countedAt:number|null};
+export type ShopBooking = {productId:string; orderNumber:string; units:number};
+/**
+ * Pazaryeri tüketimini stok planına işler (#112). Mağaza bağlantısının kalıcı kimliği (kanal + mağaza) ve sipariş no +
+ * fiziki ürün başına daha önce doğrulanmış adetten yalnız yeni fark çıkış olur ve ayrı tahsis alır; yeniden aktarım,
+ * paket değişimi veya kısmi aktarım önceki adedi geri almaz. Sayım zamanından önceki satış tüketime girmez (eski kural).
+ * Dönen kayıtlar `shop_stock_sales` için yeni (artan) adetlerdir.
+ */
+export function planShopSales(plan:StockPlan, channel:Channel, account:string, snapshot:Snapshot, cards:PhysicalCard[],
+  booked:Map<string,number>):ShopBooking[] {
+  const bySku=new Map(cards.map(card=>[card.sku,card]));
+  const out:ShopBooking[]=[];
+  for(const sale of shopSales(snapshot).sort((a,b)=>a.at-b.at||(a.orderNumber<b.orderNumber?-1:a.orderNumber>b.orderNumber?1:0))){
+    const card=bySku.get(sale.sku);
+    if(!card||card.countedAt===null||card.countedAt>sale.at)continue;
+    const key=JSON.stringify([sale.orderNumber,card.id]);
+    const prior=booked.get(key)??0;
+    if(sale.units<=prior)continue;
+    plan.exit(card.id,sale.units-prior,sale.at,{type:"shop-order",channel,account,ref:sale.orderNumber},
+      "shop:"+JSON.stringify([channel,account,sale.orderNumber,card.id,sale.units]));
+    booked.set(key,sale.units);
+    out.push({productId:card.id,orderNumber:sale.orderNumber,units:sale.units});
+  }
+  return out;
 }

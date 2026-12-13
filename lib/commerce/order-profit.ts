@@ -11,6 +11,10 @@ export type OrderProfit = {
 export type OrderCharges = {
   sellerShipping: number | null;
   commission: number | null;
+  /** Satılan malın maliyeti (#112): rapor satırlarının kesin maliyet toplamı; bir satır bekliyorsa null. */
+  goodsCost?: number | null;
+  /** Maliyet kaynağı (#112): stock (fiziki stok tahsisi), legacy (geçiş öncesi/manuel), pending (bekliyor; nedenleriyle). */
+  costSource?: {kinds: string[]; reasons: string[]};
 };
 export type OrderProfitReport = {
   profits: Record<string, OrderProfit>;
@@ -108,7 +112,10 @@ export function calculateOrderCharges(
     const complete = lines.length > 0 && rows.length === lines.length && sameCurrency;
     const freight = packageFreight.get(key);
     // İptal edilen paket net kârda 0 sayılır; giderleri de aynı kuralla 0'dır.
-    if (order.status === "cancelled") return [key, {sellerShipping: 0, commission: 0}];
+    if (order.status === "cancelled") return [key, {sellerShipping: 0, commission: 0, goodsCost: 0, costSource: {kinds: ["none"], reasons: []}}];
+    const goodsCost = complete && rows.every(row => row.cost !== null) ? rows.reduce((total, row) => total + (row.cost ?? 0), 0) : null;
+    const costSource = {kinds: [...new Set(rows.map(row => row.costSource.kind))].sort(),
+      reasons: [...new Set(rows.flatMap(row => row.costSource.reason ? [row.costSource.reason] : []))].sort()};
     const sellerShipping = !lines.length
       ? freight !== undefined && Number.isSafeInteger(freight) && freight >= 0 ? freight : null
       : complete && rows.every(row => row.shipping !== null)
@@ -120,7 +127,7 @@ export function calculateOrderCharges(
       const amount = result?.amount ?? (cancelledLine ? 0 : null);
       commission = commission === null || amount === null ? null : commission + amount;
     }
-    return [key, {sellerShipping, commission}];
+    return [key, {sellerShipping, commission, goodsCost, costSource}];
   }));
 }
 
@@ -143,16 +150,23 @@ export function combineOrderParts(parts: OrderPart[]): { profit?: OrderProfit; c
   const charges = parts.every(part => part.charges) ? {
     sellerShipping: sum(parts.map(part => part.charges!.sellerShipping)),
     commission: sum(parts.map(part => part.charges!.commission)),
+    // #112: satılan malın maliyeti yalnız bütün paketlerde biliniyorsa toplanır; kaynaklar birleşir.
+    ...(parts.some(part => part.charges!.goodsCost !== undefined) ? {
+      goodsCost: parts.every(part => part.charges!.goodsCost !== undefined) ? sum(parts.map(part => part.charges!.goodsCost ?? null)) : null,
+      costSource: {kinds: [...new Set(parts.flatMap(part => part.charges!.costSource?.kinds ?? []))].sort(),
+        reasons: [...new Set(parts.flatMap(part => part.charges!.costSource?.reasons ?? []))].sort()},
+    } : {}),
   } : undefined;
   return {profit, charges};
 }
 
-export function directOrderCharges(order: Order): OrderCharges {
-  return calculateOrderCharges([{...order,account:order.account??""}],[],[],[])[orderProfitKey(order)];
+/** Doğrudan satışın giderleri; `entries` stok tahsisi girdileridir (#112, `stockReportEntries`). */
+export function directOrderCharges(order: Order, entries: ReportEntry[] = []): OrderCharges {
+  return calculateOrderCharges([{...order,account:order.account??""}],[],entries,[])[orderProfitKey(order)];
 }
 
-export function directOrderProfit(order: Order): OrderProfit {
-  return calculateOrderProfits([{...order,account:order.account??""}],[],[],[])[orderProfitKey(order)];
+export function directOrderProfit(order: Order, entries: ReportEntry[] = []): OrderProfit {
+  return calculateOrderProfits([{...order,account:order.account??""}],[],entries,[])[orderProfitKey(order)];
 }
 
 export function exampleOrderProfit(order: Order): OrderProfit {

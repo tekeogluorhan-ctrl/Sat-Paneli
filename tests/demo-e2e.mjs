@@ -1776,6 +1776,68 @@ async function run(label, options) {
   log(/Karşılaştırılabilir teklif yok/.test(await text(priceRow("EV-405").locator(".price-gap"))) && await outsideCount() === before102, tag + "#102 yenilemede demo başa döner");
   log(errors.length === 0, tag + "#102 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // #112 Ağırlıklı ortalama maliyet: kart alanları, Stok ekle önizlemesi, hareketler, satış tahsisi ve sipariş detayı.
+  await page.goto(origin + "/#urunler");
+  await page.locator(".direct-stock-list li").first().waitFor();
+  await page.getByRole("textbox", {name: "Fiziki envanterde ara"}).fill("EV-405");
+  const figures = async () => Object.fromEntries((await stockLine().locator(".stock-figures > div").all()).length
+    ? await Promise.all((await stockLine().locator(".stock-figures > div").all()).map(async d => [squash(await d.locator("dt").textContent()), squash(await d.locator("dd").textContent())])) : []);
+  const f0 = await figures();
+  log(f0["Fiziki adet"] === "34" && f0["Ortalama alış maliyeti"] === "₺220,00" && f0["Fiziki stok değeri"] === "₺7.480,00",
+    tag + "#112 kart: fiziki adet, ortalama alış maliyeti, fiziki stok değeri " + JSON.stringify(f0));
+  await stockLine().getByRole("button", {name: "Amber kokulu mum için stok ekle"}).click();
+  const receiptDialog = page.locator("dialog").filter({has: page.getByRole("heading", {name: "Stok ekle"})});
+  await receiptDialog.waitFor();
+  await receiptDialog.getByRole("spinbutton", {name: "Gelen toplam adet"}).fill("6");
+  await receiptDialog.getByRole("textbox", {name: /Bu girişin toplam alış maliyeti/}).fill("1.500,00");
+  const previewRow = async name => (await receiptDialog.locator("table.stock-preview tr").filter({has: page.getByRole("rowheader", {name})}).locator("td").allTextContents()).map(squash);
+  log(JSON.stringify(await previewRow("Güncel kalan")) === JSON.stringify(["34", "₺7.480,00", "₺220,00"])
+    && JSON.stringify(await previewRow("Bu giriş")) === JSON.stringify(["6", "₺1.500,00", "₺250,00"])
+    && JSON.stringify(await previewRow("İşlem sonrası")) === JSON.stringify(["40", "₺8.980,00", "₺224,50"]),
+    tag + "#112 Stok ekle önizlemesi: güncel, giriş ve işlem sonrası adet/değer/ortalama " + JSON.stringify(await previewRow("İşlem sonrası")));
+  await page.screenshot({path: path.join(shotDir, label + "-stok-ekle.png")});
+  await receiptDialog.getByRole("button", {name: "Kaydet"}).click();
+  await receiptDialog.waitFor({state: "detached"});
+  const f1 = await figures();
+  log(f1["Fiziki adet"] === "40" && f1["Ortalama alış maliyeti"] === "₺224,50" && f1["Fiziki stok değeri"] === "₺8.980,00", tag + "#112 alımdan sonra kart " + JSON.stringify(f1));
+  // Elden satış: maliyet stoktan ayrılır (formda birim maliyet alanı yok); 4 adet × ₺224,50 = ₺898,00.
+  await open("dogrudan-satis");
+  log(await page.getByRole("textbox", {name: "Birim maliyet"}).count() === 0, tag + "#112 satış formunda birim maliyet alanı yok");
+  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
+  const sel112 = page.locator(".direct-line select").first();
+  await sel112.selectOption(await sel112.locator("option", {hasText: "EV-405"}).first().getAttribute("value"));
+  await page.getByRole("spinbutton", {name: "Adet"}).fill("4");
+  await page.getByRole("textbox", {name: /Birim satış/}).fill("465");
+  await page.getByRole("textbox", {name: /KDV oranı/}).fill("20");
+  await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+  const receipt112 = page.locator(".direct-success");
+  await receipt112.waitFor();
+  const sale112 = (await text(receipt112)).match(/DS-[0-9A-F]+/)?.[0] ?? "";
+  await open("siparisler");
+  await page.getByPlaceholder("Sipariş no, ilk ürün veya ürün kodu ara").fill(sale112);
+  await page.locator("tr.order-row").first().getByRole("button", {name: sale112}).click();
+  const detail112 = page.locator("dialog.order-detail-dialog");
+  await detail112.waitFor();
+  const money112 = await text(detail112.locator("#order-detail-money").locator(".."));
+  log(/Satılan malın maliyeti\s*−?₺898,00/.test(money112) && /Maliyet kaynağı\s*Fiziki stok ortalaması/.test(money112) && /Net kâr\/zarar/.test(money112),
+    tag + "#112 sipariş detayı: satılan malın maliyeti ₺898,00, kaynak fiziki stok ortalaması " + money112.slice(0, 260));
+  log(/4 adet stoktan çıktı/.test(await text(detail112.locator("#order-detail-stock").locator(".."))), tag + "#112 sipariş detayında fiziki stok bölümü");
+  await page.screenshot({path: path.join(shotDir, label + "-siparis-maliyet.png")});
+  await detail112.getByRole("button", {name: "Stok hareketleri"}).click();
+  const moves112 = page.locator("dialog.stock-movements-dialog");
+  await moves112.waitFor();
+  await moves112.locator(".stock-movements li").first().waitFor();
+  const kinds112 = (await moves112.locator(".stock-movements li strong").allTextContents()).map(squash);
+  log(kinds112[0] === "Satış çıkışı" && kinds112[1] === "Alım" && kinds112.includes("Açılış") && /Maliyet ₺898,00/.test(await text(moves112.locator(".stock-movements li").first())),
+    tag + "#112 hareketler: satış çıkışı (₺898,00), alım, açılış " + JSON.stringify(kinds112));
+  await page.screenshot({path: path.join(shotDir, label + "-stok-hareketleri.png")});
+  await moves112.getByRole("button", {name: "Siparişi aç"}).first().click();
+  await moves112.waitFor({state: "detached"});
+  log(await page.locator("dialog.order-detail-dialog").filter({hasText: sale112}).count() === 1, tag + "#112 hareketten siparişe geçiş");
+  await page.keyboard.press("Escape");
+  log(await overflow() <= 0, tag + "#112 taşma yok");
+  log(errors.length === 0, tag + "#112 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });

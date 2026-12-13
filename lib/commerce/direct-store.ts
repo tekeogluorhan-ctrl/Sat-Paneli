@@ -11,6 +11,13 @@ import { recordKey, type Channel, type Product, type Snapshot } from "./model";
 import { physicalStock, sharedStock } from "./physical-stock";
 import { PanelError } from "./provider-http";
 import { importMessages, type ImportResult, type ImportRow } from "./stock-import";
+import { averageCost, moneyText, parseMoney } from "./stock-ledger";
+import { newBalance, poolOf, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
+import {
+  allocationOpenCondition, commitStock, ensureBalances, readBalances, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
+  StockReplay, testPause,
+} from "./stock-store";
+import { allocationShare, simulateMovements } from "./stock-view";
 
 /**
  * Doğrudan satış paneli. Fiziki stok, mağaza stoğu ve satış/iptal satırları tek D1 batch'inde okunur (#106 inceleme
@@ -20,7 +27,9 @@ import { importMessages, type ImportResult, type ImportRow } from "./stock-impor
  */
 const dialect=new SQLiteAsyncDialect();
 type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:string; countedAt:number|null; quantity:number; shortage:number;
-  price:number; unitCost:number|null; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null};
+  price:number; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null;
+  units:number|null; stockValue:string|null; costState:StockBalance["costState"]|null; stockRevision:string|null; cutoverAt:number|null;
+  valuedSince:number|null; legacyPending:0|1};
 type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
 type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
   reason:string|null; cancelledAt:number|null; restock:0|1|null};
@@ -28,16 +37,24 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   // Parametreli `db.all(sql…)` Drizzle D1 batch'inde desteklenmez (SQLiteRaw'da stmt yok, #106 inceleme 4898218472).
   // Üç sorgu native D1 prepare/bind/batch ile tek işlemde (aynı görünüm) çalışır; satışlar satır bazında döner.
   const d1=getD1();
+  await ensureBalances(owner);
   const statement=(query:SQL)=>{const {sql:text,params}=dialect.sqlToQuery(query);return d1.prepare(text).bind(...params);};
   const [productResult,storeResult,saleResult]=await d1.batch([
     statement(sql`
       WITH ${physicalStock(owner)}
       SELECT s.id,s.sku,s.name,s.barcode,s.revision,s.counted_at AS countedAt,MAX(0,s.balance) AS quantity,MAX(0,-s.balance) AS shortage,
-        s.sale_minor/100.0 AS price,s.cost_minor AS unitCost,s.replacement_cost_minor AS replacementCost,s.replacement_at AS replacementAt,
+        s.sale_minor/100.0 AS price,s.replacement_cost_minor AS replacementCost,s.replacement_at AS replacementAt,
         s.lead_days AS leadDays,CASE WHEN t.revision IS NULL THEN NULL
-          ELSE json_object('lowerBp',t.lower_bp,'upperBp',t.upper_bp,'revision',t.revision) END AS tolerance
+          ELSE json_object('lowerBp',t.lower_bp,'upperBp',t.upper_bp,'revision',t.revision) END AS tolerance,
+        b.units,b.value_minor AS stockValue,b.cost_state AS costState,b.revision AS stockRevision,b.cutover_at AS cutoverAt,
+        b.valued_since AS valuedSince,
+        -- Eski kayıttan türetilmiş değer (açılış veya eski sürüm alımı) sonraki bir değer mutabakatıyla doğrulanmadıysa işaretlenir.
+        EXISTS (SELECT 1 FROM stock_movements AS m WHERE m.owner=${owner} AND m.product_id=s.id AND m.note LIKE '%"legacy":1%'
+          AND m.value_minor IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stock_movements AS r WHERE r.owner=m.owner AND r.product_id=m.product_id
+            AND r.kind='revalue' AND r.seq>m.seq)) AS legacyPending
       FROM physical_stock AS s
       LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id
+      LEFT JOIN stock_balances AS b ON b.owner=${owner} AND b.product_id=s.id
       ORDER BY s.name
     `),
     statement(sql`
@@ -54,7 +71,14 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   ]);
   const productRows=productResult.results as ProductRow[], storeRows=storeResult.results as StoreRow[];
   const saleRows=saleResult.results as SaleRow[];
-  const products=productRows.map(({tolerance,...row})=>({...row,tolerance:tolerance?JSON.parse(tolerance) as DirectProduct["tolerance"]:null}));
+  const products=productRows.map(({tolerance,legacyPending,units,stockValue,costState,stockRevision,cutoverAt,valuedSince,...row})=>{
+    const pool=costState?poolOf({units:units??row.quantity-row.shortage,value:stockValue,costState}):null;
+    const average=pool?averageCost(pool):null;
+    return {...row,tolerance:tolerance?JSON.parse(tolerance) as DirectProduct["tolerance"]:null,
+      unitCost:average===null||average>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(average),
+      stock:{value:costState==="known"?stockValue:null,costState:costState??"unknown",revision:stockRevision??"",cutoverAt,valuedSince,
+        legacyOpening:!!legacyPending&&(units??0)>0&&costState==="known"}};
+  });
   const stores=storeRows;
   const sales:DirectSaleRecord[]=saleRows.map(row=>({id:row.id,sourceChannel:row.sourceChannel,sourceAccount:row.sourceAccount,
     currency:row.currency,at:row.at,lines:JSON.parse(row.lines) as DirectSaleLine[],
@@ -68,7 +92,9 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       used.set(key,(used.get(key)??0)+line.units);
     }
   }
+  const summary=await readStockSummary(owner,new Map(products.map(p=>[p.id,p.sku])));
   return {
+    stock:summary,
     products:products.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
     orders:sales.map(directSaleOrder),
     deductions:Object.fromEntries(used),
@@ -78,38 +104,96 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   };
 }
 
+/** İlk stoklu kartta toplam KDV hariç alış maliyeti zorunlu; açık 0,00 geçerli; adetsiz kart maliyetsiz açılabilir (#112). */
+export function checkNewCard(quantity:number,totalCost:string|null){
+  if(quantity>0&&totalCost===null)throw new PanelError("Gelen toplam adet için toplam alış maliyetini (KDV hariç, TL) girin. Ücretsiz girişte 0,00 yazın.",422);
+  if(quantity===0&&totalCost!==null&&totalCost!=="0")throw new PanelError("Adetsiz kartta alış maliyeti girilmez.",422);
+}
+const sameCard=(a:{sku:string;name:string;barcode:string},b:{sku:string;name:string;barcode:string})=>a.sku===b.sku&&a.name===b.name&&a.barcode===b.barcode;
+
+/**
+ * Fiziki kart (#112): kart, stok bakiyesi ve (adet varsa) açılış girişi aynı batch'te yazılır. Aynı kimlikle aynı içerik
+ * tekrar gelirse önceki sonuç döner; farklı içerik veya kullanılan SKU 409.
+ */
 export async function addDirectProduct(owner:string,input:DirectProductInput) {
-  const db=getDb(),{id,sku,name,barcode,quantity,price,unitCost}=input;
-  const saved=await db.insert(directProducts).values({
-    id,sku,name,barcode,price,unitCost,owner,received:quantity,countedAt:Date.now(),revision:crypto.randomUUID(),
-  }).onConflictDoNothing().returning({id:directProducts.id}).get();
-  if(saved)return;
-  const prior=await db.select().from(directProducts).where(and(eq(directProducts.owner,owner),eq(directProducts.id,input.id))).get();
-  if(prior&&prior.sku===input.sku&&prior.name===input.name&&prior.barcode===input.barcode&&
-    prior.price===input.price&&prior.unitCost===input.unitCost)return;
+  const {id,sku,name,barcode,quantity,price,totalCost}=input;
+  checkNewCard(quantity,totalCost);
+  const now=Date.now(),plan=new StockPlan(new Map([[id,newBalance(id,now,"")]]),now,()=>crypto.randomUUID());
+  if(quantity>0)plan.receipt(id,quantity,parseMoney(totalCost),{type:"form"},"create:"+id,{kind:"opening",note:"Kart açılışı"});
+  const db=getDb();
+  try{
+    await commitStock(owner,plan,{inserted:new Set([id]),receivedDelta:new Map([[id,quantity]]),before:[nativeStatement(sql`
+      INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor)
+      VALUES (${owner},${id},${crypto.randomUUID()},${sku},${name},${barcode},${quantity},${now},${price},NULL)`)]});
+    return;
+  }catch(e){
+    if(!(e instanceof StockReplay)&&!/UNIQUE|constraint/i.test(String((e as Error)?.message)))throw e;
+  }
+  const prior=await db.select().from(directProducts).where(and(eq(directProducts.owner,owner),eq(directProducts.id,id))).get();
+  if(prior&&sameCard(prior,input)&&prior.price===price)return;
   throw new PanelError("Fiziki envanterde bu ürün kodu zaten kullanılıyor.",409);
 }
 
-export async function addDirectStock(owner:string,id:string,revision:string,units:number) {
-  const changed=await getDb().get<{id:string}>(sql`
-    WITH ${physicalStock(owner)}
-    UPDATE direct_products SET received_units=received_units+${units},revision=${crypto.randomUUID()}
-    WHERE owner=${owner} AND id=${id} AND revision=${revision}
-      AND (SELECT balance FROM physical_stock WHERE id=${id})+${units}<=${maxDirectStock}
-    RETURNING id
-  `);
-  if(!changed)throw new PanelError("Stok değişti. Güncel adedi kontrol edip stok ekleme penceresini yeniden açın.",409);
+/** Stok önizlemesi (#112): işlem öncesi ve sonrası adet, değer ve ortalama. */
+export type StockPreview = {revision:string; units:number; value:string|null; costState:StockBalance["costState"]; average:string|null};
+export const previewOf=(b:StockBalance):StockPreview=>{const a=averageCost(poolOf(b));return {revision:b.revision,units:b.units,
+  value:b.costState==="known"?b.value:null,costState:b.costState,average:a===null?null:moneyText(a)};};
+export class StockChanged extends PanelError {
+  constructor(readonly current:StockPreview|null,message="Stok bu arada değişti (satış, sayım veya başka bir giriş). Güncel önizlemeyi kontrol edip yeniden onaylayın."){super(message,409);}
+}
+async function currentPreview(owner:string,id:string){
+  const b=(await readBalances(owner,[id])).get(id);
+  return b?previewOf(b):null;
 }
 
 /**
- * Fiziki ürünün birim alış maliyetini (KDV hariç, TRY, kuruş) günceller. Yalnızca oturum sahibinin kaydında ve aynı
- * revizyonda yazar; adet, satış kayıtlarındaki maliyetler ve mağaza fiyat/stoku değişmez (#26).
+ * Stok ekle (#112): gelen toplam adet ve bu girişin toplam KDV hariç alış maliyeti tek hareketle kaydolur. Yeni ortalama
+ * = (kalan değer + gelen tutar) ÷ (kalan adet + gelen adet). Önizlenen bakiye revizyonu değiştiyse (arada satış/sayım/giriş)
+ * yazılmaz; 409 güncel önizlemeyi döner. Aynı istek kimliğiyle tekrar tek giriş yazar.
  */
-export async function setDirectProductCost(owner:string,id:string,revision:string,unitCost:number|null) {
-  const changed=await getDb().update(directProducts).set({unitCost,revision:crypto.randomUUID()})
-    .where(and(eq(directProducts.owner,owner),eq(directProducts.id,id),eq(directProducts.revision,revision)))
-    .returning({id:directProducts.id}).get();
-  if(!changed)throw new PanelError("Ürün kaydı değişti veya bulunamadı. Güncel maliyeti kontrol edip yeniden kaydedin.",409);
+export async function addDirectStock(owner:string,id:string,revision:string,requestId:string,units:number,totalCost:string) {
+  const opKey="receipt:"+requestId,hash=JSON.stringify([id,units,totalCost]);
+  const prior=async()=>{
+    const [m]=await readMovementsBy(owner,sql`op_key=${opKey}`);
+    if(!m)return false;
+    if(m.requestHash!==hash||m.productId!==id)throw new PanelError("Bu işlem numarasıyla farklı bir stok girişi kaydedilmiş.",409);
+    return true;
+  };
+  if(await prior())return;
+  const balances=await readBalances(owner,[id]);
+  const b=balances.get(id);
+  if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
+  if(b.revision!==revision)throw new StockChanged(previewOf(b));
+  if(b.units+units>maxDirectStock)throw new PanelError("Fiziki stok üst sınırı aşılıyor.",422);
+  const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID(),hash);
+  plan.receipt(id,units,parseMoney(totalCost),{type:"form"},opKey);
+  try{
+    await commitStock(owner,plan,{receivedDelta:new Map([[id,units]]),after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
+      WHERE owner=${owner} AND id=${id}`)]});
+  }catch(e){
+    if(e instanceof StockReplay&&await prior())return;
+    if(e instanceof StockConflict)throw new StockChanged(await currentPreview(owner,id));
+    throw e;
+  }
+}
+
+/**
+ * Değer mutabakatı (#112): elde kalan adedin toplam değeri belgeyle belirlenir (maliyetsiz açılış, kaynağı belirsiz artı
+ * sayım, eski kayıttan açılışın doğrulanması). Adet ve kayıtlı satış tahsisleri değişmez; bekleyen eski satışlar açık kalır.
+ */
+export async function revalueStock(owner:string,id:string,revision:string,value:string,note:string) {
+  const balances=await readBalances(owner,[id]),b=balances.get(id);
+  if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
+  if(b.revision!==revision)throw new StockChanged(previewOf(b));
+  if(b.units<=0)throw new PanelError("Değer mutabakatı için önce sayımla pozitif fiziki adedi doğrulayın.",422);
+  if(b.costState==="review")throw new PanelError("Geç gelen satış doğrulama bekliyor; kronolojik düzeltmeyi kullanın.",422);
+  const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID());
+  plan.revalue(id,parseMoney(value)!,{type:"reconcile"},"revalue:"+revision,note);
+  try{await commitStock(owner,plan);}
+  catch(e){
+    if(e instanceof StockConflict||e instanceof StockReplay)throw new StockChanged(await currentPreview(owner,id));
+    throw e;
+  }
 }
 
 /** Tedarik süresi (#71): revizyonlu; adet, maliyet ve satışlar değişmez, stok senkronu tetiklenmez. */
@@ -180,43 +264,54 @@ export async function matchMarketPrice(owner:string,id:string,revision:string,to
 }
 
 /**
- * Excel'den stok yükleme (#100): planın bir parçası, satır satır. Her satır kendi koşullu yazımıdır; bir satırın çakışması
- * diğerlerini durdurmaz ve sonuç satır numarasıyla döner.
- * - count: adet mutlak sayımdır (`countPhysicalStock` ile aynı kural); kart oturum sahibinde, aynı SKU, revizyon ve bakiyede
- *   olmalıdır. Yeni revizyon plandaki `next`tir: yeniden denemede kart bu revizyondaysa sayım önceki denemede yazılmıştır,
- *   tekrar uygulanmaz (`repeated`). Fiyat ve alış maliyeti değişmez.
- * - create: yeni kart plandaki kimlikle açılır (satış fiyatı 0, maliyet boş); aynı kimlikle tekrar gelen satır ikinci kart açmaz.
- *   Barkod doluysa oturum sahibinin başka kartında aynı barkod olmadığı aynı INSERT içinde denetlenir (#100 inceleme 4886598593):
- *   önizlemeden sonra barkod başka SKU'ya bağlandıysa kart açılmaz, satır `conflict` döner.
+ * Excel'den stok yükleme (#100, #112): planın bir parçası, satır satır. Her satır kendi koşullu stok yazmasıdır; bir satırın
+ * çakışması diğerlerini durdurmaz ve sonuç satır numarasıyla döner.
+ * - count: Excel satırı girişten sonraki hedef fiziki adettir (sayım kuralı): azalış ortalamayla stok farkına çıkar, artış
+ *   maliyet bekler. Kart oturum sahibinde, aynı SKU, stok revizyonu ve bakiyede olmalıdır. Hareket `excel:<next>` anahtarıyla
+ *   yazılır: yeniden denemede aynı satır ikinci kez uygulanmaz (`repeated`). Fiyat değişmez.
+ * - create: yeni kart plandaki kimlikle açılır (satış fiyatı 0); adet varsa açılışın değeri bilinmez (maliyet bekler).
+ *   Barkod doluysa oturum sahibinin başka kartında aynı barkod olmadığı aynı batch'te denetlenir (#100 inceleme 4886598593).
  */
 export async function importStockRows(owner:string,rows:ImportRow[]):Promise<ImportResult[]> {
   const db=getDb(),results:ImportResult[]=[];
   for(const r of rows){
     const done=(status:ImportResult["status"],extra:Partial<ImportResult>={})=>results.push({row:r.row,sku:r.sku,status,...extra});
     if(r.kind==="count"){
-      const changed=await db.get<{id:string}>(sql`
-        WITH ${physicalStock(owner)}
-        UPDATE direct_products SET received_units=received_units+${r.quantity}-${r.balance},revision=${r.next},counted_at=${Date.now()}
-        WHERE owner=${owner} AND id=${r.id} AND sku=${r.sku} AND revision=${r.revision}
-          AND (SELECT balance FROM physical_stock WHERE id=${r.id})=${r.balance}
-        RETURNING id
-      `);
-      if(changed){done("counted");continue;}
-      const now=await db.select({sku:directProducts.sku,revision:directProducts.revision}).from(directProducts)
-        .where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id))).get();
-      if(now?.sku===r.sku&&now.revision===r.next)done("counted",{repeated:true});
-      else if(!now||now.sku!==r.sku)done("error",{message:importMessages.missing});
-      else done("conflict",{message:importMessages.conflict});
+      const opKey="excel:"+r.next;
+      if((await readMovementsBy(owner,sql`op_key=${opKey}`)).length){done("counted",{repeated:true});continue;}
+      const balances=await readBalances(owner,[r.id]),b=balances.get(r.id);
+      const card=await db.select({sku:directProducts.sku}).from(directProducts).where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id))).get();
+      if(!card||card.sku!==r.sku||!b){done("error",{message:importMessages.missing});continue;}
+      if(b.revision!==r.revision||b.units!==r.balance){done("conflict",{message:importMessages.conflict});continue;}
+      const now=Date.now(),plan=new StockPlan(balances,now,()=>crypto.randomUUID());
+      plan.count(r.id,r.quantity,{type:"excel"},opKey);
+      if(!plan.movements.length){
+        await db.update(directProducts).set({countedAt:now,revision:r.next}).where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id)));
+        done("counted");continue;
+      }
+      try{
+        await commitStock(owner,plan,{receivedDelta:new Map([[r.id,r.quantity-r.balance]]),conditions:[sql`EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND id=${r.id} AND sku=${r.sku})`],
+          after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${r.quantity-r.balance},counted_at=${now},
+            revision=${r.next} WHERE owner=${owner} AND id=${r.id}`)]});
+        done("counted");
+      }catch(e){
+        if(e instanceof StockReplay){done("counted",{repeated:true});continue;}
+        if(e instanceof StockConflict){done("conflict",{message:importMessages.conflict});continue;}
+        throw e;
+      }
       continue;
     }
-    const inserted=await db.get<{id:string}>(sql`
-      INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor)
-      SELECT ${owner},${r.id},${crypto.randomUUID()},${r.sku},${r.name},${r.barcode},${r.quantity},${Date.now()},0,NULL
-      WHERE ${r.barcode}='' OR NOT EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND barcode=${r.barcode})
-      ON CONFLICT DO NOTHING
-      RETURNING id
-    `);
-    if(inserted){done("created");continue;}
+    const now=Date.now(),plan=new StockPlan(new Map([[r.id,newBalance(r.id,now,"")]]),now,()=>crypto.randomUUID());
+    if(r.quantity>0)plan.receipt(r.id,r.quantity,null,{type:"excel"},"create:"+r.id,{kind:"opening",note:"Excel'den kart açılışı; maliyet bekliyor"});
+    try{
+      await commitStock(owner,plan,{inserted:new Set([r.id]),receivedDelta:new Map([[r.id,r.quantity]]),
+        conditions:[sql`${r.barcode}='' OR NOT EXISTS (SELECT 1 FROM direct_products WHERE owner=${owner} AND barcode=${r.barcode})`],
+        before:[nativeStatement(sql`INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor)
+          VALUES (${owner},${r.id},${crypto.randomUUID()},${r.sku},${r.name},${r.barcode},${r.quantity},${now},0,NULL)`)]});
+      done("created");continue;
+    }catch(e){
+      if(!(e instanceof StockConflict)&&!(e instanceof StockReplay)&&!/UNIQUE|constraint/i.test(String((e as Error)?.message)))throw e;
+    }
     const prior=await db.select({sku:directProducts.sku,name:directProducts.name,barcode:directProducts.barcode}).from(directProducts)
       .where(and(eq(directProducts.owner,owner),eq(directProducts.id,r.id))).get();
     if(prior&&prior.sku===r.sku&&prior.name===r.name&&prior.barcode===r.barcode){done("created",{repeated:true});continue;}
@@ -265,21 +360,37 @@ async function requireCard(owner:string,id:string) {
   if(!card)throw new PanelError("Fiziki ürün bulunamadı.",404);
 }
 
+/**
+ * Sayım (#112): hedef fiziki adede getirir. Azalış işlem anındaki ortalamayla stok farkına (kayıp) çıkar; artışın kaynağı ve
+ * değeri bilinmediğinden havuz maliyet bekler. `balance` önizlenen adettir; bakiye revizyonu değiştiyse yazılmaz.
+ */
 export async function countPhysicalStock(owner:string,id:string,revision:string,balance:number,quantity:number) {
-  const changed=await getDb().get<{id:string}>(sql`
-    WITH ${physicalStock(owner)}
-    UPDATE direct_products SET received_units=received_units+${quantity}-${balance},
-      revision=${crypto.randomUUID()},counted_at=${Date.now()}
-    WHERE owner=${owner} AND id=${id} AND revision=${revision}
-      AND (SELECT balance FROM physical_stock WHERE id=${id})=${balance}
-    RETURNING id
-  `);
-  if(!changed)throw new PanelError("Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.",409);
+  const balances=await readBalances(owner,[id]),b=balances.get(id);
+  const fail=()=>new PanelError("Sayım sırasında stok değişti. Güncel adedi kontrol edip sayım penceresini yeniden açın.",409);
+  if(!b||b.revision!==revision||b.units!==balance)throw fail();
+  const now=Date.now(),plan=new StockPlan(balances,now,()=>crypto.randomUUID());
+  plan.count(id,quantity,{type:"form"},"count:"+revision);
+  try{
+    await commitStock(owner,plan,{receivedDelta:new Map([[id,quantity-balance]]),conditions:[sql`EXISTS (SELECT 1 FROM stock_balances WHERE owner=${owner} AND product_id=${id} AND revision=${revision})`],
+      after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${quantity-balance},counted_at=${now},revision=${crypto.randomUUID()}
+        WHERE owner=${owner} AND id=${id}`)]});
+  }catch(e){
+    if(e instanceof StockConflict||e instanceof StockReplay)throw fail();
+    throw e;
+  }
 }
 
+/**
+ * Doğrudan satış (#112). Stok denetimi, satış kaydı, fiziki çıkış hareketi ve maliyet tahsisi tek koşullu batch'tedir: aynı son
+ * adedi iki satış tüketemez (ikinci satış güncel bakiyeyle yeniden denetlenir). Maliyet sunucuda stoktan ayrılır; formdan
+ * gelen birim maliyet yok sayılır. Geçmiş tarihli satış, olay tarihinden sonra bir maliyet hareketi varsa bugünkü ortalamayı
+ * almaz (inceleme). Aynı ürüne bağlı birden çok satırın maliyeti bir kez hesaplanır ve satırlara bölünür.
+ */
 export async function recordDirectSale(owner:string,input:DirectSaleInput):Promise<string> {
-  const db=getDb(),{id,source,currency,date,lines}=input;
-  const signature=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([source,currency,date,lines])));
+  const db=getDb(),{id,source,currency,date}=input;
+  // Formdan gelen birim maliyet (eski istemci) yazılmaz; maliyet stoktan ayrılır.
+  const lines=input.lines.map(line=>({productId:line.productId,units:line.units,price:line.price,vatBp:line.vatBp}));
+  const signature=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([source,currency,date,input.lines])));
   const requestHash=Array.from(new Uint8Array(signature),byte=>byte.toString(16).padStart(2,"0")).join("");
   const priorSale=()=>db.select({requestHash:directSales.requestHash}).from(directSales)
     .where(and(eq(directSales.owner,owner),eq(directSales.id,id))).get();
@@ -293,91 +404,198 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
   if(!Number.isFinite(dateAt)||date>today||istanbulDate(dateAt)!==date)
     throw new PanelError("Bugün veya daha önceki bir satış tarihi girin.",422);
   const at=date===today?now:dateAt;
-  let catalog:Pick<Product,"id"|"name"|"sku"|"barcode"|"currency">[];
-  const products=await db.select().from(directProducts).where(eq(directProducts.owner,owner));
-  const productsBySku=new Map(products.map(product=>[product.sku,product.id]));
-  const stockCtes=source.channel==="manual"?physicalStock(owner):sharedStock(owner);
-  let stock;
-  if(source.channel==="manual"){
-    if(source.account!==directAccount||currency!=="TRY")throw new PanelError("Fiziki envanteri ve para birimini kontrol edin.",422);
-    catalog=products.map(p=>({...p,currency:"TRY"}));
-    stock=sql`SELECT id,id AS physical_id,balance AS quantity FROM physical_stock`;
-  }else{
-    const connection=await db.select({snapshot:channels.snapshot,revision:channels.revision}).from(channels)
-      .where(and(eq(channels.owner,owner),eq(channels.channel,source.channel),eq(channels.label,source.account))).get();
-    if(!connection)throw new PanelError("Seçilen mağaza bağlantısı bulunamadı.",404);
-    catalog=(JSON.parse(connection.snapshot) as Snapshot).products;
-    stock=sql`SELECT id,physical_id,available AS quantity FROM store_stock
-      WHERE channel=${source.channel} AND account=${source.account} AND revision=${connection.revision}`;
+  for(let attempt=0;;attempt++){
+    let catalog:Pick<Product,"id"|"name"|"sku"|"barcode"|"currency"|"quantity">[];
+    const products=await db.select().from(directProducts).where(eq(directProducts.owner,owner));
+    const cards=new Map(products.map(product=>[product.sku,product]));
+    let conditions:SQL[]=[];
+    if(source.channel==="manual"){
+      if(source.account!==directAccount||currency!=="TRY")throw new PanelError("Fiziki envanteri ve para birimini kontrol edin.",422);
+      catalog=products.map(p=>({...p,currency:"TRY",quantity:0}));
+    }else{
+      const connection=await db.select({snapshot:channels.snapshot,revision:channels.revision}).from(channels)
+        .where(and(eq(channels.owner,owner),eq(channels.channel,source.channel),eq(channels.label,source.account))).get();
+      if(!connection)throw new PanelError("Seçilen mağaza bağlantısı bulunamadı.",404);
+      catalog=(JSON.parse(connection.snapshot) as Snapshot).products;
+      conditions=[sql`EXISTS (SELECT 1 FROM channels WHERE owner=${owner} AND channel=${source.channel} AND label=${source.account}
+        AND revision=${connection.revision})`];
+    }
+    const items:DirectSaleLine[]=lines.map(line=>{
+      const matches=catalog.filter(product=>product.id===line.productId);
+      if(matches.length!==1||matches[0].currency!==currency)
+        throw new PanelError("Ürün, mağaza veya para birimi doğrulanamadı.",422);
+      const {name,sku,barcode}=matches[0];
+      const card=cards.get(sku);
+      if(!card)throw new PanelError("Önce bu SKU’yu fiziki envantere ekleyin.",422);
+      // Mağaza kaynaklı satışta ilan stoğu ortak fiziki stoktan okunur: ilan stok bildirmeli, kart sayılmış olmalı.
+      if(source.channel!=="manual"&&(matches[0].quantity===null||card.countedAt===null))
+        throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
+      return {...line,unitCost:null,name,sku,barcode,physicalProductId:card.id};
+    });
+    const byCard=new Map<string,DirectSaleLine[]>();
+    for(const item of items)byCard.set(item.physicalProductId!,[...(byCard.get(item.physicalProductId!)??[]),item]);
+    const balances=await readBalances(owner,[...byCard.keys()]);
+    for(const [card,group] of byCard){
+      const b=balances.get(card);
+      if(!b||b.units<group.reduce((n,l)=>n+l.units,0))
+        throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
+    }
+    const plan=new StockPlan(balances,now,()=>crypto.randomUUID(),requestHash);
+    for(const [card,group] of byCard)
+      plan.exit(card,group.reduce((n,l)=>n+l.units,0),at,{type:"direct-sale",channel:source.channel,account:source.account,ref:id},
+        "sale:"+id+":"+card,group.map(l=>({line:l.productId,units:l.units})));
+    try{
+      await commitStock(owner,plan,{conditions,before:[nativeStatement(sql`
+        INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines)
+        VALUES (${owner},${id},${requestHash},${source.channel},${source.account},${currency},${at},${JSON.stringify(items)})`)]});
+      return id;
+    }catch(e){
+      if(replay(await priorSale()))return id;
+      if(e instanceof StockConflict&&attempt<2)continue;
+      if(e instanceof StockConflict||e instanceof StockReplay)throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
+      throw e;
+    }
   }
-  const items:DirectSaleLine[]=lines.map(line=>{
-    const matches=catalog.filter(product=>product.id===line.productId);
-    if(matches.length!==1||matches[0].currency!==currency)
-      throw new PanelError("Ürün, mağaza veya para birimi doğrulanamadı.",422);
-    const {name,sku,barcode}=matches[0];
-    const physicalProductId=productsBySku.get(sku);
-    if(!physicalProductId)throw new PanelError("Önce bu SKU’yu fiziki envantere ekleyin.",422);
-    return {...line,name,sku,barcode,physicalProductId};
-  });
-  const payload=JSON.stringify(items);
-  // The stock check and receipt insertion run in one SQLite write, including concurrent sales.
-  const result=await db.get<{id:string}>(sql`
-    WITH ${stockCtes}, stock AS (${stock})
-    INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines)
-    SELECT ${owner},${id},${requestHash},${source.channel},${source.account},${currency},${at},${payload}
-    WHERE NOT EXISTS (
-      SELECT 1 FROM json_each(${payload}) AS item
-      LEFT JOIN stock ON stock.id=json_extract(item.value,'$.productId')
-      GROUP BY json_extract(item.value,'$.physicalProductId')
-      HAVING COUNT(stock.quantity)<>COUNT(*) OR
-        MAX(stock.physical_id IS NOT json_extract(item.value,'$.physicalProductId'))=1 OR
-        MIN(stock.quantity)<SUM(json_extract(item.value,'$.units'))
-    )
-    ON CONFLICT(owner,id) DO NOTHING
-    RETURNING id
-  `);
-  if(result||replay(await priorSale()))return id;
-  throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
 }
 
 /**
- * Satışı iptal et (#106). Oturum sahibinin satışına tek iptal kaydı yazar (INSERT … SELECT … ON CONFLICT DO NOTHING):
- * - Stoğa dönüşte bütün kalemlerin orijinal fiziki ürün bağı aynı yazmada doğrulanır (`physicalProductId`; eski fiziki
- *   kaynaklı kayıtta `productId`). Bağı çözülemeyen veya artık bulunmayan kalem varsa kayıt yazılmaz (kısmi artış yok);
- *   SKU veya bağlı mağaza üzerinden tahmin yapılmaz. Stok, iptal kaydının kendisinden türer (`physicalStock`), ayrı adet
- *   yazımı yoktur: aynı satış ikinci kez stoğa eklenemez.
- * - Aynı neden ve stok kararıyla tekrar `repeated` döner; farklı içerikle tekrar ilk kaydı değiştirmez (409).
- * - Başka kullanıcının veya olmayan satış 404.
- * Satışın orijinal kaydı ve satırları değişmez; özgün satış isteğinin tekrarı iptali geri almaz.
+ * Satışı iptal et (#106, #112). Oturum sahibinin satışına tek iptal kaydı yazılır; iptal, stok ve maliyet aynı batch'tedir:
+ * - Stoğa dönüşte her fiziki ürünün orijinal çıkışı, orijinal tahsis maliyetiyle bir kez geri alınır (dönüş hareketi). Bütün
+ *   kalemlerin orijinal fiziki bağı doğrulanır; çözülemeyen kalem varsa hiçbir kalem eklenmez. Geçiş öncesi satışta kayıtlı
+ *   satır maliyeti (varsa) kullanılır.
+ * - Stoğa dönüşsüz iptalde adet artmaz; geri kazanılmayan ürün maliyeti stok kaybı olarak ayrı yazılır. Sipariş kârı 0 kalır.
+ * - Aynı neden ve stok kararıyla tekrar `repeated` döner; farklı içerikle tekrar ilk kaydı değiştirmez (409). Başka
+ *   kullanıcının veya olmayan satış 404.
  */
 export async function cancelDirectSale(owner:string,id:string,rawReason:string,restock:boolean):Promise<{repeated:boolean}> {
   const checked=checkCancelReason(rawReason);
   if(checked.error!==undefined)throw new PanelError(checked.error,400);
   const reason=checked.value,db=getDb();
-  const resolvable=restock?sql`AND NOT EXISTS (
-      SELECT 1 FROM json_each(sale.lines) AS line
-      WHERE NOT EXISTS (SELECT 1 FROM direct_products AS p WHERE p.owner=sale.owner AND p.id=COALESCE(
-        json_extract(line.value,'$.physicalProductId'),
-        CASE WHEN sale.source_channel='manual' THEN json_extract(line.value,'$.productId') END)))`:sql``;
-  const saved=await db.get<{id:string}>(sql`
-    INSERT INTO direct_sale_cancellations (owner,sale_id,reason,restock,cancelled_at)
-    SELECT ${owner},${id},${reason},${restock?1:0},${Date.now()} FROM direct_sales AS sale
-    WHERE sale.owner=${owner} AND sale.id=${id} ${resolvable}
-    ON CONFLICT DO NOTHING
-    RETURNING sale_id AS id
-  `);
-  if(saved)return {repeated:false};
-  const prior=await db.select().from(directSaleCancellations)
-    .where(and(eq(directSaleCancellations.owner,owner),eq(directSaleCancellations.saleId,id))).get();
-  if(prior){
+  const priorCancel=async()=>{
+    const prior=await db.select().from(directSaleCancellations)
+      .where(and(eq(directSaleCancellations.owner,owner),eq(directSaleCancellations.saleId,id))).get();
+    if(!prior)return null;
     if(prior.reason===reason&&prior.restock===restock)return {repeated:true};
     throw new PanelError("Bu satış daha önce "+(prior.restock?"stoğa geri eklenerek":"stoğa geri eklenmeden")+
       " iptal edildi. Kayıtlı iptal değiştirilmedi; güncel durumu kontrol edin.",409);
-  }
-  const sale=await db.select({id:directSales.id}).from(directSales).where(and(eq(directSales.owner,owner),eq(directSales.id,id))).get();
+  };
+  const done=await priorCancel();
+  if(done)return done;
+  const sale=await db.select().from(directSales).where(and(eq(directSales.owner,owner),eq(directSales.id,id))).get();
   if(!sale)throw new PanelError("Satış bulunamadı.",404);
-  throw new PanelError("Satıştaki bazı ürünlerin fiziki stok bağı doğrulanamadı; stoğa hiçbir kalem eklenmedi. "+
-    "Satışı “Stoğa geri ekleme” seçeneğiyle iptal edebilir veya fiziki envanteri kontrol edebilirsiniz.",422);
+  for(let attempt=0;;attempt++){
+    const exits=await readMovementsBy(owner,sql`source_type='direct-sale' AND source_ref=${id} AND kind='sale'`);
+    const cards=new Set((await db.select({id:directProducts.id}).from(directProducts).where(eq(directProducts.owner,owner))).map(p=>p.id));
+    // Geçiş öncesi satış: fiziki bağ satırdan, maliyet kayıtlı satır maliyetinden (yoksa bilinmez).
+    const legacy=exits.length?[]:sale.lines.map(line=>({product:line.physicalProductId??(sale.sourceChannel==="manual"?line.productId:undefined),
+      units:line.units,cost:line.unitCost==null?null:BigInt(line.unitCost)*BigInt(line.units)}));
+    if(restock&&legacy.some(l=>!l.product||!cards.has(l.product)))
+      throw new PanelError("Satıştaki bazı ürünlerin fiziki stok bağı doğrulanamadı; stoğa hiçbir kalem eklenmedi. "+
+        "Satışı “Stoğa geri ekleme” seçeneğiyle iptal edebilir veya fiziki envanteri kontrol edebilirsiniz.",422);
+    const ids=[...new Set([...exits.map(m=>m.productId),...legacy.map(l=>l.product).filter((p):p is string=>!!p&&cards.has(p))])];
+    const balances=await readBalances(owner,ids);
+    const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID());
+    const src={type:"cancel" as const,channel:sale.sourceChannel,account:sale.sourceAccount,ref:id};
+    for(const m of exits){
+      const fixed=(await readMovementsBy(owner,sql`kind='cost-fix' AND reverses=${m.id}`)).at(-1);
+      const cost=parseMoney(fixed?.cost??(m.costState==="final"?m.cost:null));
+      if(restock)plan.restore(m.productId,-m.units,cost,src,"cancel:"+id+":"+m.productId,m.id);
+      else plan.loss(m.productId,-m.units,cost,src,"cancel:"+id+":"+m.productId,m.id);
+    }
+    legacy.forEach((l,i)=>{
+      if(!l.product||!cards.has(l.product))return;
+      if(restock)plan.restore(l.product,l.units,l.cost,src,"cancel:"+id+":"+i,null,"Geçiş öncesi satış");
+      else plan.loss(l.product,l.units,l.cost,src,"cancel:"+id+":"+i,null,JSON.stringify({lostUnits:l.units,legacy:true}));
+    });
+    try{
+      await commitStock(owner,plan,{conditions:[sql`NOT EXISTS (SELECT 1 FROM direct_sale_cancellations WHERE owner=${owner} AND sale_id=${id})`],
+        before:[nativeStatement(sql`INSERT INTO direct_sale_cancellations (owner,sale_id,reason,restock,cancelled_at)
+          VALUES (${owner},${id},${reason},${restock?1:0},${Date.now()})`)]});
+      return {repeated:false};
+    }catch(e){
+      const prior=await priorCancel();
+      if(prior)return prior;
+      if(e instanceof StockConflict&&attempt<2)continue;
+      throw e;
+    }
+  }
+}
+
+/**
+ * Depoya dönüş (#112): pazaryeri iadesi/iptali veya doğrudan satış dışı fiziki kabul. Para iadesi finansal olaydır; bu kayıt
+ * depoya kabuldür. Satılabilir ürün tahsisin dönen adede düşen orijinal maliyetiyle (birikimli, toplamı aşmaz) stoğa girer;
+ * satılabilir olmayan ürünün maliyeti stok kaybına yazılır. Dönen + kaybedilen adet tahsis adedini aşamaz; aynı istek tekrarında
+ * ikinci hareket yazılmaz. Pazaryeri dönüşü eski fiziki hesapla da mutabık kalsın diye alınan adede eklenir.
+ */
+export async function returnStock(owner:string,allocation:string,requestId:string,units:number,sellable:boolean,note:string) {
+  const opKey="return:"+requestId,hash=JSON.stringify([allocation,units,sellable]);
+  const prior=async()=>{
+    const [m]=await readMovementsBy(owner,sql`op_key=${opKey}`);
+    if(!m)return false;
+    if(m.requestHash!==hash)throw new PanelError("Bu işlem numarasıyla farklı bir depo dönüşü kaydedilmiş.",409);
+    return true;
+  };
+  if(await prior())return;
+  for(let attempt=0;;attempt++){
+    // #112 inceleme 4899727145: tahsis özeti (açık adet) ve beklenen bakiye revizyonu aynı D1 görünümünden okunur.
+    const {summary,balances}=await readStockView(owner);
+    const a=summary.allocations.find(x=>x.key===allocation);
+    if(!a)throw new PanelError("Stok tahsisi bulunamadı.",404);
+    if(a.source==="direct")throw new PanelError("Doğrudan satışın stok dönüşü iptal işlemiyle yapılır.",422);
+    const open=a.units-a.returnedUnits-a.lostUnits;
+    if(units>open)throw new PanelError("Dönüş adedi tahsisin açık adedini ("+open+") aşıyor.",422);
+    const cost=allocationShare(a,units);
+    const plan=new StockPlan(new Map([[a.productId,balances.get(a.productId)!]]),Date.now(),()=>crypto.randomUUID(),hash);
+    const src={type:"stock-return" as const,channel:a.channel,account:a.account,ref:a.ref};
+    if(sellable)plan.restore(a.productId,units,cost,src,opKey,a.movements[0],note);
+    else plan.loss(a.productId,units,cost,src,opKey,a.movements[0],JSON.stringify({lostUnits:units,note}));
+    await testPause("return_stock");
+    try{
+      await commitStock(owner,plan,{receivedDelta:sellable?new Map([[a.productId,units]]):undefined,
+        // Yazma içinde de: dönen + kaybedilen adet tahsis adedini aşmaz (eşzamanlı kabulde ikinci hareket geri alınır).
+        postConditions:[allocationOpenCondition(owner,a)],
+        after:sellable?[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
+        WHERE owner=${owner} AND id=${a.productId}`)]:[]});
+      return;
+    }catch(e){
+      if(e instanceof StockReplay&&await prior())return;
+      if(e instanceof StockConflict&&attempt<2)continue;
+      if(e instanceof StockConflict)throw new PanelError("Depo dönüşü başka bir işlemde değişti. Güncel açık adedi kontrol edin.",409);
+      throw e;
+    }
+  }
+}
+
+/**
+ * Kronolojik maliyet düzeltmesi (#112): kartın hareketleri olay tarihine göre yeniden oynatılır (`simulate`). Kesinleşmiş
+ * tahsisler değiştirilmez, yalnız farkları belgede raporlanır; bekleyen/inceleme tahsisleri simülasyon tutarını belgeli
+ * `cost-fix` hareketiyle alır ve havuz değeri simülasyon sonucuna mutabık edilir (`revalue`). Maliyetsiz açılışta
+ * `openingValue` (belgeli açılış değeri) açılış anına yazılır. Bütün bekleyenler çözülemiyorsa yazılmaz (422).
+ */
+export async function stockSimulation(owner:string,id:string,openingValue:string|null) {
+  const balances=await readBalances(owner,[id]),b=balances.get(id);
+  if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
+  const movements=await readMovementsBy(owner,sql`product_id=${id}`);
+  return {balance:b,movements,...simulateMovements(movements,openingValue===null?null:parseMoney(openingValue))};
+}
+export async function resolveStock(owner:string,id:string,revision:string,openingValue:string|null,note:string) {
+  const {balance,simulation,pending}=await stockSimulation(owner,id,openingValue);
+  if(balance.revision!==revision)throw new StockChanged(previewOf(balance));
+  if(!simulation.resolvable||simulation.pool.units!==BigInt(balance.units))
+    throw new PanelError("Hareketler bilinen tutarla yeniden hesaplanamıyor (maliyetsiz açılış, stok açığı veya kaynağı belirsiz artı sayım). "+
+      "Açılış değerini girin veya önce değer mutabakatı yapın.",422);
+  if(!pending.length&&balance.costState==="known")throw new PanelError("Doğrulama bekleyen tahsis yok.",422);
+  const plan=new StockPlan(new Map([[id,balance]]),Date.now(),()=>crypto.randomUUID());
+  const src={type:"review" as const};
+  for(const x of simulation.exits)if(x.state!=="final"&&x.simulated!==null)
+    plan.costFix(id,x.id,x.simulated,src,"fix:"+revision+":"+x.id,note);
+  const differences=simulation.exits.filter(x=>x.difference!==null&&x.difference!==BigInt(0)).map(x=>({movement:x.id,difference:moneyText(x.difference!)}));
+  plan.revalue(id,simulation.pool.value!,src,"resolve:"+revision,JSON.stringify({note,openingValue,differences}));
+  try{await commitStock(owner,plan);}
+  catch(e){
+    if(e instanceof StockConflict||e instanceof StockReplay)throw new StockChanged(await currentPreview(owner,id));
+    throw e;
+  }
 }
 
 /** İptal edilmiş doğrudan satış mı (#106, fatura/kargo yazma koruması için). */

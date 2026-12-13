@@ -124,8 +124,8 @@ export function inventoryCsvRows(rows: InventoryRow[], quantityOf = stockQuantit
 }
 
 // ── Fiziki envanter değeri (#26) ──────────────────────────────────────────────────────────────
-// Kaynak yalnızca fiziki ürün kartındaki birim alış maliyetidir (`DirectProduct.unitCost`, KDV hariç, TRY, kuruş).
-// Son kaydedilen birim maliyet, aynı fiziki SKU'nun güncel fiziki adedinin tamamına uygulanır. Mağaza satış
+// #112: kaynak stok defterindeki kesin toplam değerdir (`DirectProduct.stock.value`); ortalama (`unitCost`) yalnız gösterimdir.
+// Defter alanı olmayan eski/örnek kayıtta birim maliyet × güncel fiziki adet kullanılır. Mağaza satış
 // fiyatı ve demo fiyatı maliyet sayılmaz. Çarpım ve toplam BigInt ile kuruş hassasiyetinde tutulur.
 export const physicalCurrency = "TRY";
 export type PhysicalValue =
@@ -134,7 +134,10 @@ export type PhysicalValue =
   | {status: "no-physical"; id: null; quantity: null; unitCost: null; value: null};
 export const physicalStatusLabels = {"missing-cost": "Maliyet girilmedi", uncounted: "Sayım bekliyor", "no-physical": "Fiziki kayıt yok"} as const;
 
-type PhysicalFields = {unitCost?: unknown; countedAt?: unknown; revision?: unknown};
+type PhysicalFields = {unitCost?: unknown; countedAt?: unknown; revision?: unknown; stock?: {value?: unknown; costState?: unknown}};
+/** #112: stok defterindeki kesin toplam değer (kanonik kuruş metni); yoksa null. */
+const exactValue = (p: PhysicalFields) => typeof p.stock?.value === "string" && /^(0|[1-9]\d*)$/.test(p.stock.value) && p.stock.costState === "known"
+  ? BigInt(p.stock.value) : null;
 /** Fiziki kayıt: `readDirectPanel`'den gelen ve sayım/maliyet alanlarını taşıyan "manual" ürün (demo kaydı sayılmaz). */
 const physicalOf = (entries: Product[]) =>
   entries.find((p): p is Product & PhysicalFields => p.channel === "manual" && typeof (p as PhysicalFields).revision === "string");
@@ -145,6 +148,12 @@ export function physicalValue(entries: Product[]): PhysicalValue {
   const id = recordKey(p), quantity = Math.max(0, p.quantity ?? 0);
   const unitCost = typeof p.unitCost === "number" && Number.isSafeInteger(p.unitCost) && p.unitCost >= 0 ? p.unitCost : null;
   if (typeof p.countedAt !== "number" || p.quantity === null) return {status: "uncounted", id, quantity, unitCost, value: null};
+  // #112: defter durumu biliniyorsa değer kesin toplamdır (adet × görünen ortalama değil); bilinmiyorsa maliyet bekler.
+  if (p.stock && typeof p.stock === "object") {
+    const exact = exactValue(p);
+    if (exact === null || unitCost === null) return {status: "missing-cost", id, quantity, unitCost, value: null};
+    return {status: "valued", id, quantity, unitCost, value: exact};
+  }
   if (unitCost === null) return {status: "missing-cost", id, quantity, unitCost, value: null};
   return {status: "valued", id, quantity, unitCost, value: BigInt(quantity) * BigInt(unitCost)};
 }

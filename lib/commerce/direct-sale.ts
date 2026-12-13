@@ -1,14 +1,23 @@
 import { recordKey, salesNames, type Connected, type Product, type SalesChannel, type StockSource } from "./model";
 import type { Shipment } from "./management";
 import type { ImportRow } from "./stock-import";
+import type { CostState } from "./stock-ledger";
+import type { StockSummary } from "./stock-view";
 
 export const directAccount = "İşletme stoğu";
 export const directStock: StockSource = {channel:"manual",account:directAccount};
 export const maxDirectLines = 20;
 export const maxDirectStock = 1_000_000_000;
 
+/**
+ * Fiziki kartın stok defteri durumu (#112). `value`: kalan stokun kesin toplam değeri (KDV hariç TRY, kanonik kuruş metni;
+ * bilinmiyorsa null). `revision`: stok bakiyesi revizyonu (stok yazmaları bununla koşullanır; kart revizyonundan ayrıdır).
+ * `legacyOpening`: değer eski birim maliyetten türetilmiş açılış, henüz belgeyle doğrulanmadı.
+ */
+export type ProductStock = {value:string|null; costState:CostState; revision:string; cutoverAt:number|null; valuedSince:number|null; legacyOpening:boolean};
 export type DirectProduct = Product & {
-  channel:"manual"; account:string; quantity:number; revision:string; unitCost:number|null;
+  /** Ortalama alış maliyeti (#112): defterdeki toplam değer ÷ adet, kuruşa yuvarlanmış görünen değer; bilinmiyorsa null. */
+  channel:"manual"; account:string; quantity:number; revision:string; unitCost:number|null; stock?:ProductStock;
   countedAt:number|null; shortage:number;
   /** Güncel tedarik fiyatı (#56, yerine koyma maliyeti): KDV hariç TRY kuruş ve giriş zamanı. */
   replacementCost?:number|null; replacementAt?:number|null;
@@ -17,22 +26,30 @@ export type DirectProduct = Product & {
   /** Satış fiyatı toleransı (#102): kartın özel alt/üst yüzdesi (baz puan) ve revizyonu; yoksa null (varsayılan −%5 / +%5). */
   tolerance?:{lowerBp:number; upperBp:number; revision:string}|null;
 };
+/** `unitCost` eski kayıtlarda formdan gelen maliyettir; #112'den sonra satış maliyeti sunucuda stoktan ayrılır (istemci alanı yok sayılır). */
 export type DirectSaleLineInput = {
-  productId:string; units:number; price:number; vatBp:number|null; unitCost:number|null;
+  productId:string; units:number; price:number; vatBp:number|null; unitCost?:number|null;
 };
 export type DirectSaleLine = DirectSaleLineInput & Pick<Product,"name"|"sku"|"barcode"> & {physicalProductId?:string};
 export type DirectSaleInput = {
   id:string; source:StockSource; currency:string; date:string; lines:DirectSaleLineInput[];
 };
+/** `totalCost`: ilk stok girişinin toplam KDV hariç alış maliyeti (kanonik kuruş metni); adet 0 ise null olabilir. */
 export type DirectProductInput = {
-  id:string; sku:string; name:string; barcode:string; quantity:number; price:number; unitCost:number|null;
+  id:string; sku:string; name:string; barcode:string; quantity:number; price:number; totalCost:string|null;
 };
 export type DirectCommand =
   | (DirectSaleInput & {action:"sell"})
   | (DirectProductInput & {action:"add-product"})
-  | {action:"add-stock"; id:string; revision:string; units:number}
+  /** Stok ekle (#112): gelen toplam adet ve toplam KDV hariç alış maliyeti; `revision` stok bakiyesi revizyonu. */
+  | {action:"add-stock"; id:string; revision:string; requestId:string; units:number; totalCost:string}
   | {action:"count-stock"; id:string; revision:string; balance:number; quantity:number}
-  | {action:"set-cost"; id:string; revision:string; unitCost:number|null}
+  /** Değer mutabakatı (#112): elde kalan adedin toplam değeri, belge/açıklamayla. */
+  | {action:"revalue-stock"; id:string; revision:string; value:string; note:string}
+  /** Depoya dönüş (#112): tahsisin `units` adedi satılabilir stoğa döner veya stok kaybına yazılır. */
+  | {action:"return-stock"; allocation:string; requestId:string; units:number; sellable:boolean; note:string}
+  /** Kronolojik maliyet düzeltmesi (#112): geç gelen/bekleyen tahsisler; `openingValue` maliyetsiz açılışın belgeli değeri. */
+  | {action:"resolve-stock"; id:string; revision:string; openingValue:string|null; note:string}
   | {action:"set-replacement"; id:string; revision:string; replacementCost:number|null}
   | {action:"set-lead-time"; id:string; revision:string; leadDays:number|null}
   /** Satış fiyatım (#98): KDV dahil TRY kuruş; yeni fiziki doğrudan satışta varsayılan birim fiyat. */
@@ -59,7 +76,9 @@ export type DirectCommand =
   | {action:"cancel-sale"; id:string; reason:string; restock:boolean};
 
 export type StoreStock = {quantity:number|null; linked:boolean};
-export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>};
+export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>;
+  /** Stok defteri (#112): satış tahsisleri, dönüş/kayıp, stok kaybı toplamı ve kesim anları. */
+  stock?:StockSummary};
 export const emptyDirectPanel:DirectPanel = {products:[],orders:[],deductions:{},storeStock:{}};
 export const stockSourceName = (source:StockSource) =>
   source.channel==="manual"?"Fiziki envanter":salesNames[source.channel]+" · "+source.account;

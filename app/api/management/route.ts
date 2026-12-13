@@ -8,7 +8,9 @@ import { env } from "cloudflare:workers";
 import type { z } from "zod";
 import { managementCommand } from "@/lib/commerce/panel-commands";
 import { getDb } from "@/db";
-import { channels, managementEntries as table } from "@/db/schema";
+import { channels, directProducts, managementEntries as table } from "@/db/schema";
+import { readStockSummary } from "@/lib/commerce/stock-store";
+import { stockReportEntries } from "@/lib/commerce/stock-view";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { importTrendFreight, PanelError } from "@/lib/commerce/providers";
 import { unseal } from "@/lib/commerce/vault";
@@ -74,10 +76,14 @@ export async function POST(request:Request){
       const shipments=stores.flatMap(store=>store.orders.map(order=>({...order,account:store.label})));
       const revisions=Object.fromEntries(stores.map(store=>[storeKey(store.channel,store.label),store.revision]));
       if(!shipments.length)return respond({profits:{},revisions,charges:{}});
-      const [entries,commissions]=await Promise.all([
+      const [saved,commissions,cards]=await Promise.all([
         db.select(publicColumns).from(table).where(eq(table.owner,owner)),
         readCommissionReport(owner,stores),
+        db.select({id:directProducts.id,sku:directProducts.sku}).from(directProducts).where(eq(directProducts.owner,owner)),
       ]);
+      // #112: Siparişler ve Yönetim Raporu aynı stok tahsisini kullanır (kesin satır maliyeti; eski/manuel maliyete düşülmez).
+      const skus=new Map(cards.map(c=>[c.id,c.sku]));
+      const entries=[...saved,...stockReportEntries(await readStockSummary(owner,skus),skus)];
       const products=stores.flatMap(store=>store.products);
       const profits=calculateOrderProfits(shipments,products,entries,commissions);
       const charges=calculateOrderCharges(shipments,products,entries,commissions);
