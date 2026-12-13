@@ -6,7 +6,7 @@
  * Tutarlar KDV hariç TRY kuruş, kanonik metin (#112 `stockMoney`). Birim alış = satır toplam matrahı ÷ adet (yalnız gösterim);
  * stok defterine satırın tam toplam tutarı gider.
  */
-import { averageCost, moneyText, parseMoney, type CostState, type Pool } from "./stock-ledger";
+import { averageCost, emptyPool, moneyText, parseMoney, type CostState, type Pool } from "./stock-ledger";
 import { applyReceipt } from "./stock-ledger";
 
 export const purchaseSources = ["online", "offline"] as const;
@@ -152,7 +152,9 @@ export type PreviewSide = {units: number; value: string | null; costState: CostS
 export type PreviewItem = {
   productId: string; name: string; sku: string; isNew: boolean; lines: string[]; units: number; total: string;
   /** Mevcut kartta bakiye revizyonu (onay bununla koşullanır); yeni kartta null. */
-  revision: string | null; before: PreviewSide; after: PreviewSide; linked: number;
+  revision: string | null; before: PreviewSide | null; after: PreviewSide | null; linked: number;
+  /** İşlenmiş fatura: `none` → bu üründe yalnız önceki elle girişe bağlı satırlar var, yeni stok etkisi yok. */
+  effect?: "none";
 };
 const side = (pool: Pool): PreviewSide => {
   const a = averageCost(pool);
@@ -189,6 +191,50 @@ export function purchasePreview(lines: PurchaseLine[], balances: Map<string, {un
     item.after = side(item.pool);
   }
   return [...items.values()].map(item => omit(item, "pool"));
+}
+
+/**
+ * İşlenmiş faturanın stok etkisi (yayın bulgusu, #117): güncel bakiyeden yeniden önizlenmez; yalnız faturanın kendi yazdığı
+ * stok hareketlerinden okunur. Bir faturanın hareketleri tek batch'te yazıldığından aynı kartta ardışıktır:
+ * - sonra = faturanın o karttaki son hareketinin sonucu;
+ * - önce = aynı karttaki bir önceki hareketin sonucu (`previous`): kesin onay anı bakiyesidir. Kartın ilk hareketiyse 0.
+ *   Önceki hareket bulunamazsa önce gösterilmez (tahmin yok).
+ * Önceki elle girişe bağlanan satırlar yeni stok etkisi taşımaz; üründe yalnız bağlı satır varsa `effect: "none"`.
+ */
+export type PostedMovement = {id: string; productId: string; seq: number; units: number; value: string | null; unitsAfter: number;
+  valueAfter: string | null; stateAfter: CostState};
+const sideAfter = (m: Pick<PostedMovement, "unitsAfter" | "valueAfter" | "stateAfter">): PreviewSide =>
+  side({units: BigInt(m.unitsAfter), value: m.stateAfter === "known" ? parseMoney(m.valueAfter) : null, state: m.stateAfter});
+/** `previous`: ürün → faturanın ilk hareketinden önceki hareket; `null` kartın ilk hareketi, `undefined` bulunamadı. */
+export function postedPreview(lines: PurchaseLine[], own: PostedMovement[], previous: Map<string, PostedMovement | null>): PreviewItem[] {
+  const written = new Set(lines.flatMap(l => !l.link && l.movementId ? [l.movementId] : []));
+  const byId = new Map(own.filter(m => written.has(m.id)).map(m => [m.id, m]));
+  const items = new Map<string, PreviewItem & {first: PostedMovement | null; last: PostedMovement | null}>();
+  for (const l of lines) {
+    if (!l.match || !l.units) continue;
+    const id = "new" in l.match ? l.match.new.id : l.match.product;
+    let item = items.get(id);
+    if (!item) {
+      item = {productId: id, name: l.product?.name ?? ("new" in l.match ? l.match.new.name : ""), sku: l.product?.sku ?? ("new" in l.match ? l.match.new.sku : ""),
+        isNew: "new" in l.match, lines: [], units: 0, total: "0", revision: null, before: null, after: null, linked: 0, first: null, last: null};
+      items.set(id, item);
+    }
+    item.lines.push(l.id);
+    item.units += l.units;
+    item.total = moneyText(BigInt(item.total) + (parseMoney(l.total) ?? BigInt(0)));
+    if (l.link) { item.linked += l.units; continue; }
+    const m = l.movementId ? byId.get(l.movementId) : undefined;
+    if (!m) continue;
+    if (!item.first || m.seq < item.first.seq) item.first = m;
+    if (!item.last || m.seq > item.last.seq) item.last = m;
+  }
+  return [...items.values()].map(({first, last, ...item}) => {
+    if (item.linked === item.units) return {...item, effect: "none" as const};
+    if (!first || !last) return item;
+    const prior = previous.get(item.productId);
+    const before = prior === null ? side(emptyPool()) : prior && prior.seq === first.seq - 1 ? sideAfter(prior) : null;
+    return {...item, before, after: sideAfter(last)};
+  });
 }
 
 // ── Kontrol yanıtı ve okuma önerisi (sunucu, demo ve arayüz ortak tipleri) ─────────────────────────────────────

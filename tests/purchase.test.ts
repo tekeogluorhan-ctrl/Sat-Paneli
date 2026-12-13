@@ -7,7 +7,7 @@ import { directAccount } from "../lib/commerce/direct-sale";
 import { istanbulDate } from "../lib/commerce/management";
 import { purchaseCommand } from "../lib/commerce/panel-commands";
 import {
-  docKey, fold, invoiceKey, packageUnit, purchasePreview, purchaseProblems, unitCost,
+  docKey, fold, invoiceKey, packageUnit, postedPreview, purchasePreview, purchaseProblems, unitCost,
   type PurchaseDraftInput, type PurchaseLine,
 } from "../lib/commerce/purchase";
 import { moneyFromText, readSchema, suggestionFromRead, type InvoiceRead } from "../lib/commerce/purchase-read";
@@ -48,7 +48,7 @@ test("kabul örneği önizlemesi: 10/6.000 + 5/1.500 → 15/7.500/500; yeni ür�
   ]);
   // Bağlanan satır stok etkisi taşımaz.
   const linked = purchasePreview([line({units: 5, total: "150000", link: uuid(70)})], balances);
-  assert.deepEqual([linked[0].linked, linked[0].after.units], [5, 10]);
+  assert.deepEqual([linked[0].linked, linked[0].after!.units], [5, 10]);
   // Maliyetsiz stoklu kartta ortalama bekler (mevcut defter kuralı).
   const unknown = purchasePreview([line({units: 5, total: "150000"})], new Map([[uuid(1), {units: 4, value: null, costState: "unknown" as const, revision: uuid(51)}]]));
   assert.deepEqual(unknown[0].after, {units: 9, value: null, costState: "unknown", average: null});
@@ -170,4 +170,110 @@ test("demo: aynı faturada mevcut ve yeni ürün tek onayla; tekrar onay ikinci 
   assert.ok(dc.duplicate);
   assert.equal((await p.save({action: "post", id: uuid(27), revision: r.body.purchase!.revision, stock: {[card]: dc.items[0].revision!}, acknowledge: true})).status, 409);
   assert.equal((await b.client.direct.read()).body.panel!.products.find(x => x.id === card)!.quantity, 13, "mükerrer fatura stok eklemez");
+});
+
+test("işlenmiş fatura yeniden önizlenmez (yayın bulgusu DEMO-115-001): EV-405 34 / 7.480 + 5 / 1.500 → 34 → 39, 8.980 TL, 230,26 TL; tek hareket; tekrar onay bakiyeyi değiştirmez", async () => {
+  const b = createDemoBackend(Date.now(), () => Date.now());
+  const p = b.client.purchases!;
+  const ev = (await b.client.direct.read()).body.panel!.products.find(x => x.sku === "EV-405")!;
+  assert.deepEqual([ev.quantity, ev.stock?.value], [34, "748000"]);
+  const supplier = (await p.save({action: "save-supplier", id: uuid(60), name: "Demo Tedarik", taxNo: null})).body.supplier!;
+  const inv = uuid(61);
+  let r = await p.save({action: "save-draft", draft: {id: inv, revision: null, source: "offline", platform: null, supplierId: supplier.id, invoiceNo: "DEMO-115-001",
+    invoiceDate: "2026-12-13", purchaseDate: null, deliveredDate: null, currency: "TRY", stockTotal: "150000", waybillNo: null, waybillDate: null, review: [],
+    lines: [{id: uuid(62), docName: "Amber kokulu mum", docCode: "", docUnit: "ADET", units: 5, total: "150000", match: {product: ev.id}, link: null, review: []}]}});
+  r = await p.upload(inv, "invoice", r.body.purchase!.revision, new File([realPdf("DEMO-115-001") as BlobPart], "f.pdf"));
+  const draft = (await p.check(inv)).body.check!;
+  const side = (s: {units: number; value: string | null; average: string | null} | null) => s && [s.units, s.value, s.average];
+  assert.deepEqual([side(draft.items[0].before), side(draft.items[0].after)], [[34, "748000", "22000"], [39, "898000", "23026"]], "onay önizlemesi");
+  const post = {action: "post", id: inv, revision: r.body.purchase!.revision, stock: {[ev.id]: draft.items[0].revision!}, acknowledge: true};
+  r = await p.save(post);
+  assert.equal(r.ok, true, JSON.stringify(r.body));
+  const shown = r.body.check!.items[0];
+  assert.deepEqual([side(shown.before), side(shown.after)], [[34, "748000", "22000"], [39, "898000", "23026"]], "onay yanıtında işlenmiş görünüm 34 → 39");
+  const reopened = (await p.check(inv)).body.check!.items[0];
+  assert.deepEqual([side(reopened.before), side(reopened.after), reopened.revision], [[34, "748000", "22000"], [39, "898000", "23026"], null],
+    "yeniden açılan işlenmiş fatura 39 → 44 göstermez");
+  const repeated = await p.save(post);
+  assert.equal(repeated.body.repeated, true);
+  assert.deepEqual(side(repeated.body.check!.items[0].after), [39, "898000", "23026"]);
+  const after = (await b.client.direct.read()).body.panel!.products.find(x => x.id === ev.id)!;
+  assert.deepEqual([after.quantity, after.stock?.value, after.unitCost], [39, "898000", 23026], "tekrar onayda bakiye değişmedi");
+  const moves = (await b.client.direct.movements!(ev.id, null)).body.items!.filter(m => m.sourceType === "purchase");
+  assert.deepEqual(moves.map(m => [m.units, m.value, m.unitsAfter, m.valueAfter]), [[5, "150000", 39, "898000"]], "tek stok hareketi");
+  const history = (await p.history({product: ev.id})).body.rows!;
+  assert.deepEqual(history.map(h => [h.invoiceNo, h.units, h.total]), [["DEMO-115-001", 5, "150000"]], "alış geçmişinde tek satır");
+  // Sonraki satış işlenmiş faturanın görünümünü değiştirmez (tarihî değerler).
+  await b.client.direct.save({action: "sell", id: uuid(63), source: {channel: "manual", account: directAccount}, currency: "TRY", date: istanbulDate(Date.now()),
+    lines: [{productId: ev.id, units: 2, price: 46500, vatBp: 2000}]});
+  assert.deepEqual(side((await p.check(inv)).body.check!.items[0].after), [39, "898000", "23026"]);
+});
+
+test("işlenmiş fatura (#117): yalnız faturanın yazdığı hareketler; bağlı elle giriş yeni etki değil; önce kesin değilse gösterilmez", () => {
+  const mv = (id: string, seq: number, units: number, value: string | null, unitsAfter: number, valueAfter: string | null) =>
+    ({id, productId: uuid(1), seq, units, value, unitsAfter, valueAfter, stateAfter: "known" as const});
+  const manual = mv(uuid(70), 5, 3, "30000", 13, "130000"), prior = mv(uuid(71), 6, 2, "20000", 15, "150000"), own = mv(uuid(72), 7, 2, "20000", 17, "170000");
+  const lines = [line({id: uuid(73), units: 3, total: "30000", link: manual.id, movementId: manual.id}), line({id: uuid(74), units: 2, total: "20000", movementId: own.id})];
+  const [mixed] = postedPreview(lines, [manual, own], new Map([[uuid(1), prior]]));
+  assert.deepEqual([mixed.before?.units, mixed.before?.value, mixed.after?.units, mixed.after?.value, mixed.linked, mixed.effect], [15, "150000", 17, "170000", 3, undefined],
+    "karma: 15 → 17 (bağlı 3 adet karışmaz)");
+  const [none] = postedPreview([line({id: uuid(75), units: 3, total: "30000", link: manual.id, movementId: manual.id}),
+    line({id: uuid(76), units: 2, total: "20000", link: prior.id, movementId: prior.id})], [manual, prior], new Map());
+  assert.deepEqual([none.effect, none.before, none.after], ["none", null, null], "yalnız bağlı satırlar: yeni stok etkisi yok");
+  const [unknown] = postedPreview(lines, [own], new Map());
+  assert.deepEqual([unknown.before, unknown.after?.units], [null, 17], "önceki hareket bulunamazsa önce tahmin edilmez");
+  const [gap] = postedPreview(lines, [own], new Map([[uuid(1), manual]]));
+  assert.equal(gap.before, null, "önceki hareket bitişik değilse kullanılmaz");
+  const [first] = postedPreview([line({id: uuid(77), units: 8, total: "96000", movementId: uuid(78)})], [{...mv(uuid(78), 1, 8, "96000", 8, "96000")}], new Map([[uuid(1), null]]));
+  assert.deepEqual([first.before?.units, first.before?.value, first.after?.units], [0, "0", 8], "kartın ilk hareketi: önce 0");
+});
+
+test("demo (#117): stok 15, bağlı eski giriş 3 + yeni giriş 2 → 15 → 17; iki bağlı eski giriş → yeni stok etkisi yok; tekrar onay ve satış değiştirmez", async () => {
+  const b = createDemoBackend(Date.now(), () => Date.now());
+  const p = b.client.purchases!;
+  const card = uuid(80);
+  assert.equal((await b.client.direct.save({action: "add-product", id: card, sku: "MX-1", name: "Karma kap", barcode: "", quantity: 12, price: 50000, totalCost: "120000"})).ok, true);
+  const addStock = async (units: number, total: string) => {
+    const c = (await b.client.direct.read()).body.panel!.products.find(x => x.id === card)!, req = crypto.randomUUID();
+    assert.equal((await b.client.direct.save({action: "add-stock", id: card, revision: c.stock!.revision, requestId: req, units, totalCost: total})).ok, true);
+    return (await b.client.direct.movements!(card, null)).body.items![0].id;
+  };
+  const m3 = await addStock(3, "30000");
+  const supplier = (await p.save({action: "save-supplier", id: uuid(81), name: "Karma Tedarik", taxNo: null})).body.supplier!;
+  const pdf = () => new File([realPdf("MX") as BlobPart], "f.pdf");
+  const postInvoice = async (id: string, no: string, lines: unknown[], total: string) => {
+    let r = await p.save({action: "save-draft", draft: {id, revision: null, source: "offline", platform: null, supplierId: supplier.id, invoiceNo: no, invoiceDate: "2026-12-13",
+      purchaseDate: null, deliveredDate: null, currency: "TRY", stockTotal: total, waybillNo: null, waybillDate: null, review: [], lines}});
+    assert.equal(r.ok, true, JSON.stringify(r.body));
+    r = await p.upload(id, "invoice", r.body.purchase!.revision, pdf());
+    const c = (await p.check(id)).body.check!;
+    assert.deepEqual(c.problems, []);
+    const post = {action: "post", id, revision: r.body.purchase!.revision, stock: {[card]: c.items[0].revision!}, acknowledge: true};
+    r = await p.save(post);
+    assert.equal(r.ok, true, JSON.stringify(r.body));
+    return post;
+  };
+  const view = async (id: string) => { const i = (await p.check(id)).body.check!.items[0];
+    return [i.effect ?? null, i.before?.units ?? null, i.before?.value ?? null, i.after?.units ?? null, i.after?.value ?? null, i.linked]; };
+  const mixed = uuid(82);
+  const mixedPost = await postInvoice(mixed, "MX-1", [
+    {id: uuid(83), docName: "Eski giriş", docCode: "", docUnit: "ADET", units: 3, total: "30000", match: {product: card}, link: m3, review: []},
+    {id: uuid(84), docName: "Yeni giriş", docCode: "", docUnit: "ADET", units: 2, total: "20000", match: {product: card}, link: null, review: []}], "50000");
+  assert.deepEqual(await view(mixed), [null, 15, "150000", 17, "170000", 3], "karma işlenmiş fatura: 15 → 17");
+  const purchaseMoves = async () => (await b.client.direct.movements!(card, null)).body.items!.filter(m => m.sourceType === "purchase");
+  assert.equal((await purchaseMoves()).length, 1, "yalnız yeni giriş hareket yazdı");
+  // İki eski elle giriş bağlı, yeni giriş yok → yeni stok etkisi yok.
+  const a1 = await addStock(1, "10000"), a2 = await addStock(4, "40000");
+  const linkedOnly = uuid(85);
+  await postInvoice(linkedOnly, "MX-2", [
+    {id: uuid(86), docName: "Eski 1", docCode: "", docUnit: "ADET", units: 1, total: "10000", match: {product: card}, link: a1, review: []},
+    {id: uuid(87), docName: "Eski 2", docCode: "", docUnit: "ADET", units: 4, total: "40000", match: {product: card}, link: a2, review: []}], "50000");
+  assert.deepEqual(await view(linkedOnly), ["none", null, null, null, null, 5], "yalnız bağlı satırlar: sıfır yeni stok etkisi");
+  assert.equal((await purchaseMoves()).length, 1, "bağlı faturada hareket yok");
+  // Tekrar onay ve sonraki satış tarihî sonucu değiştirmez.
+  assert.equal((await p.save(mixedPost)).body.repeated, true);
+  await b.client.direct.save({action: "sell", id: uuid(88), source: {channel: "manual", account: directAccount}, currency: "TRY", date: istanbulDate(Date.now()),
+    lines: [{productId: card, units: 2, price: 60000, vatBp: 0}]});
+  assert.deepEqual(await view(mixed), [null, 15, "150000", 17, "170000", 3]);
+  assert.equal((await b.client.direct.read()).body.panel!.products.find(x => x.id === card)!.quantity, 20, "12 + 3 + 2 + 1 + 4 − 2");
 });
