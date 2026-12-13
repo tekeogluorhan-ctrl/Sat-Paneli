@@ -1912,7 +1912,8 @@ async function run(label, options) {
   await sskLine.locator(".direct-more summary").click();
   await sskLine.getByRole("button", {name: /alış geçmişini göster/}).click();
   await page.getByRole("heading", {name: /Alış geçmişi · Silikon saklama kabı 750 ml/}).waitFor();
-  const histRow = page.locator(".history-table tbody tr").first();
+  const histRow = page.locator(".history-table tbody tr").filter({hasText: "A-114"}).first();
+  await histRow.waitFor();
   const hist = await cells(histRow);
   log(/Örnek Tedarik/.test(hist[1]) && /A-114/.test(hist[1]) && hist[3] === "8" && hist[4] === "₺120,00" && hist[5] === "₺960,00",
     tag + "#114 ürün kartından alış geçmişi: satıcı, fatura, adet, birim ve toplam " + JSON.stringify(hist));
