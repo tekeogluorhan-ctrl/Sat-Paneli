@@ -2,7 +2,7 @@
 // yanıtlar üretim uçlarının JSON gövdeleriyle aynı biçimdedir. Ağ isteği, kimlik bilgisi veya kalıcı kayıt yoktur:
 // durum yalnızca bu sayfa açıkken bellekte tutulur, sayfa yenilenince başlangıç örnekleri geri gelir.
 // Doğrulamalar (`lib/commerce/panel-commands.ts`), stok, komisyon, sipariş kârı ve rapor hesapları üretimle ortaktır.
-import type { PanelClient, Reply, SimulationResult } from "@/app/panel-client";
+import type { PanelClient, PurchaseClient, Reply, SimulationResult } from "@/app/panel-client";
 import type { ScenarioData } from "@/app/stock-scenario";
 import {
   commissionCandidates, commissionKey, commissionOutcomes, commissionShipments, commissionSnapshot, sampleCommissionRules,
@@ -15,7 +15,7 @@ import {
 import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, type Shipment } from "@/lib/commerce/management";
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
-import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, payoutCommand, profitCommand } from "@/lib/commerce/panel-commands";
+import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, payoutCommand, profitCommand, purchaseCommand } from "@/lib/commerce/panel-commands";
 import { cardMarketQuery, marketCheckOf, ownCardQuery, type MarketCheck, type PriceBasis, type ProfitCommissionBasis, type ProfitRecord, type ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
@@ -25,6 +25,7 @@ import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
 import { orderRef } from "@/lib/commerce/fulfillment";
 import { createMemoryFulfillment } from "@/lib/commerce/fulfillment-memory";
+import { createMemoryPurchases } from "@/lib/commerce/purchase-memory";
 import { averageCost, moneyText, parseMoney } from "@/lib/commerce/stock-ledger";
 import { newBalance, poolOf, StockPlan, type StockBalance, type StockMovement } from "@/lib/commerce/stock-plan";
 import { allocationShare, simulateMovements, stockSummary } from "@/lib/commerce/stock-view";
@@ -53,7 +54,7 @@ const seedId = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12
 const newId = () => crypto.randomUUID();
 
 /** priceBasis: yalnızca örnek kartlarda (fiyatlar KDV hariç); kullanıcının eklediği kartta yoktur, senaryo üretimdeki gibi KDV esası ister. */
-type Physical = {id: string; sku: string; name: string; barcode: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string;
+type Physical = {id: string; sku: string; name: string; barcode: string; variant?: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string;
   priceBasis?: PriceBasis; replacementCost?: number | null; replacementAt?: number | null; leadDays?: number | null;
   /** Tolerans aralığı (#102): özel ayar; yoksa varsayılan −%5 / +%5. Yalnız bu bellekte. */
   tolerance?: {lowerBp: number; upperBp: number; revision: string} | null};
@@ -471,8 +472,32 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     ? (t.account === "" ? s.sales.filter(sale => sale.id === t.order).map(sale => ({channel: "manual" as const, id: sale.id})) : [])
     : (s.stores.find(c => c.channel === t.channel && c.label === t.account)?.orders ?? [])
       .filter(o => orderRef({...o, channel: t.channel}) === t.order).map(o => ({channel: t.channel, id: o.id, shipments: o.shipments}))});
+  // Satın alma (#114): bellek içi; aynı StockPlan ve kontrol kurallarıyla. Yeni kartlar onayda açılır.
+  const purchaseMemory = createMemoryPurchases({now: clock, newId,
+    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", units: balance(p)})),
+    balances: () => new Map(ledger.balances),
+    movements: () => ledger.movements,
+    commit: (plan, cards, received) => {
+      const fresh = new Set(cards.map(c => c.id));
+      for (const c of cards) if (s.physical.some(p => p.id === c.id || p.sku === c.sku))
+        throw new DemoError(409, "Yeni ürünün SKU'su veya kimliği başka bir kartta kullanılıyor. Fatura taslak kaldı; satırı düzeltin.");
+      const writes = plan.writes(newId);
+      for (const w of writes) if (!fresh.has(w.next.productId) && ledger.balances.get(w.next.productId)?.revision !== w.expected)
+        throw new DemoError(409, "Stok bu arada değişti. Güncel önizlemeyi kontrol edip yeniden onaylayın.");
+      for (const w of writes) ledger.balances.set(w.next.productId, w.next);
+      ledger.movements.push(...plan.movements);
+      for (const c of cards) s.physical.push({id: c.id, sku: c.sku, name: c.name, barcode: c.barcode, variant: c.variant, price: 0, unitCost: null,
+        received: received.get(c.id) ?? 0, countedAt: clock(), revision: newId()});
+      for (const [id, units] of received) if (!fresh.has(id)) { const p = s.physical.find(x => x.id === id); if (p) p.received += units; }
+    }});
+  const purchases: PurchaseClient = {...purchaseMemory, save: async command => {
+    const input = purchaseCommand.safeParse(json(command));
+    if (!input.success) return reply({error: "Fatura bilgileri geçersiz. Tarih, tutar, adet ve kodları kontrol edin."}, 400);
+    return purchaseMemory.save(input.data);
+  }};
   const client: PanelClient = {
     fulfillment,
+    purchases,
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),
       async act(command) {

@@ -15,7 +15,7 @@ import { maxPdfBytes, pdfFileProblem, pdfType, replaceFile, safeFileName } from 
 import { PanelError } from "./provider-http";
 import {
   docKey, fold, foldPairs, invoiceKey, purchasePreview, purchaseProblems, searchPage,
-  type HeaderFlag, type HistoryRow, type LineFlag, type LineMatch, type NewProduct, type PreviewItem, type Problem, type Purchase,
+  type HeaderFlag, type LinkCandidate, type PurchaseCheck, type HistoryRow, type LineFlag, type LineMatch, type NewProduct, type Purchase,
   type PurchaseDraftInput, type PurchaseLine, type PurchasePlatform, type PurchaseSource, type PurchaseStatus, type PurchaseSummary,
   type SearchItem, type Supplier,
 } from "./purchase";
@@ -339,16 +339,6 @@ export async function readPurchaseFile(owner: string, id: string, kind: DocKind)
 }
 
 // ── Kontrol ve önizleme ────────────────────────────────────────────────────────────────────────────────────────
-export type LinkCandidate = {id: string; productId: string; units: number; value: string | null; at: number; source: string};
-export type PurchaseCheck = {
-  purchase: Purchase; problems: Problem[]; items: PreviewItem[];
-  /** Satır → aynı ürün/adet/tutardaki bağlanmamış elle giriş (bire bir eşleşme). */
-  links: Record<string, LinkCandidate[]>;
-  /** Aynı ürüne son 60 günde bağlanmamış elle giriş var: onay ikinci stok etkisi yaratır, bilinçli onay ister. */
-  nearby: LinkCandidate[];
-  /** Aynı satıcı + fatura no ile stoğa dahil edilmiş fatura. */
-  duplicate: {id: string; postedAt: number} | null;
-};
 const manualReceipts = (owner: string, invoiceId: string, since: number) => statement(sql`
   SELECT m.id, m.product_id AS productId, m.units, m.value_minor AS value, m.recorded_at AS at, m.source_type AS source FROM stock_movements AS m
   WHERE m.owner=${owner} AND m.kind IN ('receipt','opening') AND m.source_type IN ('form','excel') AND m.recorded_at>=${since}

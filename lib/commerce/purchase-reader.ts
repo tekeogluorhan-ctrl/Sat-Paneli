@@ -13,8 +13,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { env } from "cloudflare:workers";
 import { sql } from "drizzle-orm";
 import { PanelError } from "./provider-http";
-import { docKey, fold, type LineMatch, type SearchItem } from "./purchase";
+import { docKey, fold, type LineMatch, type ReadLine, type ReadReply, type SearchItem } from "./purchase";
 import { readInstructions, readJsonSchema, readSchema, suggestionFromRead, type InvoiceRead, type ReadSuggestion } from "./purchase-read";
+export type { ReadReply };
 import { readPurchase, searchProducts } from "./purchase-store";
 import { statement } from "./stock-store";
 
@@ -62,12 +63,10 @@ export async function callReader(bytes: Uint8Array, apiKey: string): Promise<Inv
   return result.data;
 }
 
-export type LineSuggestion = ReadSuggestion["lines"][number] & {match: LineMatch; candidates: SearchItem[]};
-export type ReadReply = Omit<ReadSuggestion, "lines"> & {lines: LineSuggestion[]; supplierId: string | null; cached: boolean};
 
 /** Ürün önerisi: benzersiz SKU/barkod → önceden onaylanmış tedarikçi eşleşmesi → (öneri yok) ad adayları. */
-async function suggestMatches(owner: string, supplierId: string | null, lines: ReadSuggestion["lines"]): Promise<LineSuggestion[]> {
-  const out: LineSuggestion[] = [];
+async function suggestMatches(owner: string, supplierId: string | null, lines: ReadSuggestion["lines"]): Promise<ReadLine[]> {
+  const out: ReadLine[] = [];
   for (const l of lines) {
     let match: LineMatch = null, candidates: SearchItem[] = [];
     const code = l.docCode.trim();

@@ -3,6 +3,7 @@ import { siteName } from "@/lib/site-name";
 import "./globals.css";
 import "./inventory.css";
 import "./direct-sales.css";
+import "./purchases.css";
 import "./order-detail.css";
 import "./market-analysis.css";
 import "./profit/profit.css";

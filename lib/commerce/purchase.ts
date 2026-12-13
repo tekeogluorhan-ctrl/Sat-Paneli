@@ -71,6 +71,13 @@ export type HistoryRow = {
   hasWaybill: boolean;
 };
 
+/** Nesnenin kopyasından verilen alanları çıkarır. */
+export function omit<T extends object, K extends keyof T>(value: T, ...keys: K[]): Omit<T, K> {
+  const copy = {...value};
+  for (const k of keys) delete copy[k];
+  return copy;
+}
+
 // ── Normalizasyon ──────────────────────────────────────────────────────────────────────────────────────────────
 /** Arama anahtarı: Türkçe harfler ASCII karşılığına katlanır, küçük harf, boşluklar tekleşir (SQL `foldSql` ile aynı). */
 export const foldPairs: [string, string][] = [
@@ -181,5 +188,26 @@ export function purchasePreview(lines: PurchaseLine[], balances: Map<string, {un
     item.pool = applyReceipt(item.pool, BigInt(l.units), total);
     item.after = side(item.pool);
   }
-  return [...items.values()].map(({pool: _pool, ...item}) => item);
+  return [...items.values()].map(item => omit(item, "pool"));
 }
+
+// ── Kontrol yanıtı ve okuma önerisi (sunucu, demo ve arayüz ortak tipleri) ─────────────────────────────────────
+export type LinkCandidate = {id: string; productId: string; units: number; value: string | null; at: number; source: string};
+export type PurchaseCheck = {
+  purchase: Purchase; problems: Problem[]; items: PreviewItem[];
+  /** Satır → aynı ürün/adet/tutardaki bağlanmamış elle giriş (bire bir eşleşme). */
+  links: Record<string, LinkCandidate[]>;
+  /** Aynı ürüne son 60 günde bağlanmamış elle giriş var: onay ikinci stok etkisi yaratır, bilinçli onay ister. */
+  nearby: LinkCandidate[];
+  /** Aynı satıcı + fatura no ile stoğa dahil edilmiş fatura. */
+  duplicate: {id: string; postedAt: number} | null;
+};
+export type ReadLine = {docName: string; docCode: string; docUnit: string; units: number | null; total: string | null; review: LineFlag[];
+  match: LineMatch; candidates: SearchItem[]};
+export type ReadReply = {
+  supplierName: string | null; supplierTaxNo: string | null; supplierId: string | null; invoiceNo: string; invoiceDate: string | null;
+  currency: string; stockTotal: string | null; review: HeaderFlag[]; lines: ReadLine[];
+  skipped: {name: string; kind: string; netTotal: string | null}[]; warnings: string[];
+  pages: {invoiceNo: number | null; lines: (number | null)[]}; cached: boolean;
+};
+

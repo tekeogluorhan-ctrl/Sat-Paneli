@@ -3,7 +3,7 @@
 // statik demo bu modülü içe aktarmaz, bu yüzden demo paketinde üretim adresi ve istek kodu bulunmaz.
 import { marketClient } from "./market-client";
 import { loadScenarioData } from "./scenario-client";
-import type { FulfillmentReply, PanelClient, Reply } from "./panel-client";
+import type { FulfillmentReply, PanelClient, PurchaseReply, Reply } from "./panel-client";
 
 async function call<T>(path: string, {body, signal, method}: {body?: unknown; signal?: AbortSignal; method?: "POST"} = {}): Promise<Reply<T>> {
   const post = body !== undefined || method === "POST";
@@ -41,6 +41,23 @@ export const panelApi: PanelClient = {
       return {ok: response.ok, status: response.status, body};
     },
     fileUrl: target => "/api/fulfillment/file?" + new URLSearchParams(target),
+  },
+  purchases: {
+    persistent: true,
+    list: (query, signal) => call("/api/purchases?" + new URLSearchParams(query), {signal}),
+    get: id => call("/api/purchases?" + new URLSearchParams({id})),
+    check: id => call("/api/purchases?" + new URLSearchParams({check: id})),
+    save: command => call("/api/purchases", {body: command}),
+    search: (q, offset, signal) => call("/api/purchases?" + new URLSearchParams({search: q, offset: String(offset)}), {signal}),
+    history: (query, signal) => call("/api/purchases?" + new URLSearchParams({history: "1", ...query}), {signal}),
+    upload: async (id, kind, revision, file): Promise<Reply<PurchaseReply>> => {
+      const response = await fetch("/api/purchases/file?" + new URLSearchParams({id, kind, revision, name: file.name.slice(0, 255)}),
+        {method: "POST", headers: {"Content-Type": "application/pdf"}, body: file});
+      const data: unknown = await response.json().catch(() => null);
+      return {ok: response.ok, status: response.status, body: data !== null && typeof data === "object" && !Array.isArray(data) ? data as PurchaseReply : {}};
+    },
+    read: id => call("/api/purchases/read?" + new URLSearchParams({id}), {method: "POST"}),
+    fileUrl: (id, kind) => "/api/purchases/file?" + new URLSearchParams({id, kind}),
   },
   market: marketClient,
   scenario: signal => loadScenarioData(signal),

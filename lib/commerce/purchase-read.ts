@@ -68,16 +68,15 @@ Kurallar:
 export function moneyFromText(raw: string | null): string | null {
   if (raw === null) return null;
   const s = raw.replace(/\s|TL|TRY|₺/gi, "");
-  if (!/^\d[\d.,]*$/.test(s)) return null;
+  // Yalnız tutarlı biçimler: 1.500,00 (TR), 1,500.00 (EN), 1500.00 / 1500,5 / 1500. Belirsiz gruplama reddedilir.
+  let m: RegExpExecArray | null;
   let whole: string, frac = "";
-  const lastComma = s.lastIndexOf(","), lastDot = s.lastIndexOf(".");
-  const sep = Math.max(lastComma, lastDot);
-  if (sep >= 0 && s.length - sep - 1 <= 2) { whole = s.slice(0, sep); frac = s.slice(sep + 1); }
-  else whole = s;
-  whole = whole.replace(/[.,]/g, "");
-  if (!/^\d+$/.test(whole) || !/^\d{0,2}$/.test(frac) || whole.length > 15) return null;
-  const v = BigInt(whole) * BigInt(100) + BigInt((frac + "00").slice(0, 2));
-  return v.toString();
+  if ((m = /^(\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?$/.exec(s))) { whole = m[1].replace(/\./g, ""); frac = m[2] ?? ""; }
+  else if ((m = /^(\d{1,3}(?:,\d{3})+)(?:\.(\d{1,2}))?$/.exec(s))) { whole = m[1].replace(/,/g, ""); frac = m[2] ?? ""; }
+  else if ((m = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(s))) { whole = m[1]; frac = m[2] ?? ""; }
+  else return null;
+  if (whole.length > 15) return null;
+  return (BigInt(whole) * BigInt(100) + BigInt((frac + "00").slice(0, 2))).toString();
 }
 const isoDate = (v: string | null) => v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + "T00:00:00Z")) ? v : null;
 
