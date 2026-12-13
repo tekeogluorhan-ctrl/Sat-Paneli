@@ -403,7 +403,13 @@ export async function postPurchase(owner: string, id: string, revision: string, 
     throw new PurchaseBlocked(check, "Stok bu arada değişti (satış, sayım veya başka bir giriş). Güncel önizlemeyi kontrol edip yeniden onaylayın.");
   if (check.nearby.length && !acknowledge)
     throw new PurchaseBlocked(check, "Bu faturadaki ürünlere son 60 günde elle stok girişi yapılmış. Aynı mal ise girişi faturaya bağlayın; değilse ikinci stok etkisini onaylayın.");
+  // İnceleme 4903021531: kontrol ile yazma arasında bekletme noktası (yalnız testte). Araya giren stok hareketi aşağıda yakalanır.
+  await testPause("purchase_post");
+  const changed = "Stok bu arada değişti (satış, sayım veya başka bir giriş). Güncel önizlemeyi kontrol edip yeniden onaylayın.";
   const balances = await readBalances(owner);
+  // Plan, kullanıcının onayladığı önizlemenin bakiyeleriyle kurulur: okunan bakiye o revizyonda değilse yazılmaz, güncel önizleme döner.
+  for (const item of check.items) if (!item.isNew && balances.get(item.productId)?.revision !== stock[item.productId])
+    throw new PurchaseBlocked(await checkPurchase(owner, id), changed);
   const now = Date.now();
   const fresh = new Map<string, NewProduct>();
   for (const l of p.lines) if (l.match && "new" in l.match) fresh.set(l.match.new.id, l.match.new);
@@ -413,6 +419,9 @@ export async function postPurchase(owner: string, id: string, revision: string, 
   const received = new Map<string, number>(), conditions: SQL[] = [], after: Statement[] = [];
   const opened = new Set<string>(), moves = new Map<string, string>();
   conditions.push(sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${id} AND revision=${revision} AND status='draft')`);
+  // Yazma içinde de kullanıcının onayladığı revizyonlar zorunlu (bağlanan satırların kartları dahil); tutmazsa bütün batch geri alınır.
+  for (const item of check.items) if (!item.isNew)
+    conditions.push(sql`EXISTS (SELECT 1 FROM stock_balances WHERE owner=${owner} AND product_id=${item.productId} AND revision=${stock[item.productId]})`);
   for (const l of p.lines) {
     const match = l.match as Exclude<LineMatch, null>;
     const pid = "new" in match ? match.new.id : match.product;
@@ -443,7 +452,6 @@ export async function postPurchase(owner: string, id: string, revision: string, 
     if (p.supplierId) after.push(statement(sql`INSERT INTO supplier_product_matches (owner,supplier_id,doc_key,product_id,confirmed_at)
       VALUES (${owner},${p.supplierId},${docKey(l)},${pid},${now}) ON CONFLICT DO UPDATE SET product_id=excluded.product_id, confirmed_at=excluded.confirmed_at`));
   }
-  await testPause("purchase_post");
   try {
     await commitStock(owner, plan, {inserted: new Set(fresh.keys()), receivedDelta: received, conditions, before, after});
     return {repeated: false};
@@ -457,8 +465,7 @@ export async function postPurchase(owner: string, id: string, revision: string, 
       throw new PanelError("Yeni ürünün SKU'su veya kimliği başka bir kartta kullanılıyor. Fatura taslak kaldı; satırı düzeltin.", 409);
     if (/purchase_lines\.owner, purchase_lines\.movement_id|purchase_lines_movement/i.test(message))
       throw new PanelError("Bağlanan stok girişi başka bir faturaya bağlandı. Fatura taslak kaldı.", 409);
-    if (e instanceof StockConflict || e instanceof StockReplay)
-      throw new PanelError("Stok veya fatura bu arada değişti. Güncel önizlemeyi kontrol edip yeniden onaylayın.", 409);
+    if (e instanceof StockConflict || e instanceof StockReplay) throw new PurchaseBlocked(await checkPurchase(owner, id), changed);
     throw e;
   }
 }

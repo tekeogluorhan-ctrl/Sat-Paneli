@@ -225,13 +225,15 @@ try{
   await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES ('purchase_post','armed')").run();
   const pending=purchases(buyer,"",{action:"post",id:rb,revision:up.result.purchase.revision,stock:{[ck]:check.items.find(i=>i.productId===ck).revision},acknowledge:true});
   for(let i=0;i<500&&(await db.prepare("SELECT state FROM qa_pause WHERE point='purchase_post'").first()).state!=="held";i++)await new Promise(r=>setTimeout(r,10));
+  const intruder=uuid();
   await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,variant,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-    .bind(buyer,uuid(),uuid(),"RB-NEW","Araya giren kart","","",0,Date.now(),0,null).run();
+    .bind(buyer,intruder,uuid(),"RB-NEW","Araya giren kart","","",0,Date.now(),0,null).run();
   await db.prepare("UPDATE qa_pause SET state='released' WHERE point='purchase_post'").run();
   const failed=await pending;
   await db.prepare("DROP TABLE qa_pause").run();
   assert.equal(failed.status,409,JSON.stringify(failed.result));
-  assert.deepEqual([await balance(buyer,ck),await count(buyer),(await purchases(buyer,"?id="+rb)).result.purchase.status],[before,movesBefore,"draft"],"bütün işlem geri alındı");
+  // Araya giren kartın kendi açılışı (okumada) dışında hareket yok.
+  assert.deepEqual([await balance(buyer,ck),await count(buyer,"product_id<>'"+intruder+"'"),(await purchases(buyer,"?id="+rb)).result.purchase.status],[before,movesBefore,"draft"],"bütün işlem geri alındı");
   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM direct_products WHERE owner=? AND id=?").bind(buyer,rbNew).first()).n,0);
 
   // ── Önceki elle girişe bağlama ve ikinci stok etkisi onayı ──────────────────────────────────────────────────────
@@ -276,6 +278,53 @@ try{
   const bigPost=await purchases(buyer,"",{action:"post",id:big,revision:up.result.purchase.revision,stock:Object.fromEntries(check.items.map(i=>[i.productId,i.revision])),acknowledge:true});
   assert.equal(bigPost.status,200,JSON.stringify(bigPost.result).slice(0,300));
   assert.equal(await count(buyer,"source_type='purchase' AND source_ref='"+big+"'"),60);
+
+  // ── İnceleme 4903021531: onay, kullanıcının gördüğü bakiye revizyonlarına bağlı ───────────────────────────────────
+  {
+    const race=uuid(),raceNew=uuid(),rl1=uuid(),rl2=uuid();
+    const raceDraft={...draft,id:race,invoiceNo:"RACE-1",stockTotal:"160000",lines:[
+      {id:rl1,docName:"Cam kavanoz 2 L",docCode:"",docUnit:"ADET",units:2,total:"60000",match:{product:ck2},link:null,review:[]},
+      {id:rl2,docName:"Yarış kabı",docCode:"",docUnit:"ADET",units:4,total:"100000",match:{new:{id:raceNew,name:"Yarış kabı",sku:"RACE-NEW",barcode:"",variant:""}},link:null,review:[]}]};
+    saved=await purchases(buyer,"",{action:"save-draft",draft:raceDraft});
+    up=await upload(buyer,race,saved.result.purchase.revision,pdf);
+    const seen=(await purchases(buyer,"?check="+race)).result.check;
+    const seenItem=seen.items.find(i=>i.productId===ck2);
+    const seenRev=seenItem.revision,unitsBefore=(await balance(buyer,ck2)).units;
+    const raceMoves=async()=>count(buyer,"source_type='purchase' AND source_ref='"+race+"'");
+    const raceCard=async()=>(await db.prepare("SELECT COUNT(*) AS n FROM direct_products WHERE owner=? AND id=?").bind(buyer,raceNew).first()).n;
+    // a) Kontrol okunduktan sonra, yazmadan önce araya stok girişi (test bekletmesiyle sıralama sabit).
+    await db.prepare("CREATE TABLE IF NOT EXISTS qa_pause (point TEXT PRIMARY KEY, state TEXT NOT NULL)").run();
+    await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES ('purchase_post','armed')").run();
+    const postA=purchases(buyer,"",{action:"post",id:race,revision:up.result.purchase.revision,stock:{[ck2]:seenRev},acknowledge:true});
+    for(let i=0;i<500&&(await db.prepare("SELECT state FROM qa_pause WHERE point='purchase_post'").first()).state!=="held";i++)await new Promise(r=>setTimeout(r,10));
+    assert.equal((await db.prepare("SELECT state FROM qa_pause WHERE point='purchase_post'").first()).state,"held","onay kontrolü okudu ve bekliyor");
+    assert.equal((await direct(buyer,{action:"add-stock",id:ck2,revision:seenRev,requestId:uuid(),units:1,totalCost:"30000"})).status,200,"araya stok girişi");
+    await db.prepare("UPDATE qa_pause SET state='released' WHERE point='purchase_post'").run();
+    const raced=await postA;
+    await db.prepare("DROP TABLE qa_pause").run();
+    assert.equal(raced.status,409,"onaylanan önizleme bozuldu: "+JSON.stringify(raced.result).slice(0,200));
+    const fresh=raced.result.check.items.find(i=>i.productId===ck2);
+    assert.deepEqual([fresh.before.units,fresh.after.units],[unitsBefore+1,unitsBefore+3],"409 güncel önizlemeyi döner");
+    assert.notEqual(fresh.revision,seenRev);
+    assert.deepEqual([raced.result.check.purchase.status,await raceMoves(),await raceCard(),(await balance(buyer,ck2)).units],["draft",0,0,unitsBefore+1],
+      "fatura taslak; yeni kart ve fatura hareketi yok; yalnız araya giren giriş");
+    // b) Kontrolden sonra satış ve sayım: eski önizlemeyle onay 409.
+    const sale2=uuid(),todayTr=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date());
+    assert.equal((await direct(buyer,{action:"sell",id:sale2,source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",date:todayTr,lines:[{productId:ck2,units:1,price:60000,vatBp:0}]})).status,200);
+    let stale=await purchases(buyer,"",{action:"post",id:race,revision:up.result.purchase.revision,stock:{[ck2]:fresh.revision},acknowledge:true});
+    assert.equal(stale.status,409,"araya satış");
+    const afterSale=stale.result.check.items.find(i=>i.productId===ck2);
+    const card2=(await direct(buyer)).result.panel.products.find(p=>p.id===ck2);
+    assert.equal((await direct(buyer,{action:"count-stock",id:ck2,revision:card2.stock.revision,balance:card2.quantity-card2.shortage,quantity:card2.quantity+2})).status,200,"araya sayım");
+    stale=await purchases(buyer,"",{action:"post",id:race,revision:up.result.purchase.revision,stock:{[ck2]:afterSale.revision},acknowledge:true});
+    assert.equal(stale.status,409,"araya sayım");
+    assert.deepEqual([await raceMoves(),await raceCard()],[0,0]);
+    // c) Güncel önizlemeyle yeniden onay: başarılı, satır başına tek hareket.
+    const current=stale.result.check.items.find(i=>i.productId===ck2);
+    const ok2=await purchases(buyer,"",{action:"post",id:race,revision:up.result.purchase.revision,stock:{[ck2]:current.revision},acknowledge:true});
+    assert.deepEqual([ok2.status,ok2.result.repeated],[200,false],JSON.stringify(ok2.result).slice(0,200));
+    assert.deepEqual([await raceMoves(),await raceCard(),(await balance(buyer,ck2)).units],[2,1,current.after.units],"tek giriş, onaylanan sonuç");
+  }
 
   // ── PDF okuma (sahte model): çok sayfalı metinli ve taranmış belge ──────────────────────────────────────────────
   const field=(value,sure=true,page=1)=>({value,sure,page});
