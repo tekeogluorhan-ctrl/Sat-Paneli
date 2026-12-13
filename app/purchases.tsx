@@ -36,7 +36,7 @@ async function must(reply: Promise<Reply<PurchaseReply>>): Promise<PurchaseReply
   return r.body;
 }
 
-export default function Purchases({target}: {target: PurchaseTarget}) {
+export default function Purchases({target, onStockChanged}: {target: PurchaseTarget; onStockChanged?: () => void}) {
   const client = usePanelClient().purchases;
   const [tab, setTab] = useState<PurchaseTab>(target.tab);
   const [editing, setEditing] = useState<{id: string | null; nonce: number}>({id: target.invoice ?? null, nonce: 0});
@@ -49,7 +49,7 @@ export default function Purchases({target}: {target: PurchaseTarget}) {
         <button key={id} role="tab" type="button" aria-selected={tab === id} data-on={tab === id} onClick={() => { if (id === "yeni" && tab !== "yeni") open(null); else setTab(id); }}>{label}</button>)}
     </div>
     {!client.persistent && <p className="notice purchase-note" role="note"><Info size={16} aria-hidden="true"/> Örnek çalışma alanı: satın alma kayıtları ve belgeler yalnız bu sekmede tutulur, PDF okuma kapalıdır.</p>}
-    {tab === "yeni" && <PurchaseEditor key={editing.nonce} client={client} id={editing.id} onPosted={() => setTab("faturalar")}
+    {tab === "yeni" && <PurchaseEditor key={editing.nonce} client={client} id={editing.id} onPosted={() => setTab("faturalar")} onStockChanged={onStockChanged}
       onOpenHistory={pid => { setHistoryProduct(pid); setTab("gecmis"); }}/>}
     {tab === "faturalar" && <InvoiceList client={client} onOpen={id => open(id)}/>}
     {tab === "gecmis" && <HistoryView client={client} product={historyProduct} clearProduct={() => setHistoryProduct(undefined)} onOpen={id => open(id)}/>}
@@ -139,7 +139,8 @@ function NewProductForm({initial, onSave, onCancel}: {initial: Partial<NewProduc
 }
 
 // ── Fatura düzenleyici ─────────────────────────────────────────────────────────────────────────────────────────
-function PurchaseEditor({client, id, onPosted, onOpenHistory}: {client: PurchaseClient; id: string | null; onPosted: () => void; onOpenHistory: (product: string) => void}) {
+function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {client: PurchaseClient; id: string | null; onPosted: () => void;
+  onOpenHistory: (product: string) => void; onStockChanged?: () => void}) {
   const [invoiceId] = useState(() => id ?? crypto.randomUUID());
   const [revision, setRevision] = useState<string | null>(null);
   const [status, setStatus] = useState<"draft" | "posted">("draft");
@@ -259,6 +260,8 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory}: {client: Purchase
       setCheck(r.check ?? null); setStatus("posted");
       setMessage(r.repeated ? "Bu fatura zaten stoğa dahil edilmişti; ikinci giriş yazılmadı." : "Fatura stoğa dahil edildi. Mağaza stokları eşitleniyor.");
       if (r.check?.purchase) apply(r.check.purchase);
+      // Kart, stok ve ortalama paneldeki diğer ekranlarda güncellenir (Ürünler ve stok, Doğrudan satış).
+      onStockChanged?.();
     } catch (e) {
       const body = (e as {body?: PurchaseReply}).body;
       if (body?.check) setCheck(body.check);
