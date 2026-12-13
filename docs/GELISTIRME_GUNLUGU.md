@@ -1208,3 +1208,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - İşlenmiş faturanın stok etkisi artık faturanın hareketlerinden okunuyor: 34 → 39 adet, 8.980 TL, 230,26 TL ortalama. Sonraki satışlar bu görünümü değiştirmiyor; işlenmiş faturada yeni ürün SKU çakışması uyarısı da çıkmıyor. Fatura listeden açılınca aynı görünüm yükleniyor.
 - Testler: demo birim testi (tek hareket, tek geçmiş satırı, tekrar onayda bakiye aynı), yerel D1 (10 → 15, sonraki satıştan sonra da), panel ve demo e2e (onay yanıtı ve listeden yeniden açılış).
 
+## 2026-12-13 · #117 inceleme turu (PR #116, inceleme 6319490832)
+
+- Bağlı elle girişler işlenmiş görünümün önce/sonra hesabına karışıyordu (karma faturada 10 → 17, yalnız bağlı faturada 13 → 15). Artık yalnız faturanın kendi hareketleri kullanılıyor; önce = aynı karttaki bir önceki hareketin sonucu (kesin), bulunamazsa gösterilmiyor; yalnız bağlı satırlarda "Yeni stok etkisi yok". Sunucu ve demo aynı.
+- Regresyonlar (yerel D1 ve demo): stok 15 + bağlı 3 + yeni 2 → 15 → 17; iki bağlı eski giriş → sıfır yeni etki; tekrar onay ve sonraki satış tarihî sonucu değiştirmiyor; EV-405 34 → 39, 8.980 TL, 230,26 TL korunuyor. Deney: c10c18a koduyla karma fatura 12 → 17 gösterdi.
+

@@ -413,14 +413,27 @@ export async function acceptRead(owner: string, id: string, revision: string, fi
   } catch (e) { if (e instanceof StockConflict) throw new PanelError(changedMessage, 409); throw e; }
 }
 
-/** Faturanın satırlarına bağlı hareketler (sahibin defterinden; parametre sınırı için 90'lık parçalar). */
+/** Faturanın kendi yazdığı hareketler (bağlı elle girişler hariç; parametre sınırı için 90'lık parçalar). */
 async function postedMovements(owner: string, lines: PurchaseLine[]): Promise<PostedMovement[]> {
-  const ids = [...new Set(lines.flatMap(l => l.movementId ? [l.movementId] : []))], out: PostedMovement[] = [];
+  const ids = [...new Set(lines.flatMap(l => !l.link && l.movementId ? [l.movementId] : []))], out: PostedMovement[] = [];
   for (let i = 0; i < ids.length; i += 90) {
     const {results} = await statement(sql`SELECT id, product_id AS productId, seq, units, value_minor AS value, units_after AS unitsAfter,
       value_after AS valueAfter, state_after AS stateAfter FROM stock_movements WHERE owner=${owner}
       AND id IN (${sql.join(ids.slice(i, i + 90).map(x => sql`${x}`), sql`,`)})`).all<PostedMovement>();
     out.push(...results);
+  }
+  return out;
+}
+/** Kart başına faturanın ilk hareketinden hemen önceki hareket: kesin onay anı bakiyesi (kartın ilk hareketiyse null). */
+async function previousMovements(owner: string, own: PostedMovement[]): Promise<Map<string, PostedMovement | null>> {
+  const first = new Map<string, PostedMovement>();
+  for (const m of own) if (!first.has(m.productId) || m.seq < first.get(m.productId)!.seq) first.set(m.productId, m);
+  const out = new Map<string, PostedMovement | null>();
+  for (const [pid, m] of first) {
+    if (m.seq <= 1) { out.set(pid, null); continue; }
+    const prior = await statement(sql`SELECT id, product_id AS productId, seq, units, value_minor AS value, units_after AS unitsAfter,
+      value_after AS valueAfter, state_after AS stateAfter FROM stock_movements WHERE owner=${owner} AND product_id=${pid} AND seq=${m.seq - 1}`).first<PostedMovement>();
+    if (prior) out.set(pid, prior);
   }
   return out;
 }
@@ -439,7 +452,8 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
   if (!purchase) throw new PanelError("Fatura bulunamadı.", 404);
   const balances = await readBalances(owner);
   // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden okunur (yayın bulgusu, DEMO-115-001).
-  const items = purchase.status === "posted" ? postedPreview(purchase.lines, await postedMovements(owner, purchase.lines))
+  const own = purchase.status === "posted" ? await postedMovements(owner, purchase.lines) : [];
+  const items = purchase.status === "posted" ? postedPreview(purchase.lines, own, await previousMovements(owner, own))
     : purchasePreview(purchase.lines, balances);
   const problems = purchase.status === "posted" ? [] : purchaseProblems(purchase, {hasFile: !!purchase.file});
   // Yeni kart SKU/barkod çakışması: mevcut ürün gösterilir.
@@ -449,7 +463,7 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
       .first<{name: string; sku: string}>();
     if (clash) problems.push({line: l.id, text: `${l.docName}: Yeni ürünün SKU/barkodu "${clash.name} · ${clash.sku}" kartında kullanılıyor. Mevcut ürünü seçin veya kodu değiştirin.`});
   }
-  if (purchase.status === "draft") for (const item of items) if (item.after.units > maxDirectStock) problems.push({line: null, text: item.name + ": fiziki stok üst sınırı aşılıyor."});
+  if (purchase.status === "draft") for (const item of items) if (item.after && item.after.units > maxDirectStock) problems.push({line: null, text: item.name + ": fiziki stok üst sınırı aşılıyor."});
   const since = Date.now() - 60 * 86_400_000;
   const receipts = purchase.status === "draft" ? (await manualReceipts(owner, id, since).all<LinkCandidate>()).results : [];
   const links: Record<string, LinkCandidate[]> = {};

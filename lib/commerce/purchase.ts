@@ -6,7 +6,7 @@
  * Tutarlar KDV hariç TRY kuruş, kanonik metin (#112 `stockMoney`). Birim alış = satır toplam matrahı ÷ adet (yalnız gösterim);
  * stok defterine satırın tam toplam tutarı gider.
  */
-import { averageCost, moneyText, parseMoney, type CostState, type Pool } from "./stock-ledger";
+import { averageCost, emptyPool, moneyText, parseMoney, type CostState, type Pool } from "./stock-ledger";
 import { applyReceipt } from "./stock-ledger";
 
 export const purchaseSources = ["online", "offline"] as const;
@@ -152,7 +152,9 @@ export type PreviewSide = {units: number; value: string | null; costState: CostS
 export type PreviewItem = {
   productId: string; name: string; sku: string; isNew: boolean; lines: string[]; units: number; total: string;
   /** Mevcut kartta bakiye revizyonu (onay bununla koşullanır); yeni kartta null. */
-  revision: string | null; before: PreviewSide; after: PreviewSide; linked: number;
+  revision: string | null; before: PreviewSide | null; after: PreviewSide | null; linked: number;
+  /** İşlenmiş fatura: `none` → bu üründe yalnız önceki elle girişe bağlı satırlar var, yeni stok etkisi yok. */
+  effect?: "none";
 };
 const side = (pool: Pool): PreviewSide => {
   const a = averageCost(pool);
@@ -192,46 +194,46 @@ export function purchasePreview(lines: PurchaseLine[], balances: Map<string, {un
 }
 
 /**
- * İşlenmiş faturanın stok etkisi: güncel bakiyeden yeniden önizlenmez (giriş zaten bakiyede), faturanın yazdığı hareketlerden
- * okunur. Ürün başına önce = ilk hareketin öncesi (sonra − hareket), sonra = son hareketin sonrası. Bağlanan elle giriş bu
- * faturada stok eklemediğinden önce = sonra = o girişin sonucu.
+ * İşlenmiş faturanın stok etkisi (yayın bulgusu, #117): güncel bakiyeden yeniden önizlenmez; yalnız faturanın kendi yazdığı
+ * stok hareketlerinden okunur. Bir faturanın hareketleri tek batch'te yazıldığından aynı kartta ardışıktır:
+ * - sonra = faturanın o karttaki son hareketinin sonucu;
+ * - önce = aynı karttaki bir önceki hareketin sonucu (`previous`): kesin onay anı bakiyesidir. Kartın ilk hareketiyse 0.
+ *   Önceki hareket bulunamazsa önce gösterilmez (tahmin yok).
+ * Önceki elle girişe bağlanan satırlar yeni stok etkisi taşımaz; üründe yalnız bağlı satır varsa `effect: "none"`.
  */
 export type PostedMovement = {id: string; productId: string; seq: number; units: number; value: string | null; unitsAfter: number;
   valueAfter: string | null; stateAfter: CostState};
-export function postedPreview(lines: PurchaseLine[], movements: PostedMovement[]): PreviewItem[] {
-  const byId = new Map(movements.map(m => [m.id, m]));
+const sideAfter = (m: Pick<PostedMovement, "unitsAfter" | "valueAfter" | "stateAfter">): PreviewSide =>
+  side({units: BigInt(m.unitsAfter), value: m.stateAfter === "known" ? parseMoney(m.valueAfter) : null, state: m.stateAfter});
+/** `previous`: ürün → faturanın ilk hareketinden önceki hareket; `null` kartın ilk hareketi, `undefined` bulunamadı. */
+export function postedPreview(lines: PurchaseLine[], own: PostedMovement[], previous: Map<string, PostedMovement | null>): PreviewItem[] {
+  const written = new Set(lines.flatMap(l => !l.link && l.movementId ? [l.movementId] : []));
+  const byId = new Map(own.filter(m => written.has(m.id)).map(m => [m.id, m]));
   const items = new Map<string, PreviewItem & {first: PostedMovement | null; last: PostedMovement | null}>();
-  const sideOf = (units: number, value: string | null, state: CostState): PreviewSide => {
-    const pool: Pool = {units: BigInt(units), value: state === "known" ? parseMoney(value) : null, state};
-    return side(pool);
-  };
   for (const l of lines) {
     if (!l.match || !l.units) continue;
-    const id = "new" in l.match ? l.match.new.id : l.match.product, m = l.movementId ? byId.get(l.movementId) ?? null : null;
+    const id = "new" in l.match ? l.match.new.id : l.match.product;
     let item = items.get(id);
     if (!item) {
       item = {productId: id, name: l.product?.name ?? ("new" in l.match ? l.match.new.name : ""), sku: l.product?.sku ?? ("new" in l.match ? l.match.new.sku : ""),
-        isNew: "new" in l.match, lines: [], units: 0, total: "0", revision: null, before: sideOf(0, "0", "known"), after: sideOf(0, "0", "known"), linked: 0,
-        first: null, last: null};
+        isNew: "new" in l.match, lines: [], units: 0, total: "0", revision: null, before: null, after: null, linked: 0, first: null, last: null};
       items.set(id, item);
     }
     item.lines.push(l.id);
     item.units += l.units;
     item.total = moneyText(BigInt(item.total) + (parseMoney(l.total) ?? BigInt(0)));
-    if (l.link) item.linked += l.units;
+    if (l.link) { item.linked += l.units; continue; }
+    const m = l.movementId ? byId.get(l.movementId) : undefined;
     if (!m) continue;
     if (!item.first || m.seq < item.first.seq) item.first = m;
     if (!item.last || m.seq > item.last.seq) item.last = m;
   }
   return [...items.values()].map(({first, last, ...item}) => {
+    if (item.linked === item.units) return {...item, effect: "none" as const};
     if (!first || !last) return item;
-    // Bağlanan giriş bu faturada stok eklemez: önce = sonra = o girişin sonucu.
-    const linkedOnly = item.linked === item.units;
-    const beforeUnits = linkedOnly ? first.unitsAfter : first.unitsAfter - first.units;
-    const beforeValue = linkedOnly ? first.valueAfter : first.valueAfter === null || first.value === null ? null : moneyText(BigInt(first.valueAfter) - BigInt(first.value));
-    const beforeState: CostState = beforeValue === null ? (beforeUnits === 0 ? "known" : "unknown") : first.stateAfter === "review" ? "review" : "known";
-    return {...item, before: sideOf(beforeUnits, beforeUnits === 0 && beforeValue === null ? "0" : beforeValue, beforeUnits === 0 && beforeValue === null ? "known" : beforeState),
-      after: sideOf(last.unitsAfter, last.valueAfter, last.stateAfter)};
+    const prior = previous.get(item.productId);
+    const before = prior === null ? side(emptyPool()) : prior && prior.seq === first.seq - 1 ? sideAfter(prior) : null;
+    return {...item, before, after: sideAfter(last)};
   });
 }
 

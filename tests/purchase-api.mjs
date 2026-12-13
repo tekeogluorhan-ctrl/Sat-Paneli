@@ -509,6 +509,48 @@ try{
     assert.equal(mpost.status,200,JSON.stringify(mpost.result).slice(0,200));
   }
 
+  // ── #117: işlenmiş fatura yalnız kendi hareketlerinden; bağlı elle girişler yeni etki değil ─────────────────────────
+  {
+    const mxCard=uuid();
+    assert.equal((await direct(buyer,{action:"add-product",id:mxCard,sku:"MX-117",name:"Karma kap",barcode:"",quantity:12,price:50000,totalCost:"120000"})).status,200);
+    const addStock=async(units,total)=>{const c=(await direct(buyer)).result.panel.products.find(x=>x.id===mxCard),req=uuid();
+      assert.equal((await direct(buyer,{action:"add-stock",id:mxCard,revision:c.stock.revision,requestId:req,units,totalCost:total})).status,200);
+      return (await db.prepare("SELECT id FROM stock_movements WHERE owner=? AND op_key=?").bind(buyer,"receipt:"+req).first()).id;};
+    const m3=await addStock(3,"30000");
+    const postInv=async(id,no,lines,total)=>{
+      let r=await purchases(buyer,"",{action:"save-draft",draft:{...draft,id,invoiceNo:no,stockTotal:total,lines}});
+      assert.equal(r.status,200,JSON.stringify(r.result).slice(0,200));
+      r=await upload(buyer,id,r.result.purchase.revision,pdf);
+      const c=(await purchases(buyer,"?check="+id)).result.check;
+      assert.deepEqual(c.problems,[]);
+      const body={action:"post",id,revision:r.result.purchase.revision,stock:{[mxCard]:c.items[0].revision},acknowledge:true};
+      const res=await purchases(buyer,"",body);
+      assert.equal(res.status,200,JSON.stringify(res.result).slice(0,200));
+      return {body,res};};
+    const view=async id=>{const i=(await purchases(buyer,"?check="+id)).result.check.items[0];
+      return [i.effect??null,i.before?.units??null,i.before?.value??null,i.after?.units??null,i.after?.value??null,i.linked];};
+    const mixed=uuid();
+    const {body:mixedPost,res:mixedRes}=await postInv(mixed,"MX-117-1",[
+      {id:uuid(),docName:"Eski giriş",docCode:"",docUnit:"ADET",units:3,total:"30000",match:{product:mxCard},link:m3,review:[]},
+      {id:uuid(),docName:"Yeni giriş",docCode:"",docUnit:"ADET",units:2,total:"20000",match:{product:mxCard},link:null,review:[]}],"50000");
+    const mi=mixedRes.result.check.items[0];
+    assert.deepEqual([mi.before.units,mi.after.units],[15,17],"onay yanıtında karma fatura 15 → 17");
+    assert.deepEqual(await view(mixed),[null,15,"150000",17,"170000",3],"karma işlenmiş fatura: 15 → 17 (10 → 17 değil)");
+    assert.equal(await count(buyer,"source_type='purchase' AND source_ref='"+mixed+"'"),1,"yalnız yeni giriş hareket yazdı");
+    const a1=await addStock(1,"10000"),a2=await addStock(4,"40000");
+    const linkedOnly=uuid();
+    await postInv(linkedOnly,"MX-117-2",[
+      {id:uuid(),docName:"Eski 1",docCode:"",docUnit:"ADET",units:1,total:"10000",match:{product:mxCard},link:a1,review:[]},
+      {id:uuid(),docName:"Eski 2",docCode:"",docUnit:"ADET",units:4,total:"40000",match:{product:mxCard},link:a2,review:[]}],"50000");
+    assert.deepEqual(await view(linkedOnly),["none",null,null,null,null,5],"iki bağlı eski giriş: sıfır yeni stok etkisi (13 → 15 değil)");
+    assert.equal(await count(buyer,"source_ref='"+linkedOnly+"'"),0);
+    assert.equal((await purchases(buyer,"",mixedPost)).result.repeated,true,"tekrar onay");
+    const todayTr=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date());
+    assert.equal((await direct(buyer,{action:"sell",id:uuid(),source:{channel:"manual",account:"İşletme stoğu"},currency:"TRY",date:todayTr,lines:[{productId:mxCard,units:2,price:60000,vatBp:0}]})).status,200);
+    assert.deepEqual(await view(mixed),[null,15,"150000",17,"170000",3],"tekrar onay ve sonraki satış tarihî sonucu değiştirmez");
+    assert.equal((await balance(buyer,mxCard)).units,20);
+  }
+
   console.log("PASS #114 satın alma: arama (1.000 kart), taslak, kontrol, atomik onay, mükerrer/eşzamanlı onay, geri alma, bağlama, geçmiş, PDF okuma");
 }finally{
   await mf.dispose();

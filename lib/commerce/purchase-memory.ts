@@ -38,12 +38,23 @@ export function createMemoryPurchases(d: MemoryDeps) {
     lines: p.lines.map(l => ({...l, product: l.match && "new" in l.match ? {...l.match.new}
       : l.match ? (c => c ? {id: c.id, name: c.name, sku: c.sku, barcode: c.barcode, variant: c.variant} : null)(card(l.match.product)) : null}))});
 
+  /** Sunucudaki gibi: yalnız faturanın yazdığı hareketler ve kart başına ondan önceki hareket (kesin onay anı bakiyesi). */
+  function posted(p: Purchase) {
+    const all = d.movements(), mine = new Set(p.lines.flatMap(l => !l.link && l.movementId ? [l.movementId] : []));
+    const own = all.filter(m => mine.has(m.id));
+    const previous = new Map<string, StockMovement | null>();
+    for (const m of own) {
+      const firstSeq = Math.min(...own.filter(x => x.productId === m.productId).map(x => x.seq));
+      if (firstSeq <= 1) previous.set(m.productId, null);
+      else { const prior = all.find(x => x.productId === m.productId && x.seq === firstSeq - 1); if (prior) previous.set(m.productId, prior); }
+    }
+    return postedPreview(p.lines, own, previous);
+  }
   function check(id: string): PurchaseCheck {
     const p = withProducts(invoices.get(id)!);
     const balances = d.balances();
     // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden.
-    const items = p.status === "posted" ? postedPreview(p.lines, d.movements().filter(m => p.lines.some(l => l.movementId === m.id)))
-      : purchasePreview(p.lines, balances);
+    const items = p.status === "posted" ? posted(p) : purchasePreview(p.lines, balances);
     const problems = p.status === "posted" ? [] : purchaseProblems(p, {hasFile: !!p.file});
     if (p.status === "draft") for (const l of p.lines) if (l.match && "new" in l.match) {
       const n = l.match.new, clash = d.cards().find(c => c.sku === n.sku || (n.barcode && c.barcode === n.barcode));
