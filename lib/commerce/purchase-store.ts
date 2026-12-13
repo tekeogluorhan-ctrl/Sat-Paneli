@@ -21,15 +21,16 @@ import {
 } from "./purchase";
 import { parseMoney } from "./stock-ledger";
 import { newBalance, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
-import { commitStock, guardedBatch, readBalances, statement, StockReplay, type Statement } from "./stock-store";
+import { commitStock, guardedBatch, readBalances, statement, StockReplay, testPause, type Statement } from "./stock-store";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const changedMessage = "Bu fatura başka bir oturumda değişti. Güncel taslağı açıp yeniden kaydedin.";
 
 /** SQL tarafı `fold`: Türkçe harfler ASCII'ye katlanır, sonra küçük harf (JS `fold` ile aynı eşleme). */
 export const foldSql = (column: SQL): SQL => {
+  // Eşleme sabittir (kullanıcı girdisi değil); bağlı parametre yerine metin olarak yazılır (D1 sorgu başına 100 parametre).
   let out = column;
-  for (const [from, to] of foldPairs) out = sql`replace(${out},${from},${to})`;
+  for (const [from, to] of foldPairs) out = sql`replace(${out},${sql.raw(`'${from}'`)},${sql.raw(`'${to}'`)})`;
   return sql`lower(${out})`;
 };
 /** LIKE kalıbı: `%`, `_` ve `\` kaçışlı. */
@@ -452,6 +453,7 @@ export async function postPurchase(owner: string, id: string, revision: string, 
     if (p.supplierId) after.push(statement(sql`INSERT INTO supplier_product_matches (owner,supplier_id,doc_key,product_id,confirmed_at)
       VALUES (${owner},${p.supplierId},${docKey(l)},${pid},${now}) ON CONFLICT DO UPDATE SET product_id=excluded.product_id, confirmed_at=excluded.confirmed_at`));
   }
+  await testPause("purchase_post");
   try {
     await commitStock(owner, plan, {inserted: new Set(fresh.keys()), receivedDelta: received, conditions, before, after});
     return {repeated: false};
