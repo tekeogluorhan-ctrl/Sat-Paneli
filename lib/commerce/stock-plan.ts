@@ -12,7 +12,7 @@ import {
 } from "./stock-ledger";
 
 export type MovementKind = "opening" | "receipt" | "sale" | "count" | "return" | "loss" | "revalue" | "cost-fix";
-export type StockSourceType = "migration" | "form" | "excel" | "direct-sale" | "shop-order" | "cancel" | "stock-return" | "reconcile" | "review" | "legacy-sync";
+export type StockSourceType = "migration" | "form" | "excel" | "direct-sale" | "shop-order" | "cancel" | "stock-return" | "reconcile" | "review" | "legacy-sync" | "purchase";
 export type MovementLine = {line: string; units: number; cost: string | null};
 export type StockMovement = {
   id: string; productId: string; seq: number; kind: MovementKind; occurredAt: number; recordedAt: number;

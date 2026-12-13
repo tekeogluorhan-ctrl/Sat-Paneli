@@ -1,0 +1,185 @@
+/**
+ * Satın alma (#114): fatura taslağı, kontrol kuralları, önizleme ve arama normalizasyonu. Sunucu (`purchase-store.ts`),
+ * PDF okuma (`purchase-reader.ts`) ve statik demo (`demo/demo-backend.ts`) aynı kuralları kullanır. Ağ veya veritabanı kodu
+ * içermez.
+ *
+ * Tutarlar KDV hariç TRY kuruş, kanonik metin (#112 `stockMoney`). Birim alış = satır toplam matrahı ÷ adet (yalnız gösterim);
+ * stok defterine satırın tam toplam tutarı gider.
+ */
+import { averageCost, moneyText, parseMoney, type CostState, type Pool } from "./stock-ledger";
+import { applyReceipt } from "./stock-ledger";
+
+export const purchaseSources = ["online", "offline"] as const;
+export type PurchaseSource = typeof purchaseSources[number];
+export const purchasePlatforms = ["trendyol", "hepsiburada", "n11", "shopify", "other"] as const;
+export type PurchasePlatform = typeof purchasePlatforms[number];
+export const platformNames: Record<PurchasePlatform, string> = {
+  trendyol: "Trendyol", hepsiburada: "Hepsiburada", n11: "n11", shopify: "Shopify mağazası", other: "Diğer",
+};
+export const sourceNames: Record<PurchaseSource, string> = {online: "İnternet / pazaryeri", offline: "Dışarıdan alım"};
+export const maxPurchaseLines = 200;
+export const searchPage = 20;
+
+/** Başlık işaretleri: okuma veya kurallardan gelen, kullanıcı doğrulayınca kalkan "Kontrol gerekli" alanları. */
+export const headerFlags = ["supplier", "invoiceNo", "invoiceDate", "currency", "stockTotal"] as const;
+export type HeaderFlag = typeof headerFlags[number];
+/** Satır işaretleri. `unit`: koli/paket/adet farkı (adet dönüşümü kullanıcı doğrulaması olmadan yapılmaz). */
+export const lineFlags = ["name", "units", "total", "unit", "match", "vat"] as const;
+export type LineFlag = typeof lineFlags[number];
+export const flagNames: Record<HeaderFlag | LineFlag, string> = {
+  supplier: "Satıcı kontrol gerekli", invoiceNo: "Fatura no kontrol gerekli", invoiceDate: "Fatura tarihi kontrol gerekli",
+  currency: "Para birimi kontrol gerekli", stockTotal: "Stok matrahı kontrol gerekli",
+  name: "Ürün adı okunamadı", units: "Adet kontrol gerekli", total: "Tutar kontrol gerekli",
+  unit: "Koli/paket – adet farkı: gelen adet doğrulanmalı", match: "Ürün eşleşmesi belirsiz", vat: "KDV/matrah ayrımı kontrol gerekli",
+};
+
+export type NewProduct = {id: string; name: string; sku: string; barcode: string; variant: string};
+export type LineMatch = {product: string} | {new: NewProduct} | null;
+export type PurchaseLineInput = {
+  id: string; docName: string; docCode: string; docUnit: string; units: number | null; total: string | null;
+  match: LineMatch; link: string | null; review: LineFlag[];
+};
+export type PurchaseDraftInput = {
+  id: string; revision: string | null; source: PurchaseSource; platform: PurchasePlatform | null; supplierId: string | null;
+  invoiceNo: string; invoiceDate: string | null; purchaseDate: string | null; deliveredDate: string | null; currency: string;
+  stockTotal: string | null; waybillNo: string | null; waybillDate: string | null; review: HeaderFlag[];
+  lines: PurchaseLineInput[];
+};
+export type PurchaseDoc = {name: string; size: number} | null;
+/** Satır görünümü: eşlenen kartın güncel adı/SKU'su ve (onaydan sonra) stok hareketi. */
+export type PurchaseLine = PurchaseLineInput & {
+  product: {id: string; name: string; sku: string; barcode: string; variant: string} | null; movementId: string | null;
+};
+export type PurchaseStatus = "draft" | "posted";
+export type Purchase = Omit<PurchaseDraftInput, "lines" | "revision"> & {
+  revision: string; status: PurchaseStatus; supplierName: string | null; file: PurchaseDoc; waybill: PurchaseDoc;
+  createdAt: number; updatedAt: number; postedAt: number | null; lines: PurchaseLine[];
+  /** Son okuma: belge özeti aynıysa geçerli (`stale` false); belge değiştiyse yeniden okunmalı. */
+  read: {at: number; stale: boolean} | null;
+};
+export type PurchaseSummary = {
+  id: string; status: PurchaseStatus; source: PurchaseSource; platform: PurchasePlatform | null; supplierName: string | null;
+  invoiceNo: string; invoiceDate: string | null; purchaseDate: string | null; total: string | null; lines: number; hasFile: boolean;
+  updatedAt: number; postedAt: number | null;
+};
+export type Supplier = {id: string; name: string; taxNo: string | null};
+export type SearchItem = {id: string; name: string; sku: string; barcode: string; variant: string; units: number; exact: boolean};
+export type HistoryRow = {
+  invoiceId: string; lineId: string; postedAt: number; invoiceDate: string | null; purchaseDate: string | null; deliveredDate: string | null;
+  supplierName: string | null; platform: PurchasePlatform | null; source: PurchaseSource; invoiceNo: string; docName: string;
+  productId: string; productName: string; sku: string; units: number; total: string; movementId: string | null; hasFile: boolean;
+  hasWaybill: boolean;
+};
+
+// ── Normalizasyon ──────────────────────────────────────────────────────────────────────────────────────────────
+/** Arama anahtarı: Türkçe harfler ASCII karşılığına katlanır, küçük harf, boşluklar tekleşir (SQL `foldSql` ile aynı). */
+export const foldPairs: [string, string][] = [
+  ["İ", "i"], ["I", "i"], ["ı", "i"], ["Ş", "s"], ["ş", "s"], ["Ğ", "g"], ["ğ", "g"], ["Ü", "u"], ["ü", "u"],
+  ["Ö", "o"], ["ö", "o"], ["Ç", "c"], ["ç", "c"], ["Â", "a"], ["â", "a"], ["Î", "i"], ["î", "i"], ["Û", "u"], ["û", "u"],
+];
+export function fold(text: string): string {
+  let out = text.normalize("NFC");
+  for (const [from, to] of foldPairs) out = out.split(from).join(to);
+  return out.toLowerCase().replace(/\s+/g, " ").trim();
+}
+/** Fatura numarası anahtarı: büyük harf, yalnız harf ve rakam (boşluk, tire, eğik çizgi atılır). */
+export const invoiceKey = (no: string) => fold(no).replace(/[^a-z0-9]/g, "").toUpperCase();
+/** Tedarikçi eşleşme anahtarı: faturadaki ürün kodu varsa kod, yoksa ad. */
+export const docKey = (line: Pick<PurchaseLineInput, "docCode" | "docName">) =>
+  line.docCode.trim() ? "code:" + fold(line.docCode).replace(/\s/g, "") : "name:" + fold(line.docName);
+/** Paket birimi: koli, paket, kutu, düzine vb. Adet dönüşümü kullanıcı doğrulaması ister. */
+export const packageUnit = (unit: string) => /\b(koli|paket|pk|kutu|kt|duzine|düzine|set|takim|takım|balya|cuval|çuval|palet|box|pack|case|dz)\b/i.test(fold(unit));
+
+// ── Tutar ──────────────────────────────────────────────────────────────────────────────────────────────────────
+export const lineTotal = (lines: Pick<PurchaseLineInput, "total">[]) => {
+  let sum = BigInt(0);
+  for (const l of lines) { const v = parseMoney(l.total); if (v === null) return null; sum += v; }
+  return sum;
+};
+/** Birim alış (yalnız gösterim): toplam ÷ adet, kuruşa yuvarlanmış. */
+export function unitCost(total: string | null, units: number | null): string | null {
+  const t = parseMoney(total);
+  if (t === null || !units || units <= 0) return null;
+  const u = BigInt(units);
+  return moneyText((t * BigInt(2) + u) / (u * BigInt(2)));
+}
+
+// ── Kontrol ────────────────────────────────────────────────────────────────────────────────────────────────────
+export type Problem = {line: string | null; text: string};
+const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * Stoğa dahil etmeyi engelleyen sorunlar. Boş liste → "Onayla ve stoğa dahil et" açılır. Bir şüpheli satırı atlayıp faturayı
+ * işleme seçeneği yoktur: her satır eşlenmiş, adet/tutar dolu ve işaretsiz olmalı.
+ */
+export function purchaseProblems(p: Pick<PurchaseDraftInput, "supplierId" | "invoiceNo" | "invoiceDate" | "currency" | "stockTotal" | "review" | "lines">,
+  options: {hasFile: boolean}): Problem[] {
+  const out: Problem[] = [];
+  const add = (text: string, line: string | null = null) => out.push({line, text});
+  if (!p.supplierId) add("Satıcıyı seçin.");
+  if (!invoiceKey(p.invoiceNo)) add("Fatura numarasını girin.");
+  if (!p.invoiceDate || !datePattern.test(p.invoiceDate)) add("Fatura tarihini girin.");
+  if (p.currency !== "TRY") add("Stok değerlemesi TRY ile çalışır. Dövizli faturada doğrulanmış KDV hariç TRY tutarlarını girin ve para birimini TRY yapın.");
+  if (!options.hasFile) add("Fatura PDF'ini yükleyin.");
+  for (const f of p.review) add(flagNames[f]);
+  if (!p.lines.length) add("En az bir stok satırı girin.");
+  for (const l of p.lines) {
+    const label = (l.docName || "Adsız satır") + ": ";
+    if (!l.docName.trim()) add(label + "Faturadaki ürün adını girin.", l.id);
+    if (!l.units || l.units <= 0) add(label + "Gelen adedi girin.", l.id);
+    if (parseMoney(l.total) === null) add(label + "Toplam matrahı (KDV hariç) girin.", l.id);
+    if (!l.match) add(label + "Panel ürününü seçin veya yeni ürün açın.", l.id);
+    for (const f of l.review) add(label + flagNames[f], l.id);
+  }
+  const sum = lineTotal(p.lines), doc = parseMoney(p.stockTotal);
+  if (doc === null) add("Faturadaki stok ürünlerinin KDV hariç toplam matrahını girin.");
+  else if (sum !== null && sum !== doc) add(`Satır toplamı (${money(sum)}) faturadaki stok matrahıyla (${money(doc)}) uyuşmuyor.`);
+  return out;
+}
+const money = (v: bigint) => {
+  const s = v.toString().padStart(3, "0");
+  return s.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "," + s.slice(-2) + " TL";
+};
+
+// ── Önizleme ───────────────────────────────────────────────────────────────────────────────────────────────────
+export type PreviewSide = {units: number; value: string | null; costState: CostState; average: string | null};
+export type PreviewItem = {
+  productId: string; name: string; sku: string; isNew: boolean; lines: string[]; units: number; total: string;
+  /** Mevcut kartta bakiye revizyonu (onay bununla koşullanır); yeni kartta null. */
+  revision: string | null; before: PreviewSide; after: PreviewSide; linked: number;
+};
+const side = (pool: Pool): PreviewSide => {
+  const a = averageCost(pool);
+  return {units: Number(pool.units), value: pool.state === "known" && pool.value !== null ? moneyText(pool.value) : null, costState: pool.state,
+    average: a === null ? null : moneyText(a)};
+};
+/**
+ * Ürün başına stok etkisi: aynı ürünün birden çok satırı tek etkide toplanır. Önceki elle girişe bağlanan satır (`link`)
+ * stok etkisi taşımaz. `balances`: mevcut kartların güncel defter durumu.
+ */
+export function purchasePreview(lines: PurchaseLine[], balances: Map<string, {units: number; value: string | null; costState: CostState; revision: string}>): PreviewItem[] {
+  const items = new Map<string, PreviewItem & {pool: Pool}>();
+  for (const l of lines) {
+    if (!l.match || !l.units || l.units <= 0) continue;
+    const total = parseMoney(l.total);
+    if (total === null) continue;
+    const isNew = "new" in l.match;
+    const id = "new" in l.match ? l.match.new.id : l.match.product;
+    let item = items.get(id);
+    if (!item) {
+      const b = isNew ? null : balances.get(id);
+      if (!isNew && !b) continue;
+      const pool: Pool = b ? {units: BigInt(b.units), value: parseMoney(b.value), state: b.costState} : {units: BigInt(0), value: BigInt(0), state: "known"};
+      const name = "new" in l.match ? l.match.new.name : l.product?.name ?? "";
+      const sku = "new" in l.match ? l.match.new.sku : l.product?.sku ?? "";
+      item = {productId: id, name, sku, isNew, lines: [], units: 0, total: "0", revision: b?.revision ?? null, before: side(pool), after: side(pool), linked: 0, pool};
+      items.set(id, item);
+    }
+    item.lines.push(l.id);
+    item.units += l.units;
+    item.total = moneyText(BigInt(item.total) + total);
+    if (l.link) { item.linked += l.units; continue; }
+    item.pool = applyReceipt(item.pool, BigInt(l.units), total);
+    item.after = side(item.pool);
+  }
+  return [...items.values()].map(({pool: _pool, ...item}) => item);
+}
