@@ -1170,3 +1170,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - 30 kart farkı ve 60 eski satış (birden çok 25'lik dilim): hepsi bekliyor, kesin veya inceleme tahsisi yok.
   - Deney: ad85887 koduyla test 2 adet / kesin 1.200 TL üretti.
 - Kontroller: PR kontrol tablosunda.
+
+## 2026-12-13 · #114 Satın alma: PDF'den fatura taslağı, ürün arama yardımı ve stok onayı (PR #115)
+
+- Ana menüde Satın alma: Yeni satın alma, Faturalar, Ürün bazında geçmiş; ürün kartında Alış geçmişi, stok hareketinden faturaya geçiş.
+- Veri: migration 0020 (satıcı, fatura, satır, tedarikçi eşleşmesi, belge temizliği, `direct_products.variant`). İnternet/pazaryeri ve dışarıdan alım; platform ile faturayı kesen satıcı ayrı; haricî belge ve satır kimlikleri ileride otomatik aktarım için.
+- Ürün arama yardımı: sunucuda ilk 20 + devamı, tam SKU/barkod üstte, Türkçe harf katlama, varyant, klavye ve dokunma.
+- Kontrol ve tek onay: işlem öncesi/sonrası adet, değer, ortalama; yeni kart, hareketler, bakiyeler ve fatura tek D1 işleminde. Mükerrer fatura, çift tıklama ve eşzamanlı onay ikinci giriş yazmaz; satır hatasında bütün işlem geri alınır; elle girişe bağlama.
+- Kabul örneği: 10/6.000 + 5/1.500 → 15/7.500/500; yeni ürün 8/960/120; sonraki 2 adet satış 1.000 TL.
+- PDF okuma: Claude API (`claude-opus-5-5`) belge bloğu ve JSON şeması; işaretli alanlar, stok dışı kalemler, koli/adet farkı, belirsiz eşleşme. Anahtar yoksa manuel yol. Gerçek modelle okuma canlı anahtar gerektirir (test edilmedi; testte sahte yanıt).
+- Kontroller: PR kontrol tablosunda.
+
