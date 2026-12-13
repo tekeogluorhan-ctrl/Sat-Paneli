@@ -120,12 +120,12 @@ export function ProductSearch({client, initial, label, onPick, onNew}: {client: 
 function NewProductForm({initial, onSave, onCancel}: {initial: Partial<NewProduct>; onSave: (p: NewProduct) => void; onCancel: () => void}) {
   const [p, setP] = useState<NewProduct>({id: initial.id ?? crypto.randomUUID(), name: initial.name ?? "", sku: initial.sku ?? "", barcode: initial.barcode ?? "",
     variant: initial.variant ?? ""});
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""), uid = useId();
   const suggest = () => setP(x => ({...x, sku: x.sku || ("U-" + x.id.slice(0, 6).toUpperCase())}));
   return <div className="new-product" role="group" aria-label="Yeni ürün">
     <label className="field">Ürün adı<input value={p.name} onChange={e => setP({...p, name: e.target.value})} maxLength={180}/></label>
-    <label className="field">SKU<span className="inline-input"><input value={p.sku} onChange={e => setP({...p, sku: e.target.value})} maxLength={150}/>
-      <button className="text-btn" type="button" onClick={suggest}>Kod öner</button></span></label>
+    <div className="field"><label htmlFor={uid + "-sku"}>SKU</label><span className="inline-input"><input id={uid + "-sku"} value={p.sku}
+      onChange={e => setP({...p, sku: e.target.value})} maxLength={150}/><button className="text-btn" type="button" onClick={suggest}>Kod öner</button></span></div>
     <label className="field">Barkod (isteğe bağlı)<input value={p.barcode} inputMode="numeric" onChange={e => setP({...p, barcode: e.target.value})} maxLength={100}/></label>
     <label className="field">Varyant (renk, boy, hacim)<input value={p.variant} onChange={e => setP({...p, variant: e.target.value})} maxLength={120}/></label>
     <p className="field-help">Kart stok onayında açılır. Satış fiyatı sonradan girilebilir.</p>
