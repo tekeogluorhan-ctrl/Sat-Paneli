@@ -3,7 +3,8 @@
  * ve uygulama aynı hesaptır. Ağ isteği yoktur; kayıtlar tarayıcı belleğindedir ve yenilemede başlangıç örneğine döner.
  * Yeni SKU kartı demo envanterine stoksuz eklenir; üretim verisi oluşmaz.
  */
-import { structureCommand } from "./panel-commands";
+import { pickQuery, structureCommand } from "./panel-commands";
+import { runPick, type PickQuery, type PickReply } from "./product-picker";
 import { confirmPreview, effectsToken, parseTemplate, plan, StructureError, view, type Effects, type PCard, type PlanContext, type Structure, type StructureCommand,
   type StructureView } from "./product-structure";
 import { nalburiyeRows, nalburiyeTemplate } from "./product-template-nalburiye";
@@ -31,6 +32,12 @@ export function createMemoryStructure(d: StructureDeps) {
   const ok = (body: StructureReply, status = 200): Reply<StructureReply> => ({ok: status < 300, status, body: structuredClone(body)});
   return {
     read: async () => ok({structure: view(current())}),
+    pick: async (query: PickQuery): Promise<Reply<PickReply>> => {
+      const input = pickQuery.safeParse(JSON.parse(JSON.stringify(query)));
+      if (!input.success) return {ok: false, status: 400, body: {error: "Seçim isteği geçersiz."}};
+      try { return {ok: true, status: 200, body: structuredClone(runPick(current(), input.data as PickQuery))}; }
+      catch (e) { if (e instanceof StructureError) return {ok: false, status: e.status, body: {error: e.message}}; throw e; }
+    },
     save: async (command: unknown): Promise<Reply<StructureReply>> => {
       const input = structureCommand.safeParse(JSON.parse(JSON.stringify(command)));
       if (!input.success) return ok({error: "Ürün yapısı bilgileri geçersiz."}, 400);

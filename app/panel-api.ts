@@ -27,7 +27,8 @@ export const panelApi: PanelClient = {
   expenses: body => call("/api/expenses", {body}),
   payoutTerms: body => call("/api/payout-terms", {body}),
   orderDetail: (order, signal) => call("/api/orders?" + new URLSearchParams({channel: order.channel, account: order.account ?? "", id: order.id}), {signal}),
-  structure: {persistent: true, read: () => call("/api/product-structure"), save: command => call("/api/product-structure", {body: command})},
+  structure: {persistent: true, read: () => call("/api/product-structure"), save: command => call("/api/product-structure", {body: command}),
+    pick: (query, signal) => call("/api/product-structure?" + new URLSearchParams({pick: JSON.stringify(query)}), {signal})},
   fulfillment: {
     persistent: true,
     read: signal => call("/api/fulfillment", {signal}),
