@@ -1232,3 +1232,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - Excel paket içeriği birimi (4919504694): `parseUnit` içerik birimini artık okuyor; ADT/Adet veya birimsiz içerik kabul, "PAK = 10 KG" gibi desteklenmeyen birim satırda gerekçeyle reddediliyor. Bu satırlar ilk sınıflandırmada Hazır, mevcut sınıflandırmada Değişmez görünmüyor ve yazılmıyor; geçerli "PAK = 10 ADT" ve "ADT" davranışı aynı.
 - Regresyonlar: birim testi ve yerel D1 (mevcut kartta KG → Uygulanmaz, sınıflandırma aynı; ilk sınıflandırmada KG reddedilir, ADT yazılır). Önceki üç düzeltmenin testleri korunuyor. Deney: eski `parseUnit` ile yeni birim testi kırılıyor.
+
+## 2026-12-14 · #119 Nalburiye B: ortak ürün seçici ve SKU bazlı alış (PR #122)
+
+- Satın alma satırı ve Fiziki envanter → Stok ekle ortak seçiciyi kullanıyor: Ürün ara (tam SKU/barkod önce) ve yedi adımlı kategori seçimi (her varyant ekseni dahil). Yalnız üst seçime bağlı aktif kayıtlar; üst zincir sunucuda doğrulanır; üst seçim değişince alt seçimler temizlenir, bekleyen eski yanıt yok sayılır. Klavye (ok + Enter, Escape, isteğe bağlı F4) ve dokunma.
+- Seçilen sınıflandırılmış kartta kategori, model, varyant, birim ve içerik dolar. Paketli kartta alınan miktar birimde, paket içeriği ayrı; birim alış TL/PAK. Stok yazımı mevcut defter yollarından (önizleme revizyonu, çift onay, bağlı giriş).
+- Kabul: 10 PAK / 1.200 TL + 20 PAK / 3.000 TL → 30 PAK, 4.200 TL, 140 TL/PAK; alış 150 TL/PAK (yerel D1: Stok ekle ve Satın alma; ekran: 1280 klavye, 360 dokunma).
+- Şema değişikliği yok.
