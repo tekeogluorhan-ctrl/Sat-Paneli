@@ -16,6 +16,7 @@ import type { Channel, Connected, Credentials, Order } from "@/lib/commerce/mode
 import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import type { DispatchJob, FulfillmentCommand, FulfillmentData, FulfillmentTarget } from "@/lib/commerce/fulfillment";
 import type { OrderProfitReport } from "@/lib/commerce/order-profit";
+import type { StructureReply } from "@/lib/commerce/product-structure-memory";
 import type { HistoryRow, Purchase, PurchaseCheck, PurchaseSummary, ReadReply, SearchItem, Supplier } from "@/lib/commerce/purchase";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
@@ -85,6 +86,13 @@ export type PurchaseClient = {
   fileUrl: (id: string, kind: PurchaseDocKind) => string | null;
 };
 
+/** Ürün yapısı (#118). `save` gövdesi `structureCommand`; `preview: true` yazmaz, etkileri döndürür. */
+export type StructureClient = {
+  persistent: boolean;
+  read: () => Promise<Reply<StructureReply>>;
+  save: (command: unknown) => Promise<Reply<StructureReply>>;
+};
+
 export type PanelClient = {
   channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
   direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>;
@@ -107,6 +115,8 @@ export type PanelClient = {
   fulfillment?: FulfillmentClient;
   /** Satın alma (#114). */
   purchases?: PurchaseClient;
+  /** Ürün yapısı bakımı (#118). */
+  structure?: StructureClient;
   market: MarketClient;
   scenario: (signal: AbortSignal) => Promise<ScenarioData>;
   /**

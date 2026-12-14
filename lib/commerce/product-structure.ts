@@ -70,6 +70,8 @@ export type Effects = {
   notes: string[];
   /** SKU kombinasyonu: bulunan veya açılacak kart. */
   sku?: {productId: string; sku: string; name: string; existing: boolean};
+  /** Excel sınıflandırma önizlemesi (satır başına durum). */
+  classify?: Omit<ClassifyRow, "combo">[];
 };
 export type Plan = {next: Structure; changes: Change[]; effects: Effects};
 
@@ -273,6 +275,7 @@ export function plan(current: Structure, command: StructureCommand, ctx: PlanCon
   const next = structuredClone(current);
   const notes: string[] = [];
   let sku: Effects["sku"];
+  let classified: Effects["classify"];
   const rev = () => ctx.newId();
   const find = <T extends Table>(table: T, key: string) => (next[table] as RowOf<T>[]).find(r => rowKey(table, r as Record<string, unknown>) === key);
   const expectRev = (row: {revision: string} | undefined, revision: string | null, what: string) => {
@@ -453,6 +456,7 @@ export function plan(current: Structure, command: StructureCommand, ctx: PlanCon
     }
     case "classify": {
       const preview = classifyPreview(next, command.rows);
+      classified = preview.map(({combo: _c, ...r}) => r);
       for (const r of preview) {
         if (command.expect[r.row] !== undefined && command.expect[r.row] !== r.fingerprint)
           throw new StructureError("Kartlar veya sınıflandırma önizlemeden sonra değişti. Güncel önizlemeyi kontrol edin.", 409);
@@ -466,7 +470,9 @@ export function plan(current: Structure, command: StructureCommand, ctx: PlanCon
       break;
     }
   }
-  return finish(current, next, notes, sku, command.action === "classify", ctx);
+  const result = finish(current, next, notes, sku, command.action === "classify", ctx);
+  if (classified) result.effects.classify = classified;
+  return result;
 }
 
 const recordName: Record<"nodes" | "fields" | "options" | "units" | "models", string> = {nodes: "Kategori", fields: "Alan", options: "Seçenek", units: "Birim", models: "Model"};

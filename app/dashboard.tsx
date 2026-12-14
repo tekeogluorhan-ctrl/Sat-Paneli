@@ -8,6 +8,7 @@ import { reloadPanelStock } from "@/lib/commerce/cancel-sync-flow";
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { productTabFromHash, siteName, viewFromLocation, type ProductTab } from "@/lib/site-name";
 import { ProductTabs } from "./product-tabs";
+import ProductStructure from "./product-structure";
 import { writtenRevision, type SaveSupply } from "./supply-dialog";
 import { Brand, Select, type View, type OrderFilter } from "./panel-ui";
 import { Overview, Freshness } from "./overview";
@@ -374,6 +375,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply} importStock={importStock}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="stok-plani"&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onSupply={saveSupply}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="urun-yapisi"&&<ProductStructure/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="satis-fiyatlari"&&<SalePrices cards={direct.products} listings={stocked.flatMap(c=>c.products)} market={client.market} save={savePrice}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}

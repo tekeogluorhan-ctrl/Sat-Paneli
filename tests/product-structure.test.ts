@@ -7,7 +7,7 @@ import {
   variantKey, type PlanContext, type Structure, type StructureCommand,
 } from "../lib/commerce/product-structure";
 import { nalburiyeRows, nalburiyeTemplate } from "../lib/commerce/product-template-nalburiye";
-import { nalburiyeSampleRows } from "../lib/commerce/product-samples-nalburiye";
+import { nalburiyeSampleRows, sampleStructure } from "../lib/commerce/product-samples-nalburiye";
 import { structureCommand } from "../lib/commerce/panel-commands";
 
 let seq = 0;
@@ -17,23 +17,8 @@ const ctx: PlanContext = {now: 1_800_000_000_000, newId: id, template};
 const run = (s: Structure, c: StructureCommand) => plan(s, c, ctx);
 const apply = (s: Structure, c: StructureCommand) => run(s, c).next;
 const ext = (s: Structure, code: string) => s.nodes.find(n => n.level === "external" && n.code === code)!;
-const field = (s: Structure, scope: string, label: string) => s.fields.find(f => f.scopeId === scope && f.label === label)!;
 
-/** Şablon + maket bıçağı (bıçak genişliği mm) + cıvata (diş ölçüsü seçenek, boy mm) modelleri. */
-export function nalburiyeFixture() {
-  let s = apply(emptyStructure(), {action: "load-template"});
-  const maket = ext(s, "010501"), civata = ext(s, "040101");
-  const width = field(s, maket.id, "Bıçak genişliği / Boy");
-  s = apply(s, {action: "save-field", id: width.id, revision: width.revision, scopeId: maket.id, label: "Bıçak genişliği / Boy", kind: "number", unit: "mm", required: true, showWhen: null});
-  const thread = field(s, civata.id, "Diş ölçüsü"), length = field(s, civata.id, "Boy");
-  s = apply(s, {action: "save-field", id: thread.id, revision: thread.revision, scopeId: civata.id, label: "Diş ölçüsü", kind: "option", unit: "", required: true, showWhen: null});
-  s = apply(s, {action: "save-field", id: length.id, revision: length.revision, scopeId: civata.id, label: "Boy", kind: "number", unit: "mm", required: true, showWhen: null});
-  for (const label of ["M8", "M10"]) s = apply(s, {action: "save-option", id: id(), revision: null, fieldId: thread.id, label});
-  const maketModel = id(), civataModel = id();
-  s = apply(s, {action: "save-model", id: maketModel, revision: null, nodeId: maket.id, code: "0105-0001", name: "Metal Gövdeli Maket Bıçağı", attrs: {}});
-  s = apply(s, {action: "save-model", id: civataModel, revision: null, nodeId: civata.id, code: "0401-0001", name: "Altıbaşlı Cıvata DIN 933 8.8 Galvaniz", attrs: {}});
-  return {s, maket, civata, width: width.id, thread: thread.id, length: length.id, maketModel, civataModel};
-}
+const nalburiyeFixture = () => sampleStructure(ctx);
 
 test("şablon: 10 ana grup, 55 mal grubu, 163 harici mal grubu; tekrar yükleme çoğaltmaz, stok/model/SKU açmaz", () => {
   assert.equal(template.rows.length, 163);
