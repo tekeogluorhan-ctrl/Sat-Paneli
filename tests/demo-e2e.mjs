@@ -1959,6 +1959,43 @@ async function run(label, options) {
   log(await overflow() <= 0, tag + "#118 taşma yok " + await overflow());
   log(errors.length === 0, tag + "#118 hata yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // #119 Ortak ürün seçici (demo, bellek içi): #118'de açılan 0401-0001-M10X30-PAK10 kartına kategori adımlarıyla inilir;
+  // tam SKU ile doğrudan seçimde alanlar dolar; Stok ekle miktarı PAK cinsinden, paket içeriği ayrı. Ağ isteği yok.
+  await page.goto(origin + "/#urunler");
+  await page.getByRole("button", {name: "Stok ekle", exact: true}).click();
+  const pdlg = page.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+  await pdlg.locator("summary", {hasText: "Kategoriden bul"}).click();
+  const step = async (name, text, option) => {
+    const box = pdlg.getByRole("combobox", {name, exact: true});
+    await box.click(); await box.fill(text);
+    await pdlg.getByRole("option", {name: option}).first().click();
+  };
+  await step("Ana grup", "bağlantı", /Bağlantı Elemanları/);
+  await step("Mal grubu", "cıva", /Cıvata/);
+  await step("Harici mal grubu", "altı", /Altıbaşlı Cıvata/);
+  await step("Model", "galvaniz", /Altıbaşlı Cıvata DIN 933/);
+  await step("Diş ölçüsü", "m10", /^M10/);
+  await step("Boy (mm)", "30", /30 mm/);
+  await step("Satış birimi", "pak", /PAK/);
+  await pdlg.locator(".picked").filter({hasText: "0401-0001-M10X30-PAK10"}).waitFor();
+  log(true, tag + "#119 demo: kategori adımlarıyla tek karta inildi");
+  await pdlg.getByRole("button", {name: "Devam"}).click();
+  const rdlg = page.getByRole("dialog", {name: "Stok ekle"});
+  log(await rdlg.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).count() === 1 && /Paket içeriği 10 ADT/.test(squash(await rdlg.textContent())),
+    tag + "#119 demo: miktar PAK cinsinden, paket içeriği ayrı");
+  await rdlg.getByRole("button", {name: "Vazgeç"}).click();
+  await page.getByRole("button", {name: "Stok ekle", exact: true}).click();
+  const sbox = pdlg.getByRole("combobox", {name: "Stok eklenecek ürünü ara"});
+  await sbox.fill("0401-0001-M10X30-PAK10");
+  await pdlg.locator(".search-results li").first().waitFor();
+  await sbox.press("ArrowDown"); await sbox.press("Enter");
+  await pdlg.locator(".picked").filter({hasText: "0401-0001-M10X30-PAK10"}).waitFor();
+  log(await pdlg.getByRole("combobox", {name: "Diş ölçüsü", exact: true}).inputValue() === "M10" && await pdlg.getByRole("combobox", {name: "Ana grup", exact: true}).inputValue() === "Bağlantı Elemanları",
+    tag + "#119 demo: tam SKU ile seçimde kategori ve varyant doldu");
+  await pdlg.getByRole("button", {name: "Vazgeç"}).click();
+  log(await overflow() <= 0, tag + "#119 taşma yok " + await overflow());
+  log(errors.length === 0, tag + "#119 hata yok " + JSON.stringify(errors.slice(0, 3)));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });
