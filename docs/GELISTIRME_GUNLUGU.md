@@ -1213,3 +1213,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Bağlı elle girişler işlenmiş görünümün önce/sonra hesabına karışıyordu (karma faturada 10 → 17, yalnız bağlı faturada 13 → 15). Artık yalnız faturanın kendi hareketleri kullanılıyor; önce = aynı karttaki bir önceki hareketin sonucu (kesin), bulunamazsa gösterilmiyor; yalnız bağlı satırlarda "Yeni stok etkisi yok". Sunucu ve demo aynı.
 - Regresyonlar (yerel D1 ve demo): stok 15 + bağlı 3 + yeni 2 → 15 → 17; iki bağlı eski giriş → sıfır yeni etki; tekrar onay ve sonraki satış tarihî sonucu değiştirmiyor; EV-405 34 → 39, 8.980 TL, 230,26 TL korunuyor. Deney: c10c18a koduyla karma fatura 12 → 17 gösterdi.
 
+
+## 2026-12-14 · #118 Nalburiye A: Ürün Yapısı Bakımı ve mevcut SKU'ların sınıflandırılması (PR #121)
+
+- Ürünler ve stok → Ürün Yapısı Bakımı: kategori ağacı, alan (sayısal ölçü, seçenek, evet/hayır, metin; sıra, zorunluluk, görünme koşulu), seçenek, birim, model ve SKU kombinasyonu. Her değişiklik önce önizlenir; kullanılmamış kayıt silinir, kullanılan pasife alınır ve eski kartta görünür.
+- Standart ad sunucuda: "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)". Aynı model + varyant + birim + içerik D1'de tek karta iner (eşzamanlı ikinci istek mevcut kartı alır); 10'lu paket ayrı SKU.
+- Nalburiye şablonu (10/55/163) onayla yüklenir, tekrar yükleme çoğaltmaz, stok açmaz. Excel sınıflandırma önizlemesi ve onayı yalnız sınıflandırma yazar; kart, bakiye, değer, maliyet ve fatura geçmişi aynı kalır.
+- Migration `0021_product_structure` (yalnız yeni tablolar). Kontroller PR'da.
