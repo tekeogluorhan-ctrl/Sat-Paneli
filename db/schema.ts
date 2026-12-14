@@ -659,3 +659,13 @@ export const productTemplates = sqliteTable("product_templates", {
   version:text("version").notNull(),
   loadedAt:integer("loaded_at").notNull(),
 }, t=>[primaryKey({columns:[t.owner,t.template,t.version]})]);
+
+/**
+ * Ürün yapısı sürümü (#118 inceleme): sahibin yapısına yapılan her yazma bu satırı yeni revizyona taşır. Yazma batch'i,
+ * planın okunduğu revizyonu koşul olarak bekler; arada başka bir yazma (seçenek silme, pasife alma, yeni SKU) olduysa bütün
+ * batch geri alınır ve kullanıcı yeniden önizler.
+ */
+export const productStructureState = sqliteTable("product_structure_state", {
+  owner:text("owner").primaryKey(),
+  revision:text("revision").notNull(),
+});

@@ -4,12 +4,12 @@
  * Yeni SKU kartı demo envanterine stoksuz eklenir; üretim verisi oluşmaz.
  */
 import { structureCommand } from "./panel-commands";
-import { parseTemplate, plan, StructureError, view, type Effects, type PCard, type PlanContext, type Structure, type StructureCommand,
+import { confirmPreview, effectsToken, parseTemplate, plan, StructureError, view, type Effects, type PCard, type PlanContext, type Structure, type StructureCommand,
   type StructureView } from "./product-structure";
 import { nalburiyeRows, nalburiyeTemplate } from "./product-template-nalburiye";
 
 type Reply<T> = {ok: boolean; status: number; body: T};
-export type StructureReply = {structure?: StructureView; effects?: Effects; error?: string};
+export type StructureReply = {structure?: StructureView; effects?: Effects & {token: string}; error?: string};
 export type StructureDeps = {
   now: () => number; newId: () => string;
   cards: () => PCard[];
@@ -34,20 +34,23 @@ export function createMemoryStructure(d: StructureDeps) {
     save: async (command: unknown): Promise<Reply<StructureReply>> => {
       const input = structureCommand.safeParse(JSON.parse(JSON.stringify(command)));
       if (!input.success) return ok({error: "Ürün yapısı bilgileri geçersiz."}, 400);
-      const {preview, ...rest} = input.data;
+      const {preview, token, ...rest} = input.data;
       try {
         const before = current();
         const result = plan(before, rest as StructureCommand, ctx());
-        if (preview) return ok({effects: result.effects});
+        const effects = {...result.effects, token: effectsToken(result.effects)};
+        if (preview) return ok({effects});
+        confirmPreview(result, token);
+        if (result.effects.conflicts?.length) throw new StructureError(result.effects.notes[0] ?? "Şablon çakışması.", 409);
         for (const c of result.changes) if (c.table === "cards") {
           const card = c.row as PCard;
           if (c.op === "insert") d.addCard(card); else if (c.op === "update") d.renameCard(card.id, card.name, card.variant);
         }
         const {cards: _cards, ...next} = result.next;
         state = next;
-        return ok({effects: result.effects, structure: view(current())});
+        return ok({effects, structure: view(current())});
       } catch (e) {
-        if (e instanceof StructureError) return ok({error: e.message, ...(e.status === 409 ? {structure: view(current())} : {})}, e.status);
+        if (e instanceof StructureError) return ok({error: e.message, ...(e.effects ? {effects: e.effects} : {}), ...(e.status === 409 ? {structure: view(current())} : {})}, e.status);
         throw e;
       }
     },

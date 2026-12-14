@@ -13,7 +13,8 @@
 import { fold } from "./purchase";
 
 export class StructureError extends Error {
-  constructor(message: string, public status = 422) { super(message); }
+  /** `effects`: önizleme değiştiyse güncel etkiler (kullanıcı yeniden onaylar). */
+  constructor(message: string, public status = 422, public effects?: Effects & {token: string}) { super(message); }
 }
 
 // ── Tipler ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -72,7 +73,27 @@ export type Effects = {
   sku?: {productId: string; sku: string; name: string; existing: boolean};
   /** Excel sınıflandırma önizlemesi (satır başına durum). */
   classify?: Omit<ClassifyRow, "combo">[];
+  /** Şablon: mevcut kategori kodu şablondan farklı bir üst yolda (yükleme yapılmaz). */
+  conflicts?: string[];
 };
+
+/**
+ * Önizleme kimliği: etkilerin kararlı özeti (FNV-1a 64). Uygula isteği kullanıcının gördüğü önizlemenin kimliğini taşır;
+ * sunucu aynı komutu güncel yapıda yeniden planlar ve kimlik tutmazsa yazmadan 409 ile yeni önizlemeyi döndürür.
+ */
+export function effectsToken(e: Effects): string {
+  const text = JSON.stringify(e);
+  const prime = BigInt("0x100000001b3");
+  let h = BigInt("0xcbf29ce484222325");
+  for (let i = 0; i < text.length; i++) h = BigInt.asUintN(64, (h ^ BigInt(text.charCodeAt(i))) * prime);
+  return h.toString(16).padStart(16, "0");
+}
+export const changedPreview = "Önizlemeden sonra ürün yapısı veya etkilenen kartlar değişti. Yeni önizlemeyi kontrol edip yeniden onaylayın.";
+/** Uygula: kullanıcının onayladığı önizleme kimliği güncel planla aynı olmalı. */
+export function confirmPreview(result: Plan, token: string | undefined) {
+  const current = effectsToken(result.effects);
+  if (token !== current) throw new StructureError(token ? changedPreview : "Önce önizleyin; uygulama önizleme onayıyla yapılır.", 409, {...result.effects, token: current});
+}
 export type Plan = {next: Structure; changes: Change[]; effects: Effects};
 
 // ── Normalizasyon ve biçim ─────────────────────────────────────────────────────────────────────────────────────
@@ -448,6 +469,13 @@ export function plan(current: Structure, command: StructureCommand, ctx: PlanCon
       break;
     }
     case "load-template": {
+      const conflicts = templateConflicts(next, ctx.template);
+      if (conflicts.length) {
+        notes.push(`Şablon yüklenemez: ${conflicts.length} kategori kodu şablondan farklı bir üst grupta. Yanlış dala kayıt eklenmez; çakışan kategorinin kodunu değiştirip yeniden önizleyin.`);
+        const result = finish(current, next, notes, sku, false, ctx);
+        result.effects.conflicts = conflicts;
+        return result;
+      }
       const added = applyTemplate(next, ctx);
       notes.push(`Şablon: ${added.main} ana grup, ${added.group} mal grubu, ${added.external} harici mal grubu, ${added.fields} varyant ekseni, ${added.units} birim eklenecek.`
         + (added.main + added.group + added.external + added.fields + added.units === 0 ? " Şablon zaten yüklü; ağaç değişmez." : "")
@@ -582,6 +610,25 @@ export function parseTemplate(id: string, version: string, tsv: string): Templat
 }
 export const defaultUnits: Omit<PUnit, "revision" | "sort" | "active">[] = [{code: "ADT", name: "Adet", packaged: false}, {code: "PAK", name: "Paket", packaged: true}];
 
+/**
+ * Şablondaki kodu mevcut ağaçta farklı üst yolda olan kategoriler (#118 inceleme 4919322604). Mevcut mal grubu şablondaki ana
+ * grubun, mevcut harici mal grubu şablondaki mal grubunun altında olmalı; değilse şablon o koda kayıt eklemez.
+ */
+export function templateConflicts(s: Structure, template: TemplateRows): string[] {
+  const out = new Set<string>();
+  const code = (id: string | null) => s.nodes.find(n => n.id === id);
+  const label = (n: PNode | undefined) => n ? n.code + " " + n.name : "üst kategorisiz";
+  for (const r of template.rows) {
+    const group = s.nodes.find(n => n.level === "group" && n.code === r.groupCode);
+    if (group && code(group.parentId)?.code !== r.mainCode)
+      out.add(`${levelNames.group} ${group.code} ${group.name}: mevcut kayıt ${label(code(group.parentId))} altında; şablonda ${r.mainCode} ${r.mainName} altında.`);
+    const ext = s.nodes.find(n => n.level === "external" && n.code === r.externalCode);
+    if (ext && code(ext.parentId)?.code !== r.groupCode)
+      out.add(`${levelNames.external} ${ext.code} ${ext.name}: mevcut kayıt ${label(code(ext.parentId))} altında; şablonda ${r.groupCode} ${r.groupName} altında.`);
+  }
+  return [...out];
+}
+
 function applyTemplate(s: Structure, ctx: PlanContext) {
   const added = {main: 0, group: 0, external: 0, fields: 0, units: 0};
   const ensure = (level: Level, code: string, name: string, parentId: string | null, extra: Partial<PNode> = {}) => {
@@ -675,7 +722,11 @@ export function classifyPreview(s: Structure, rows: SheetRow[]): ClassifyRow[] {
       return {...error("Bu kombinasyon " + (other?.sku ?? "başka bir") + " kartında."), standard};
     }
     const prior = s.skus.find(k => k.productId === bySku.id);
-    if (prior && comboId(prior) === comboId(combo) && prior.status === "ok") status = "unchanged";
+    const same = !!prior && comboId(prior) === comboId(combo);
+    // Yeni bağlama yalnız aktif tanımlara (#118 inceleme 4919322593): pasif model, kategori, alan, seçenek veya birime yeni kart bağlanmaz.
+    if (!same) try { checkCombo(s, {modelId: model.id, values: combo.values, unit: combo.unit, content: combo.content || null}, false); }
+    catch (e) { return {...error("Pasif tanıma yeni kart bağlanmaz: " + (e instanceof StructureError ? e.message : "tanım doğrulanamadı.")), standard}; }
+    if (same && prior!.status === "ok") status = "unchanged";
     else if (prior) { status = "review"; reasons.push(prior.status === "review" ? "İncelemedeki sınıflandırma güncellenecek." : "Kart başka bir kombinasyonla sınıflandırılmış; değişecek."); }
     if (bySku.name !== standard) reasons.push("Kart adı korunur (standart ad: " + standard + ").");
     return {...base, status, reasons, standard, combo,

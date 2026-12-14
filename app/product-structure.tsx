@@ -14,7 +14,7 @@ import type { SheetRow } from "@/lib/commerce/product-structure";
 import { Dialog } from "./panel-ui";
 import { usePanelClient, type StructureClient } from "./panel-client";
 
-type Pending = {title: string; command: Record<string, unknown>; effects: Effects; done?: (v: StructureView) => void};
+type Pending = {title: string; command: Record<string, unknown>; effects: Effects & {token: string}; done?: (v: StructureView) => void; changed?: boolean};
 type Table = "nodes" | "fields" | "options" | "units" | "models";
 const uuid = () => crypto.randomUUID();
 const tr = (s: string) => s.toLocaleLowerCase("tr");
@@ -46,8 +46,10 @@ function useStructure(client: StructureClient) {
     if (!pending) return;
     setBusy(true); setError("");
     try {
-      const r = await client.save({...pending.command, preview: false});
+      // Uygula kullanıcının gördüğü önizlemenin kimliğini taşır; etkiler değiştiyse sunucu yazmaz ve yeni önizlemeyi döndürür.
+      const r = await client.save({...pending.command, preview: false, token: pending.effects.token});
       if (r.body.structure) setData(r.body.structure);
+      if (!r.ok && r.status === 409 && r.body.effects) { setPending({...pending, effects: r.body.effects, changed: true}); return; }
       if (!r.ok) { setError(r.body.error || "Değişiklik uygulanamadı."); setPending(null); return; }
       pending.done?.(r.body.structure!);
       setPending(null);
@@ -105,9 +107,12 @@ function Confirm({pending, busy, apply, cancel}: {pending: Pending; busy: boolea
   useEffect(() => { ref.current?.focus(); }, [pending]);
   const counts = Object.entries(e.counts).flatMap(([t, c]) => [c.insert && `${c.insert} ${tableNames[t]} eklenir`, c.update && `${c.update} ${tableNames[t]} güncellenir`,
     c.delete && `${c.delete} ${tableNames[t]} silinir`].filter(Boolean) as string[]);
-  const nothing = !counts.length;
+  const nothing = !counts.length || !!e.conflicts?.length;
   return <div className="structure-confirm" role="region" aria-labelledby="confirm-title" tabIndex={-1} ref={ref}>
     <h3 id="confirm-title">Önizleme · {pending.title}</h3>
+    {pending.changed && <p className="notice warning" role="alert"><CircleAlert size={16} aria-hidden="true"/>Önizlemeden sonra ürün yapısı veya etkilenen kartlar değişti. Hiçbir şey yazılmadı; güncel önizlemeyi kontrol edip yeniden onaylayın.</p>}
+    {!!e.conflicts?.length && <div><h4>Kod çakışması: şablon yüklenmez</h4>
+      <ul className="structure-list warn">{e.conflicts.map(c => <li key={c}>{c}</li>)}</ul></div>}
     {e.sku && <p className={e.sku.existing ? "notice warning" : "notice success"}>{e.sku.existing ? "Bu kombinasyon zaten var: " : "Açılacak kart: "}
       <b>{e.sku.name}</b> · SKU <b>{e.sku.sku}</b></p>}
     {e.notes.map(n => <p key={n} className="structure-note">{n}</p>)}
@@ -488,7 +493,10 @@ function Classify({data, client, close}: {data: StructureView; client: Structure
     setBusy(true); setError("");
     try {
       const expect = apply && result ? Object.fromEntries(result.map(r => [String(r.row), r.fingerprint])) : {};
-      const r = await client.save({action: "classify", rows: sheet, approve: apply ? approve : [], expect, preview: !apply});
+      const command = {action: "classify", rows: sheet, approve: apply ? approve : [], expect};
+      // Uygula: kullanıcının gördüğü satır parmak izleri (`expect`) ve onay seçimiyle önizlenir; önizleme kimliğiyle yazılır.
+      const checked = apply ? await client.save({...command, preview: true}) : null;
+      const r = checked && !checked.ok ? checked : await client.save({...command, preview: !apply, ...(checked ? {token: checked.body.effects?.token} : {})});
       if (!r.ok) { setError(r.body.error || "Sınıflandırma yapılamadı."); if (r.status === 409) { setResult(null); void run(sheet, false); } return; }
       if (apply) { const n = (r.body.effects?.counts.skus?.insert ?? 0) + (r.body.effects?.counts.skus?.update ?? 0); setDone(n + " kart sınıflandırıldı. Kart kimliği, SKU, bakiye, maliyet ve fatura geçmişi değişmedi."); setResult(null); setRows(null); return; }
       setResult(r.body.effects?.classify ?? []); setApprove([]);

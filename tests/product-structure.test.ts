@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  checkCombo, classifyPreview, countSuffix, emptyStructure, parseTemplate, parseUnit, parseValuePairs, plan, standardName, StructureError,
+  checkCombo, classifyPreview, confirmPreview, countSuffix, effectsToken, emptyStructure, parseTemplate, parseUnit, parseValuePairs, plan, standardName, StructureError,
   variantKey, type PlanContext, type Structure, type StructureCommand,
 } from "../lib/commerce/product-structure";
 import { nalburiyeRows, nalburiyeTemplate } from "../lib/commerce/product-template-nalburiye";
@@ -190,11 +190,59 @@ test("demo (#118): örnek ağaç hazır; SKU önizlemesi yazmaz, onay bellek iç
   const preview = await structure.save({...command, preview: true});
   assert.equal(preview.body.effects?.sku?.name, "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)");
   assert.equal(await cards(), before, "önizleme kart açmaz");
-  const applied = await structure.save({...command, preview: false});
+  assert.equal((await structure.save({...command, preview: false})).status, 409, "önizlemesiz uygulama yok");
+  const applied = await structure.save({...command, preview: false, token: preview.body.effects!.token});
   assert.equal(applied.ok, true);
   assert.equal(await cards(), before + 1);
-  const again = await structure.save({...command, productId: id(), preview: false});
+  const second = {...command, productId: id()};
+  const again = await structure.save({...second, preview: false, token: (await structure.save({...second, preview: true})).body.effects!.token});
   assert.deepEqual([again.body.effects?.sku?.existing, again.body.effects?.sku?.productId], [true, command.productId]);
   assert.equal(await cards(), before + 1, "ikinci kart açılmaz");
-  assert.equal((await structure.save({action: "load-template", preview: false})).body.structure?.nodes.length, 228, "tekrar yükleme çoğaltmaz");
+  const reload = await structure.save({action: "load-template", preview: true});
+  assert.equal((await structure.save({action: "load-template", preview: false, token: reload.body.effects!.token})).body.structure?.nodes.length, 228, "tekrar yükleme çoğaltmaz");
+  // Önizlemeden sonra etki değişirse (#118 inceleme 4919322581) demo da yazmaz ve yeni önizleme döner.
+  const model = (await structure.read()).body.structure!.models.find(m => m.id === maket.id)!;
+  const rename = {action: "save-model", id: model.id, revision: model.revision, nodeId: model.nodeId, code: model.code, name: "Çelik Maket Bıçağı", attrs: {}};
+  const seen = (await structure.save({...rename, preview: true})).body.effects!;
+  assert.equal(seen.renamed.length, 1);
+  const extra = {action: "add-sku", productId: id(), combo: {modelId: maket.id, values: {[width.id]: "25"}, unit: "ADT", content: null}, sku: null, barcode: ""};
+  await structure.save({...extra, preview: false, token: (await structure.save({...extra, preview: true})).body.effects!.token});
+  const stale = await structure.save({...rename, preview: false, token: seen.token});
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.effects?.renamed.length, 2, "yeni SKU yeni önizlemede");
+  assert.equal((await structure.save({...rename, preview: false, token: stale.body.effects!.token})).ok, true);
+});
+
+test("inceleme 6338500377: önizleme kimliği etkiye bağlı; şablon üst yol çakışması; pasif tanıma yeni bağlama yok", () => {
+  const f = nalburiyeFixture();
+  // 1) Model adı önizlemesi 0 kart; başka oturum SKU ekler → kimlik değişir.
+  const model = f.s.models.find(m => m.id === f.maketModel)!;
+  const rename: StructureCommand = {action: "save-model", id: model.id, revision: model.revision, nodeId: model.nodeId, code: model.code, name: "Çelik", attrs: {}};
+  const seen = run(f.s, rename);
+  assert.equal(seen.effects.renamed.length, 0);
+  const withSku = apply(f.s, {action: "add-sku", productId: id(), combo: {modelId: f.maketModel, values: {[f.width]: "18"}, unit: "ADT", content: null}, sku: null, barcode: ""});
+  const now = run(withSku, rename);
+  assert.equal(now.effects.renamed.length, 1);
+  assert.notEqual(effectsToken(now.effects), effectsToken(seen.effects));
+  assert.throws(() => confirmPreview(now, effectsToken(seen.effects)), (e: StructureError) => e.status === 409 && e.effects?.renamed.length === 1);
+  assert.throws(() => confirmPreview(now, undefined), (e: StructureError) => e.status === 409);
+  assert.doesNotThrow(() => confirmPreview(now, effectsToken(now.effects)));
+  assert.equal(effectsToken(run(withSku, rename).effects), effectsToken(now.effects), "aynı durumda kararlı");
+  // 3) Şablon: mevcut 0105 kullanıcının 99 ana grubu altında → çakışma, ağaç değişmez.
+  let t = apply(emptyStructure(), {action: "save-node", id: id(), revision: null, level: "main", parentId: null, code: "99", name: "Deneme"});
+  t = apply(t, {action: "save-node", id: id(), revision: null, level: "group", parentId: t.nodes[0].id, code: "0105", name: "Kesici"});
+  const conflict = run(t, {action: "load-template"});
+  assert.equal(conflict.changes.length, 0, "yanlış dala ekleme yok");
+  assert.equal(conflict.effects.conflicts?.length, 1);
+  assert.match(conflict.effects.conflicts![0], /0105 Kesici: mevcut kayıt 99 Deneme altında; şablonda 01 El Aletleri altında/);
+  assert.equal(run(f.s, {action: "load-template"}).effects.conflicts, undefined, "aynı yapıda tekrar yükleme çakışmasız");
+  // 2) Pasif seçenek: yeni SKU ve Excel'de yeni bağlama yok.
+  const m10 = f.s.options.find(o => o.label === "M10")!;
+  const off = apply(f.s, {action: "set-active", table: "options", key: m10.id, revision: m10.revision, active: false});
+  assert.throws(() => run(off, {action: "add-sku", productId: id(), combo: {modelId: f.civataModel, values: {[f.thread]: m10.id, [f.length]: "30"}, unit: "PAK", content: 10}, sku: null, barcode: ""}), /izinli seçenek/);
+  const cards = [{id: id(), sku: "C-1", name: "Cıvata", barcode: "", variant: "", revision: id()}];
+  const row = {row: 2, sku: "C-1", barcode: "", name: "", modelCode: "0401-0001", external: "040101", values: "Diş ölçüsü = M10 · Boy = 30", unit: "PAK = 10 ADT"};
+  const r = classifyPreview({...off, cards}, [row])[0];
+  assert.equal(r.status, "error");
+  assert.match(r.reasons.join(" "), /Pasif tanıma yeni kart bağlanmaz/);
 });

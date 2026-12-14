@@ -549,6 +549,37 @@ try {
         log(JSON.stringify(afterCard) === JSON.stringify(beforeCard) && (await db.prepare("SELECT COUNT(*) AS n FROM product_skus WHERE product_id=?").bind(legacy).first()).n === 1,
           tag + "#118 Excel onayı yalnız sınıflandırma yazar; kart aynı " + JSON.stringify(afterCard));
         await dialog.getByRole("button", {name: "Kapat"}).click();
+        // İnceleme 4919322581: Uygula kullanıcının gördüğü önizlemeye bağlı. Önizleme sonrası başka oturum aynı modele SKU ekler;
+        // Uygula yazmaz, yeni önizleme (yeni SKU dahil) gösterilir; yeniden onayda yazılır.
+        const apiCall = async body => (await fetch(url.href + "api/product-structure", {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "application/json",
+          Origin: url.origin, "oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}})).json();
+        const cardName = async sku => (await db.prepare("SELECT name FROM direct_products WHERE owner='qa-owner' AND sku=?").bind(sku).first())?.name;
+        const renameModel = async name => {
+          const models = panel.locator(".structure-section").filter({hasText: "Modeller ve SKU"});
+          await models.locator(".structure-models > li").filter({hasText: "0105-0001"}).locator(".structure-node-head").getByRole("button", {name: "Düzenle"}).click();
+          const form = panel.getByRole("form", {name: "Modeli düzenle"});
+          await form.getByLabel("Model adı").fill(name);
+          await form.getByRole("button", {name: "Önizle"}).click();
+          await confirm.waitFor();
+        };
+        await renameModel("Çelik Maket Bıçağı");
+        const seenRenames = await confirm.locator(".structure-list li").count();
+        const st = (await (await fetch(url.href + "api/product-structure", {headers: {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}})).json()).structure;
+        const maketModel = st.models.find(m => m.code === "0105-0001"), widthField = st.fields.find(f => f.scopeId === maketModel.nodeId && f.kind === "number");
+        const other = {action: "add-sku", productId: crypto.randomUUID(), combo: {modelId: maketModel.id, values: {[widthField.id]: "30"}, unit: "ADT", content: null}, sku: null, barcode: ""};
+        const otherSeen = await apiCall({...other, preview: true});
+        await apiCall({...other, preview: false, token: otherSeen.effects.token});
+        await confirm.getByRole("button", {name: "Uygula"}).click();
+        await confirm.getByRole("alert").filter({hasText: "Önizlemeden sonra"}).waitFor();
+        const changedList = squash(await confirm.locator(".structure-list").innerText());
+        log(seenRenames === 1 && await confirm.locator(".structure-list li").count() === 2 && /0105-0001-30/.test(changedList)
+          && await cardName("0105-0001-18-PAK5") === "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)" && await cardName("0105-0001-30") === "Metal Gövdeli Maket Bıçağı 30 mm",
+          tag + "#118 önizleme değişti: Uygula yazmadı, yeni önizleme yeni SKU'yu gösterir " + changedList.slice(0, 160));
+        await applyChange();
+        log(await cardName("0105-0001-18-PAK5") === "Çelik Maket Bıçağı 18 mm (5'li Paket)" && await cardName("0105-0001-30") === "Çelik Maket Bıçağı 30 mm",
+          tag + "#118 yeniden onayla yazıldı; kimlik ve SKU aynı");
+        await renameModel("Metal Gövdeli Maket Bıçağı");
+        await applyChange();
       } else {
         const ten = await addSku(10);
         log(/Açılacak kart: Metal Gövdeli Maket Bıçağı 18 mm \(10'lu Paket\)/.test(ten.note), tag + "#118 10 ADT PAK ayrı SKU " + ten.note.slice(0, 100));
@@ -558,7 +589,9 @@ try {
       }
       const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       log(overflow <= 0, tag + "#118 yatay taşma yok (" + overflow + ")");
-      log(errs.length === 0, tag + "#118 konsol ve sayfa hatası yok " + JSON.stringify(errs.slice(0, 3)));
+      // Önizleme değişti senaryosundaki tek 409 beklenen yanıttır (tarayıcı ağ hatası olarak yazar); başka hata olmamalı.
+      const unexpected = errs.filter(e => !(width === 1280 && /status of 409/.test(e)));
+      log(unexpected.length === 0 && errs.length - unexpected.length === (width === 1280 ? 1 : 0), tag + "#118 konsol ve sayfa hatası yok (beklenen 409 dışında) " + JSON.stringify(unexpected.slice(0, 3)));
       await ctx.close();
     }
   }

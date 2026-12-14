@@ -1220,3 +1220,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Standart ad sunucuda: "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)". Aynı model + varyant + birim + içerik D1'de tek karta iner (eşzamanlı ikinci istek mevcut kartı alır); 10'lu paket ayrı SKU.
 - Nalburiye şablonu (10/55/163) onayla yüklenir, tekrar yükleme çoğaltmaz, stok açmaz. Excel sınıflandırma önizlemesi ve onayı yalnız sınıflandırma yazar; kart, bakiye, değer, maliyet ve fatura geçmişi aynı kalır.
 - Migration `0021_product_structure` (yalnız yeni tablolar). Kontroller PR'da.
+
+## 2026-12-14 · #118 inceleme turu (PR #121, inceleme 6338500377)
+
+- Uygula önizlemeye bağlandı (4919322581): önizleme etkilerin kararlı kimliğini döndürür, Uygula bu kimlikle gelir; sunucu güncel yapıda yeniden planlar ve etkiler değiştiyse yazmadan 409 + yeni önizleme verir. Ekran uyarıyla yeni etkileri gösterir.
+- Tanım güncelliği aynı D1 batch'inde (4919322593): her yazma sahip sürümünü (`product_structure_state`, migration 0022) ilerletir, batch planın okunduğu sürümü bekler. Plan ile yazma arasında seçenek silinirse SKU açma ve Excel sınıflandırması geri alınır (409). Pasif tanıma Excel ile de yeni bağlama yok.
+- Şablon üst yolu (4919322604): mevcut kod farklı ana/mal grubu altındaysa önizleme çakışmayı listeler, yükleme yapılmaz; yanlış dala kategori eklenmez.
+- Regresyonlar yerel D1'de (üç senaryo) ve panel e2e'de (önizleme değişti → 409 → yeni önizleme → onay). Deney: sürüm koşulu kaldırılınca bekletilen SKU yazması seçenek silindikten sonra 200 dönüyordu.

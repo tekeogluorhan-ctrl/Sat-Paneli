@@ -11,7 +11,7 @@
  */
 import { sql, type SQL } from "drizzle-orm";
 import {
-  labelKey, parseTemplate, plan, StructureError, view, type Change, type Plan, type PCard, type PField, type PModel, type PNode, type POption, type PSku,
+  confirmPreview, effectsToken, labelKey, parseTemplate, plan, StructureError, view, type Change, type Plan, type PCard, type PField, type PModel, type PNode, type POption, type PSku,
   type PTemplate, type PUnit, type Structure, type StructureCommand, type Table, type TemplateRows,
 } from "./product-structure";
 import { nalburiyeRows, nalburiyeTemplate } from "./product-template-nalburiye";
@@ -80,9 +80,18 @@ const raw = (s: string) => sql.raw(s);
 const extract = (col: string) => sql`json_extract(j.value, ${"$." + col})`;
 const list = (items: unknown[]) => JSON.stringify(items);
 
+/** Sahibin yapı sürümü; hiç yazılmamışsa "". */
+export async function readStateRevision(owner: string): Promise<string> {
+  return (await statement(sql`SELECT revision FROM product_structure_state WHERE owner=${owner}`).first<{revision: string}>())?.revision ?? "";
+}
+
 /** Değişiklikleri koşullar + ifadeler olarak kurar. `cards` yalnız ad/varyant güncellemesi; kart ekleme çağıranın işidir. */
-function build(owner: string, changes: Change[], now: number): {conditions: SQL[]; statements: Statement[]} {
+function build(owner: string, changes: Change[], now: number, read: string): {conditions: SQL[]; statements: Statement[]} {
   const conditions: SQL[] = [], statements: Statement[] = [];
+  // Plan okunduğundan beri yapıya başka yazma olmadı (seçenek silme/pasife alma, yeni SKU, şablon…); yazma sürümü ilerletir.
+  conditions.push(sql`COALESCE((SELECT revision FROM product_structure_state WHERE owner=${owner}), '') = ${read}`);
+  statements.push(statement(sql`INSERT INTO product_structure_state (owner, revision) VALUES (${owner}, ${crypto.randomUUID()})
+    ON CONFLICT (owner) DO UPDATE SET revision=excluded.revision`));
   const of = (t: Table, op: Change["op"]) => changes.filter(c => c.table === t && c.op === op);
   const inserted = (t: Table) => new Set(of(t, "insert").map(c => String(c.row[t === "units" ? "code" : t === "skus" ? "productId" : "id"])));
   const deleted = (t: Table) => of(t, "delete").map(c => c.key);
@@ -172,23 +181,30 @@ const isUnique = (e: unknown) => /UNIQUE constraint failed/i.test(String((e as E
  * Komutu sahibin güncel yapısı üzerinde planlar; `preview` ise yazmaz. Uygulamada değişiklikler tek batch'te yazılır.
  * SKU kombinasyonu eşzamanlı yarışta ikinci kez açılmaz: benzersizlik reddinde yapı yeniden okunur ve mevcut kart döner.
  */
-export async function runStructure(owner: string, command: StructureCommand, preview: boolean): Promise<Plan> {
+export async function runStructure(owner: string, command: StructureCommand, preview: boolean, token?: string): Promise<Plan> {
   const now = Date.now(), ctx = {now, newId: () => crypto.randomUUID(), template: nalburiye()};
+  // Sürüm yapıdan önce okunur: arada yazma olursa koşul tutmaz (güvenli yönde 409).
+  const read = await readStateRevision(owner);
   const current = await readStructure(owner);
   const result = plan(current, command, ctx);
-  if (preview || !result.changes.length) return result;
-  const {conditions, statements} = build(owner, result.changes, now);
+  if (preview) return result;
+  confirmPreview(result, token);
+  if (result.effects.conflicts?.length) throw new StructureError(result.effects.notes[0] ?? "Şablon çakışması.", 409);
+  if (!result.changes.length) return result;
+  const {conditions, statements} = build(owner, result.changes, now, read);
   await testPause("structure:" + command.action);
   try {
     await guardedBatch(conditions, statements);
   } catch (e) {
-    if (command.action === "add-sku" && isUnique(e)) {
-      const again = plan(await readStructure(owner), command, ctx);
-      if (again.effects.sku?.existing) return again;
-      throw new StructureError(isUnique(e) && /direct_products/.test(String((e as Error).message)) ? "SKU kodu veya kart başka bir kayıtta kullanılıyor." : conflict, 409);
-    }
-    if (e instanceof StockConflict || isUnique(e)) throw new StructureError(conflict, 409);
-    throw e;
+    if (!(e instanceof StockConflict || isUnique(e))) throw e;
+    // Yazma geri alındı. Güncel yapıda yeniden planla: eşzamanlı aynı kombinasyon kazanan karta iner; değilse yeni önizleme
+    // (veya güncel tanımla artık geçersizse sebebi) 409 ile döner, kullanıcı yeniden onaylar.
+    let again: Plan;
+    try { again = plan(await readStructure(owner), command, ctx); }
+    catch (x) { throw x instanceof StructureError ? new StructureError(conflict + " " + x.message, 409) : x; }
+    if (command.action === "add-sku" && again.effects.sku?.existing) return again;
+    const message = isUnique(e) && /direct_products/.test(String((e as Error).message)) ? "SKU kodu veya kart başka bir kayıtta kullanılıyor." : conflict;
+    throw new StructureError(message, 409, {...again.effects, token: effectsToken(again.effects)});
   }
   return result;
 }

@@ -192,7 +192,8 @@ const structureTable=z.enum(["nodes","fields","options","units","models"]);
 const comboInput=z.object({modelId:uuid,values:z.record(uuid,structureText(80)),unit:z.string().max(8),content:z.number().int().min(0).max(maxClassifyContent).nullable()}).strict();
 const sheetRow=z.object({row:importRowNumber,sku:structureText(150),barcode:structureText(64),name:structureText(300),modelCode:structureText(32),
   external:structureText(200),values:structureText(500),unit:structureText(40)}).strict();
-const sc=<T extends z.ZodRawShape>(shape:T)=>z.object({...shape,preview:z.boolean()}).strict();
+// `token`: Uygula isteğinde kullanıcının gördüğü önizlemenin kimliği (#118 inceleme 4919322581).
+const sc=<T extends z.ZodRawShape>(shape:T)=>z.object({...shape,preview:z.boolean(),token:z.string().regex(/^[0-9a-f]{16}$/).optional()}).strict();
 export const structureCommand=z.discriminatedUnion("action",[
   sc({action:z.literal("save-node"),id:uuid,revision:structureRev,level:z.enum(levels),parentId:uuid.nullable(),code:structureCode,name:structureText(120)}),
   sc({action:z.literal("save-field"),id:uuid,revision:structureRev,scopeId:uuid,label:structureText(60),kind:z.enum(fieldKinds),unit:structureText(12),

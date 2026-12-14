@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { structureCommand } from "@/lib/commerce/panel-commands";
-import { StructureError, view, type StructureCommand } from "@/lib/commerce/product-structure";
+import { effectsToken, StructureError, view, type StructureCommand } from "@/lib/commerce/product-structure";
 import { readStructure, readStructureView, runStructure } from "@/lib/commerce/product-structure-store";
 
 // Ürün yapısı (#118): her çağrıda oturum sahibine sınırlı. Yanıtlar özel ve önbelleksizdir.
@@ -30,15 +30,15 @@ export async function POST(request: Request) {
     if (raw.length > limit) return json({error: "İstek çok büyük."}, 413);
     input = structureCommand.parse(JSON.parse(raw));
   } catch { return json({error: "Ürün yapısı bilgileri geçersiz."}, 400); }
-  const {preview, ...command} = input;
+  const {preview, token, ...command} = input;
   try {
-    const result = await runStructure(user.userId, command as StructureCommand, preview);
-    return json({effects: result.effects, structure: preview ? undefined : await readStructureView(user.userId)});
+    const result = await runStructure(user.userId, command as StructureCommand, preview, token);
+    return json({effects: {...result.effects, token: effectsToken(result.effects)}, structure: preview ? undefined : await readStructureView(user.userId)});
   } catch (e) {
     if (e instanceof StructureError) {
       // Çakışmada güncel yapı da döner; ekran kullanıcıya güncel hâli gösterir.
       const structure = e.status === 409 ? view(await readStructure(user.userId)) : undefined;
-      return json({error: e.message, structure}, e.status);
+      return json({error: e.message, structure, effects: e.effects}, e.status);
     }
     return json({error: "Ürün yapısı kaydedilemedi. Biraz sonra yeniden deneyin."}, 503);
   }

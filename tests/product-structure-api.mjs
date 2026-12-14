@@ -32,7 +32,22 @@ try{
     return {status:res.status,result:await res.json()};
   };
   const read=async user=>(await call(user,"product-structure")).result.structure;
-  const save=(user,command,preview=false)=>call(user,"product-structure",{...command,preview});
+  // Uygula her zaman önizleme kimliğiyle (#118 inceleme 4919322581): önce önizle, aynı komutu kimlikle uygula.
+  const raw=(user,command,preview,token)=>call(user,"product-structure",{...command,preview,...(token?{token}:{})});
+  const save=async (user,command,preview=false)=>{
+    const seen=await raw(user,command,true);
+    if(preview||seen.status!==200)return seen;
+    return raw(user,command,false,seen.result.effects.token);
+  };
+  const pause=async point=>{
+    await db.prepare("CREATE TABLE IF NOT EXISTS qa_pause (point TEXT PRIMARY KEY, state TEXT NOT NULL)").run();
+    await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES (?, 'armed')").bind(point).run();
+  };
+  const held=async point=>{
+    for(let i=0;i<500&&(await db.prepare("SELECT state FROM qa_pause WHERE point=?").bind(point).first()).state!=="held";i++)await new Promise(r=>setTimeout(r,10));
+    return (await db.prepare("SELECT state FROM qa_pause WHERE point=?").bind(point).first()).state==="held";
+  };
+  const release=point=>db.prepare("UPDATE qa_pause SET state='released' WHERE point=?").bind(point).run();
   const direct=(user,payload)=>call(user,"direct-sales",payload);
   const uuid=()=>crypto.randomUUID();
   const count=async (table,user,where="1")=>(await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE owner=? AND ${where}`).bind(user).first()).n;
@@ -203,6 +218,94 @@ try{
   // Sınıflandırılmış eski kart aynı kombinasyonu tekrar açtırmaz.
   const dup=await ok({action:"add-sku",productId:uuid(),combo:{modelId:civataModel,values:{[thread.id]:s.options.find(o=>o.label==="M10").id,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""},"tekrar");
   assert.deepEqual([dup.result.effects.sku.existing,dup.result.effects.sku.productId],[true,legacy]);
+
+  // ── İnceleme 6338500377 ───────────────────────────────────────────────────────────────────────────────────────
+  // 1) Uygula kullanıcının gördüğü önizlemeye bağlı (genişlik ekseni yukarıda pasife alındı; model tekil SKU açar): önizleme 0 kart; başka oturum SKU ekler; eski kimlikle 409, yazma yok.
+  s=await read(owner);
+  const bare=uuid();
+  await ok({action:"save-model",id:bare,revision:null,nodeId:maket.id,code:"0105-0009",name:"Plastik Maket Bıçağı",attrs:{}},"boş model");
+  const bareRev=()=>s.models.find(m=>m.id===bare).revision;
+  const renameBare={action:"save-model",id:bare,revision:bareRev(),nodeId:maket.id,code:"0105-0009",name:"Sert Plastik Maket Bıçağı",attrs:{}};
+  const seen=await raw(owner,renameBare,true);
+  assert.deepEqual([seen.status,seen.result.effects.renamed.length],[200,0],"önizleme 0 kart");
+  assert.equal((await raw(owner,renameBare,false)).status,409,"önizleme kimliği olmadan uygulama yok");
+  const sneaky=uuid();
+  await ok({action:"add-sku",productId:sneaky,combo:{modelId:bare,values:{},unit:"ADT",content:null},sku:null,barcode:""},"başka oturum SKU");
+  const stale1=await raw(owner,renameBare,false,seen.result.effects.token);
+  assert.equal(stale1.status,409,"etki değişti: yazmadan 409");
+  assert.deepEqual(stale1.result.effects.renamed.map(r=>r.productId),[sneaky],"yeni önizleme gösterilmemiş SKU'yu içerir");
+  assert.equal((await db.prepare("SELECT name FROM product_models WHERE owner=? AND id=?").bind(owner,bare).first()).name,"Plastik Maket Bıçağı","model yazılmadı");
+  assert.equal((await db.prepare("SELECT name FROM direct_products WHERE owner=? AND id=?").bind(owner,sneaky).first()).name,"Plastik Maket Bıçağı","kart adı yazılmadı");
+  const fresh1=await raw(owner,renameBare,false,stale1.result.effects.token);
+  assert.equal(fresh1.status,200,"yeni önizleme onaylanınca yazılır");
+  assert.equal((await db.prepare("SELECT name FROM direct_products WHERE owner=? AND id=?").bind(owner,sneaky).first()).name,"Sert Plastik Maket Bıçağı");
+  s=fresh1.result.structure;
+
+  // 2) Tanım güncelliği aynı batch'te: A add-sku planlayıp bekler, B kullanılmayan M12'yi siler → A 409, SKU yok.
+  await ok({action:"save-option",id:uuid(),revision:null,fieldId:thread.id,label:"M12"},"M12");
+  const m12=()=>s.options.find(o=>o.label==="M12");
+  const m12Id=m12().id, orphan=uuid();
+  const addM12={action:"add-sku",productId:orphan,combo:{modelId:civataModel,values:{[thread.id]:m12Id,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""};
+  const tokenM12=(await raw(owner,addM12,true)).result.effects.token;
+  await pause("structure:add-sku");
+  const pendingA=raw(owner,addM12,false,tokenM12);
+  assert.ok(await held("structure:add-sku"),"A planladı ve bekliyor");
+  assert.equal((await save(owner,{action:"remove",table:"options",key:m12Id,revision:m12().revision})).status,200,"B M12'yi sildi");
+  await release("structure:add-sku");
+  const doneA=await pendingA;
+  assert.equal(doneA.status,409,"A yazmadan 409: "+JSON.stringify(doneA.result.error));
+  assert.match(doneA.result.error,/izinli seçenek/);
+  assert.equal(await count("direct_products",owner,"id='"+orphan+"'"),0,"kart açılmadı");
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM product_skus AS s, json_each(s.axis_values) AS v WHERE s.owner=? AND v.value=?").bind(owner,m12Id).first()).n,0,"silinen seçeneğe SKU bağlı değil");
+  // Pasif seçenek: yeni SKU ve Excel'de yeni bağlama yok.
+  s=await read(owner);
+  await ok({action:"save-option",id:uuid(),revision:null,fieldId:thread.id,label:"M16"},"M16");
+  const m16=s.options.find(o=>o.label==="M16");
+  await ok({action:"set-active",table:"options",key:m16.id,revision:m16.revision,active:false},"M16 pasif");
+  assert.equal((await save(owner,{action:"add-sku",productId:uuid(),combo:{modelId:civataModel,values:{[thread.id]:m16.id,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""})).status,422,"pasif seçeneğe yeni SKU yok");
+  const m14card=uuid();
+  assert.equal((await direct(owner,{action:"add-product",id:m14card,sku:"0401-0001-M14X30",name:"Cıvata M14x30",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
+  const m16row={row:2,sku:"0401-0001-M14X30",barcode:"",name:"",modelCode:"0401-0001",external:"040101",values:"Diş ölçüsü = M16 · Boy = 30",unit:"PAK = 10 ADT"};
+  const m16preview=await save(owner,{action:"classify",rows:[m16row],approve:[],expect:{}},true);
+  assert.deepEqual([m16preview.result.effects.classify[0].status,/Pasif tanıma yeni kart bağlanmaz/.test(m16preview.result.effects.classify[0].reasons.join(" "))],["error",true]);
+  // Excel: A sınıflandırmayı planlayıp bekler, B M14'ü siler → A 409, sınıflandırma yazılmaz.
+  await ok({action:"save-option",id:uuid(),revision:null,fieldId:thread.id,label:"M14"},"M14");
+  const m14=s.options.find(o=>o.label==="M14");
+  const m14row={...m16row,values:"Diş ölçüsü = M14 · Boy = 30"};
+  const m14seen=(await raw(owner,{action:"classify",rows:[m14row],approve:[],expect:{}},true)).result.effects;
+  assert.equal(m14seen.classify[0].status,"ready");
+  const classifyA={action:"classify",rows:[m14row],approve:[],expect:{2:m14seen.classify[0].fingerprint}};
+  await pause("structure:classify");
+  const pendingX=raw(owner,classifyA,false,(await raw(owner,classifyA,true)).result.effects.token);
+  assert.ok(await held("structure:classify"),"Excel uygulaması planladı ve bekliyor");
+  assert.equal((await save(owner,{action:"remove",table:"options",key:m14.id,revision:m14.revision})).status,200,"B M14'ü sildi");
+  await release("structure:classify");
+  const doneX=await pendingX;
+  assert.equal(doneX.status,409,"Excel yazmadan 409: "+JSON.stringify(doneX.result.error));
+  assert.equal(await count("product_skus",owner,"product_id='"+m14card+"'"),0,"silinen seçenekle sınıflandırma yazılmadı");
+  await db.prepare("DROP TABLE qa_pause").run();
+
+  // 3) Şablon: mevcut kodun üst yolu doğrulanır; çakışma önizlemede, yanlış dala kayıt yok.
+  const tree="agac";
+  const main99=uuid(), g0105=uuid();
+  assert.equal((await save(tree,{action:"save-node",id:main99,revision:null,level:"main",parentId:null,code:"99",name:"Deneme"})).status,200);
+  assert.equal((await save(tree,{action:"save-node",id:g0105,revision:null,level:"group",parentId:main99,code:"0105",name:"Kesici"})).status,200);
+  const tPreview=await raw(tree,{action:"load-template"},true);
+  assert.equal(tPreview.status,200);
+  assert.deepEqual(tPreview.result.effects.conflicts,["Mal grubu 0105 Kesici: mevcut kayıt 99 Deneme altında; şablonda 01 El Aletleri altında."]);
+  assert.deepEqual(tPreview.result.effects.counts,{},"çakışmada yazılacak değişiklik yok");
+  const tApply=await raw(tree,{action:"load-template"},false,tPreview.result.effects.token);
+  assert.equal(tApply.status,409,"çakışmalı şablon uygulanmaz");
+  assert.deepEqual([await count("product_nodes",tree),await count("product_nodes",tree,"code='010501'"),await count("product_templates",tree)],[2,0,0],"yanlış dala kategori eklenmedi");
+  // Farklı üst gruptaki harici mal grubu kodu da çakışmadır.
+  await save(tree,{action:"remove",table:"nodes",key:g0105,revision:(await read(tree)).nodes.find(n=>n.id===g0105).revision});
+  const g9901=uuid();
+  await save(tree,{action:"save-node",id:g9901,revision:null,level:"group",parentId:main99,code:"9901",name:"Özel"});
+  await save(tree,{action:"save-node",id:uuid(),revision:null,level:"external",parentId:g9901,code:"010501",name:"Maket"});
+  const extConflict=await raw(tree,{action:"load-template"},true);
+  assert.deepEqual(extConflict.result.effects.conflicts,["Harici mal grubu 010501 Maket: mevcut kayıt 9901 Özel altında; şablonda 0105 Kesici El Aletleri altında."]);
+  // Aynı yapıdaki tekrar yükleme çakışmasız.
+  assert.equal((await raw(owner,{action:"load-template"},true)).result.effects.conflicts,undefined);
 
   console.log("PASS ürün yapısı: oturum, şablon 10/55/163 ve tekrar yükleme, alan/seçenek/model, 5'li/10'lu SKU, eşzamanlı tek kart, iki hesap, sahte üst kayıt, pasif/silme, tanım önizlemesi, Excel sınıflandırma (kart/bakiye/fatura aynı)");
 }finally{
