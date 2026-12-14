@@ -1977,6 +1977,7 @@ async function run(label, options) {
   await step("Diş ölçüsü", "m10", /^M10/);
   await step("Boy (mm)", "30", /30 mm/);
   await step("Satış birimi", "pak", /PAK/);
+  await step("Birim içeriği (adet)", "10", /^10 ADT/);
   await pdlg.locator(".picked").filter({hasText: "0401-0001-M10X30-PAK10"}).waitFor();
   log(true, tag + "#119 demo: kategori adımlarıyla tek karta inildi");
   await pdlg.getByRole("button", {name: "Devam"}).click();
