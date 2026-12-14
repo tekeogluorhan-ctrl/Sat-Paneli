@@ -433,6 +433,167 @@ try {
       log(errs.length === 0, tag + "#114 konsol ve sayfa hatası yok " + JSON.stringify(errs.slice(0, 3)));
       await ctx.close();
     }
+    // #118 Ürün Yapısı Bakımı: şablon önizleme/onay, ağaç, yeni alan ve seçenek, model, 18 mm / 5'li PAK adı ve aynı SKU,
+    // pasifleştirme, Excel sınıflandırma onayı (kart/bakiye aynı). 1280'de tam akış; 360'ta tekrar yükleme, dokunma ve 10'lu paket.
+    {
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width === 360,
+        extraHTTPHeaders: {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage();
+      const errs = [];
+      pg.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
+      pg.on("pageerror", e => errs.push(String(e)));
+      const nodes = async () => (await db.prepare("SELECT level, COUNT(*) AS n FROM product_nodes WHERE owner='qa-owner' GROUP BY level ORDER BY level").all()).results.map(r => r.level + ":" + r.n).join(",");
+      const panel = pg.locator(".structure-panel");
+      const confirm = panel.locator(".structure-confirm");
+      const applyChange = async () => { await confirm.getByRole("button", {name: "Uygula"}).click(); await confirm.waitFor({state: "detached"}); };
+      await pg.goto(url.href + "#urunler/urun-yapisi");
+      await panel.getByRole("heading", {name: "Ürün Yapısı Bakımı"}).waitFor();
+      log(await pg.locator(".product-tab[aria-current=page]").innerText() === "Ürün Yapısı Bakımı", tag + "#118 Ürünler ve stok → Ürün Yapısı Bakımı sekmesi");
+      const loadButton = panel.getByRole("button", {name: /şablonu(nu)? (yeniden )?yükle/i});
+      await loadButton.click();
+      await confirm.waitFor();
+      const note = squash(await confirm.innerText());
+      if (width === 1280) {
+        log(/10 ana grup, 55 mal grubu, 163 harici mal grubu/.test(note) && await nodes() === "", tag + "#118 şablon önizlemesi yazmaz: " + note.slice(0, 120));
+        await applyChange();
+        log(await nodes() === "external:163,group:55,main:10", tag + "#118 şablon onayla yüklendi: " + await nodes());
+      } else {
+        log(/zaten yüklü/.test(note) && await confirm.getByRole("button", {name: "Uygula"}).count() === 1, tag + "#118 tekrar yükleme: yalnız yükleme zamanı " + note.slice(0, 100));
+        await applyChange();
+        log(await nodes() === "external:163,group:55,main:10", tag + "#118 tekrar yükleme ağacı çoğaltmaz");
+      }
+      // Ağaç: arama ve seçim (dokunma 360'ta).
+      await panel.getByRole("textbox", {name: "Kategori ara"}).fill("maket");
+      const node = panel.locator(".structure-tree").getByRole("button", {name: /010501\s*Maket Bıçağı ve Yedek Uç/});
+      if (width === 360) await node.tap(); else await node.click();
+      await panel.getByRole("heading", {name: /Maket Bıçağı ve Yedek Uç/}).waitFor();
+      log(squash(await panel.locator(".structure-path").innerText()) === "El Aletleri › Kesici El Aletleri › Maket Bıçağı ve Yedek Uç", tag + "#118 ağaçta seçim ve yol");
+      const fieldsTable = panel.locator(".structure-section").filter({hasText: "Varyant eksenleri"});
+      if (width === 1280) {
+        // Şablon ekseni sayısal ölçüye çevrilir (mm, zorunlu).
+        await fieldsTable.locator("tr").filter({hasText: "Bıçak genişliği / Boy"}).getByRole("button", {name: "Düzenle"}).click();
+        const form = panel.getByRole("form", {name: "Alanı düzenle"});
+        await form.getByLabel("Tür").selectOption("number");
+        await form.getByLabel("Ölçü birimi").fill("mm");
+        await form.getByLabel("Zorunlu").check();
+        await form.getByRole("button", {name: "Önizle"}).click();
+        await applyChange();
+        // Yeni seçenek alanı ve seçenek.
+        await fieldsTable.getByRole("button", {name: "Varyant ekseni ekle"}).click();
+        const add = panel.getByRole("form", {name: "Alan ekle"});
+        await add.getByLabel("Alan adı").fill("Gövde");
+        await add.getByLabel("Tür").selectOption("option");
+        await add.getByRole("button", {name: "Önizle"}).click();
+        await applyChange();
+        await fieldsTable.locator("tr").filter({hasText: "Gövde"}).getByRole("button", {name: /0 seçenek/}).click();
+        await panel.getByRole("textbox", {name: "Gövde için yeni seçenek"}).fill("Metal");
+        await panel.getByRole("button", {name: "Seçenek ekle"}).click();
+        await applyChange();
+        log(await panel.locator(".option-chip").filter({hasText: "Metal"}).count() === 1, tag + "#118 yeni alan (İzinli seçenek) ve seçenek eklendi");
+        const models = panel.locator(".structure-section").filter({hasText: "Modeller ve SKU"});
+        await models.getByRole("button", {name: "Model ekle"}).click();
+        const mf2 = panel.getByRole("form", {name: "Model ekle"});
+        log(await mf2.getByLabel("Model kodu").inputValue() === "0105-0001", tag + "#118 model kodu önerisi mal grubu kodundan");
+        await mf2.getByLabel("Model adı").fill("Metal Gövdeli Maket Bıçağı");
+        await mf2.getByRole("button", {name: "Önizle"}).click();
+        await applyChange();
+      }
+      const skuForm = panel.getByRole("form", {name: /Metal Gövdeli Maket Bıçağı için SKU kombinasyonu/});
+      await skuForm.waitFor();
+      const addSku = async content => {
+        await skuForm.getByLabel(/Bıçak genişliği \/ Boy \(mm\)/).fill("18");
+        await skuForm.getByLabel("Satış birimi").selectOption("PAK");
+        await skuForm.getByLabel("Birim içeriği (adet)").fill(String(content));
+        const shown = squash(await skuForm.locator(".structure-name").innerText());
+        await skuForm.getByRole("button", {name: "Önizle"}).click();
+        await confirm.waitFor();
+        return {shown, note: squash(await confirm.innerText())};
+      };
+      if (width === 1280) {
+        const first = await addSku(5);
+        log(first.shown === "Ürün adı: Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)" && /Açılacak kart: Metal Gövdeli Maket Bıçağı 18 mm \(5'li Paket\) · SKU 0105-0001-18-PAK5/.test(first.note),
+          tag + "#118 18 mm / 5 ADT PAK standart adı ve SKU önizlemesi " + first.note.slice(0, 120));
+        await applyChange();
+        const card = await db.prepare("SELECT name, received_units FROM direct_products WHERE owner='qa-owner' AND sku='0105-0001-18-PAK5'").first();
+        log(card?.name === "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)" && card.received_units === 0, tag + "#118 stoksuz kart açıldı " + JSON.stringify(card));
+        const again = await addSku(5);
+        log(/zaten var/.test(again.note) && await confirm.getByRole("button", {name: "Uygula"}).count() === 0, tag + "#118 eşdeğer kombinasyon aynı SKU'yu bulur, uygulanacak değişiklik yok");
+        await confirm.getByRole("button", {name: "Vazgeç"}).click();
+        // Pasifleştirme: seçenek yeni seçimde çıkmaz, listede Pasif görünür.
+        await panel.locator(".option-chip").filter({hasText: "Metal"}).getByRole("button", {name: "Pasife al"}).click();
+        await applyChange();
+        log(await panel.locator(".option-chip").filter({hasText: "Metal"}).getByText("Pasif").count() === 1
+          && await skuForm.getByLabel("Gövde").locator("option", {hasText: "Metal"}).count() === 0, tag + "#118 pasif seçenek listede kalır, yeni seçimde çıkmaz");
+        // Excel sınıflandırma: mevcut kart (stoklu) tam SKU ile; kart ve bakiye aynı kalır.
+        const legacy = crypto.randomUUID();
+        await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+          .bind("qa-owner", legacy, crypto.randomUUID(), "0105-0001-18", "Maket 18 mm", "", 12, now, 9900, 5000).run();
+        const {tsImport} = await import("tsx/esm/api");
+        const {writeXlsx} = await tsImport("../lib/commerce/xlsx.ts", import.meta.url);
+        const xlsx = writeXlsx({sheet: "Sınıflandırma", textColumns: [0, 1, 3, 4], widths: [20, 18, 30, 12, 24, 30, 12], rows: [
+          ["SKU", "Barkod", "Ürün adı", "Model kodu", "Harici mal grubu", "Varyant değerleri", "Satış birimi"],
+          ["0105-0001-18", null, "Maket 18 mm", "0105-0001", "010501 Maket Bıçağı ve Yedek Uç", "Bıçak genişliği / Boy = 18", "ADT"],
+          ["YOK-404", null, "Bilinmeyen", "0105-0001", "010501", "Bıçak genişliği / Boy = 9", "ADT"]]});
+        await panel.getByRole("button", {name: "Excel ile sınıflandır"}).click();
+        const dialog = pg.getByRole("dialog", {name: "Mevcut kartları Excel ile sınıflandır"});
+        await dialog.locator("input[type=file]").setInputFiles({name: "siniflandirma.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(xlsx)});
+        await dialog.locator(".structure-table").waitFor();
+        const statuses = await dialog.locator(".structure-table tbody tr .status-tag").allInnerTexts();
+        log(JSON.stringify(statuses) === JSON.stringify(["Hazır", "Uygulanmaz"]) && await db.prepare("SELECT COUNT(*) AS n FROM product_skus WHERE product_id=?").bind(legacy).first().then(r => r.n) === 0,
+          tag + "#118 Excel önizlemesi yazmaz: " + JSON.stringify(statuses));
+        const beforeCard = await db.prepare("SELECT id, sku, name, received_units, cost_minor FROM direct_products WHERE id=?").bind(legacy).first();
+        await dialog.getByRole("button", {name: "1 satırı uygula"}).click();
+        await dialog.getByText("1 kart sınıflandırıldı.", {exact: false}).waitFor();
+        const afterCard = await db.prepare("SELECT id, sku, name, received_units, cost_minor FROM direct_products WHERE id=?").bind(legacy).first();
+        log(JSON.stringify(afterCard) === JSON.stringify(beforeCard) && (await db.prepare("SELECT COUNT(*) AS n FROM product_skus WHERE product_id=?").bind(legacy).first()).n === 1,
+          tag + "#118 Excel onayı yalnız sınıflandırma yazar; kart aynı " + JSON.stringify(afterCard));
+        await dialog.getByRole("button", {name: "Kapat"}).click();
+        // İnceleme 4919322581: Uygula kullanıcının gördüğü önizlemeye bağlı. Önizleme sonrası başka oturum aynı modele SKU ekler;
+        // Uygula yazmaz, yeni önizleme (yeni SKU dahil) gösterilir; yeniden onayda yazılır.
+        const apiCall = async body => (await fetch(url.href + "api/product-structure", {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "application/json",
+          Origin: url.origin, "oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}})).json();
+        const cardName = async sku => (await db.prepare("SELECT name FROM direct_products WHERE owner='qa-owner' AND sku=?").bind(sku).first())?.name;
+        const renameModel = async name => {
+          const models = panel.locator(".structure-section").filter({hasText: "Modeller ve SKU"});
+          await models.locator(".structure-models > li").filter({hasText: "0105-0001"}).locator(".structure-node-head").getByRole("button", {name: "Düzenle"}).click();
+          const form = panel.getByRole("form", {name: "Modeli düzenle"});
+          await form.getByLabel("Model adı").fill(name);
+          await form.getByRole("button", {name: "Önizle"}).click();
+          await confirm.waitFor();
+        };
+        await renameModel("Çelik Maket Bıçağı");
+        const seenRenames = await confirm.locator(".structure-list li").count();
+        const st = (await (await fetch(url.href + "api/product-structure", {headers: {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}})).json()).structure;
+        const maketModel = st.models.find(m => m.code === "0105-0001"), widthField = st.fields.find(f => f.scopeId === maketModel.nodeId && f.kind === "number");
+        const other = {action: "add-sku", productId: crypto.randomUUID(), combo: {modelId: maketModel.id, values: {[widthField.id]: "30"}, unit: "ADT", content: null}, sku: null, barcode: ""};
+        const otherSeen = await apiCall({...other, preview: true});
+        await apiCall({...other, preview: false, token: otherSeen.effects.token});
+        await confirm.getByRole("button", {name: "Uygula"}).click();
+        await confirm.getByRole("alert").filter({hasText: "Önizlemeden sonra"}).waitFor();
+        const changedList = squash(await confirm.locator(".structure-list").innerText());
+        log(seenRenames === 1 && await confirm.locator(".structure-list li").count() === 2 && /0105-0001-30/.test(changedList)
+          && await cardName("0105-0001-18-PAK5") === "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)" && await cardName("0105-0001-30") === "Metal Gövdeli Maket Bıçağı 30 mm",
+          tag + "#118 önizleme değişti: Uygula yazmadı, yeni önizleme yeni SKU'yu gösterir " + changedList.slice(0, 160));
+        await applyChange();
+        log(await cardName("0105-0001-18-PAK5") === "Çelik Maket Bıçağı 18 mm (5'li Paket)" && await cardName("0105-0001-30") === "Çelik Maket Bıçağı 30 mm",
+          tag + "#118 yeniden onayla yazıldı; kimlik ve SKU aynı");
+        await renameModel("Metal Gövdeli Maket Bıçağı");
+        await applyChange();
+      } else {
+        const ten = await addSku(10);
+        log(/Açılacak kart: Metal Gövdeli Maket Bıçağı 18 mm \(10'lu Paket\)/.test(ten.note), tag + "#118 10 ADT PAK ayrı SKU " + ten.note.slice(0, 100));
+        await confirm.getByRole("button", {name: "Uygula"}).tap();
+        await confirm.waitFor({state: "detached"});
+        log((await db.prepare("SELECT COUNT(*) AS n FROM product_skus WHERE owner='qa-owner' AND unit='PAK'").first()).n === 2, tag + "#118 5'li ve 10'lu iki ayrı kart");
+      }
+      const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      log(overflow <= 0, tag + "#118 yatay taşma yok (" + overflow + ")");
+      // Önizleme değişti senaryosundaki tek 409 beklenen yanıttır (tarayıcı ağ hatası olarak yazar); başka hata olmamalı.
+      const unexpected = errs.filter(e => !(width === 1280 && /status of 409/.test(e)));
+      log(unexpected.length === 0 && errs.length - unexpected.length === (width === 1280 ? 1 : 0), tag + "#118 konsol ve sayfa hatası yok (beklenen 409 dışında) " + JSON.stringify(unexpected.slice(0, 3)));
+      await ctx.close();
+    }
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));

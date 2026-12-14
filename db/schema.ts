@@ -538,3 +538,134 @@ export const purchaseFileCleanup = sqliteTable("purchase_file_cleanup", {
   reason:text("reason",{enum:["pending","replaced"]}).notNull(),
   createdAt:integer("created_at").notNull(),
 });
+
+// ── Ürün yapısı (#118) ─────────────────────────────────────────────────────────────────────────────────────────
+// Oturum sahibine özel kategori ağacı, alan tanımları, izinli seçenekler, satış birimleri, modeller ve fiziki karta bağlı
+// SKU sınıflandırması. Kart kimliği, SKU kodu, bakiye ve hareketler `direct_products` / `stock_*` tablolarında kalır; burada
+// yalnız sınıflandırma tutulur. `active=0`: pasif; yeni seçimlerde çıkmaz, eski kayıtlarda görünür.
+
+/** Kategori düğümü: `main` ana grup, `group` mal grubu, `external` harici mal grubu. Kodlar metin (baştaki sıfırlar korunur). */
+export const productNodes = sqliteTable("product_nodes", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  level:text("level",{enum:["main","group","external"]}).notNull(),
+  parentId:text("parent_id"),
+  code:text("code").notNull(),
+  name:text("name").notNull(),
+  /** Şablondaki sınıf (örn. KL_KESICI) ve varyant ekseni notu; yalnız referans. */
+  classCode:text("class_code").notNull().default(""),
+  axisNote:text("axis_note").notNull().default(""),
+  sort:integer("sort").notNull().default(0),
+  active:integer("active").notNull().default(1),
+  revision:text("revision").notNull(),
+  createdAt:integer("created_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("product_nodes_code").on(t.owner,t.level,t.code),
+  index("product_nodes_parent").on(t.owner,t.parentId),
+]);
+
+/**
+ * Alan tanımı. Kapsam ana grupsa model özelliğidir; harici mal grubuysa varyant eksenidir (SKU anahtarına girer).
+ * `kind`: number (sayısal ölçü + birim), option (izinli seçenek), bool (evet/hayır), text (metin).
+ * `showWhen`: görünme koşulu (satış birimi kodları veya başka bir seçenek alanının seçenekleri).
+ */
+export const productFields = sqliteTable("product_fields", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  scopeId:text("scope_id").notNull(),
+  label:text("label").notNull(),
+  labelKey:text("label_key").notNull(),
+  kind:text("kind",{enum:["number","option","bool","text"]}).notNull(),
+  unit:text("unit").notNull().default(""),
+  required:integer("required").notNull().default(0),
+  showWhen:text("show_when"),
+  sort:integer("sort").notNull().default(0),
+  active:integer("active").notNull().default(1),
+  revision:text("revision").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("product_fields_label").on(t.owner,t.scopeId,t.labelKey),
+]);
+
+export const productOptions = sqliteTable("product_options", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  fieldId:text("field_id").notNull(),
+  label:text("label").notNull(),
+  labelKey:text("label_key").notNull(),
+  sort:integer("sort").notNull().default(0),
+  active:integer("active").notNull().default(1),
+  revision:text("revision").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("product_options_label").on(t.owner,t.fieldId,t.labelKey),
+]);
+
+/** Satış birimi (ADT, PAK…). `packaged=1`: birim içeriği (kaç adet) zorunlu ve SKU'yu ayırır. Kesirli miktar yok. */
+export const productUnits = sqliteTable("product_units", {
+  owner:text("owner").notNull(),
+  code:text("code").notNull(),
+  name:text("name").notNull(),
+  packaged:integer("packaged").notNull().default(0),
+  sort:integer("sort").notNull().default(0),
+  active:integer("active").notNull().default(1),
+  revision:text("revision").notNull(),
+}, t=>[primaryKey({columns:[t.owner,t.code]})]);
+
+export const productModels = sqliteTable("product_models", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  nodeId:text("node_id").notNull(),
+  code:text("code").notNull(),
+  name:text("name").notNull(),
+  /** Ana grup alanlarının değerleri (alan kimliği → değer). */
+  attrs:text("attrs").notNull().default("{}"),
+  sort:integer("sort").notNull().default(0),
+  active:integer("active").notNull().default(1),
+  revision:text("revision").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("product_models_code").on(t.owner,t.code),
+  index("product_models_node").on(t.owner,t.nodeId),
+]);
+
+/**
+ * Fiziki kartın sınıflandırması: kart başına tek satır. Aynı model + normalleştirilmiş varyant anahtarı + satış birimi +
+ * içerik (paketsiz birimde 0) tek karta aittir (`product_skus_combo`); eşzamanlı ikinci kayıt bu kuralla reddedilir.
+ * `status=review`: tanım değişikliğinden sonra anlamı belirsizleşti, kullanıcı incelemesi bekliyor.
+ */
+export const productSkus = sqliteTable("product_skus", {
+  owner:text("owner").notNull(),
+  productId:text("product_id").notNull(),
+  modelId:text("model_id").notNull(),
+  variantKey:text("variant_key").notNull(),
+  values:text("axis_values").notNull().default("{}"),
+  unit:text("unit").notNull(),
+  content:integer("content").notNull().default(0),
+  status:text("status",{enum:["ok","review"]}).notNull().default("ok"),
+  revision:text("revision").notNull(),
+  createdAt:integer("created_at").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.productId]}),
+  uniqueIndex("product_skus_combo").on(t.owner,t.modelId,t.variantKey,t.unit,t.content),
+  index("product_skus_model").on(t.owner,t.modelId),
+]);
+
+/** Yüklenen kategori şablonu sürümleri (yükleme zamanı; tekrar yükleme ağacı çoğaltmaz). */
+export const productTemplates = sqliteTable("product_templates", {
+  owner:text("owner").notNull(),
+  template:text("template").notNull(),
+  version:text("version").notNull(),
+  loadedAt:integer("loaded_at").notNull(),
+}, t=>[primaryKey({columns:[t.owner,t.template,t.version]})]);
+
+/**
+ * Ürün yapısı sürümü (#118 inceleme): sahibin yapısına yapılan her yazma bu satırı yeni revizyona taşır. Yazma batch'i,
+ * planın okunduğu revizyonu koşul olarak bekler; arada başka bir yazma (seçenek silme, pasife alma, yeni SKU) olduysa bütün
+ * batch geri alınır ve kullanıcı yeniden önizler.
+ */
+export const productStructureState = sqliteTable("product_structure_state", {
+  owner:text("owner").primaryKey(),
+  revision:text("revision").notNull(),
+});

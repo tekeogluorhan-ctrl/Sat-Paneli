@@ -26,6 +26,8 @@ import type { PayoutTerm } from "@/lib/commerce/payout";
 import { orderRef } from "@/lib/commerce/fulfillment";
 import { createMemoryFulfillment } from "@/lib/commerce/fulfillment-memory";
 import { createMemoryPurchases } from "@/lib/commerce/purchase-memory";
+import { createMemoryStructure } from "@/lib/commerce/product-structure-memory";
+import { sampleStructure } from "@/lib/commerce/product-samples-nalburiye";
 import { averageCost, moneyText, parseMoney } from "@/lib/commerce/stock-ledger";
 import { newBalance, poolOf, StockPlan, type StockBalance, type StockMovement } from "@/lib/commerce/stock-plan";
 import { allocationShare, simulateMovements, stockSummary } from "@/lib/commerce/stock-view";
@@ -495,9 +497,19 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     if (!input.success) return reply({error: "Fatura bilgileri geçersiz. Tarih, tutar, adet ve kodları kontrol edin."}, 400);
     return purchaseMemory.save(input.data);
   }};
+  // Ürün yapısı (#118): bellek içi; Nalburiye şablonu ve iki örnek model hazır, SKU yok. Yeni SKU stoksuz demo kartı açar.
+  const structure = createMemoryStructure({now: clock, newId, seed: c => sampleStructure(c).s,
+    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", revision: p.revision})),
+    addCard: card => {
+      if (s.physical.some(p => p.id === card.id || p.sku === card.sku)) throw new DemoError(409, "SKU kodu veya kart başka bir kayıtta kullanılıyor.");
+      s.physical.push({id: card.id, sku: card.sku, name: card.name, barcode: card.barcode, variant: card.variant, price: 0, unitCost: null, received: 0,
+        countedAt: clock(), revision: card.revision});
+    },
+    renameCard: (id, name, variant) => { const p = s.physical.find(x => x.id === id); if (p) Object.assign(p, {name, variant, revision: newId()}); }});
   const client: PanelClient = {
     fulfillment,
     purchases,
+    structure: {persistent: false, ...structure},
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),
       async act(command) {

@@ -1213,3 +1213,22 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Bağlı elle girişler işlenmiş görünümün önce/sonra hesabına karışıyordu (karma faturada 10 → 17, yalnız bağlı faturada 13 → 15). Artık yalnız faturanın kendi hareketleri kullanılıyor; önce = aynı karttaki bir önceki hareketin sonucu (kesin), bulunamazsa gösterilmiyor; yalnız bağlı satırlarda "Yeni stok etkisi yok". Sunucu ve demo aynı.
 - Regresyonlar (yerel D1 ve demo): stok 15 + bağlı 3 + yeni 2 → 15 → 17; iki bağlı eski giriş → sıfır yeni etki; tekrar onay ve sonraki satış tarihî sonucu değiştirmiyor; EV-405 34 → 39, 8.980 TL, 230,26 TL korunuyor. Deney: c10c18a koduyla karma fatura 12 → 17 gösterdi.
 
+
+## 2026-12-14 · #118 Nalburiye A: Ürün Yapısı Bakımı ve mevcut SKU'ların sınıflandırılması (PR #121)
+
+- Ürünler ve stok → Ürün Yapısı Bakımı: kategori ağacı, alan (sayısal ölçü, seçenek, evet/hayır, metin; sıra, zorunluluk, görünme koşulu), seçenek, birim, model ve SKU kombinasyonu. Her değişiklik önce önizlenir; kullanılmamış kayıt silinir, kullanılan pasife alınır ve eski kartta görünür.
+- Standart ad sunucuda: "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)". Aynı model + varyant + birim + içerik D1'de tek karta iner (eşzamanlı ikinci istek mevcut kartı alır); 10'lu paket ayrı SKU.
+- Nalburiye şablonu (10/55/163) onayla yüklenir, tekrar yükleme çoğaltmaz, stok açmaz. Excel sınıflandırma önizlemesi ve onayı yalnız sınıflandırma yazar; kart, bakiye, değer, maliyet ve fatura geçmişi aynı kalır.
+- Migration `0021_product_structure` (yalnız yeni tablolar). Kontroller PR'da.
+
+## 2026-12-14 · #118 inceleme turu (PR #121, inceleme 6338500377)
+
+- Uygula önizlemeye bağlandı (4919322581): önizleme etkilerin kararlı kimliğini döndürür, Uygula bu kimlikle gelir; sunucu güncel yapıda yeniden planlar ve etkiler değiştiyse yazmadan 409 + yeni önizleme verir. Ekran uyarıyla yeni etkileri gösterir.
+- Tanım güncelliği aynı D1 batch'inde (4919322593): her yazma sahip sürümünü (`product_structure_state`, migration 0022) ilerletir, batch planın okunduğu sürümü bekler. Plan ile yazma arasında seçenek silinirse SKU açma ve Excel sınıflandırması geri alınır (409). Pasif tanıma Excel ile de yeni bağlama yok.
+- Şablon üst yolu (4919322604): mevcut kod farklı ana/mal grubu altındaysa önizleme çakışmayı listeler, yükleme yapılmaz; yanlış dala kategori eklenmez.
+- Regresyonlar yerel D1'de (üç senaryo) ve panel e2e'de (önizleme değişti → 409 → yeni önizleme → onay). Deney: sürüm koşulu kaldırılınca bekletilen SKU yazması seçenek silindikten sonra 200 dönüyordu.
+
+## 2026-12-14 · #118 inceleme turu (PR #121, inceleme 6338719884)
+
+- Excel paket içeriği birimi (4919504694): `parseUnit` içerik birimini artık okuyor; ADT/Adet veya birimsiz içerik kabul, "PAK = 10 KG" gibi desteklenmeyen birim satırda gerekçeyle reddediliyor. Bu satırlar ilk sınıflandırmada Hazır, mevcut sınıflandırmada Değişmez görünmüyor ve yazılmıyor; geçerli "PAK = 10 ADT" ve "ADT" davranışı aynı.
+- Regresyonlar: birim testi ve yerel D1 (mevcut kartta KG → Uygulanmaz, sınıflandırma aynı; ilk sınıflandırmada KG reddedilir, ADT yazılır). Önceki üç düzeltmenin testleri korunuyor. Deney: eski `parseUnit` ile yeni birim testi kırılıyor.

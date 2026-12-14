@@ -1934,6 +1934,31 @@ async function run(label, options) {
   log(await overflow() <= 0, tag + "#114 taşma yok " + await overflow());
   log(errors.length === 0, tag + "#114 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // #118 Ürün Yapısı Bakımı: örnek ağaç (Nalburiye şablonu + iki model), yazdıkça önizlenen standart ad, önizleme/onay ile
+  // bellek içi stoksuz kart; ağ isteği ve üretim verisi yok.
+  await page.goto(origin + "/#urunler/urun-yapisi");
+  const sp = page.locator(".structure-panel");
+  await sp.getByRole("heading", {name: "Ürün Yapısı Bakımı"}).waitFor();
+  await sp.getByRole("textbox", {name: "Kategori ara"}).fill("altıbaşlı");
+  await sp.locator(".structure-tree").getByRole("button", {name: /040101/}).click();
+  await sp.getByRole("heading", {name: /Altıbaşlı Cıvata/}).first().waitFor();
+  const sform = sp.getByRole("form", {name: /Altıbaşlı Cıvata DIN 933 8.8 Galvaniz için SKU kombinasyonu/});
+  await sform.getByLabel(/Diş ölçüsü/).selectOption({label: "M10"});
+  await sform.getByLabel(/Boy \(mm\)/).fill("30");
+  await sform.getByLabel("Satış birimi").selectOption("PAK");
+  await sform.getByLabel("Birim içeriği (adet)").fill("10");
+  log(squash(await sform.locator(".structure-name").textContent()) === "Ürün adı: Altıbaşlı Cıvata DIN 933 8.8 Galvaniz M10 30 mm (10'lu Paket)", tag + "#118 standart ad önizlemesi");
+  await sform.getByRole("button", {name: "Önizle"}).click();
+  const sconfirm = sp.locator(".structure-confirm");
+  await sconfirm.waitFor();
+  log(/Açılacak kart: .*SKU 0401-0001-M10X30-PAK10/.test(squash(await sconfirm.textContent())), tag + "#118 sunucu kuralıyla SKU önizlemesi");
+  await sconfirm.getByRole("button", {name: "Uygula"}).click();
+  await sconfirm.waitFor({state: "detached"});
+  log(await sp.locator(".structure-skus tbody tr").filter({hasText: "0401-0001-M10X30-PAK10"}).count() === 1, tag + "#118 kombinasyon listede; demo kartı bellekte");
+  await page.screenshot({path: path.join(shotDir, label + "-urun-yapisi.png"), fullPage: true});
+  log(await overflow() <= 0, tag + "#118 taşma yok " + await overflow());
+  log(errors.length === 0, tag + "#118 hata yok " + JSON.stringify(errors.slice(0, 3)));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });
