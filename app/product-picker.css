@@ -16,7 +16,7 @@ button.combo-icon:hover { background: var(--primary-tint); }
 .combo-results li { min-height: 44px; }
 .combo-results li strong { font-size: .875rem; font-weight: 550; color: var(--ink); }
 .picked-path { font-size: .8125rem; color: var(--ink-2); }
-.picker-dialog[open] { width: min(760px, calc(100vw - var(--space-8))); overflow: visible; }
+.picker-dialog[open] { width: min(760px, calc(100vw - var(--space-8))); }
 .picker-dialog .picked { margin-top: var(--space-3); }
 @media (max-width: 640px) {
   .picker-grid { grid-template-columns: 1fr; }

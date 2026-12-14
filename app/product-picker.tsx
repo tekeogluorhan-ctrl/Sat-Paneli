@@ -102,6 +102,8 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   const axes = sel.model && resolved.key === current ? resolved.axes : [];
   const found = sel.model && resolved.key === current ? resolved.found : [];
   const [message, setMessage] = useState("");
+  // Adımlar bölümü kullanıcı açtığında açık kalır; ürün aramasıyla sınıflandırılmış kart seçilince dolu hâliyle açılır.
+  const [stepsOpen, setStepsOpen] = useState(false);
   const gen = useRef(0);
   const auto = useRef(true);
   // Model seçiliyken eksenler ve eşleşen kartlar; eski seçimin yanıtı yok sayılır.
@@ -153,6 +155,7 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
     gen.current++;
     auto.current = false;
     if (of) {
+      setStepsOpen(true);
       setSel(of.selection);
       setLabels(Object.fromEntries(Object.entries(of.labels).map(([k, v]) => [k, {value: k === "content" ? String(of!.selection.content) : k.startsWith("axis:")
         ? of!.selection.values![k.slice(5)] : String((of!.selection as Record<string, unknown>)[k]), label: v}])));
@@ -165,7 +168,7 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   const showContent = !!sel.unit && found.some(p => p.unit === sel.unit && p.content > 0);
   return <div className="product-picker">
     <ProductSearch client={purchases} initial="" label={label} onPick={item => void fromSearch(item)} onNew={onNew}/>
-    <details className="picker-steps" open={!!sel.main}>
+    <details className="picker-steps" open={stepsOpen} onToggle={e => setStepsOpen((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>Kategoriden bul</summary>
       <div className="picker-grid" role="group" aria-label="Kategoriden ürün bul">
         {(["main", "group", "external", "model"] as const).map((step, i) => <Combo key={step + dep(step)} label={stepLabels[step]} selected={labels[step] ?? null}
