@@ -219,6 +219,29 @@ try{
   const dup=await ok({action:"add-sku",productId:uuid(),combo:{modelId:civataModel,values:{[thread.id]:s.options.find(o=>o.label==="M10").id,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""},"tekrar");
   assert.deepEqual([dup.result.effects.sku.existing,dup.result.effects.sku.productId],[true,legacy]);
 
+  // ── İnceleme 6338719884: paket içeriği adet bazlı; PAK = 10 KG Hazır/Değişmez görünmez ve yazılmaz ───────────────
+  const kgRow={...rows[0],unit:"PAK = 10 KG"};
+  const kgExisting=await save(owner,{action:"classify",rows:[rows[0],kgRow].map((r,i)=>({...r,row:2+i})),approve:[],expect:{}},true);
+  assert.deepEqual(kgExisting.result.effects.classify.map(r=>r.status),["error","error"],"aynı karta iki satır");
+  const kgOnly=await save(owner,{action:"classify",rows:[kgRow],approve:[],expect:{}},true);
+  assert.equal(kgOnly.result.effects.classify[0].status,"error","mevcut sınıflandırmada KG Değişmez değil");
+  assert.match(kgOnly.result.effects.classify[0].reasons.join(" "),/Paket içeriği yalnız adet \(ADT\).*PAK = 10 KG/);
+  assert.equal((await save(owner,{action:"classify",rows:[rows[0]],approve:[],expect:{}},true)).result.effects.classify[0].status,"unchanged","geçerli PAK = 10 ADT Değişmez");
+  const skuBefore=await db.prepare("SELECT model_id,variant_key,unit,content,revision FROM product_skus WHERE owner=? AND product_id=?").bind(owner,legacy).first();
+  assert.equal((await save(owner,{action:"classify",rows:[kgRow],approve:[2],expect:{}})).status,200);
+  assert.deepEqual(await db.prepare("SELECT model_id,variant_key,unit,content,revision FROM product_skus WHERE owner=? AND product_id=?").bind(owner,legacy).first(),skuBefore,"KG satırı yazılmadı");
+  // İlk sınıflandırma: aynı paket adedinde KG reddedilir, ADT ve paketsiz ADT kabul edilir.
+  const kgCard=uuid(), adtCard=uuid();
+  assert.equal((await direct(owner,{action:"add-product",id:kgCard,sku:"0401-0001-M8X50",name:"Cıvata M8x50",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
+  assert.equal((await direct(owner,{action:"add-product",id:adtCard,sku:"0401-0001-M8X60",name:"Cıvata M8x60 tekli",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
+  const fresh=[{row:2,sku:"0401-0001-M8X50",barcode:"",name:"",modelCode:"0401-0001",external:"040101",values:"Diş ölçüsü = M10 · Boy = 50",unit:"PAK = 10 KG"},
+    {row:3,sku:"0401-0001-M8X60",barcode:"",name:"",modelCode:"0401-0001",external:"040101",values:"Diş ölçüsü = M10 · Boy = 60",unit:"ADT"}];
+  const freshPreview=await save(owner,{action:"classify",rows:fresh,approve:[],expect:{}},true);
+  assert.deepEqual(freshPreview.result.effects.classify.map(r=>r.status),["error","ready"]);
+  assert.equal((await save(owner,{action:"classify",rows:[{...fresh[0],unit:"PAK = 10 ADT"}],approve:[],expect:{}},true)).result.effects.classify[0].status,"ready","aynı satır ADT ile Hazır");
+  await ok({action:"classify",rows:fresh,approve:[2],expect:Object.fromEntries(freshPreview.result.effects.classify.map(r=>[String(r.row),r.fingerprint]))},"ilk sınıflandırma");
+  assert.deepEqual([await count("product_skus",owner,"product_id='"+kgCard+"'"),await count("product_skus",owner,"product_id='"+adtCard+"'")],[0,1],"KG yazılmadı, ADT yazıldı");
+
   // ── İnceleme 6338500377 ───────────────────────────────────────────────────────────────────────────────────────
   // 1) Uygula kullanıcının gördüğü önizlemeye bağlı (genişlik ekseni yukarıda pasife alındı; model tekil SKU açar): önizleme 0 kart; başka oturum SKU ekler; eski kimlikle 409, yazma yok.
   s=await read(owner);

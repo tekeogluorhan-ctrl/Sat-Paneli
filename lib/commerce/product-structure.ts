@@ -673,11 +673,18 @@ export function parseValuePairs(text: string): [string, string][] {
     return [p.slice(0, i).trim(), p.slice(i + 1).trim()];
   });
 }
-/** "PAK = 10 ADT" → {unit: "PAK", content: 10}; "ADT" → {unit: "ADT", content: null}. */
+/**
+ * "PAK = 10 ADT" → {unit: "PAK", content: 10}; "ADT" → {unit: "ADT", content: null}. Paket içeriği adet bazlıdır (#118):
+ * içerik birimi yazılmamışsa veya ADT/Adet ise kabul edilir; başka bir birim (KG, LT, MT, KOLİ…) sessizce yok sayılmaz,
+ * satır gerekçeyle reddedilir (#118 inceleme 4919504694).
+ */
 export function parseUnit(text: string): {unit: string; content: number | null} {
-  const m = /^\s*([A-Za-zÇĞİÖŞÜçğıöşü0-9]{1,8})\s*(?:=\s*(\d{1,6})\s*(?:[A-Za-zÇĞİÖŞÜçğıöşü]+)?)?\s*$/.exec(text);
+  const m = /^\s*([A-Za-zÇĞİÖŞÜçğıöşü0-9]{1,8})\s*(?:=\s*(\d{1,6})\s*([A-Za-zÇĞİÖŞÜçğıöşü.]+)?)?\s*$/.exec(text);
   if (!m) throw new StructureError("Satış birimi “ADT” veya “PAK = 10 ADT” biçiminde olmalı.");
-  return {unit: m[1].toLocaleUpperCase("tr"), content: m[2] ? Number(m[2]) : null};
+  const unit = m[1].toLocaleUpperCase("tr"), inner = m[3]?.toLocaleUpperCase("tr").replace(/\.$/, "");
+  if (inner !== undefined && inner !== "ADT" && inner !== "ADET")
+    throw new StructureError(`Paket içeriği yalnız adet (ADT) olarak tanımlanır: “${text.trim()}” desteklenmiyor. ${unit} = ${m[2]} ADT yazın veya satırı düzeltin.`);
+  return {unit, content: m[2] ? Number(m[2]) : null};
 }
 
 /**

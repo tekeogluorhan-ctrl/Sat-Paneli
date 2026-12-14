@@ -1227,3 +1227,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Tanım güncelliği aynı D1 batch'inde (4919322593): her yazma sahip sürümünü (`product_structure_state`, migration 0022) ilerletir, batch planın okunduğu sürümü bekler. Plan ile yazma arasında seçenek silinirse SKU açma ve Excel sınıflandırması geri alınır (409). Pasif tanıma Excel ile de yeni bağlama yok.
 - Şablon üst yolu (4919322604): mevcut kod farklı ana/mal grubu altındaysa önizleme çakışmayı listeler, yükleme yapılmaz; yanlış dala kategori eklenmez.
 - Regresyonlar yerel D1'de (üç senaryo) ve panel e2e'de (önizleme değişti → 409 → yeni önizleme → onay). Deney: sürüm koşulu kaldırılınca bekletilen SKU yazması seçenek silindikten sonra 200 dönüyordu.
+
+## 2026-12-14 · #118 inceleme turu (PR #121, inceleme 6338719884)
+
+- Excel paket içeriği birimi (4919504694): `parseUnit` içerik birimini artık okuyor; ADT/Adet veya birimsiz içerik kabul, "PAK = 10 KG" gibi desteklenmeyen birim satırda gerekçeyle reddediliyor. Bu satırlar ilk sınıflandırmada Hazır, mevcut sınıflandırmada Değişmez görünmüyor ve yazılmıyor; geçerli "PAK = 10 ADT" ve "ADT" davranışı aynı.
+- Regresyonlar: birim testi ve yerel D1 (mevcut kartta KG → Uygulanmaz, sınıflandırma aynı; ilk sınıflandırmada KG reddedilir, ADT yazılır). Önceki üç düzeltmenin testleri korunuyor. Deney: eski `parseUnit` ile yeni birim testi kırılıyor.

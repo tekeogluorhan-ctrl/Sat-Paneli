@@ -246,3 +246,24 @@ test("inceleme 6338500377: önizleme kimliği etkiye bağlı; şablon üst yol �
   assert.equal(r.status, "error");
   assert.match(r.reasons.join(" "), /Pasif tanıma yeni kart bağlanmaz/);
 });
+
+test("inceleme 6338719884: paket içeriği adet bazlı; PAK = 10 KG yeni ve mevcut sınıflandırmada reddedilir", () => {
+  assert.deepEqual(parseUnit("PAK = 10 ADT"), {unit: "PAK", content: 10});
+  assert.deepEqual(parseUnit("pak = 10 adet"), {unit: "PAK", content: 10});
+  assert.deepEqual(parseUnit("ADT"), {unit: "ADT", content: null});
+  for (const t of ["PAK = 10 KG", "PAK = 10 LT", "PAK = 10 KOLİ"]) assert.throws(() => parseUnit(t), /yalnız adet \(ADT\)/);
+  const f = nalburiyeFixture();
+  const cards = [{id: id(), sku: "C-1", name: "Cıvata", barcode: "", variant: "", revision: id()}];
+  const row = {row: 2, sku: "C-1", barcode: "", name: "", modelCode: "0401-0001", external: "040101", values: "Diş ölçüsü = M10 · Boy = 30", unit: "PAK = 10 ADT"};
+  const s = {...f.s, cards};
+  const kg = {...row, unit: "PAK = 10 KG"};
+  const first = classifyPreview(s, [kg])[0];
+  assert.deepEqual([first.status, /PAK = 10 KG/.test(first.reasons.join(" "))], ["error", true], "ilk sınıflandırmada Hazır değil");
+  assert.equal(classifyPreview(s, [row])[0].status, "ready");
+  const classified = plan(s, {action: "classify", rows: [row], approve: [], expect: {}}, ctx).next;
+  assert.equal(classifyPreview(classified, [row])[0].status, "unchanged", "geçerli ADT satırı Değişmez");
+  const again = classifyPreview(classified, [kg])[0];
+  assert.equal(again.status, "error", "mevcut sınıflandırmada Değişmez değil");
+  assert.match(again.reasons.join(" "), /yalnız adet/);
+  assert.equal(plan(classified, {action: "classify", rows: [kg], approve: [2], expect: {}}, ctx).changes.length, 0, "yazılmaz");
+});
