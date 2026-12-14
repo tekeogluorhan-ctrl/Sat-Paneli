@@ -92,3 +92,8 @@ td.structure-row-actions > * { margin-left: var(--space-2); }
   td.structure-row-actions { text-align: left; white-space: normal; }
   .tree-node, .chip, .structure-page .check { min-height: 44px; }
 }
+.structure-panel > .section-heading { flex-wrap: wrap; gap: var(--space-3); }
+.structure-page .text-btn { justify-self: start; display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; }
+@media (max-width: 640px) {
+  .structure-panel > .section-heading { display: grid; }
+}

@@ -333,7 +333,10 @@ function Options({data, field, preview, busy}: {data: StructureView; field: PFie
 // ── Modeller ve SKU kombinasyonları ────────────────────────────────────────────────────────────────────────────
 function Models({data, node, preview, busy}: {data: StructureView; node: PNode; preview: PreviewFn; busy: boolean}) {
   const models = data.models.filter(m => m.nodeId === node.id).sort((a, b) => a.code.localeCompare(b.code, "tr"));
-  const [open, setOpen] = useState<string | null>(models[0]?.id ?? null);
+  // Açık model: seçilmediyse ilk model (yeni eklenen ilk model de açılır); "" hepsi kapalı.
+  const [picked, setPicked] = useState<string | null>(null);
+  const open = picked ?? models[0]?.id ?? null;
+  const setOpen = (f: (o: string | null) => string | null) => setPicked(f(open) ?? "");
   const [edit, setEdit] = useState<PModel | "new" | null>(null);
   return <section className="structure-section" aria-labelledby={"models-" + node.id}>
     <h4 id={"models-" + node.id}>Modeller ve SKU kombinasyonları</h4>

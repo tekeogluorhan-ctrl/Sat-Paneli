@@ -175,3 +175,26 @@ test("komut şeması: geçersiz alan türü ve koşul reddedilir", () => {
   assert.ok(structureCommand.safeParse({action: "load-template", preview: true}).success);
   assert.equal(structureCommand.safeParse({action: "save-field", id: id(), revision: null, scopeId: id(), label: "X", kind: "renk", unit: "", required: false, showWhen: null, preview: false}).success, false);
 });
+
+test("demo (#118): örnek ağaç hazır; SKU önizlemesi yazmaz, onay bellek içi stoksuz kart açar; eşdeğer kombinasyon aynı kart", async () => {
+  const {createDemoBackend} = await import("../demo/demo-backend");
+  const b = createDemoBackend(Date.now(), () => Date.now());
+  const structure = b.client.structure!;
+  const s = (await structure.read()).body.structure!;
+  assert.deepEqual(["main", "group", "external"].map(l => s.nodes.filter(n => n.level === l).length), [10, 55, 163]);
+  const maket = s.models.find(m => m.code === "0105-0001")!;
+  const width = s.fields.find(f => f.scopeId === maket.nodeId && f.kind === "number")!;
+  const cards = async () => (await b.client.direct.read()).body.panel?.products.length ?? 0;
+  const before = await cards();
+  const command = {action: "add-sku", productId: id(), combo: {modelId: maket.id, values: {[width.id]: "18"}, unit: "PAK", content: 5}, sku: null, barcode: ""};
+  const preview = await structure.save({...command, preview: true});
+  assert.equal(preview.body.effects?.sku?.name, "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)");
+  assert.equal(await cards(), before, "önizleme kart açmaz");
+  const applied = await structure.save({...command, preview: false});
+  assert.equal(applied.ok, true);
+  assert.equal(await cards(), before + 1);
+  const again = await structure.save({...command, productId: id(), preview: false});
+  assert.deepEqual([again.body.effects?.sku?.existing, again.body.effects?.sku?.productId], [true, command.productId]);
+  assert.equal(await cards(), before + 1, "ikinci kart açılmaz");
+  assert.equal((await structure.save({action: "load-template", preview: false})).body.structure?.nodes.length, 228, "tekrar yükleme çoğaltmaz");
+});
