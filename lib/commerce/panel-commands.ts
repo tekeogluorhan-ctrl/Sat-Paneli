@@ -7,6 +7,7 @@ import { expenseCategoryIds, monthPattern } from "./expenses";
 import { maxPayoutDays } from "./payout";
 import { channelIds, salesChannelIds, startOfDay } from "./model";
 import { maxLowerBp, maxMoney, maxUnits, maxUpperBp } from "./profit";
+import { fieldKinds, levels, maxClassifyRows, maxContent as maxClassifyContent } from "./product-structure";
 import { headerFlags, lineFlags, maxPurchaseLines, purchasePlatforms, purchaseSources } from "./purchase";
 
 // ── Mağaza bağlantıları (`/api/channels`) ─────────────────────────────────────────────────────────────────────
@@ -179,3 +180,32 @@ export const purchaseCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("accept-read"),id:uuid,revision:uuid,fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict(),
 ]);
 export const purchaseFileQuery=z.object({id:uuid,kind:z.enum(["invoice","waybill"]),revision:uuid,name:z.string().max(255).optional()}).strict();
+
+// ── Ürün yapısı (`/api/product-structure`, #118) ──────────────────────────────────────────────────────────────
+// Her komut `preview: true` ile yazmadan önizlenir. Sunucu tanımları sahibin güncel yapısına göre yeniden doğrular.
+const structureText=(max:number)=>z.string().max(max).refine(noControls);
+const structureRev=uuid.nullable();
+const structureCode=z.string().trim().min(1).max(32);
+const condition=z.union([z.object({unit:z.array(z.string().max(8)).min(1).max(20)}).strict(),
+  z.object({field:uuid,options:z.array(uuid).min(1).max(50)}).strict()]).nullable();
+const structureTable=z.enum(["nodes","fields","options","units","models"]);
+const comboInput=z.object({modelId:uuid,values:z.record(uuid,structureText(80)),unit:z.string().max(8),content:z.number().int().min(0).max(maxClassifyContent).nullable()}).strict();
+const sheetRow=z.object({row:importRowNumber,sku:structureText(150),barcode:structureText(64),name:structureText(300),modelCode:structureText(32),
+  external:structureText(200),values:structureText(500),unit:structureText(40)}).strict();
+const sc=<T extends z.ZodRawShape>(shape:T)=>z.object({...shape,preview:z.boolean()}).strict();
+export const structureCommand=z.discriminatedUnion("action",[
+  sc({action:z.literal("save-node"),id:uuid,revision:structureRev,level:z.enum(levels),parentId:uuid.nullable(),code:structureCode,name:structureText(120)}),
+  sc({action:z.literal("save-field"),id:uuid,revision:structureRev,scopeId:uuid,label:structureText(60),kind:z.enum(fieldKinds),unit:structureText(12),
+    required:z.boolean(),showWhen:condition}),
+  sc({action:z.literal("move-field"),id:uuid,revision:uuid,direction:z.union([z.literal(-1),z.literal(1)])}),
+  sc({action:z.literal("save-option"),id:uuid,revision:structureRev,fieldId:uuid,label:structureText(60)}),
+  sc({action:z.literal("save-unit"),code:z.string().trim().min(1).max(8),revision:structureRev,name:structureText(30),packaged:z.boolean()}),
+  sc({action:z.literal("save-model"),id:uuid,revision:structureRev,nodeId:uuid,code:structureCode,name:structureText(120),attrs:z.record(uuid,structureText(80))}),
+  sc({action:z.literal("set-active"),table:structureTable,key:z.string().min(1).max(64),revision:uuid,active:z.boolean()}),
+  sc({action:z.literal("remove"),table:structureTable,key:z.string().min(1).max(64),revision:uuid}),
+  sc({action:z.literal("add-sku"),productId:uuid,combo:comboInput,sku:structureText(150).nullable(),barcode:structureText(64)}),
+  sc({action:z.literal("load-template")}),
+  sc({action:z.literal("classify"),rows:z.array(sheetRow).min(1).max(maxClassifyRows),approve:z.array(importRowNumber).max(maxClassifyRows),
+    expect:z.record(z.string().regex(/^\d+$/),z.string().max(400))}),
+
+]);
