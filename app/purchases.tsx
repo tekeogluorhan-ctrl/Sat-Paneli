@@ -15,6 +15,7 @@ import {
 } from "@/lib/commerce/purchase";
 import { kurusText, parseKurus, useStockLinks } from "./stock-ledger-ui";
 import { usePanelClient, type PurchaseClient, type PurchaseReply, type Reply } from "./panel-client";
+import { pathText, ProductPicker, usePacks } from "./product-picker";
 
 export type PurchaseTab = "yeni" | "faturalar" | "gecmis";
 export type PurchaseTarget = {tab: PurchaseTab; product?: string; invoice?: string; nonce: number};
@@ -72,7 +73,7 @@ export default function Purchases({target, onStockChanged}: {target: PurchaseTar
  * devamı. Kısa bekleme süresi ve iptal: eski sorgunun yanıtı son aramayı değiştiremez. Ok tuşları + Enter, dokunarak seçim.
  */
 export function ProductSearch({client, initial, label, onPick, onNew}: {client: PurchaseClient; initial: string; label: string;
-  onPick: (item: SearchItem) => void; onNew: (text: string) => void}) {
+  onPick: (item: SearchItem) => void; onNew?: (text: string) => void}) {
   const [q, setQ] = useState(initial), [items, setItems] = useState<SearchItem[]>([]), [next, setNext] = useState<number | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle"), [active, setActive] = useState(-1);
   const seq = useRef(0), controller = useRef<AbortController | null>(null);
@@ -123,7 +124,7 @@ export function ProductSearch({client, initial, label, onPick, onNew}: {client: 
         </li>)}</ul>}
       {next !== null && <button className="text-btn" type="button" onClick={() => void run(q, next)}>Daha fazla sonuç</button>}
     </div>}
-    <button className="text-btn" type="button" onClick={() => onNew(q)}><Plus size={14} aria-hidden="true"/> Yeni ürün</button>
+    {onNew && <button className="text-btn" type="button" onClick={() => onNew(q)}><Plus size={14} aria-hidden="true"/> Yeni ürün</button>}
   </div>;
 }
 
@@ -169,6 +170,8 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
   const [newSupplier, setNewSupplier] = useState<{name: string; taxNo: string} | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
   const [searching, setSearching] = useState<string | null>(null);
+  // #119: satırdaki kartların birim ve paket içeriği (ürün yapısında sınıflandırılmışsa).
+  const packs = usePacks(lines.flatMap(l => l.product && !(l.match && "new" in l.match) ? [l.product.id] : []));
   const dirty = useRef(false);
 
   const apply = useCallback((p: Purchase) => {
@@ -447,18 +450,24 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           <span className="field-label">Paneldeki ürün</span>
           {l.product && searching !== l.id ? <div className="picked">
             <strong>{l.product.name}</strong><span>{l.product.sku}{l.product.variant ? " · " + l.product.variant : ""}{l.match && "new" in l.match ? " · Yeni ürün, onayda açılır" : ""}</span>
+            {packs[l.product.id] && <span className="picked-path">{pathText(packs[l.product.id])} · {packs[l.product.id]!.labels.model} · {packs[l.product.id]!.product.packLabel}</span>}
             {l.docName && l.docName !== l.product.name && <span className="picked-doc">Faturadaki ad: {l.docName}</span>}
             {!locked && <button className="text-btn" type="button" onClick={() => setSearching(l.id)}>Değiştir</button>}
           </div> : creating === l.id ? <NewProductForm initial={{name: l.docName, barcode: /^\d{8,14}$/.test(l.docCode) ? l.docCode : ""}}
             onCancel={() => setCreating(null)} onSave={n => { changeLine(l.id, x => ({...x, match: {new: n}, product: {...n}, review: x.review.filter(f => f !== "match")})); setCreating(null); setSearching(null); }}/>
-            : !locked && <ProductSearch client={client} initial="" label={"Satır " + (index + 1) + " için ürün ara"}
+            : !locked && <ProductPicker purchases={client} label={"Satır " + (index + 1) + " için ürün ara"}
               onPick={item => { changeLine(l.id, x => ({...x, match: {product: item.id}, product: item, review: x.review.filter(f => f !== "match")})); setSearching(null); }}
               onNew={() => setCreating(l.id)}/>}
           {!l.product && !!l.candidates?.length && searching !== l.id && <p className="field-help">Benzer ürünler: {l.candidates.map(c => c.name + " · " + c.sku + (c.variant ? " (" + c.variant + ")" : "")).join("; ")}</p>}
         </div>
-        <label className="field line-number">Gelen adet<input inputMode="numeric" value={l.unitsText} disabled={locked} onChange={e => changeLine(l.id, x => ({...x, unitsText: e.target.value}))}/></label>
-        <label className="field line-number">Toplam matrah (KDV hariç)<input inputMode="decimal" placeholder="1.500,00" value={l.totalText} disabled={locked} onChange={e => changeLine(l.id, x => ({...x, totalText: e.target.value}))}/></label>
-        <div className="line-unit"><span className="field-label">Birim alış</span><b>{(u => u === null ? "—" : kurusText(u))(unitCost(parseKurus(l.totalText), Number(l.unitsText) || null))}</b></div>
+        {(pack => <>
+          {/* #119: paketli kartta alınan miktar satış biriminde (ör. PAK); paket içeriği ayrı ve salt okunur. */}
+          <label className="field line-number">{pack && pack.unit !== "ADT" ? "Alınan miktar (" + pack.unit + ")" : "Gelen adet"}<input inputMode="numeric" value={l.unitsText} disabled={locked}
+            onChange={e => changeLine(l.id, x => ({...x, unitsText: e.target.value}))}/>
+            {pack && pack.content > 0 && <span className="field-help">Paket içeriği {pack.content} ADT{/^\d+$/.test(l.unitsText.trim()) ? " · toplam " + countText(Number(l.unitsText) * pack.content) + " ADT" : ""}</span>}</label>
+          <label className="field line-number">Toplam matrah (KDV hariç)<input inputMode="decimal" placeholder="1.500,00" value={l.totalText} disabled={locked} onChange={e => changeLine(l.id, x => ({...x, totalText: e.target.value}))}/></label>
+          <div className="line-unit"><span className="field-label">Birim alış{pack ? " (TL/" + pack.unit + ")" : ""}</span><b>{(u => u === null ? "—" : kurusText(u))(unitCost(parseKurus(l.totalText), Number(l.unitsText) || null))}</b></div>
+        </>)(l.product ? packs[l.product.id]?.product ?? null : null)}
         {l.link && <p className="line-link">Önceki elle stok girişine bağlı: ikinci stok etkisi yok.
           {!locked && <button className="text-btn" type="button" onClick={() => changeLine(l.id, x => ({...x, link: null}))}>Bağı kaldır</button>}</p>}
         {!!l.review.length && <ul className="line-flags" aria-label="Kontrol gerekli">{l.review.map(f => <li key={f}><CircleAlert size={14} aria-hidden="true"/>{flagNames[f as LineFlag]}

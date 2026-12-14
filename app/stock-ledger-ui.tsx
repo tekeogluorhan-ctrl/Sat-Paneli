@@ -93,7 +93,10 @@ function useSubmit(close: () => void) {
  * güncel kalan adet/değer ve işlem sonrası adet, değer ve ortalama görünür. Arada stok değiştiyse sunucu güncel önizlemeyi
  * döner; pencere yeni değerleri gösterir ve yeniden onay ister.
  */
-export function StockReceiptDialog({product, close, save}: {product: DirectProduct; close: () => void; save: StockClient["save"]}) {
+export function StockReceiptDialog({product, close, save, pack}: {product: DirectProduct; close: () => void; save: StockClient["save"];
+  /** #119: kartın satış birimi ve paket içeriği (sınıflandırılmışsa); miktar bu birimde girilir. */
+  pack?: {unit: string; content: number; path: string} | null}) {
+  const unitName = pack && pack.unit !== "ADT" ? pack.unit : null;
   const [units, setUnits] = useState("1"), [cost, setCost] = useState("");
   const [base, setBase] = useState<{revision: string; pool: Pool}>(() => ({revision: product.stock?.revision ?? "", pool: poolOfProduct(product)}));
   const [changed, setChanged] = useState(false);
@@ -117,15 +120,16 @@ export function StockReceiptDialog({product, close, save}: {product: DirectProdu
   return <Dialog title="Stok ekle" onClose={close} freeze={saving}>
     <form onSubmit={submit} className="stock-receipt">
       <fieldset className="direct-fields" disabled={saving}>
-        <p className="dialog-help">{product.name} · {product.sku}</p>
-        <label className="field">Gelen toplam adet<input name="units" type="number" min={1} step={1} value={units} onChange={e => setUnits(e.target.value)} required/></label>
+        <p className="dialog-help">{product.name} · {product.sku}{pack?.path ? " · " + pack.path : ""}</p>
+        <label className="field">{unitName ? "Gelen miktar (" + unitName + ")" : "Gelen toplam adet"}<input name="units" type="number" min={1} step={1} value={units} onChange={e => setUnits(e.target.value)} required/></label>
+        {pack && pack.content > 0 && <p className="dialog-help">Paket içeriği {pack.content} ADT (ayrı alan; miktar {pack.unit} cinsinden){valid ? " · bu giriş " + countText(n * pack.content) + " ADT" : ""}.</p>}
         <label className="field">Bu girişin toplam alış maliyeti (KDV hariç, TL)
           <input name="totalCost" inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)} placeholder="4.000,00" required/></label>
         <table className="stock-preview" aria-label="Stok önizlemesi"><thead><tr><th></th><th className="num">Adet</th><th className="num">Değer</th><th className="num">Ortalama</th></tr></thead>
           <tbody>
             <tr><th scope="row">Güncel kalan</th><td className="num">{countText(Number(base.pool.units))}</td>
               <td className="num">{base.pool.state === "known" && base.pool.value !== null ? minorText(base.pool.value) : "Bekliyor"}</td><td className="num">{averageText(base.pool)}</td></tr>
-            <tr><th scope="row">Bu giriş</th><td className="num">{valid ? countText(n) : "—"}</td><td className="num">{valid ? minorText(BigInt(total!)) : "—"}</td><td className="num">{unit}</td></tr>
+            <tr><th scope="row">Bu giriş{unitName ? " (alış fiyatı TL/" + unitName + ")" : ""}</th><td className="num">{valid ? countText(n) : "—"}</td><td className="num">{valid ? minorText(BigInt(total!)) : "—"}</td><td className="num">{unit}</td></tr>
             <tr><th scope="row">İşlem sonrası</th><td className="num">{after ? countText(Number(after.units)) : "—"}</td>
               <td className="num">{after ? after.state === "known" && after.value !== null ? minorText(after.value) : "Bekliyor" : "—"}</td><td className="num">{after ? averageText(after) : "—"}</td></tr>
           </tbody></table>

@@ -7,6 +7,7 @@ import "../app/inventory.css";
 import "../app/direct-sales.css";
 import "../app/purchases.css";
 import "../app/product-structure.css";
+import "../app/product-picker.css";
 import "../app/order-detail.css";
 import "../app/market-analysis.css";
 import "../app/profit/profit.css";

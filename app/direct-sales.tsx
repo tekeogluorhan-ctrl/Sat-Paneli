@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { Banknote, Boxes, ChevronDown, CircleCheck, FileSpreadsheet, Plus, Store, Trash2 } from "lucide-react";
+import { Banknote, Boxes, ChevronDown, CircleCheck, FileSpreadsheet, PackagePlus, Plus, Store, Trash2 } from "lucide-react";
 import {
   directStock, maxDirectLines, maxDirectStock, stockSourceName,
   type DirectCommand, type DirectPanel, type DirectProduct, type DirectSaleLineInput,
@@ -10,6 +10,8 @@ import { amountText, countText, dateTime, storeKey, type Connected, type Order, 
 import { istanbulDate, minor } from "@/lib/commerce/management";
 import { inputMinor, maxUnits, money, parseMinor, percent } from "@/lib/commerce/profit";
 import { Dialog } from "./panel-ui";
+import { usePanelClient, type PurchaseClient } from "./panel-client";
+import { ProductPicker, type Picked } from "./product-picker";
 import { SupplyDialog, type SaveSupply } from "./supply-dialog";
 import { StockImportDialog, type ImportStock } from "./stock-import";
 import { Pagination, SearchBox } from "./records";
@@ -201,6 +203,10 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
   const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
   const [stockDialog,setStockDialog]=useState<{product:DirectProduct;kind:"receipt"|"revalue"|"movements"|"resolve"}|null>(null);
   const [replacing,setReplacing]=useState<DirectProduct|null>(null);
+  // #119: Stok ekle → ortak ürün seçici; seçilen kart ve birim/paket içeriğiyle stok girişi.
+  const purchaseClient=usePanelClient().purchases;
+  const [choosing,setChoosing]=useState(false);
+  const [receiptPack,setReceiptPack]=useState<{unit:string;content:number;path:string}|null>(null);
   const [query,setQuery]=useState(""),[page,setPage]=useState(1);
   const matches=products.filter(product=>match(product,query));
   const size=6, current=Math.min(page,Math.max(1,Math.ceil(matches.length/size)));
@@ -213,6 +219,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
       <div className="section-inline"><span className="section-icon"><Boxes size={19}/></span><h2 id="direct-stock-title">Fiziki envanter</h2></div>
       <div className="direct-stock-buttons">
         <button className="btn subtle" type="button" onClick={()=>setImporting(true)}><FileSpreadsheet size={16} aria-hidden="true"/> Excel’den stok yükle</button>
+        {purchaseClient&&<button className="btn subtle" type="button" onClick={()=>setChoosing(true)}><PackagePlus size={16} aria-hidden="true"/> Stok ekle</button>}
         <button className="btn subtle" type="button" onClick={()=>setEditing({counting:false})}><Plus size={16}/> Ürün ekle</button>
       </div>
     </div>
@@ -254,7 +261,9 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
     </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Ürünlerinizi ve saydığınız başlangıç adetlerini ekleyin."}</p>}
     <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
-    {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
+    {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>{setStockDialog(null);setReceiptPack(null);}} save={save} pack={receiptPack}/>}
+    {choosing&&purchaseClient&&<ChooseStockProduct purchases={purchaseClient} products={products} close={()=>setChoosing(false)}
+      onChoose={(product,pack)=>{setChoosing(false);setReceiptPack(pack);setStockDialog({product,kind:"receipt"});}}/>}
     {stockDialog?.kind==="revalue"&&<RevalueDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
     {stockDialog?.kind==="movements"&&<MovementsDialog product={stockDialog.product} close={()=>setStockDialog(null)}/>}
     {stockDialog?.kind==="resolve"&&<ResolveDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
@@ -279,4 +288,19 @@ export default function DirectSales({panel,connections,now,signedIn,signInUrl,sa
     <p className="direct-help direct-inventory-link"><Boxes size={16} aria-hidden="true"/>
       <button className="text-btn" type="button" onClick={openInventory}>{"Fiziki envanteri Ürünler ve stok'ta yönetin"}</button></p>
   </div>;
+}
+
+/** #119: Fiziki envanter → Stok ekle. Ürün ara (tam SKU/barkod önce) veya kategoriden seç; seçilen kartla stok girişi. */
+function ChooseStockProduct({purchases,products,close,onChoose}:{purchases:PurchaseClient;products:DirectProduct[];close:()=>void;
+  onChoose:(product:DirectProduct,pack:{unit:string;content:number;path:string}|null)=>void}) {
+  const [picked,setPicked]=useState<Picked|null>(null);
+  const card=picked?products.find(p=>p.id===picked.id):undefined;
+  return <Dialog title="Stok ekle: ürün seç" onClose={close} className="picker-dialog">
+    <ProductPicker purchases={purchases} label="Stok eklenecek ürünü ara" onPick={setPicked}/>
+    {picked&&<div className="picked" role="status"><strong>{picked.name}</strong>
+      <span>{picked.sku}{picked.pack?" · "+picked.pack.packLabel:""}{picked.path?" · "+picked.path:""}</span>
+      {card?<span>Güncel stok {countText(card.quantity)} {picked.pack&&picked.pack.unit!=="ADT"?picked.pack.unit:"adet"}</span>:<span>Kart envanterde bulunamadı; sayfayı yenileyin.</span>}</div>}
+    <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
+      <button className="btn primary" type="button" disabled={!card} onClick={()=>card&&onChoose(card,picked!.pack?{unit:picked!.pack.unit,content:picked!.pack.content,path:picked!.path}:null)}>Devam</button></div>
+  </Dialog>;
 }
