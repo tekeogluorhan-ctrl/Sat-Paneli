@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import { ChevronDown, X } from "lucide-react";
 import type { PickItem, PickOf, PickProduct, PickReply, PickStep, Selection } from "@/lib/commerce/product-picker";
 import type { SearchItem } from "@/lib/commerce/purchase";
-import { usePanelClient, type PurchaseClient, type StructureClient } from "./panel-client";
+import { usePanelClient, type PurchaseClient } from "./panel-client";
 import { ProductSearch } from "./purchases";
 
 /** Seçilen ürün ve (sınıflandırılmışsa) birim ve paket içeriği. */
@@ -92,20 +92,25 @@ export const pathText = (of: PickOf) => !of ? "" : [of.labels.main, of.labels.gr
  * Ortak seçici. `onPick`: seçilen kart (ürün aramasından veya adımlarla tek karta inince). Ürün aramasıyla seçilen kart
  * sınıflandırılmışsa adımlar o kartın kategori, model, varyant, birim ve içeriğiyle dolar.
  */
-export function ProductPicker({purchases, label, onPick, onNew}: {purchases: PurchaseClient; label: string; onPick: (item: Picked) => void; onNew?: (text: string) => void}) {
+export function ProductPicker({purchases, label, onPick, onNew}: {purchases: PurchaseClient; label: string;
+  /** null: önceki seçim artık geçerli değil (üst seçim değişti veya yeni arama seçimi bekleniyor); çağıran onayı kapatır. */
+  onPick: (item: Picked | null) => void; onNew?: (text: string) => void}) {
   const structure = usePanelClient().structure;
   const [sel, setSel] = useState<Selection>({});
   const [labels, setLabels] = useState<Labels>({});
   // Model seçimindeki eksenler ve eşleşen kartlar; yalnız güncel seçime ait yanıt kullanılır.
   const [resolved, setResolved] = useState<{key: string; axes: {field: string; label: string}[]; found: PickProduct[]}>({key: "", axes: [], found: []});
   const current = keyOf(sel);
-  const axes = sel.model && resolved.key === current ? resolved.axes : [];
-  const found = sel.model && resolved.key === current ? resolved.found : [];
+  const fresh = !!sel.model && resolved.key === current;
+  const axes = useMemo(() => fresh ? resolved.axes : [], [fresh, resolved]);
+  const found = useMemo(() => fresh ? resolved.found : [], [fresh, resolved]);
   const [message, setMessage] = useState("");
   // Adımlar bölümü kullanıcı açtığında açık kalır; ürün aramasıyla sınıflandırılmış kart seçilince dolu hâliyle açılır.
   const [stepsOpen, setStepsOpen] = useState(false);
   const gen = useRef(0);
   const auto = useRef(true);
+  // Seçim nesli: her kategori seçimi ve her arama seçimi yeni nesil açar; eski neslin (geciken) yanıtı yok sayılır.
+  const pickGen = useRef(0);
   // Model seçiliyken eksenler ve eşleşen kartlar; eski seçimin yanıtı yok sayılır.
   useEffect(() => {
     const mine = ++gen.current;
@@ -132,6 +137,9 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   /** Adım seçimi: bu adımdan sonraki bütün seçimler temizlenir. */
   function choose(step: string, item: PickItem | null) {
     auto.current = true; setMessage("");
+    // Önceki kart geçersiz: onay yalnız son geçerli seçimle açılır; bekleyen arama seçimi bu seçimi geri alamaz.
+    pickGen.current++;
+    onPick(null);
     const rank = order(step);
     setLabels(l => Object.fromEntries(Object.entries({...l, [step]: item}).filter(([k, v]) => v && order(k) <= rank)) as Labels);
     setSel(s => {
@@ -150,8 +158,12 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
     structure.pick({kind: "options", step, field, selection: sel, q, offset}, signal).then(r => r.ok ? r.body : {error: r.body.error ?? "Seçenekler yüklenemedi."});
   /** Ürün aramasından seçim: kart sınıflandırılmışsa adımlar dolar. */
   async function fromSearch(item: SearchItem) {
+    const mine = ++pickGen.current;
+    onPick(null);
     let of: PickOf = null;
     try { const r = await structure!.pick({kind: "of", product: item.id}); if (r.ok) of = r.body.of ?? null; } catch { /* sınıflandırma okunamazsa yalnız ürün */ }
+    // Bu arada başka bir ürün veya kategori seçildiyse geciken yanıt yeni seçimi ezmez.
+    if (mine !== pickGen.current) return;
     gen.current++;
     auto.current = false;
     if (of) {
@@ -186,19 +198,4 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   </div>;
 }
 
-/** Kartın birim ve paket içeriği (sınıflandırılmışsa). Satın alma satırında kayıtlı taslaktan gelen kartlar için. */
-export function usePacks(ids: string[]) {
-  const structure = usePanelClient().structure;
-  const [packs, setPacks] = useState<Record<string, PickOf>>({});
-  const key = useMemo(() => [...new Set(ids)].sort().join(","), [ids]);
-  useEffect(() => {
-    if (!structure || !key) return;
-    let live = true;
-    for (const id of key.split(",")) if (!(id in packs)) structure.pick({kind: "of", product: id}).then(r => {
-      if (live && r.ok) setPacks(p => ({...p, [id]: r.body.of ?? null}));
-    }, () => undefined);
-    return () => { live = false; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [structure, key]);
-  return packs;
-}
+export { usePacks } from "./product-packs";

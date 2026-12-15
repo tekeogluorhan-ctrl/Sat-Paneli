@@ -63,7 +63,16 @@ export type PurchaseSummary = {
   updatedAt: number; postedAt: number | null;
 };
 export type Supplier = {id: string; name: string; taxNo: string | null};
-export type SearchItem = {id: string; name: string; sku: string; barcode: string; variant: string; units: number; exact: boolean};
+/**
+ * Arama sonucu. `units`: kartın defterdeki bakiyesi (kartın satış biriminde). `unit`/`content` (#119 inceleme): ürün yapısında
+ * sınıflandırılmışsa satış birimi ve paket içeriği (ADT, paketsizse 0); sınıflandırılmamış kartta null/0 (birim "adet").
+ */
+export type SearchItem = {id: string; name: string; sku: string; barcode: string; variant: string; units: number; exact: boolean; unit?: string | null; content?: number};
+/** "30 PAK · 5 ADT/PAK", "12 ADT", sınıflandırılmamış kartta "30 adet". */
+export function stockText(item: Pick<SearchItem, "units" | "unit" | "content">, count: (n: number) => string): string {
+  if (!item.unit) return count(item.units) + " adet";
+  return count(item.units) + " " + item.unit + (item.content ? " · " + item.content + " ADT/" + item.unit : "");
+}
 export type HistoryRow = {
   invoiceId: string; lineId: string; postedAt: number; invoiceDate: string | null; purchaseDate: string | null; deliveredDate: string | null;
   supplierName: string | null; platform: PurchasePlatform | null; source: PurchaseSource; invoiceNo: string; docName: string;

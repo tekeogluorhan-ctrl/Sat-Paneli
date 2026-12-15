@@ -88,3 +88,37 @@ test("paket içeriği ile alınan miktar ayrı; birim alış fiyatı 3.000 TL / 
   assert.equal(pickQuery.safeParse({kind: "options", step: "renk", selection: {}, q: "", offset: 0}).success, false);
   assert.equal(pickQuery.safeParse({kind: "options", step: "main", selection: {}, q: "kesi", offset: 0}).success, true);
 });
+
+test("inceleme: eksen önerisi yalnız önceki eksenlerle daralır; isteğe bağlı/koşullu boş eksen seçilebilir; arama birimi", async () => {
+  const {noValue, noValueLabel} = await import("../lib/commerce/product-picker");
+  const {stockText} = await import("../lib/commerce/purchase");
+  const f = fixture();
+  const sel: Selection = {main: f.node("04"), group: f.node("0401"), external: f.node("040101"), model: f.civataModel};
+  const axis = (s: Structure, field: string, selection: Selection) => pickOptions(s, {kind: "options", step: "axis", field, selection, q: "", offset: 0}).items!.map(i => i.label);
+  // M8/20 mm seçiliyken Diş ölçüsü yine M8 ve M10'u önerir (sonraki eksen öncekini daraltmaz).
+  assert.deepEqual(axis(f.s, f.thread, {...sel, values: {[f.thread]: f.m8, [f.length]: "20"}}), ["M10", "M8"]);
+  // Boy isteğe bağlı: M10 kartlarından biri Boy'suz.
+  const len = f.s.fields.find(x => x.id === f.length)!;
+  let s = apply(f.s, {action: "save-field", id: len.id, revision: len.revision, scopeId: len.scopeId, label: len.label, kind: "number", unit: "mm", required: false, showWhen: null});
+  const bare = id();
+  s = apply(s, {action: "add-sku", productId: bare, combo: {modelId: f.civataModel, values: {[f.thread]: f.m10}, unit: "PAK", content: 10}, sku: null, barcode: ""});
+  assert.deepEqual(axis(s, f.length, {...sel, values: {[f.thread]: f.m10}}), ["30 mm", noValueLabel]);
+  assert.deepEqual(resolve(s, {...sel, values: {[f.thread]: f.m10, [f.length]: noValue}, unit: "PAK", content: 10}).map(p => p.productId), [bare], "boş Boy kartı tekil");
+  assert.deepEqual(resolve(s, {...sel, values: {[f.thread]: f.m10, [f.length]: "30"}, unit: "PAK", content: 10}).map(p => p.productId), [f.c1]);
+  const of = selectionOf(s, bare)!;
+  assert.deepEqual([of.selection.values![f.length], of.labels["axis:" + f.length]], [noValue, noValueLabel], "ürün → seçimde boş eksen dolar");
+  assert.equal(resolve(s, of.selection).length, 1);
+  // Koşullu eksen (yalnız PAK'ta): ADT kartında değeri yok, seçilebilir.
+  const tip = id();
+  let m = apply(f.s, {action: "save-field", id: tip, revision: null, scopeId: f.node("010501"), label: "Paket tipi", kind: "text", unit: "", required: false, showWhen: {unit: ["PAK"]}});
+  const blister = id();
+  m = apply(m, {action: "add-sku", productId: blister, combo: {modelId: f.maketModel, values: {[f.width]: "18", [tip]: "Blister"}, unit: "PAK", content: 5}, sku: null, barcode: ""});
+  const maket: Selection = {main: f.node("01"), group: f.node("0105"), external: f.node("010501"), model: f.maketModel, values: {[f.width]: "18"}};
+  assert.deepEqual(axis(m, tip, maket), ["Blister", noValueLabel]);
+  assert.deepEqual(resolve(m, {...maket, values: {[f.width]: "18", [tip]: noValue}, unit: "PAK", content: 5}).map(p => p.productId), [f.five]);
+  assert.deepEqual(resolve(m, {...maket, values: {[f.width]: "18", [tip]: "Blister"}, unit: "PAK", content: 5}).map(p => p.productId), [blister]);
+  // Arama sonucu birimi.
+  assert.equal(stockText({units: 30, unit: "PAK", content: 5}, String), "30 PAK · 5 ADT/PAK");
+  assert.equal(stockText({units: 12, unit: "ADT", content: 0}, String), "12 ADT");
+  assert.equal(stockText({units: 30, unit: null, content: 0}, String), "30 adet");
+});

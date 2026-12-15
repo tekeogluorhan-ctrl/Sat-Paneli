@@ -32,6 +32,11 @@ export function createMemoryStructure(d: StructureDeps) {
   const ok = (body: StructureReply, status = 200): Reply<StructureReply> => ({ok: status < 300, status, body: structuredClone(body)});
   return {
     read: async () => ok({structure: view(current())}),
+    /** Kartın satış birimi ve paket içeriği (sınıflandırılmışsa); demo ürün aramasında gösterilir. */
+    packOf: (productId: string): {unit: string; content: number} | null => {
+      const k = state?.skus.find(x => x.productId === productId);
+      return k ? {unit: k.unit, content: k.content} : null;
+    },
     pick: async (query: PickQuery): Promise<Reply<PickReply>> => {
       const input = pickQuery.safeParse(JSON.parse(JSON.stringify(query)));
       if (!input.success) return {ok: false, status: 400, body: {error: "Seçim isteği geçersiz."}};

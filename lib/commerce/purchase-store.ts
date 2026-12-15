@@ -169,14 +169,16 @@ export async function searchProducts(owner: string, raw: string, offset = 0): Pr
   });
   const start = Math.max(0, Math.min(offset, 10_000));
   const prefix = likeText(q) + "%", barcodePrefix = likeText(text) + "%";
+  // #119: sınıflandırılmışsa satış birimi ve paket içeriği (aynı sahip); sınıflandırılmamış kart yine bulunur.
   const {results} = await statement(sql`SELECT p.id, p.name, p.sku, p.barcode, p.variant, COALESCE(b.units,0) AS units,
-      (${sku}=${q} OR (p.barcode<>'' AND p.barcode=${text})) AS exact
+      (${sku}=${q} OR (p.barcode<>'' AND p.barcode=${text})) AS exact, ps.unit AS unit, COALESCE(ps.content,0) AS content
     FROM direct_products AS p LEFT JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id
+      LEFT JOIN product_skus AS ps ON ps.owner=p.owner AND ps.product_id=p.id
     WHERE p.owner=${owner} AND ${sql.join(conditions, sql` AND `)}
     ORDER BY CASE WHEN ${sku}=${q} OR (p.barcode<>'' AND p.barcode=${text}) THEN 0
       WHEN ${sku} LIKE ${prefix} ESCAPE '\\' OR (p.barcode<>'' AND p.barcode LIKE ${barcodePrefix} ESCAPE '\\') THEN 1 ELSE 2 END,
       ${name}, p.variant, p.sku LIMIT ${searchPage + 1} OFFSET ${start}`).all<Omit<SearchItem, "exact"> & {exact: number}>();
-  return {items: results.slice(0, searchPage).map(r => ({...r, exact: !!r.exact})), next: results.length > searchPage ? start + searchPage : null};
+  return {items: results.slice(0, searchPage).map(r => ({...r, exact: !!r.exact, unit: r.unit ?? null, content: r.content ?? 0})), next: results.length > searchPage ? start + searchPage : null};
 }
 
 // ── Taslak ─────────────────────────────────────────────────────────────────────────────────────────────────────

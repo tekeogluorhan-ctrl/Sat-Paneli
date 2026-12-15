@@ -9,11 +9,17 @@
  */
 import { fold } from "./purchase";
 import {
-  axesOf, nodeOf, nodeUsable, optionsOf, packageText, standardName, StructureError, trNumber, unitOf, type PField, type PNode, type PSku,
+  axesOf, nodeOf, nodeUsable, packageText, standardName, StructureError, trNumber, unitOf, type PField, type PNode, type PSku,
   type Structure,
 } from "./product-structure";
 
 export const pickPage = 20;
+/**
+ * Boş eksen değeri (#119 inceleme): isteğe bağlı veya koşulu tutmayan eksende değeri olmayan kart bu değerle seçilir.
+ * Kanonik değerler boş olamadığından ("" hiçbir gerçek değerle karışmaz) seçimde "bu eksende değer yok" demektir.
+ */
+export const noValue = "";
+export const noValueLabel = "Boş (uygulanmaz)";
 export const pickSteps = ["main", "group", "external", "model", "axis", "unit", "content"] as const;
 export type PickStep = (typeof pickSteps)[number];
 /** Seçim: kimlikler; `values` alan kimliği → kanonik değer (seçenek kimliği, "18", metin). */
@@ -63,7 +69,7 @@ export function candidates(s: Structure, sel: Selection, use: {unit: boolean; co
   const axes = axesOf(s, model!.nodeId, false);
   for (const id of Object.keys(values)) if (!axes.some(f => f.id === id)) throw invalid("Varyant ekseni");
   return s.skus.filter(k => k.modelId === model!.id && s.cards.some(c => c.id === k.productId)
-    && Object.entries(values).every(([f, v]) => k.values[f] === v)
+    && Object.entries(values).every(([f, v]) => v === noValue ? k.values[f] === undefined : k.values[f] === v)
     && Object.entries(k.values).every(([f, v]) => { const field = axes.find(x => x.id === f); return !!field && (field.kind !== "option" || !!s.options.find(o => o.id === v && o.active)); })
     && (!use.unit || !sel.unit || k.unit === sel.unit)
     && (!use.content || sel.content === undefined || k.content === sel.content)
@@ -116,12 +122,21 @@ export function pickOptions(s: Structure, query: Extract<PickQuery, {kind: "opti
     const field = s.fields.find(f => f.id === query.field && f.active);
     const model = checkChain(s, sel, "axis").model!;
     if (!field || field.scopeId !== model.nodeId) throw invalid("Varyant ekseni");
-    // Bu eksenin kendi seçimi hariç diğer seçimlerle uyumlu kartlar.
-    const others = Object.fromEntries(Object.entries(sel.values ?? {}).filter(([f]) => f !== field.id));
-    const pool = candidates(s, {...sel, values: others}, {unit: false, content: false});
+    // Yalnız sıradaki önceki eksenlerin seçimleriyle daraltılır (#119 inceleme): sonraki eksen seçimi önceki eksenin
+    // seçeneklerini gizlemez; önceki eksen değişince ekran sonraki eksenleri temizler.
+    const order = axesOf(s, model.nodeId, false).map(f => f.id);
+    const before = new Set(order.slice(0, order.indexOf(field.id)));
+    const earlier = Object.fromEntries(Object.entries(sel.values ?? {}).filter(([f]) => before.has(f)));
+    const pool = candidates(s, {...sel, values: earlier}, {unit: false, content: false});
     const seen = new Map<string, PickItem>();
-    for (const k of pool) { const v = k.values[field.id]; if (v !== undefined && !seen.has(v)) seen.set(v, {value: v, label: valueLabel(s, field, v)}); }
+    let empty = false;
+    for (const k of pool) {
+      const v = k.values[field.id];
+      if (v === undefined) empty = true; else if (!seen.has(v)) seen.set(v, {value: v, label: valueLabel(s, field, v)});
+    }
     const items = [...seen.values()].sort((a, b) => field.kind === "number" ? Number(a.value) - Number(b.value) : a.label.localeCompare(b.label, "tr"));
+    // İsteğe bağlı veya koşullu eksende değeri olmayan kart da seçilebilir.
+    if (empty) items.push({value: noValue, label: noValueLabel, hint: "Bu eksende değeri olmayan kart"});
     return page(items, q, offset);
   }
   if (step === "unit") {
@@ -158,9 +173,17 @@ export function selectionOf(s: Structure, productId: string): PickOf {
   const ext = nodeOf(s, model?.nodeId), group = nodeOf(s, ext?.parentId), main = nodeOf(s, group?.parentId);
   if (!model || !ext || !group || !main) return null;
   const labels: Record<string, string> = {main: main.name, group: group.name, external: ext.name, model: model.name, unit: k.unit + " · " + (unitOf(s, k.unit)?.name ?? "")};
-  for (const f of axesOf(s, ext.id)) if (k.values[f.id] !== undefined) labels["axis:" + f.id] = valueLabel(s, f, k.values[f.id]);
+  // Seçicide görünen her eksen dolar: değeri olmayan eksen "Boş (uygulanmaz)" olarak seçilir.
+  let shown = new Set<string>();
+  try { shown = new Set(pickAxes(s, {main: main.id, group: group.id, external: ext.id, model: model.id}).map(a => a.field)); }
+  catch { /* pasif model veya kategori: yalnız kartın kendi değerleri */ }
+  const values: Record<string, string> = {};
+  for (const f of axesOf(s, ext.id)) {
+    if (k.values[f.id] !== undefined) { values[f.id] = k.values[f.id]; labels["axis:" + f.id] = valueLabel(s, f, k.values[f.id]); }
+    else if (shown.has(f.id)) { values[f.id] = noValue; labels["axis:" + f.id] = noValueLabel; }
+  }
   if (k.content) labels.content = k.content + " ADT";
-  return {selection: {main: main.id, group: group.id, external: ext.id, model: model.id, values: {...k.values}, unit: k.unit, content: k.content || undefined},
+  return {selection: {main: main.id, group: group.id, external: ext.id, model: model.id, values, unit: k.unit, content: k.content || undefined},
     labels, product: productOf(s, k)};
 }
 

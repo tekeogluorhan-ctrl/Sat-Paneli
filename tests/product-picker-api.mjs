@@ -116,6 +116,27 @@ try{
   assert.equal(stale.status,409,"bakiye revizyonu uyuşmazlığı");
   assert.deepEqual(await balance(owner,five),{units:30,value:"420000"});
 
+  // ── İnceleme: arama sonucu birim ve paket içeriği; isteğe bağlı eksen boş kartı seçilebilir; eksen sırası ──────────────
+  const hit=(await purchases(owner,"?search=0105-0001-18-PAK5")).result.items[0];
+  assert.deepEqual([hit.id,hit.units,hit.unit,hit.content],[five,30,"PAK",5],"30 PAK · 5 ADT/PAK");
+  const plain=uuid();
+  assert.equal((await direct(owner,{action:"add-product",id:plain,sku:"SINIFSIZ-1",name:"Sınıflandırılmamış kart",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
+  const plainHit=(await purchases(owner,"?search=SINIFSIZ-1")).result.items[0];
+  assert.deepEqual([plainHit.id,plainHit.unit,plainHit.content],[plain,null,0],"sınıflandırılmamış kart aranır");
+  assert.deepEqual((await purchases(other,"?search=0105-0001")).result.items,[],"başka hesap");
+  // İsteğe bağlı "Kaplama" ekseni: değeri olan ve olmayan iki 18 mm / 5'li kart.
+  const coat=uuid(), black=uuid();
+  assert.equal((await save(owner,{action:"save-field",id:coat,revision:null,scopeId:maket.id,label:"Kaplama",kind:"text",unit:"",required:false,showWhen:null})).status,200);
+  assert.equal((await save(owner,{action:"add-sku",productId:black,combo:{modelId:model,values:{[width.id]:"18",[coat]:"Siyah"},unit:"PAK",content:5},sku:null,barcode:""})).status,200);
+  assert.deepEqual(labels(await pick(owner,{kind:"options",step:"axis",field:coat,selection:{...sel,values:{[width.id]:"18"}},q:"",offset:0})),["Siyah","Boş (uygulanmaz)"]);
+  const both=await pick(owner,{kind:"resolve",selection:{...sel,values:{[width.id]:"18"},unit:"PAK",content:5}});
+  assert.equal(both.result.products.length,2,"Kaplama seçilmeden iki kart");
+  const empty=await pick(owner,{kind:"resolve",selection:{...sel,values:{[width.id]:"18",[coat]:""},unit:"PAK",content:5}});
+  assert.deepEqual(empty.result.products.map(p=>p.productId),[five],"boş Kaplama ile tek kart");
+  assert.deepEqual(labels(await pick(owner,{kind:"options",step:"axis",field:width.id,selection:{...sel,values:{[width.id]:"18",[coat]:"Siyah"}},q:"",offset:0})),["18 mm"],"önceki eksen sonraki seçimle daralmaz (tek değer zaten 18)");
+  const fiveOf=(await pick(owner,{kind:"of",product:five})).result.of;
+  assert.deepEqual([fiveOf.selection.values[coat],fiveOf.labels["axis:"+coat]],["","Boş (uygulanmaz)"]);
+
   // ── Kabul (Satın alma yolu): 10'lu PAK kartı, 10 PAK / 1.200 TL stok + 20 PAK / 3.000 TL fatura ─────────────────────
   assert.equal((await direct(owner,{action:"add-stock",id:ten,revision:await stockRev(owner,ten),requestId:uuid(),units:10,totalCost:"120000"})).status,200);
   const supplier=(await purchases(owner,"",{action:"save-supplier",id:uuid(),name:"Nalbur Tedarik A.Ş.",taxNo:null})).result.supplier;

@@ -12,6 +12,8 @@ import type { StockMovement } from "@/lib/commerce/stock-plan";
 import { stockReportEntries, type StockAllocation, type StockSummary } from "@/lib/commerce/stock-view";
 import type { ReportEntry } from "@/lib/commerce/management";
 import { Dialog } from "./panel-ui";
+import { usePanelClient } from "./panel-client";
+import { usePacks } from "./product-packs";
 
 /** "4.000,00", "4000,5", "4000" → kanonik kuruş metni; geçersiz veya negatifse null. BigInt ile; büyük değer güvenli. */
 export function parseKurus(input: string): string | null {
@@ -96,6 +98,14 @@ function useSubmit(close: () => void) {
 export function StockReceiptDialog({product, close, save, pack}: {product: DirectProduct; close: () => void; save: StockClient["save"];
   /** #119: kartın satış birimi ve paket içeriği (sınıflandırılmışsa); miktar bu birimde girilir. */
   pack?: {unit: string; content: number; path: string} | null}) {
+  // Kart satırından açılınca (pack verilmez) birim ve paket içeriği ürün yapısından okunur (#119 inceleme): PAK kartında miktar
+  // PAK cinsinden sorulur. Bilgi gelene kadar kayıt kapalıdır; ürün yapısı yoksa adet varsayılır.
+  const structure = usePanelClient().structure;
+  const loaded = usePacks(pack === undefined && structure ? [product.id] : []);
+  const known = pack !== undefined || !structure || product.id in loaded;
+  const of = loaded[product.id];
+  const info = pack !== undefined ? pack : of ? {unit: of.product.unit, content: of.product.content, path: [of.labels.main, of.labels.group, of.labels.external].join(" › ")} : null;
+  pack = info;
   const unitName = pack && pack.unit !== "ADT" ? pack.unit : null;
   const [units, setUnits] = useState("1"), [cost, setCost] = useState("");
   const [base, setBase] = useState<{revision: string; pool: Pool}>(() => ({revision: product.stock?.revision ?? "", pool: poolOfProduct(product)}));
@@ -136,7 +146,7 @@ export function StockReceiptDialog({product, close, save, pack}: {product: Direc
         {after && after.state !== "known" && <p className="dialog-help">Kalan stokta değeri bilinmeyen birim var; yeni ortalama türetilemez. Giriş defterde saklanır; değer mutabakatıyla tamamlayın.</p>}
         {changed && <p className="notice warning" role="status">Stok bu arada değişti. Güncel kalan adet ve değerle önizlemeyi kontrol edip yeniden kaydedin.</p>}
         <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
-          <button className="btn primary" type="submit">{saving ? "Kaydediliyor…" : changed ? "Güncel önizlemeyle kaydet" : "Kaydet"}</button></div>
+          <button className="btn primary" type="submit" disabled={!known}>{!known ? "Birim okunuyor…" : saving ? "Kaydediliyor…" : changed ? "Güncel önizlemeyle kaydet" : "Kaydet"}</button></div>
       </fieldset>
       {error && <p className="inline-error" role="alert">{error}</p>}
     </form>

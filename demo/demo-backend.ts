@@ -476,7 +476,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       .filter(o => orderRef({...o, channel: t.channel}) === t.order).map(o => ({channel: t.channel, id: o.id, shipments: o.shipments}))});
   // Satın alma (#114): bellek içi; aynı StockPlan ve kontrol kurallarıyla. Yeni kartlar onayda açılır.
   const purchaseMemory = createMemoryPurchases({now: clock, newId,
-    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", units: balance(p)})),
+    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", units: balance(p),
+      unit: structure.packOf(p.id)?.unit ?? null, content: structure.packOf(p.id)?.content ?? 0})),
     balances: () => new Map(ledger.balances),
     movements: () => ledger.movements,
     commit: (plan, cards, received) => {
@@ -509,7 +510,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
   const client: PanelClient = {
     fulfillment,
     purchases,
-    structure: {persistent: false, ...structure},
+    structure: {persistent: false, read: structure.read, save: structure.save, pick: structure.pick},
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),
       async act(command) {

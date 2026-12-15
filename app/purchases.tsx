@@ -9,7 +9,7 @@ import { CircleAlert, CircleCheck, FileText, Info, Plus, Search, Trash2, Upload 
 import { minorText } from "@/lib/commerce/inventory";
 import { countText, dateTime } from "@/lib/commerce/model";
 import {
-  flagNames, lineTotal, omit, platformNames, purchasePlatforms, sourceNames, unitCost,
+  flagNames, lineTotal, omit, platformNames, purchasePlatforms, sourceNames, stockText, unitCost,
   type HeaderFlag, type HistoryRow, type LineFlag, type NewProduct, type Purchase, type PurchaseCheck, type PurchaseDraftInput,
   diffFieldNames, type PurchaseLineInput, type PurchasePlatform, type ReadDiff, type ReadLine, type PurchaseSource, type PurchaseSummary, type ReadReply, type SearchItem, type Supplier,
 } from "@/lib/commerce/purchase";
@@ -120,7 +120,7 @@ export function ProductSearch({client, initial, label, onPick, onNew}: {client: 
           onMouseDown={e => e.preventDefault()} onClick={() => onPick(item)}>
           <strong>{item.name}</strong>
           <span>{item.sku}{item.variant ? " · " + item.variant : ""}{item.barcode ? " · " + item.barcode : ""}</span>
-          <small>{item.exact ? "Tam eşleşme · " : ""}{countText(item.units)} adet</small>
+          <small>{item.exact ? "Tam eşleşme · " : ""}{stockText(item, countText)}</small>
         </li>)}</ul>}
       {next !== null && <button className="text-btn" type="button" onClick={() => void run(q, next)}>Daha fazla sonuç</button>}
     </div>}
@@ -456,7 +456,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           </div> : creating === l.id ? <NewProductForm initial={{name: l.docName, barcode: /^\d{8,14}$/.test(l.docCode) ? l.docCode : ""}}
             onCancel={() => setCreating(null)} onSave={n => { changeLine(l.id, x => ({...x, match: {new: n}, product: {...n}, review: x.review.filter(f => f !== "match")})); setCreating(null); setSearching(null); }}/>
             : !locked && <ProductPicker purchases={client} label={"Satır " + (index + 1) + " için ürün ara"}
-              onPick={item => { changeLine(l.id, x => ({...x, match: {product: item.id}, product: item, review: x.review.filter(f => f !== "match")})); setSearching(null); }}
+              onPick={item => { if (!item) return; changeLine(l.id, x => ({...x, match: {product: item.id}, product: item, review: x.review.filter(f => f !== "match")})); setSearching(null); }}
               onNew={() => setCreating(l.id)}/>}
           {!l.product && !!l.candidates?.length && searching !== l.id && <p className="field-help">Benzer ürünler: {l.candidates.map(c => c.name + " · " + c.sku + (c.variant ? " (" + c.variant + ")" : "")).join("; ")}</p>}
         </div>
