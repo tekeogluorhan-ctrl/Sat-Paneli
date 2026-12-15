@@ -1239,3 +1239,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Seçilen sınıflandırılmış kartta kategori, model, varyant, birim ve içerik dolar. Paketli kartta alınan miktar birimde, paket içeriği ayrı; birim alış TL/PAK. Stok yazımı mevcut defter yollarından (önizleme revizyonu, çift onay, bağlı giriş).
 - Kabul: 10 PAK / 1.200 TL + 20 PAK / 3.000 TL → 30 PAK, 4.200 TL, 140 TL/PAK; alış 150 TL/PAK (yerel D1: Stok ekle ve Satın alma; ekran: 1280 klavye, 360 dokunma).
 - Şema değişikliği yok.
+
+## 2026-12-15 · #119 inceleme turu (PR #122, yorum 7733634992)
+
+- Seçim nesli: üst seçim değişince veya yeni arama seçimi beklerken önceki kartla devam kapalı; geciken ürün → seçim yanıtı yeni seçimi ezmiyor (eski kart → üst seçimi temizle, gecikmiş A → hızlı B, bekleyen arama → kategori seçimi ekranda doğrulandı).
+- Varyant önerisi yalnız önceki eksenlere göre; isteğe bağlı/koşullu boş eksen "Boş (uygulanmaz)" ile seçilebilir ve kart tekil kalıyor.
+- Arama sonucunda satış birimi ve paket içeriği ("30 PAK · 5 ADT/PAK"); kart satırından açılan Stok ekle de PAK cinsinden ve paket içeriğiyle (önceden null geçtiği için adet soruyordu).
+- Yazınca klavye vurgusu sıfırlanıyor (eski vurgu yeni listede yanlış kaydı seçebiliyordu; ekran testi bunu buldu).
+- #119 kabul kontrolleri yeniden çalıştırıldı: 30 PAK / 4.200 TL / 140 TL/PAK, alış 150 TL/PAK, tekrar güvenliği ve bağlı fatura.
