@@ -978,6 +978,163 @@ try {
       log(unexpected119.length === 0 && errs.length - unexpected119.length >= 1, tag + "#119 konsol ve sayfa hatası yok (beklenen 503 dışında) " + JSON.stringify(unexpected119.slice(0, 3)));
       await ctx.close();
     }
+    // #123 SKU kaydından sonra fiziki envanter aynı oturumda yenilenir: Ürün Yapısı'nda arayüzden yeni 5'li PAK kartı → sayfa
+    // yenilenmeden envanter satırı ve Stok ekle (30 PAK / 4.200 TL / 140 TL/PAK, son alış 150 TL/PAK). Önizleme iptali ve başarısız
+    // uygulama envanteri okumaz; gecikmede durum görünür; 503'te yeniden okuma yalnız listeyi yeniler (ikinci kart/hareket yok).
+    {
+      const touch = width === 360;
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: touch,
+        extraHTTPHeaders: {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage();
+      const errs = [];
+      pg.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
+      pg.on("pageerror", e => errs.push(String(e)));
+      const directReads = [];
+      pg.on("request", r => { const u = new URL(r.url()); if (r.method() === "GET" && u.pathname === "/api/direct-sales" && !u.search) directReads.push(u.href); });
+      const W = touch ? ["45", "46", "47", "48"] : ["40", "41", "42", "43"];
+      const skuOf = w => "0105-0001-" + w + "-PAK5";
+      const cards = async w => (await db.prepare("SELECT COUNT(*) AS n FROM direct_products WHERE owner='qa-owner' AND sku=?").bind(skuOf(w)).first()).n;
+      const cardId = async w => (await db.prepare("SELECT id FROM direct_products WHERE owner='qa-owner' AND sku=?").bind(skuOf(w)).first())?.id;
+      // Stok girişleri (açılış hareketi hariç; stoksuz kartın 0 adetlik açılışı ensureBalances ile yazılır).
+      const moves = async id => (await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner='qa-owner' AND product_id=? AND kind='receipt'").bind(id).first()).n;
+      const wait = ms => new Promise(r => setTimeout(r, ms));
+      const tap = async loc => { if (touch) await loc.tap(); else await loc.click(); };
+      await pg.goto(url.href + "#urunler/urun-yapisi");
+      const sp = pg.locator(".structure-panel");
+      const confirm = sp.locator(".structure-confirm");
+      await sp.getByRole("textbox", {name: "Kategori ara"}).fill("maket");
+      await tap(sp.locator(".structure-tree").getByRole("button", {name: /010501/}));
+      const form = sp.getByRole("form", {name: /Metal Gövdeli Maket Bıçağı için SKU kombinasyonu/});
+      const previewSku = async w => {
+        await form.getByLabel(/Bıçak genişliği \/ Boy \(mm\)/).fill(w);
+        await form.getByLabel("Satış birimi").selectOption("PAK");
+        await form.getByLabel("Birim içeriği (adet)").fill("5");
+        await tap(form.getByRole("button", {name: "Önizle"}));
+        await confirm.waitFor();
+      };
+      const toTab = async name => { await tap(pg.locator(".product-tab", {hasText: name})); };
+      // Önizleme iptali: envanter okunmaz, kart açılmaz.
+      let reads = directReads.length;
+      await previewSku(W[0]);
+      await tap(confirm.getByRole("button", {name: "Vazgeç"}));
+      await wait(500);
+      const cancelOk = directReads.length === reads && await cards(W[0]) === 0;
+      // Başarısız uygulama (503): envanter okunmaz, kart açılmaz.
+      await pg.route(u => u.pathname === "/api/product-structure", async route => {
+        const body = route.request().postData() ?? "";
+        if (route.request().method() === "POST" && body.includes('"preview":false')) await route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "Geçici hata"})});
+        else await route.continue();
+      });
+      await previewSku(W[0]);
+      reads = directReads.length;
+      await tap(confirm.getByRole("button", {name: "Uygula"}));
+      await sp.getByRole("alert").filter({hasText: "Geçici hata"}).waitFor();
+      await wait(500);
+      log(cancelOk && directReads.length === reads && await cards(W[0]) === 0 && await sp.locator(".structure-sync").count() === 0,
+        tag + "#123 önizleme iptali ve başarısız uygulama envanteri okumadı, kart açılmadı");
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      // Başarılı uygulama → envanter aynı oturumda güncellenir.
+      await previewSku(W[0]);
+      reads = directReads.length;
+      await tap(confirm.getByRole("button", {name: "Uygula"}));
+      await sp.locator(".structure-sync").filter({hasText: "Fiziki envanter güncellendi"}).waitFor();
+      const okReads = directReads.length - reads;
+      await toTab("Envanter");
+      await pg.getByPlaceholder("Fiziki envanterde ara").fill(skuOf(W[0]));
+      const row = pg.locator(".direct-stock-list li").filter({hasText: skuOf(W[0])});
+      await row.waitFor();
+      log(okReads === 1 && await row.count() === 1 && await cards(W[0]) === 1, tag + "#123 yeni 5'li PAK kart sayfa yenilenmeden envanter satırında (" + skuOf(W[0]) + ")");
+      const stockAdd = async (w, qty, cost, check) => {
+        await tap(pg.getByRole("button", {name: "Stok ekle", exact: true}));
+        const d = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+        const s = d.getByRole("combobox", {name: "Stok eklenecek ürünü ara"});
+        await s.fill(skuOf(w));
+        const li = d.locator(".search-results li").filter({hasText: skuOf(w)}).first();
+        await li.waitFor();
+        await tap(li);
+        await d.locator(".picked").filter({hasText: skuOf(w)}).waitFor();
+        const devam = d.getByRole("button", {name: "Devam"});
+        if (!await devam.isEnabled()) return {devam: false};
+        await tap(devam);
+        const r = pg.getByRole("dialog", {name: "Stok ekle"});
+        const q = r.getByRole("spinbutton", {name: "Gelen miktar (PAK)"});
+        await q.waitFor();
+        const text = squash(await r.innerText());
+        await q.fill(qty);
+        await r.getByRole("textbox", {name: /toplam alış maliyeti/}).fill(cost);
+        const rows = (await r.locator(".stock-preview tbody tr").allInnerTexts()).map(squash);
+        if (check) { await tap(r.getByRole("button", {name: "Vazgeç"})); return {devam: true, text, rows}; }
+        await tap(r.getByRole("button", {name: "Kaydet"}));
+        await r.waitFor({state: "detached"});
+        return {devam: true, text, rows};
+      };
+      const first = await stockAdd(W[0], "10", "1.200,00");
+      const second = await stockAdd(W[0], "20", "3.000,00");
+      const id0 = await cardId(W[0]);
+      const bal = await db.prepare("SELECT units, value_minor AS value FROM stock_balances WHERE owner='qa-owner' AND product_id=?").bind(id0).first();
+      log(first.devam && /Paket içeriği 5 ADT/.test(first.text) && /alış fiyatı TL\/PAK\) 20 ₺3\.000,00 ₺150,00/.test(second.rows[1]) && /30 ₺4\.200,00 ₺140,00/.test(second.rows[2])
+        && bal.units === 30 && bal.value === "420000" && await cards(W[0]) === 1 && await moves(id0) === 2,
+        tag + "#123 aynı oturumda Stok ekle: Devam açık, PAK ve 5 ADT ayrı; 30 PAK / 4.200 / 140, son alış 150; tek kart, iki hareket " + JSON.stringify(second.rows));
+      // Gecikme: ilk envanter okuması 1500 ms; durum görünür, sonra kart seçilebilir.
+      await toTab("Ürün Yapısı Bakımı");
+      await sp.getByRole("textbox", {name: "Kategori ara"}).fill("maket");
+      await tap(sp.locator(".structure-tree").getByRole("button", {name: /010501/}));
+      await pg.route(u => u.pathname === "/api/direct-sales" && !u.search, async route => { await wait(1500); await route.continue().catch(() => undefined); });
+      await previewSku(W[1]);
+      await tap(confirm.getByRole("button", {name: "Uygula"}));
+      await sp.locator(".structure-sync").filter({hasText: "güncelleniyor"}).waitFor();
+      await sp.locator(".structure-sync").filter({hasText: "güncellendi"}).waitFor();
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      // 503 → Ürün Yapısı'nda "Envanteri yeniden oku" yalnız listeyi yeniler.
+      await pg.route(u => u.pathname === "/api/direct-sales" && !u.search, route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "Geçici hata"})}));
+      await previewSku(W[2]);
+      await tap(confirm.getByRole("button", {name: "Uygula"}));
+      const syncAlert = sp.locator(".structure-sync").filter({hasText: "fiziki envanter yenilenemedi"});
+      await syncAlert.waitFor();
+      const structurePosts = [];
+      pg.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/product-structure") structurePosts.push(1); });
+      await tap(syncAlert.getByRole("button", {name: "Envanteri yeniden oku"}));
+      await wait(500);
+      const stillError = await sp.locator(".structure-sync").filter({hasText: "yenilenemedi"}).count();
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      await tap(sp.locator(".structure-sync").getByRole("button", {name: "Envanteri yeniden oku"}));
+      await sp.locator(".structure-sync").filter({hasText: "güncellendi"}).waitFor();
+      log(stillError === 1 && structurePosts.length === 0 && await cards(W[2]) === 1, tag + "#123 503: kayıt korunur, Envanteri yeniden oku yalnız listeyi yeniledi (kart tek, ürün yapısı yazılmadı)");
+      // 503 → Stok ekle seçicisinde kart listede yok; "Envanteri yeniden oku" sonrası Devam açılır.
+      await pg.route(u => u.pathname === "/api/direct-sales" && !u.search, route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "Geçici hata"})}));
+      await previewSku(W[3]);
+      await tap(confirm.getByRole("button", {name: "Uygula"}));
+      await sp.locator(".structure-sync").filter({hasText: "yenilenemedi"}).waitFor();
+      await toTab("Envanter");
+      await tap(pg.getByRole("button", {name: "Stok ekle", exact: true}));
+      const d3 = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+      await d3.getByRole("combobox", {name: "Stok eklenecek ürünü ara"}).fill(skuOf(W[3]));
+      const li3 = d3.locator(".search-results li").filter({hasText: skuOf(W[3])}).first();
+      await li3.waitFor();
+      await tap(li3);
+      await d3.locator(".picked").filter({hasText: "henüz yok"}).waitFor();
+      const devam3 = d3.getByRole("button", {name: "Devam"});
+      const closedBefore = await devam3.isDisabled();
+      await tap(d3.getByRole("button", {name: "Envanteri yeniden oku"}));
+      await d3.getByRole("alert").filter({hasText: "Envanter okunamadı"}).waitFor();
+      const closedOnError = await devam3.isDisabled();
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      await tap(d3.getByRole("button", {name: "Envanteri yeniden oku"}));
+      await d3.locator(".picked").filter({hasText: "Güncel stok"}).waitFor();
+      const id3 = await cardId(W[3]);
+      log(closedBefore && closedOnError && await devam3.isEnabled() && await cards(W[3]) === 1 && await moves(id3) === 0,
+        tag + "#123 Stok ekle: kart listede yokken Devam kapalı; yeniden okuma sonrası açık; kart tek, hareket yok");
+      // Gecikmede açılan W[1] kartı da seçilebilir.
+      await tap(d3.getByRole("button", {name: "Vazgeç"}));
+      const delayed = await stockAdd(W[1], "1", "100,00", true);
+      log(delayed.devam && await cards(W[1]) === 1, tag + "#123 gecikmeli okumadan sonra kart Stok ekle'de seçilebilir");
+      const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      log(overflow <= 0, tag + "#123 yatay taşma yok (" + overflow + ")");
+      const unexpected = errs.filter(e => !/status of 503/.test(e));
+      log(unexpected.length === 0, tag + "#123 konsol ve sayfa hatası yok (beklenen 503 dışında) " + JSON.stringify(unexpected.slice(0, 3)));
+      await ctx.close();
+    }
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));

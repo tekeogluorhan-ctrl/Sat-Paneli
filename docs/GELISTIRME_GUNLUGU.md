@@ -1261,3 +1261,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Vazgeç bekleyen ürün seçimini geçersiz kılıyor: seçici kaldırılınca seçim nesli ilerliyor; satın alma satırı yalnız açık değiştirme oturumundan gelen seçimi kabul ediyor. B'nin yanıtı geciktirilip Vazgeç'e basıldığında satır ve yeniden kontrol A için kalıyor.
 - Değiştirilmekte olan satır silinince seçim oturumu (ve yeni ürün formu) kapanıyor; iki satırlı taslakta kalan satır için Kontrol et yeniden açılıyor.
 - Deney: eski kodla iki ekran regresyonu da kırılıyor (geciken B satırı değiştiriyor; Kontrol et kilitli kalıyor). #119 maliyet ve tek hareket kontrolleri yeniden çalıştırıldı.
+
+## 2026-12-15 · #123 Ürün Yapısı'ndan sonra fiziki envanteri yenile (PR #124)
+
+- Ürün Yapısı'nda kart veya SKU sayısını değiştiren başarılı uygulama (ve gerçekten uygulanan Excel sınıflandırması) aynı oturumdaki fiziki envanteri yalnız okuyarak yeniliyor. Yeni 5'li PAK kart sayfa yenilenmeden Envanter satırında ve Stok ekle aramasında görünüyor ve seçilebiliyor.
+- Durum gösteriliyor: "Fiziki envanter güncelleniyor…" / "güncellendi" / hata ("Envanteri yeniden oku"). Yeniden okuma yalnız listeyi okuyor; ürün yapısına yazma, ikinci kart veya stok hareketi yok. Seçici, envanterde henüz olmayan kartta Devam'ı kapalı tutup aynı düğmeyi gösteriyor.
+- Önizleme iptali ve başarısız uygulama envanteri okumuyor.
+- Demo: Ürün Yapısı'nın açtığı karta stok bakiyesi açılmıyordu (üretimde `ensureBalances` açıyor), bu yüzden aynı oturumdaki Stok ekle 400 veriyordu; düzeltildi.
+- Ekran testleri: panel 1280/360 (gecikme 1,5 sn, 503 + yeniden oku, önizleme iptali, başarısız uygulama), demo 1280/360. 10 PAK / 1.200 TL + 20 PAK / 3.000 TL → 30 PAK, 4.200 TL, 140 TL/PAK; son alış 150 TL/PAK. Eski kodla panel regresyonu "Fiziki envanter güncellendi" bekleyişinde kırılıyor.
+- Şema değişikliği yok.

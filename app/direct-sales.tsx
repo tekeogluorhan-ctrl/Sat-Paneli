@@ -193,11 +193,13 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
   </Dialog>;
 }
 
-export function PhysicalInventory({products,connections,save,saveSupply,importStock}:{products:DirectProduct[];connections:Connected[];save:Save;
+export function PhysicalInventory({products,connections,save,saveSupply,importStock,refresh}:{products:DirectProduct[];connections:Connected[];save:Save;
   /** Tedarik bilgisi (#86): tedarik fiyatı ve süresi tek pencereden. */
   saveSupply:SaveSupply;
   /** Excel'den stok yükleme (#100): onaylanan planın bir parçasını yazar. */
-  importStock:ImportStock}) {
+  importStock:ImportStock;
+  /** #123: fiziki envanteri yeniden okur (kart yazmaz); seçilen kart listede yoksa Stok ekle'den çağrılır. */
+  refresh?:()=>Promise<boolean>}) {
   const [importing,setImporting]=useState(false);
   const links=useStockLinks();
   const [editing,setEditing]=useState<{product?:DirectProduct;counting:boolean}|null>(null);
@@ -262,7 +264,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
     <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
     {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>{setStockDialog(null);setReceiptPack(null);}} save={save} pack={receiptPack ?? undefined}/>}
-    {choosing&&purchaseClient&&<ChooseStockProduct purchases={purchaseClient} products={products} close={()=>setChoosing(false)}
+    {choosing&&purchaseClient&&<ChooseStockProduct purchases={purchaseClient} products={products} refresh={refresh} close={()=>setChoosing(false)}
       onChoose={(product,pack)=>{setChoosing(false);setReceiptPack(pack);setStockDialog({product,kind:"receipt"});}}/>}
     {stockDialog?.kind==="revalue"&&<RevalueDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
     {stockDialog?.kind==="movements"&&<MovementsDialog product={stockDialog.product} close={()=>setStockDialog(null)}/>}
@@ -291,15 +293,22 @@ export default function DirectSales({panel,connections,now,signedIn,signInUrl,sa
 }
 
 /** #119: Fiziki envanter → Stok ekle. Ürün ara (tam SKU/barkod önce) veya kategoriden seç; seçilen kartla stok girişi. */
-function ChooseStockProduct({purchases,products,close,onChoose}:{purchases:PurchaseClient;products:DirectProduct[];close:()=>void;
+function ChooseStockProduct({purchases,products,refresh,close,onChoose}:{purchases:PurchaseClient;products:DirectProduct[];refresh?:()=>Promise<boolean>;close:()=>void;
   onChoose:(product:DirectProduct,pack:{unit:string;content:number;path:string}|null)=>void}) {
   const [picked,setPicked]=useState<Picked|null>(null);
   const card=picked?products.find(p=>p.id===picked.id):undefined;
+  // #123: seçilen kart listede yoksa (ör. Ürün Yapısı'nda yeni açıldı, envanter okuması başarısız oldu) yalnız liste yeniden okunur.
+  const [reading,setReading]=useState<"idle"|"loading"|"error">("idle");
+  const reread=async()=>{if(!refresh)return;setReading("loading");setReading(await refresh().catch(()=>false)?"idle":"error");};
   return <Dialog title="Stok ekle: ürün seç" onClose={close} className="picker-dialog">
     <ProductPicker purchases={purchases} label="Stok eklenecek ürünü ara" onPick={setPicked}/>
     {picked&&<div className="picked" role="status"><strong>{picked.name}</strong>
       <span>{picked.sku}{picked.pack?" · "+picked.pack.packLabel:""}{picked.path?" · "+picked.path:""}</span>
-      {card?<span>Güncel stok {countText(card.quantity)} {picked.pack&&picked.pack.unit!=="ADT"?picked.pack.unit:"adet"}</span>:<span>Kart envanterde bulunamadı; sayfayı yenileyin.</span>}</div>}
+      {card?<span>Güncel stok {countText(card.quantity)} {picked.pack&&picked.pack.unit!=="ADT"?picked.pack.unit:"adet"}</span>
+        :<><span>Kart fiziki envanter listesinde henüz yok; stok girişi kart doğrulanınca açılır.</span>
+          {refresh&&<button className="text-btn" type="button" disabled={reading==="loading"} onClick={()=>void reread()}>
+            {reading==="loading"?"Envanter okunuyor…":"Envanteri yeniden oku"}</button>}
+          {reading==="error"&&<span className="inline-error" role="alert">Envanter okunamadı; yeniden deneyin.</span>}</>}</div>}
     <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
       <button className="btn primary" type="button" disabled={!card} onClick={()=>card&&onChoose(card,picked!.pack?{unit:picked!.pack.unit,content:picked!.pack.content,path:picked!.path}:null)}>Devam</button></div>
   </Dialog>;

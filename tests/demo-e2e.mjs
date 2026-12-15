@@ -2021,6 +2021,47 @@ async function run(label, options) {
   log(await overflow() <= 0, tag + "#119 taşma yok " + await overflow());
   log(errors.length === 0, tag + "#119 hata yok " + JSON.stringify(errors.slice(0, 3)));
 
+  // #123 Ürün Yapısı'nda arayüzden açılan 5'li PAK kart aynı oturumda envanterde ve Stok ekle'de: 10 PAK / 1.200 + 20 PAK / 3.000
+  // → 30 PAK / 4.200 / 140, son alış 150. Sayfa yenilenmez; ağ isteği yok.
+  await page.goto(origin + "/#urunler/urun-yapisi");
+  const sp123 = page.locator(".structure-panel");
+  await sp123.getByRole("textbox", {name: "Kategori ara"}).fill("maket");
+  await sp123.locator(".structure-tree").getByRole("button", {name: /010501/}).click();
+  const f123 = sp123.getByRole("form", {name: /Metal Gövdeli Maket Bıçağı için SKU kombinasyonu/});
+  await f123.getByLabel(/Bıçak genişliği \/ Boy \(mm\)/).fill("18");
+  await f123.getByLabel("Satış birimi").selectOption("PAK");
+  await f123.getByLabel("Birim içeriği (adet)").fill("5");
+  await f123.getByRole("button", {name: "Önizle"}).click();
+  await sp123.locator(".structure-confirm").getByRole("button", {name: "Uygula"}).click();
+  await sp123.locator(".structure-sync").filter({hasText: "Fiziki envanter güncellendi"}).waitFor();
+  await page.locator(".product-tab", {hasText: "Envanter"}).click();
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("0105-0001-18-PAK5");
+  const row123 = page.locator(".direct-stock-list li").filter({hasText: "0105-0001-18-PAK5"});
+  await row123.waitFor();
+  log(await row123.count() === 1, tag + "#123 demo: yeni 5'li PAK kart sayfa yenilenmeden envanterde");
+  const add123 = async (qty, cost) => {
+    await page.getByRole("button", {name: "Stok ekle", exact: true}).click();
+    const d = page.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+    await d.getByRole("combobox", {name: "Stok eklenecek ürünü ara"}).fill("0105-0001-18-PAK5");
+    await d.locator(".search-results li").filter({hasText: "0105-0001-18-PAK5"}).first().click();
+    await d.locator(".picked").filter({hasText: "Güncel stok"}).waitFor();
+    await d.getByRole("button", {name: "Devam"}).click();
+    const r = page.getByRole("dialog", {name: "Stok ekle"});
+    await r.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).fill(qty);
+    await r.getByRole("textbox", {name: /toplam alış maliyeti/}).fill(cost);
+    const rows = (await r.locator(".stock-preview tbody tr").allInnerTexts()).map(squash);
+    const text = squash(await r.textContent());
+    await r.getByRole("button", {name: "Kaydet"}).click();
+    await r.waitFor({state: "detached"});
+    return {rows, text};
+  };
+  const a123 = await add123("10", "1.200,00");
+  const b123 = await add123("20", "3.000,00");
+  log(/Paket içeriği 5 ADT/.test(a123.text) && /alış fiyatı TL\/PAK\) 20 ₺3\.000,00 ₺150,00/.test(b123.rows[1]) && /30 ₺4\.200,00 ₺140,00/.test(b123.rows[2]),
+    tag + "#123 demo: aynı oturumda Stok ekle 30 PAK / 4.200 / 140, son alış 150 " + JSON.stringify(b123.rows));
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("");
+  log(await overflow() <= 0 && errors.length === 0, tag + "#123 demo: taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });

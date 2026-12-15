@@ -236,6 +236,20 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     const stamp=++directClock.current;
     return reloadPanelStock(client,{direct:panel=>applyDirect(panel,stamp),stores:channels=>{setConnected(channels);setInitialProblem("");}});
   },[client,applyDirect]);
+  /**
+   * Yalnız fiziki envanteri yeniden okur (#123): Ürün Yapısı'nda açılan veya adı değişen kart aynı oturumda envanterde ve
+   * Stok ekle seçicisinde görünür. Okuma; yeniden deneme kart veya hareket yazmaz. Aynı damga kuralıyla eski yanıt yeni
+   * kaydı geri almaz (daha yeni bir okuma/yazma uygulandıysa güncel veri zaten görünür, başarı sayılır).
+   */
+  const refreshDirect=useCallback(async():Promise<boolean>=>{
+    const stamp=++directClock.current;
+    try{
+      const r=await client.direct.read();
+      if(!r.ok||!r.body.panel)return false;
+      applyDirect(r.body.panel,stamp);
+      return true;
+    }catch{return false;}
+  },[client,applyDirect]);
   /** Mevcut sözleşme: mağaza listesi alınabildiyse true döner (fiziki stok okuması başarısızsa eski stok korunur). */
   const reloadStock=useCallback(async():Promise<boolean>=>(await readStock()).stores,[readStock]);
   /** İptal ekranı (#106 inceleme 4898262569): "Eşitlendi" için fiziki stok ve mağaza verisi birlikte okunup uygulanmış olmalı. */
@@ -372,10 +386,10 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       :<section className="panel record-panel purchase-panel"><p className="empty">Satın alma kaydetmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}
     {page==="urunler"&&signedIn&&!directProblem&&<ProductTabs tab={productTab}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply} importStock={importStock}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply} importStock={importStock} refresh={refreshDirect}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="stok-plani"&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onSupply={saveSupply}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&productTab==="urun-yapisi"&&<ProductStructure/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="urun-yapisi"&&<ProductStructure onCardsChanged={refreshDirect}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="satis-fiyatlari"&&<SalePrices cards={direct.products} listings={stocked.flatMap(c=>c.products)} market={client.market} save={savePrice}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
     {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
