@@ -505,6 +505,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       if (s.physical.some(p => p.id === card.id || p.sku === card.sku)) throw new DemoError(409, "SKU kodu veya kart başka bir kayıtta kullanılıyor.");
       s.physical.push({id: card.id, sku: card.sku, name: card.name, barcode: card.barcode, variant: card.variant, price: 0, unitCost: null, received: 0,
         countedAt: clock(), revision: card.revision});
+      // #123: üretimdeki ensureBalances gibi yeni karta boş stok bakiyesi; aynı oturumdaki Stok ekle bu revizyonla kaydeder.
+      ledger.balances.set(card.id, newBalance(card.id, clock(), newId()));
     },
     renameCard: (id, name, variant) => { const p = s.physical.find(x => x.id === id); if (p) Object.assign(p, {name, variant, revision: newId()}); }});
   const client: PanelClient = {
