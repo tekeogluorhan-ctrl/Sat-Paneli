@@ -1,4 +1,5 @@
-import { salesNames, recordKey, stockGroups, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
+import { countText, salesNames, recordKey, stockGroups, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
+import { stockUnit } from "./direct-sale";
 
 // Birleşik envanter süzgeçleri mağaza ilan adedine bakar (#84): fiziki stok durumlarıyla ("Tükendi", Stok yeterliliği)
 // karışmasın diye adlarında "ilan" geçer. Hücre etiketleri mağaza sütununda kaldığı için kısa adlarını korur.
@@ -113,6 +114,39 @@ export function inventoryTotals(rows: InventoryRow[], quantityOf = stockQuantity
   }
   return totals;
 }
+
+/**
+ * Kaydın satış birimi (#125, inceleme 7745266691): fiziki kartın kendi birimi (PAK) ya da stok eşitlemesinde o karta gerçekten
+ * bağlanmış (`physicalLinked === true`, `linkedPhysical`) ilan için kartın birimi. Eşleşmemiş veya bağlantısı bilinmeyen ilanın
+ * birimi SKU metninden türetilmez: "adet". `physical` görünümden bağımsız tüm fiziki kartlardır; böylece Tüm envanter ile tek
+ * mağaza görünümü aynı ilanı aynı birimle gösterir. Hücre, detay ve dip toplam bu kuralı kullanır. Paket içeriği miktara katılmaz.
+ */
+export function entryUnit(product: Product, physical: Product[]): string {
+  if (product.channel === "manual") return stockUnit(product);
+  const card = linkedPhysical(product, physical);
+  return card ? stockUnit(card) : "adet";
+}
+
+/** Sütun toplamı birim birim (#125): her kayıt `entryUnit` ile; farklı birimler (PAK ve adet) tek sayıda toplanmaz. */
+export function inventoryUnitTotals(rows: InventoryRow[], physical: Product[], quantityOf = stockQuantity) {
+  const totals = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    for (const product of row.entries) {
+      const quantity = quantityOf(product);
+      if (quantity === null) continue;
+      const unit = entryUnit(product, physical);
+      const key = storeKey(product.channel, product.account), units = totals.get(key) ?? new Map<string, number>();
+      units.set(unit, (units.get(unit) ?? 0) + quantity);
+      totals.set(key, units);
+    }
+  }
+  return totals;
+}
+
+/** "12 adet · 30 PAK": önce adet, sonra birim kodları alfabetik. Boşsa "0 adet". */
+export const unitTotalText = (units: Map<string, number> | undefined) => units?.size
+  ? [...units].sort(([a], [b]) => a === "adet" ? -1 : b === "adet" ? 1 : a.localeCompare(b)).map(([unit, n]) => countText(n) + " " + unit).join(" · ")
+  : "0 adet";
 
 export function inventoryCsvRows(rows: InventoryRow[], quantityOf = stockQuantity) {
   return [["Ürün kodu","Ürün","Barkod","Kanal","Mağaza","Stok","Satış fiyatı","Para birimi","Stok durumu"],

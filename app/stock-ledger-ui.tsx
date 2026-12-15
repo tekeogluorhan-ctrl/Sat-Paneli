@@ -4,7 +4,7 @@
  * depoya dönüş. Hesap sunucuda tekrar yapılır; burada yalnız önizleme gösterilir. Tutarlar KDV hariç TRY.
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { DirectCommand, DirectProduct } from "@/lib/commerce/direct-sale";
+import { packContentText, stockUnit, type DirectCommand, type DirectProduct } from "@/lib/commerce/direct-sale";
 import { minorText } from "@/lib/commerce/inventory";
 import { countText, dateTime, salesNames, type SalesChannel } from "@/lib/commerce/model";
 import { applyReceipt, averageCost, moneyText, parseMoney, type Pool } from "@/lib/commerce/stock-ledger";
@@ -64,12 +64,18 @@ const poolOfProduct = (p: DirectProduct): Pool => ({units: BigInt(p.quantity - p
   state: p.stock?.costState ?? (p.unitCost === null ? "unknown" : "known")});
 const averageText = (pool: Pool) => { const a = averageCost(pool); return a === null ? "—" : minorText(a); };
 
-/** Kart özeti: fiziki adet, ortalama alış maliyeti, fiziki stok değeri ve maliyet durumu. */
+/**
+ * Kart özeti: fiziki miktar, ortalama alış maliyeti, fiziki stok değeri ve maliyet durumu. #125: paketli kartta miktar satış
+ * biriminde ("30 PAK"), paket içeriği ayrı ("5 ADT/PAK"); ortalama maliyet bu birim başınadır. Sınıflandırılmamış kart "Fiziki adet".
+ */
 export function StockFigures({product}: {product: DirectProduct}) {
   const pool = poolOfProduct(product), known = pool.state === "known";
+  const unit = stockUnit(product), content = packContentText(product);
   return <dl className="stock-figures">
-    <div><dt>Fiziki adet</dt><dd>{countText(Number(pool.units))}</dd></div>
-    <div><dt>Ortalama alış maliyeti</dt><dd>{known ? averageText(pool) : "—"}</dd></div>
+    {unit === "adet" ? <div><dt>Fiziki adet</dt><dd>{countText(Number(pool.units))}</dd></div>
+      : <div><dt>Fiziki miktar</dt><dd>{countText(Number(pool.units))} {unit}</dd></div>}
+    {content && <div><dt>Paket içeriği</dt><dd>{content}</dd></div>}
+    <div><dt>{unit === "adet" ? "Ortalama alış maliyeti" : "Ortalama alış maliyeti (TL/" + unit + ")"}</dt><dd>{known ? averageText(pool) : "—"}</dd></div>
     <div><dt>Fiziki stok değeri</dt><dd>{known && pool.value !== null ? minorText(pool.value) : "—"}</dd></div>
     {!known && <p className="stock-state" role="note">{pool.state === "review" ? costStateLabel.review
       : pool.units < BigInt(0) ? costStateLabel.shortage : costStateLabel["unknown-cost"]}</p>}
@@ -139,7 +145,7 @@ export function StockReceiptDialog({product, close, save, pack}: {product: Direc
         {pack && pack.content > 0 && <p className="dialog-help">Paket içeriği {pack.content} ADT (ayrı alan; miktar {pack.unit} cinsinden){valid ? " · bu giriş " + countText(n * pack.content) + " ADT" : ""}.</p>}
         <label className="field">Bu girişin toplam alış maliyeti (KDV hariç, TL)
           <input name="totalCost" inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)} placeholder="4.000,00" required disabled={!known}/></label>
-        <table className="stock-preview" aria-label="Stok önizlemesi"><thead><tr><th></th><th className="num">Adet</th><th className="num">Değer</th><th className="num">Ortalama</th></tr></thead>
+        <table className="stock-preview" aria-label="Stok önizlemesi"><thead><tr><th></th><th className="num">{unitName ? "Miktar (" + unitName + ")" : "Adet"}</th><th className="num">Değer</th><th className="num">Ortalama</th></tr></thead>
           <tbody>
             <tr><th scope="row">Güncel kalan</th><td className="num">{countText(Number(base.pool.units))}</td>
               <td className="num">{base.pool.state === "known" && base.pool.value !== null ? minorText(base.pool.value) : "Bekliyor"}</td><td className="num">{averageText(base.pool)}</td></tr>
@@ -172,7 +178,7 @@ export function RevalueDialog({product, close, save}: {product: DirectProduct; c
   }
   return <Dialog title="Değer mutabakatı" onClose={close} freeze={saving}>
     <form onSubmit={submit}><fieldset className="direct-fields" disabled={saving}>
-      <p className="dialog-help">{product.name} · Elde {countText(Number(pool.units))} adet. Bu adedin toplam KDV hariç alış değerini belgeye göre girin.
+      <p className="dialog-help">{product.name} · Elde {countText(Number(pool.units))} {stockUnit(product)}. Bu miktarın toplam KDV hariç alış değerini belgeye göre girin.
         Kayıtlı satış maliyetleri değişmez; değeri bilinmeden yapılmış eski satışlar “Maliyet bekliyor” kalır.</p>
       <label className="field">Kalan stokun toplam değeri (KDV hariç, TL)<input inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} required/></label>
       <label className="field">Belge veya açıklama<input value={note} onChange={e => setNote(e.target.value)} maxLength={300} required/></label>
@@ -226,11 +232,11 @@ export function MovementsDialog({product, close}: {product: DirectProduct; close
         <small>{sourceLabel(m)}</small>
         {m.reason && <small className="stock-state">{costStateLabel[m.reason] ?? m.reason}</small>}</div>
       <div className="num">
-        {m.units !== 0 && <b>{(m.units > 0 ? "+" : "−") + countText(Math.abs(m.units))} adet</b>}
+        {m.units !== 0 && <b>{(m.units > 0 ? "+" : "−") + countText(Math.abs(m.units))} {stockUnit(product)}</b>}
         {m.kind === "sale" && <small>Maliyet {m.costState === "final" ? kurusText(m.cost) : "bekliyor"}</small>}
         {(m.kind === "receipt" || m.kind === "opening" || m.kind === "return") && <small>Tutar {m.value === null ? "bilinmiyor" : kurusText(m.value)}</small>}
         {(m.kind === "loss" || m.kind === "cost-fix" || m.kind === "revalue" || (m.kind === "count" && m.units < 0)) && <small>{m.kind === "revalue" ? "Yeni değer" : "Tutar"} {kurusText(m.cost)}</small>}
-        <small>Sonra {countText(m.unitsAfter)} adet · {m.stateAfter === "known" ? kurusText(m.valueAfter) : "değer bekliyor"}</small>
+        <small>Sonra {countText(m.unitsAfter)} {stockUnit(product)} · {m.stateAfter === "known" ? kurusText(m.valueAfter) : "değer bekliyor"}</small>
         {(m.sourceType === "shop-order" || m.sourceType === "direct-sale") && links?.openOrder && m.sourceRef &&
           <button className="text-btn" type="button" onClick={() => links.openOrder!(m.sourceType === "direct-sale" ? "manual" : m.sourceChannel ?? "", m.sourceAccount ?? "", m.sourceRef!)}>Siparişi aç</button>}
         {m.sourceType === "purchase" && m.sourceRef && links?.openInvoice &&

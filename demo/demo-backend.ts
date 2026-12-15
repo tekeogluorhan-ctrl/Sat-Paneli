@@ -321,6 +321,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         stock: book ? {value: book.costState === "known" ? book.value : null, costState: book.costState, revision: book.revision, cutoverAt: book.cutoverAt,
           valuedSince: book.valuedSince, legacyOpening: false} : undefined,
         replacementCost: p.replacementCost ?? null, replacementAt: p.replacementAt ?? null, leadDays: p.leadDays ?? null, tolerance: p.tolerance ?? null,
+        pack: structure.packOf(p.id),
         ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
     });
     const storeStock = Object.fromEntries(s.stores.flatMap(c => c.products.map(product => {

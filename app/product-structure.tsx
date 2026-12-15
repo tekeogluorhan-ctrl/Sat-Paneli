@@ -13,6 +13,7 @@ import { classifyTemplate, classifyTemplateName, readClassifyFile } from "@/lib/
 import type { SheetRow } from "@/lib/commerce/product-structure";
 import { Dialog } from "./panel-ui";
 import { usePanelClient, type StructureClient } from "./panel-client";
+import { productTabHash } from "./product-tabs";
 
 type Pending = {title: string; command: Record<string, unknown>; effects: Effects & {token: string}; done?: (v: StructureView) => void; changed?: boolean};
 type Table = "nodes" | "fields" | "options" | "units" | "models";
@@ -109,7 +110,8 @@ function StructureScreen({client, onCardsChanged}: {client: StructureClient; onC
         önizlenir. Kullanımdaki kayıtlar silinmez, pasife alınır; pasif kayıtlar eski kartlarda görünür, yeni seçimlerde çıkmaz.</p>
       {error && <p className="notice warning structure-error" role="alert"><CircleAlert size={16} aria-hidden="true"/>{error}</p>}
       {st.sync === "loading" && <p className="notice structure-sync" role="status">Fiziki envanter güncelleniyor…</p>}
-      {st.sync === "ok" && <p className="notice success structure-sync" role="status">Fiziki envanter güncellendi; yeni kart Stok ekle&apos;de seçilebilir.</p>}
+      {st.sync === "ok" && <p className="notice success structure-sync" role="status">Fiziki envanter güncellendi; yeni kart &ldquo;Mevcut ürüne stok gir&rdquo;de seçilebilir.
+        <a className="text-btn" href={productTabHash("envanter")}>Fiziki envantere dön</a></p>}
       {st.sync === "error" && <p className="notice warning structure-sync" role="alert"><CircleAlert size={16} aria-hidden="true"/>Değişiklik kaydedildi; fiziki envanter
         yenilenemedi. Stok girişinden önce envanteri yeniden okuyun (kart tekrar açılmaz).
         <button className="text-btn" type="button" onClick={() => void st.syncInventory()}>Envanteri yeniden oku</button></p>}
