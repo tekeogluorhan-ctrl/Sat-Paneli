@@ -261,7 +261,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
     </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Ürünlerinizi ve saydığınız başlangıç adetlerini ekleyin."}</p>}
     <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
-    {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>{setStockDialog(null);setReceiptPack(null);}} save={save} pack={receiptPack}/>}
+    {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>{setStockDialog(null);setReceiptPack(null);}} save={save} pack={receiptPack ?? undefined}/>}
     {choosing&&purchaseClient&&<ChooseStockProduct purchases={purchaseClient} products={products} close={()=>setChoosing(false)}
       onChoose={(product,pack)=>{setChoosing(false);setReceiptPack(pack);setStockDialog({product,kind:"receipt"});}}/>}
     {stockDialog?.kind==="revalue"&&<RevalueDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}

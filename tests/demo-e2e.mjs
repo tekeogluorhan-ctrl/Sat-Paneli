@@ -1993,7 +1993,24 @@ async function run(label, options) {
   await pdlg.locator(".picked").filter({hasText: "0401-0001-M10X30-PAK10"}).waitFor();
   log(await pdlg.getByRole("combobox", {name: "Diş ölçüsü", exact: true}).inputValue() === "M10" && await pdlg.getByRole("combobox", {name: "Ana grup", exact: true}).inputValue() === "Bağlantı Elemanları",
     tag + "#119 demo: tam SKU ile seçimde kategori ve varyant doldu");
+  // İnceleme regresyonları (demo): üst seçim temizlenince önceki kartla devam kapalı; arama sonucu birim ve paket içeriği;
+  // kart satırından açılan Stok ekle de PAK cinsinden.
+  const devam119 = pdlg.getByRole("button", {name: "Devam"});
+  const enabled119 = await devam119.isEnabled();
+  await pdlg.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+  log(enabled119 && await devam119.isDisabled() && await pdlg.locator(".picked").count() === 0, tag + "#119 demo: üst seçim temizlenince önceki kartla devam kapalı");
+  await sbox.fill("0401-0001-M10X30-PAK10");
+  const hit119 = pdlg.locator(".search-results li").filter({hasText: "0401-0001-M10X30-PAK10"}).first();
+  await hit119.waitFor();
+  log(/0 PAK · 10 ADT\/PAK/.test(squash(await hit119.textContent())), tag + "#119 demo: arama sonucu birim ve paket içeriği " + squash(await hit119.textContent()));
   await pdlg.getByRole("button", {name: "Vazgeç"}).click();
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("0401-0001-M10X30-PAK10");
+  await page.getByRole("button", {name: "Altıbaşlı Cıvata DIN 933 8.8 Galvaniz M10 30 mm (10'lu Paket) için stok ekle"}).click();
+  const row119 = page.getByRole("dialog", {name: "Stok ekle"});
+  await row119.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).waitFor();
+  log(/Paket içeriği 10 ADT/.test(squash(await row119.textContent())), tag + "#119 demo: kart satırındaki Stok ekle PAK cinsinden");
+  await row119.getByRole("button", {name: "Vazgeç"}).click();
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("");
   log(await overflow() <= 0, tag + "#119 taşma yok " + await overflow());
   log(errors.length === 0, tag + "#119 hata yok " + JSON.stringify(errors.slice(0, 3)));
 

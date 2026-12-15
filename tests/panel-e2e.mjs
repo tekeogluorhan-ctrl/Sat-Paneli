@@ -585,7 +585,8 @@ try {
         log(/Açılacak kart: Metal Gövdeli Maket Bıçağı 18 mm \(10'lu Paket\)/.test(ten.note), tag + "#118 10 ADT PAK ayrı SKU " + ten.note.slice(0, 100));
         await confirm.getByRole("button", {name: "Uygula"}).tap();
         await confirm.waitFor({state: "detached"});
-        log((await db.prepare("SELECT COUNT(*) AS n FROM product_skus WHERE owner='qa-owner' AND unit='PAK'").first()).n === 2, tag + "#118 5'li ve 10'lu iki ayrı kart");
+        // (#119 testi 1280 turunda ayrıca Siyah kaplamalı bir 5'li kart açar; burada yalnız aynı varyantın 5'li ve 10'lu kartı sayılır.)
+        log((await db.prepare("SELECT COUNT(*) AS n FROM product_skus AS s JOIN direct_products AS p ON p.owner=s.owner AND p.id=s.product_id WHERE s.owner='qa-owner' AND p.sku IN ('0105-0001-18-PAK5','0105-0001-18-PAK10')").first()).n === 2, tag + "#118 5'li ve 10'lu iki ayrı kart");
       }
       const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       log(overflow <= 0, tag + "#118 yatay taşma yok (" + overflow + ")");
@@ -609,16 +610,40 @@ try {
       const sku = touch ? "0105-0001-18-PAK10" : "0105-0001-18-PAK5", content = touch ? "10 ADT" : "5 ADT";
       const card = await db.prepare("SELECT id FROM direct_products WHERE owner='qa-owner' AND sku=?").bind(sku).first();
       const bal = async () => db.prepare("SELECT units, value_minor AS value FROM stock_balances WHERE owner='qa-owner' AND product_id=?").bind(card.id).first();
-      const choose = async (dialog, name, text, option) => {
+      const choose = async (dialog, name, text, option, viaTouch = touch) => {
         const box = dialog.getByRole("combobox", {name, exact: true});
-        if (touch) { await box.tap(); if (text) await box.fill(text); }
+        if (viaTouch) { await box.tap(); if (text) await box.fill(text); }
         else { await box.click(); if (text) { await box.press("ControlOrMeta+a"); await box.press("Backspace"); await box.pressSequentially(text); } else await box.press("F4"); }
-        const opt = dialog.getByRole("option", {name: option});
+        // Yalnız bu adımın listesi (ürün arama sonuçları hariç).
+        const list = dialog.getByRole("listbox", {name: name + " seçenekleri"});
+        const opt = list.getByRole("option", {name: option});
         await opt.first().waitFor();
-        if (touch) await opt.first().tap();
-        else { const all = await dialog.getByRole("option").allInnerTexts(); for (let i = 0; i <= all.findIndex(t => option.test(t)); i++) await box.press("ArrowDown"); await box.press("Enter"); }
+        if (viaTouch) await opt.first().tap();
+        else {
+          // Liste yazma sonrası yenilenir (150 ms bekleme): oturduktan sonra okunur.
+          await new Promise(r => setTimeout(r, 300));
+          // Vurgulanan seçenek istenen olana kadar aşağı ok.
+          for (let i = 0; i < 25; i++) {
+            await box.press("ArrowDown");
+            const active = await list.locator("[role=option][data-active=true]").first().innerText().catch(() => "");
+            if (option.test(squash(active))) break;
+          }
+          await box.press("Enter");
+        }
         return box;
       };
+      // İnceleme: isteğe bağlı "Kaplama" ekseni; aynı 18 mm / 5'li pakette değeri olan (Siyah) ve olmayan iki kart.
+      const api = async (method, body) => (await fetch(url.href + "api/product-structure" + (method === "GET" ? "" : ""), {method, ...(body ? {body: JSON.stringify(body)} : {}),
+        headers: {"Content-Type": "application/json", Origin: url.origin, "oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}})).json();
+      const applyApi = async command => { const seen = await api("POST", {...command, preview: true}); return api("POST", {...command, preview: false, token: seen.effects.token}); };
+      const st = (await api("GET")).structure;
+      const maketNode = st.nodes.find(n => n.code === "010501"), maketModel = st.models.find(m => m.code === "0105-0001");
+      const widthField = st.fields.find(f => f.scopeId === maketNode.id && f.kind === "number");
+      if (!touch) {
+        const coat = crypto.randomUUID();
+        await applyApi({action: "save-field", id: coat, revision: null, scopeId: maketNode.id, label: "Kaplama", kind: "text", unit: "", required: false, showWhen: null});
+        await applyApi({action: "add-sku", productId: crypto.randomUUID(), combo: {modelId: maketModel.id, values: {[widthField.id]: "18", [coat]: "Siyah"}, unit: "PAK", content: 5}, sku: null, barcode: ""});
+      }
       await pg.goto(url.href + "#urunler");
       await pg.getByRole("button", {name: "Stok ekle", exact: true}).click();
       const dialog = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
@@ -629,7 +654,7 @@ try {
       await dialog.getByText("Sonuç bulunamadı").waitFor();
       log(await dialog.getByRole("option").count() === 0, tag + "#119 eşleşme yoksa Sonuç bulunamadı");
       await mainBox.fill("");
-      await choose(dialog, "Ana grup", "el al", /El Aletleri/);
+      await choose(dialog, "Ana grup", "el al", /^01\s*El Aletleri/);
       // Gecikmiş eski yanıt: El Aletleri altındaki mal grubu isteği bekletilir, bu sırada ana grup değişir.
       const elId = (await db.prepare("SELECT id FROM product_nodes WHERE owner='qa-owner' AND code='01'").first()).id;
       let held = 0;
@@ -648,7 +673,7 @@ try {
       await pg.unroute(() => true);
       await groupBox.press("Escape").catch(() => undefined);
       // Yedi adım: El Aletleri → kesi → maket → model → 18 mm → PAK → içerik.
-      await choose(dialog, "Ana grup", "el al", /El Aletleri/);
+      await choose(dialog, "Ana grup", "el al", /^01\s*El Aletleri/);
       const kesi = dialog.getByRole("combobox", {name: "Mal grubu", exact: true});
       if (touch) await kesi.tap(); else await kesi.click();
       await kesi.fill("kesi");
@@ -665,6 +690,11 @@ try {
       log(kesiOptions.length === 1 && /Kesici El Aletleri/.test(kesiOptions[0]) && maketOptions.length === 1, tag + "#119 kesi → Kesici El Aletleri, maket → Maket Bıçağı ve Yedek Uç");
       await choose(dialog, "Model", touch ? "metal" : "", /Metal Gövdeli Maket Bıçağı/);
       await choose(dialog, "Bıçak genişliği / Boy (mm)", "18", /18 mm/);
+      // İsteğe bağlı eksende değeri olmayan kart "Boş (uygulanmaz)" ile seçilir; Siyah kartı ayrı kalır.
+      const coatOptions = await (async () => { const box = dialog.getByRole("combobox", {name: "Kaplama", exact: true}); await box.click(); await dialog.getByRole("option").first().waitFor();
+        const t = await dialog.getByRole("option").allInnerTexts(); await box.press("Escape"); return t.map(squash); })();
+      log(coatOptions.some(t => /^Siyah/.test(t)) && coatOptions.some(t => /^Boş \(uygulanmaz\)/.test(t)), tag + "#119 isteğe bağlı eksen: boş değer seçilebilir " + JSON.stringify(coatOptions));
+      await choose(dialog, "Kaplama", touch ? "boş" : "", /Boş \(uygulanmaz\)/);
       await choose(dialog, "Satış birimi", touch ? "pak" : "", /PAK · Paket/);
       await choose(dialog, "Birim içeriği (adet)", touch ? "10" : "5", new RegExp("^" + content));
       await dialog.locator(".picked").filter({hasText: sku}).waitFor();
@@ -687,10 +717,10 @@ try {
       const firstText = squash(await first.innerText());
       if (touch) await first.tap(); else { await search.press("ArrowDown"); await search.press("Enter"); }
       await d2.locator(".picked").filter({hasText: sku}).waitFor();
-      const filled = await Promise.all(["Ana grup", "Mal grubu", "Harici mal grubu", "Model", "Bıçak genişliği / Boy (mm)", "Satış birimi", "Birim içeriği (adet)"]
+      const filled = await Promise.all(["Ana grup", "Mal grubu", "Harici mal grubu", "Model", "Bıçak genişliği / Boy (mm)", "Kaplama", "Satış birimi", "Birim içeriği (adet)"]
         .map(n => d2.getByRole("combobox", {name: n, exact: true}).inputValue()));
       log(firstText.includes(sku) && /Tam eşleşme/.test(firstText) && JSON.stringify(filled) === JSON.stringify(["El Aletleri", "Kesici El Aletleri", "Maket Bıçağı ve Yedek Uç",
-        "Metal Gövdeli Maket Bıçağı", "18 mm", "PAK · Paket", content]), tag + "#119 tam SKU ilk sırada; seçimle alanlar doldu " + JSON.stringify(filled));
+        "Metal Gövdeli Maket Bıçağı", "18 mm", "Boş (uygulanmaz)", "PAK · Paket", content]), tag + "#119 tam SKU ilk sırada; seçimle alanlar doldu " + JSON.stringify(filled));
       await d2.getByRole("button", {name: "Devam"}).click();
       const r2 = pg.getByRole("dialog", {name: "Stok ekle"});
       await r2.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).fill("20");
@@ -702,6 +732,73 @@ try {
       await r2.waitFor({state: "detached"});
       const after = await bal();
       log(after.units === 30 && after.value === "420000", tag + "#119 defter: 30 PAK, 4.200 TL, 140 TL/PAK " + JSON.stringify(after));
+      // ── İnceleme regresyonları ──
+      // İkinci kart B: 360'ta 5'li paket, 1280'de Siyah kaplamalı 5'li paket (10'lu kart 360 turunda açılır).
+      const otherSku = touch ? "0105-0001-18-PAK5" : (await db.prepare("SELECT sku FROM direct_products WHERE owner='qa-owner' AND variant LIKE '%Siyah%'").first()).sku;
+      await pg.getByRole("button", {name: "Stok ekle", exact: true}).click();
+      const d3 = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+      const s3 = d3.getByRole("combobox", {name: "Stok eklenecek ürünü ara"});
+      const searchPick = async text => { await s3.fill(text); const li = d3.locator(".search-results li").filter({hasText: text}).first(); await li.waitFor(); await li.click(); };
+      // Arama sonucu gerçek birimi ve paket içeriğini gösterir.
+      await s3.fill(sku);
+      await d3.locator(".search-results li").first().waitFor();
+      const hitText = squash(await d3.locator(".search-results li").first().innerText());
+      log(new RegExp("30 PAK · " + (touch ? "10" : "5") + " ADT/PAK").test(hitText), tag + "#119 arama sonucu birim ve paket içeriği: " + hitText);
+      // Eski kart → üst seçimi temizle: Devam kapanır.
+      await searchPick(sku);
+      await d3.locator(".picked").filter({hasText: sku}).waitFor();
+      const devam = d3.getByRole("button", {name: "Devam"});
+      const enabledBefore = await devam.isEnabled();
+      await d3.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+      log(enabledBefore && await devam.isDisabled() && await d3.locator(".picked").count() === 0, tag + "#119 üst seçim temizlenince önceki kartla devam kapalı");
+      // Geciken A yanıtı → hızlı B: son seçim B kalır.
+      const delayOf = id => pg.route(u => u.pathname === "/api/product-structure" && (u.searchParams.get("pick") ?? "").includes('"kind":"of"') && (u.searchParams.get("pick") ?? "").includes(id),
+        async route => { await new Promise(r => setTimeout(r, 900)); await route.continue(); });
+      await delayOf(card.id);
+      await searchPick(sku);
+      log(await devam.isDisabled(), tag + "#119 arama seçimi beklerken onay kapalı");
+      await searchPick(otherSku);
+      await d3.locator(".picked").filter({hasText: otherSku}).waitFor();
+      await new Promise(r => setTimeout(r, 1300));
+      const contentNow = await d3.getByRole("combobox", {name: "Birim içeriği (adet)", exact: true}).inputValue();
+      log(await d3.locator(".picked").filter({hasText: otherSku}).count() === 1 && await d3.locator(".picked").filter({hasText: sku}).count() === 0
+        && contentNow === "5 ADT" && (touch || await d3.getByRole("combobox", {name: "Kaplama", exact: true}).inputValue() === "Siyah"),
+        tag + "#119 geciken A yanıtı hızlı B seçimini ezmedi (" + otherSku + ", " + contentNow + ")");
+      // Bekleyen arama → kategori seçimi: kategori seçimi korunur, kart seçilmez.
+      await searchPick(sku);
+      await d3.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+      await choose(d3, "Ana grup", "bağlantı", /Bağlantı Elemanları/, false);
+      await new Promise(r => setTimeout(r, 1300));
+      log(await d3.getByRole("combobox", {name: "Ana grup", exact: true}).inputValue() === "Bağlantı Elemanları" && await devam.isDisabled() && await d3.locator(".picked").count() === 0,
+        tag + "#119 bekleyen arama yanıtı sonraki kategori seçimini geri almadı");
+      await pg.unroute(() => true);
+      // Eksen önerisi yalnız önceki eksenlere göre: Kaplama Siyah seçiliyken genişlik yine bütün değerleri önerir; değişince Kaplama temizlenir.
+      await d3.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+      await choose(d3, "Ana grup", "el al", /^01\s*El Aletleri/, false);
+      await choose(d3, "Mal grubu", "kesi", /Kesici El Aletleri/, false);
+      await choose(d3, "Harici mal grubu", "maket", /Maket Bıçağı ve Yedek Uç/, false);
+      await choose(d3, "Model", "metal", /Metal Gövdeli Maket Bıçağı/, false);
+      await choose(d3, "Bıçak genişliği / Boy (mm)", "18", /18 mm/, false);
+      await choose(d3, "Kaplama", "siyah", /Siyah/, false);
+      const wbox = d3.getByRole("combobox", {name: "Bıçak genişliği / Boy (mm)", exact: true});
+      await wbox.click(); await wbox.press("F4");
+      const wlist = d3.getByRole("listbox", {name: "Bıçak genişliği / Boy (mm) seçenekleri"});
+      await wlist.getByRole("option").first().waitFor();
+      const widths = (await wlist.getByRole("option").allInnerTexts()).map(squash);
+      await wbox.press("Escape");
+      await choose(d3, "Bıçak genişliği / Boy (mm)", "30", /30 mm/, false);
+      log(widths.includes("30 mm") && widths.includes("18 mm") && await d3.getByRole("combobox", {name: "Kaplama", exact: true}).inputValue() === "",
+        tag + "#119 sonraki eksen seçimi önceki ekseni daraltmadı; değişince Kaplama temizlendi " + JSON.stringify(widths));
+      await d3.getByRole("button", {name: "Vazgeç"}).click();
+      // Kart satırından Stok ekle: birim ve paket içeriği aynı (PAK/ADT ayrımı).
+      await pg.getByPlaceholder("Fiziki envanterde ara").fill(sku);
+      const cardName = (await db.prepare("SELECT name FROM direct_products WHERE id=?").bind(card.id).first()).name;
+      await pg.getByRole("button", {name: cardName + " için stok ekle"}).click();
+      const rowDialog = pg.getByRole("dialog", {name: "Stok ekle"});
+      await rowDialog.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).waitFor();
+      log(new RegExp("Paket içeriği " + (touch ? "10" : "5") + " ADT").test(squash(await rowDialog.innerText())) && await rowDialog.getByRole("spinbutton", {name: "Gelen toplam adet"}).count() === 0,
+        tag + "#119 kart satırındaki Stok ekle: miktar PAK, paket içeriği ayrı");
+      await rowDialog.getByRole("button", {name: "Vazgeç"}).click();
       // Satın alma satırı: ortak seçici; paket içeriği ve alınan miktar ayrı; birim alış TL/PAK.
       await pg.goto(url.href + "#satin-alma");
       const pp = pg.locator(".purchase-panel").first();

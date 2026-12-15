@@ -61,7 +61,7 @@ export function Combo({label, selected, disabled, load, onSelect, placeholder}: 
     <div className="combo-box">
       <input id={id + "-q"} role="combobox" aria-expanded={open} aria-controls={id + "-list"} aria-autocomplete="list" autoComplete="off" disabled={disabled}
         aria-activedescendant={open && active >= 0 ? id + "-" + active : undefined} value={q} placeholder={placeholder ?? "Yazın veya listeden seçin"}
-        onChange={e => { setDraft(e.target.value); setOpen(true); if (selected) onSelect(null); }}
+        onChange={e => { setDraft(e.target.value); setActive(-1); setOpen(true); if (selected) onSelect(null); }}
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={key}/>
       {selected && !disabled ? <button className="combo-icon" type="button" aria-label={label + " seçimini temizle"} onMouseDown={e => e.preventDefault()}
         onClick={() => { setDraft(null); onSelect(null); }}><X size={14} aria-hidden="true"/></button>
