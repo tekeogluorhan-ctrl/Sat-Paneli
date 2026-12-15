@@ -1270,3 +1270,21 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Demo: Ürün Yapısı'nın açtığı karta stok bakiyesi açılmıyordu (üretimde `ensureBalances` açıyor), bu yüzden aynı oturumdaki Stok ekle 400 veriyordu; düzeltildi.
 - Ekran testleri: panel 1280/360 (gecikme 1,5 sn, 503 + yeniden oku, önizleme iptali, başarısız uygulama), demo 1280/360. 10 PAK / 1.200 TL + 20 PAK / 3.000 TL → 30 PAK, 4.200 TL, 140 TL/PAK; son alış 150 TL/PAK. Eski kodla panel regresyonu "Fiziki envanter güncellendi" bekleyişinde kırılıyor.
 - Şema değişikliği yok.
+
+## 2026-12-15 · #125 Fiziki envanterde yeni ürün kartı ve mevcut ürüne stok girişini ayır (PR #126)
+
+- Başlıkta iki ayrı işlem var. **Yeni ürün kartı aç** iki seçenek sunar:
+  - **Basit ürün**: mevcut hızlı kart formu. Başlangıç miktarı isteğe bağlı; pozitif miktarda toplam alış maliyeti kuralı aynı.
+  - **Kategorili / paketli ürün**: Ürün Yapısı Bakımı'na gider. Kayıttan sonra "Fiziki envantere dön" bağlantısı çıkar ve #123 yenilemesi aynen çalışır.
+  - Vazgeç kayıt açmaz.
+- **Mevcut ürüne stok gir** ortak seçiciyi açar. Pencerede yalnız kayıtlı kartlar arasında arandığı yazılıdır; "Kategoriden bul" altında da belirtilir.
+- Kartın satış birimi ve paket içeriği (`product_skus`), envanter okumasında aynı sorguda ve hesap sahibine göre sınırlı gelir. Satır başına istek yoktur.
+- Birimle etiketlenen yerler:
+  - Fiziki envanter kartı: "Fiziki miktar 30 PAK" ve ayrıca "Paket içeriği 5 ADT/PAK".
+  - Ortalama alış maliyeti TL/PAK olarak yazılır.
+  - Sayım, değer mutabakatı ve hareket metinleri.
+  - Stok girişi önizleme başlığı: "Miktar (PAK)".
+  - Birleşik envanter hücreleri, detay ve dip toplam. Dip toplamda birimler ayrı yazılır ("12 adet · 30 PAK").
+  - 150 ADT içerik miktara yazılmaz; sınıflandırılmamış kart "adet" kalır.
+- Panel ekran testinin #125 bölümü öteki bölümlerden sonra çalışır: açtığı kartlar #98 satış fiyatı listesinin ilk sayfasını kaydırıyordu.
+- Şema değişikliği yok.

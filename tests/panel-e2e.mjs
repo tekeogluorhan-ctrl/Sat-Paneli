@@ -1240,6 +1240,7 @@ try {
       log(await pg.getByRole("dialog", {name: "Mevcut ürüne stok gir"}).count() === 0 && /Miktar \(PAK\)/.test(head) && /Güncel kalan 30 ₺4\.200,00 ₺140,00/.test(current),
         tag + "#125 kart satırından stok girişi seçicisiz, PAK cinsinden önizleme " + head + " | " + current);
       await tap(rowRec.getByRole("button", {name: "Vazgeç"}));
+      log(await all() === cards0 && await receipts(await bySku(pak)) === 2, tag + "#125 satırdan ve üst düğmeden stok girişi yeni SKU açmadı; #123'ün iki alım hareketi korunur");
       await pg.getByPlaceholder("Fiziki envanterde ara").fill("");
       // Birleşik envanter: aynı fiziki SKU 30 PAK, 5 ADT/PAK; basit kart adet.
       const combined = pg.getByPlaceholder("Ürün adı, SKU veya barkod ara");
