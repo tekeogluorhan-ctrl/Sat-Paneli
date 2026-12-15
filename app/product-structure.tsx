@@ -19,8 +19,30 @@ type Table = "nodes" | "fields" | "options" | "units" | "models";
 const uuid = () => crypto.randomUUID();
 const tr = (s: string) => s.toLocaleLowerCase("tr");
 
-function useStructure(client: StructureClient) {
+/** Uygulanan değişiklik fiziki kartı (ekleme, ad/varyant) veya sınıflandırmayı (birim/içerik) değiştirdi mi? */
+const touchesCards = (e: Effects | undefined) => !!e && (["cards", "skus"] as const).some(t => {
+  const c = e.counts[t];
+  return !!c && c.insert + c.update + c.delete > 0;
+});
+/** Fiziki envanter eşitlemesi (#123): idle → loading → ok | error. */
+type InventorySync = "idle" | "loading" | "ok" | "error";
+
+function useStructure(client: StructureClient, onCardsChanged?: () => Promise<boolean>) {
   const [data, setData] = useState<StructureView | null>(null);
+  const [sync, setSync] = useState<InventorySync>("idle");
+  const syncSeq = useRef(0);
+  /**
+   * Kart veya sınıflandırma değişikliği uygulandıktan sonra aynı oturumdaki fiziki envanter yeniden okunur (#123). Yalnız okuma:
+   * yeniden deneme kartı veya stok hareketini tekrar yazmaz. Önizleme, iptal ve başarısız uygulama bunu tetiklemez.
+   */
+  const syncInventory = useCallback(async () => {
+    if (!onCardsChanged) return;
+    const mine = ++syncSeq.current;
+    setSync("loading");
+    let ok = false;
+    try { ok = await onCardsChanged(); } catch { ok = false; }
+    if (mine === syncSeq.current) setSync(ok ? "ok" : "error");
+  }, [onCardsChanged]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,20 +75,22 @@ function useStructure(client: StructureClient) {
       if (!r.ok) { setError(r.body.error || "Değişiklik uygulanamadı."); setPending(null); return; }
       pending.done?.(r.body.structure!);
       setPending(null);
+      if (touchesCards(r.body.effects)) void syncInventory();
     } catch { setError("Değişiklik uygulanamadı. Bağlantıyı kontrol edin."); }
     finally { setBusy(false); }
-  }, [client, pending]);
-  return {data, error, setError, pending, setPending, busy, preview, apply};
+  }, [client, pending, syncInventory]);
+  return {data, error, setError, pending, setPending, busy, preview, apply, sync, syncInventory};
 }
 
-export default function ProductStructure() {
+/** `onCardsChanged`: kart/sınıflandırma değişikliğinden sonra fiziki envanteri yeniden okur; okunup uygulandıysa true (#123). */
+export default function ProductStructure({onCardsChanged}: {onCardsChanged?: () => Promise<boolean>}) {
   const client = usePanelClient().structure;
   if (!client) return <section className="panel record-panel structure-panel"><p className="empty">Ürün yapısı bu çalışma alanında kullanılamıyor.</p></section>;
-  return <StructureScreen client={client}/>;
+  return <StructureScreen client={client} onCardsChanged={onCardsChanged}/>;
 }
 
-function StructureScreen({client}: {client: StructureClient}) {
-  const st = useStructure(client);
+function StructureScreen({client, onCardsChanged}: {client: StructureClient; onCardsChanged?: () => Promise<boolean>}) {
+  const st = useStructure(client, onCardsChanged);
   const {data, error, pending, busy, preview} = st;
   const [selected, setSelected] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"units" | "excel" | null>(null);
@@ -84,6 +108,11 @@ function StructureScreen({client}: {client: StructureClient}) {
       <p className="structure-help">Sıra: Ana grup → Mal grubu → Harici mal grubu → Model → Varyant eksenleri → Satış birimi → Birim içeriği. Her değişiklik önce
         önizlenir. Kullanımdaki kayıtlar silinmez, pasife alınır; pasif kayıtlar eski kartlarda görünür, yeni seçimlerde çıkmaz.</p>
       {error && <p className="notice warning structure-error" role="alert"><CircleAlert size={16} aria-hidden="true"/>{error}</p>}
+      {st.sync === "loading" && <p className="notice structure-sync" role="status">Fiziki envanter güncelleniyor…</p>}
+      {st.sync === "ok" && <p className="notice success structure-sync" role="status">Fiziki envanter güncellendi; yeni kart Stok ekle&apos;de seçilebilir.</p>}
+      {st.sync === "error" && <p className="notice warning structure-sync" role="alert"><CircleAlert size={16} aria-hidden="true"/>Değişiklik kaydedildi; fiziki envanter
+        yenilenemedi. Stok girişinden önce envanteri yeniden okuyun (kart tekrar açılmaz).
+        <button className="text-btn" type="button" onClick={() => void st.syncInventory()}>Envanteri yeniden oku</button></p>}
       {pending && <Confirm pending={pending} busy={busy} apply={() => void st.apply()} cancel={() => st.setPending(null)}/>}
       {!data ? !error && <p className="empty" role="status">Ürün yapısı yükleniyor…</p>
         : <div className="structure-layout">
@@ -95,7 +124,7 @@ function StructureScreen({client}: {client: StructureClient}) {
         </div>}
     </section>
     {dialog === "units" && data && <Units data={data} preview={preview} busy={busy} close={() => setDialog(null)}/>}
-    {dialog === "excel" && data && <Classify data={data} client={client} close={() => setDialog(null)}/>}
+    {dialog === "excel" && data && <Classify data={data} client={client} close={() => setDialog(null)} onApplied={() => void st.syncInventory()}/>}
   </div>;
 }
 
@@ -478,7 +507,7 @@ function Units({data, preview, busy, close}: {data: StructureView; preview: Prev
 
 // ── Excel sınıflandırma ────────────────────────────────────────────────────────────────────────────────────────
 const statusNames: Record<ClassifyRow["status"], [string, string]> = {ready: ["Hazır", "success"], review: ["Onay gerekli", "warning"], unchanged: ["Değişmez", "neutral"], error: ["Uygulanmaz", "danger"]};
-function Classify({data, client, close}: {data: StructureView; client: StructureClient; close: () => void}) {
+function Classify({data, client, close, onApplied}: {data: StructureView; client: StructureClient; close: () => void; onApplied: () => void}) {
   const [rows, setRows] = useState<SheetRow[] | null>(null);
   const [result, setResult] = useState<Omit<ClassifyRow, "combo">[] | null>(null);
   const [approve, setApprove] = useState<number[]>([]);
@@ -498,7 +527,7 @@ function Classify({data, client, close}: {data: StructureView; client: Structure
       const checked = apply ? await client.save({...command, preview: true}) : null;
       const r = checked && !checked.ok ? checked : await client.save({...command, preview: !apply, ...(checked ? {token: checked.body.effects?.token} : {})});
       if (!r.ok) { setError(r.body.error || "Sınıflandırma yapılamadı."); if (r.status === 409) { setResult(null); void run(sheet, false); } return; }
-      if (apply) { const n = (r.body.effects?.counts.skus?.insert ?? 0) + (r.body.effects?.counts.skus?.update ?? 0); setDone(n + " kart sınıflandırıldı. Kart kimliği, SKU, bakiye, maliyet ve fatura geçmişi değişmedi."); setResult(null); setRows(null); return; }
+      if (apply) { const n = (r.body.effects?.counts.skus?.insert ?? 0) + (r.body.effects?.counts.skus?.update ?? 0); if (touchesCards(r.body.effects)) onApplied(); setDone(n + " kart sınıflandırıldı. Kart kimliği, SKU, bakiye, maliyet ve fatura geçmişi değişmedi."); setResult(null); setRows(null); return; }
       setResult(r.body.effects?.classify ?? []); setApprove([]);
     } catch { setError("Sınıflandırma yapılamadı. Bağlantıyı kontrol edin."); }
     finally { setBusy(false); }

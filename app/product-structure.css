@@ -97,3 +97,5 @@ td.structure-row-actions > * { margin-left: var(--space-2); }
 @media (max-width: 640px) {
   .structure-panel > .section-heading { display: grid; }
 }
+.structure-panel > .structure-sync { margin: 0 var(--space-5) var(--space-4); display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+@media (max-width: 640px) { .structure-panel > .structure-sync { margin: 0 var(--space-3) var(--space-3); } }
