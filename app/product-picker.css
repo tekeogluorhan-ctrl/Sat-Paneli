@@ -1,0 +1,25 @@
+/* Ortak ürün seçici (#119). Yalnız DESIGN.md değişkenleri; mobilde (≤640px) adımlar tek sütun, dokunma hedefi en az 44px. */
+.product-picker { display: grid; gap: var(--space-2); min-width: 0; }
+.picker-steps { border: 1px solid var(--line); border-radius: var(--rounded-md); background: var(--surface-sunken); padding: var(--space-2) var(--space-3); }
+.picker-steps > summary { cursor: pointer; font-size: .875rem; font-weight: 550; color: var(--ink-2); min-height: 32px; display: flex; align-items: center; }
+.picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-2) var(--space-3); padding-top: var(--space-2); }
+.combo { position: relative; display: grid; gap: var(--space-1); min-width: 0; }
+.combo[data-disabled=true] .field-label { color: var(--muted); }
+.combo-box { position: relative; display: flex; align-items: center; }
+.combo-box input { width: 100%; min-width: 0; min-height: 40px; padding: var(--space-2) var(--space-8) var(--space-2) var(--space-3); border: 1px solid var(--line-input);
+  border-radius: var(--rounded-md); background: var(--surface); font-size: .9375rem; color: var(--ink); }
+.combo-box input:disabled { background: var(--surface-sunken); color: var(--muted); }
+.combo-icon { position: absolute; right: var(--space-2); color: var(--muted); }
+button.combo-icon { border: 0; background: transparent; width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--rounded-sm); cursor: pointer; }
+button.combo-icon:hover { background: var(--primary-tint); }
+.combo-results { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; margin-top: var(--space-1); max-height: 280px; }
+.combo-results li { min-height: 44px; }
+.combo-results li strong { font-size: .875rem; font-weight: 550; color: var(--ink); }
+.picked-path { font-size: .8125rem; color: var(--ink-2); }
+.picker-dialog[open] { width: min(760px, calc(100vw - var(--space-8))); }
+.picker-dialog .picked { margin-top: var(--space-3); }
+@media (max-width: 640px) {
+  .picker-grid { grid-template-columns: 1fr; }
+  .combo-box input { min-height: 44px; }
+  .picker-dialog[open] { width: calc(100vw - var(--space-4)); }
+}

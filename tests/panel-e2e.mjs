@@ -585,13 +585,397 @@ try {
         log(/Açılacak kart: Metal Gövdeli Maket Bıçağı 18 mm \(10'lu Paket\)/.test(ten.note), tag + "#118 10 ADT PAK ayrı SKU " + ten.note.slice(0, 100));
         await confirm.getByRole("button", {name: "Uygula"}).tap();
         await confirm.waitFor({state: "detached"});
-        log((await db.prepare("SELECT COUNT(*) AS n FROM product_skus WHERE owner='qa-owner' AND unit='PAK'").first()).n === 2, tag + "#118 5'li ve 10'lu iki ayrı kart");
+        // (#119 testi 1280 turunda ayrıca Siyah kaplamalı bir 5'li kart açar; burada yalnız aynı varyantın 5'li ve 10'lu kartı sayılır.)
+        log((await db.prepare("SELECT COUNT(*) AS n FROM product_skus AS s JOIN direct_products AS p ON p.owner=s.owner AND p.id=s.product_id WHERE s.owner='qa-owner' AND p.sku IN ('0105-0001-18-PAK5','0105-0001-18-PAK10')").first()).n === 2, tag + "#118 5'li ve 10'lu iki ayrı kart");
       }
       const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       log(overflow <= 0, tag + "#118 yatay taşma yok (" + overflow + ")");
       // Önizleme değişti senaryosundaki tek 409 beklenen yanıttır (tarayıcı ağ hatası olarak yazar); başka hata olmamalı.
       const unexpected = errs.filter(e => !(width === 1280 && /status of 409/.test(e)));
       log(unexpected.length === 0 && errs.length - unexpected.length === (width === 1280 ? 1 : 0), tag + "#118 konsol ve sayfa hatası yok (beklenen 409 dışında) " + JSON.stringify(unexpected.slice(0, 3)));
+      await ctx.close();
+    }
+    // #119 Ortak ürün seçici: Fiziki envanter → Stok ekle (masaüstü klavye / mobil dokunma), yazdıkça öneri, üst seçim değişince
+    // alt seçim temizlenir ve gecikmiş eski yanıt yok sayılır, boş sonuç, tam SKU ile doğrudan seçim ve otomatik doldurma;
+    // 10 PAK / 1.200 TL + 20 PAK / 3.000 TL → 30 PAK, 4.200 TL, 140 TL/PAK; alış 150 TL/PAK. Satın alma satırında paket içeriği ayrı.
+    {
+      const touch = width === 360;
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: touch,
+        extraHTTPHeaders: {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage();
+      const errs = [];
+      pg.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
+      pg.on("pageerror", e => errs.push(String(e)));
+      const sku = touch ? "0105-0001-18-PAK10" : "0105-0001-18-PAK5", content = touch ? "10 ADT" : "5 ADT";
+      const card = await db.prepare("SELECT id FROM direct_products WHERE owner='qa-owner' AND sku=?").bind(sku).first();
+      const bal = async () => db.prepare("SELECT units, value_minor AS value FROM stock_balances WHERE owner='qa-owner' AND product_id=?").bind(card.id).first();
+      const choose = async (dialog, name, text, option, viaTouch = touch) => {
+        const box = dialog.getByRole("combobox", {name, exact: true});
+        if (viaTouch) { await box.tap(); if (text) await box.fill(text); }
+        else { await box.click(); if (text) { await box.press("ControlOrMeta+a"); await box.press("Backspace"); await box.pressSequentially(text); } else await box.press("F4"); }
+        // Yalnız bu adımın listesi (ürün arama sonuçları hariç).
+        const list = dialog.getByRole("listbox", {name: name + " seçenekleri"});
+        const opt = list.getByRole("option", {name: option});
+        await opt.first().waitFor();
+        if (viaTouch) await opt.first().tap();
+        else {
+          // Liste yazma sonrası yenilenir (150 ms bekleme): oturduktan sonra okunur.
+          await new Promise(r => setTimeout(r, 300));
+          // Vurgulanan seçenek istenen olana kadar aşağı ok.
+          for (let i = 0; i < 25; i++) {
+            await box.press("ArrowDown");
+            const active = await list.locator("[role=option][data-active=true]").first().innerText().catch(() => "");
+            if (option.test(squash(active))) break;
+          }
+          await box.press("Enter");
+        }
+        return box;
+      };
+      // İnceleme: isteğe bağlı "Kaplama" ekseni; aynı 18 mm / 5'li pakette değeri olan (Siyah) ve olmayan iki kart.
+      const api = async (method, body) => (await fetch(url.href + "api/product-structure" + (method === "GET" ? "" : ""), {method, ...(body ? {body: JSON.stringify(body)} : {}),
+        headers: {"Content-Type": "application/json", Origin: url.origin, "oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}})).json();
+      const applyApi = async command => { const seen = await api("POST", {...command, preview: true}); return api("POST", {...command, preview: false, token: seen.effects.token}); };
+      const st = (await api("GET")).structure;
+      const maketNode = st.nodes.find(n => n.code === "010501"), maketModel = st.models.find(m => m.code === "0105-0001");
+      const widthField = st.fields.find(f => f.scopeId === maketNode.id && f.kind === "number");
+      if (!touch) {
+        const coat = crypto.randomUUID();
+        await applyApi({action: "save-field", id: coat, revision: null, scopeId: maketNode.id, label: "Kaplama", kind: "text", unit: "", required: false, showWhen: null});
+        await applyApi({action: "add-sku", productId: crypto.randomUUID(), combo: {modelId: maketModel.id, values: {[widthField.id]: "18", [coat]: "Siyah"}, unit: "PAK", content: 5}, sku: null, barcode: ""});
+      }
+      await pg.goto(url.href + "#urunler");
+      await pg.getByRole("button", {name: "Stok ekle", exact: true}).click();
+      const dialog = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+      await dialog.locator("summary", {hasText: "Kategoriden bul"}).click();
+      // Boş sonuç.
+      const mainBox = dialog.getByRole("combobox", {name: "Ana grup", exact: true});
+      await mainBox.fill("zzzz");
+      await dialog.getByText("Sonuç bulunamadı").waitFor();
+      log(await dialog.getByRole("option").count() === 0, tag + "#119 eşleşme yoksa Sonuç bulunamadı");
+      await mainBox.fill("");
+      await choose(dialog, "Ana grup", "el al", /^01\s*El Aletleri/);
+      // Gecikmiş eski yanıt: El Aletleri altındaki mal grubu isteği bekletilir, bu sırada ana grup değişir.
+      const elId = (await db.prepare("SELECT id FROM product_nodes WHERE owner='qa-owner' AND code='01'").first()).id;
+      let held = 0;
+      await pg.route(u => u.pathname === "/api/product-structure" && u.searchParams.get("pick")?.includes('"step":"group"') && u.searchParams.get("pick")?.includes(elId),
+        async route => { held++; await new Promise(r => setTimeout(r, 900)); await route.continue(); });
+      const groupBox = dialog.getByRole("combobox", {name: "Mal grubu", exact: true});
+      if (touch) await groupBox.tap(); else await groupBox.click();
+      await new Promise(r => setTimeout(r, 300));
+      await choose(dialog, "Ana grup", "bağlantı", /Bağlantı Elemanları/);
+      log(await groupBox.inputValue() === "", tag + "#119 üst seçim değişince alt seçim temizlendi");
+      if (touch) await groupBox.tap(); else await groupBox.click();
+      await dialog.getByRole("option", {name: /Cıvata/}).first().waitFor();
+      await new Promise(r => setTimeout(r, 1000));
+      const groups = await dialog.getByRole("option").allInnerTexts();
+      log(held >= 1 && !groups.some(t => /Kesici/.test(t)) && groups.some(t => /Cıvata/.test(t)), tag + "#119 gecikmiş eski yanıt yok sayıldı " + JSON.stringify(groups.slice(0, 3)));
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      await groupBox.press("Escape").catch(() => undefined);
+      // Yedi adım: El Aletleri → kesi → maket → model → 18 mm → PAK → içerik.
+      await choose(dialog, "Ana grup", "el al", /^01\s*El Aletleri/);
+      const kesi = dialog.getByRole("combobox", {name: "Mal grubu", exact: true});
+      if (touch) await kesi.tap(); else await kesi.click();
+      await kesi.fill("kesi");
+      await dialog.getByRole("option", {name: /Kesici El Aletleri/}).waitFor();
+      const kesiOptions = await dialog.getByRole("option").allInnerTexts();
+      await choose(dialog, "Mal grubu", "kesi", /Kesici El Aletleri/);
+      const maketOptions = [];
+      const extBox = dialog.getByRole("combobox", {name: "Harici mal grubu", exact: true});
+      if (touch) await extBox.tap(); else await extBox.click();
+      await extBox.fill("maket");
+      await dialog.getByRole("option", {name: /Maket Bıçağı ve Yedek Uç/}).waitFor();
+      maketOptions.push(...await dialog.getByRole("option").allInnerTexts());
+      await choose(dialog, "Harici mal grubu", "maket", /Maket Bıçağı ve Yedek Uç/);
+      log(kesiOptions.length === 1 && /Kesici El Aletleri/.test(kesiOptions[0]) && maketOptions.length === 1, tag + "#119 kesi → Kesici El Aletleri, maket → Maket Bıçağı ve Yedek Uç");
+      await choose(dialog, "Model", touch ? "metal" : "", /Metal Gövdeli Maket Bıçağı/);
+      await choose(dialog, "Bıçak genişliği / Boy (mm)", "18", /18 mm/);
+      // İsteğe bağlı eksende değeri olmayan kart "Boş (uygulanmaz)" ile seçilir; Siyah kartı ayrı kalır.
+      const coatOptions = await (async () => { const box = dialog.getByRole("combobox", {name: "Kaplama", exact: true}); await box.click(); await dialog.getByRole("option").first().waitFor();
+        const t = await dialog.getByRole("option").allInnerTexts(); await box.press("Escape"); return t.map(squash); })();
+      log(coatOptions.some(t => /^Siyah/.test(t)) && coatOptions.some(t => /^Boş \(uygulanmaz\)/.test(t)), tag + "#119 isteğe bağlı eksen: boş değer seçilebilir " + JSON.stringify(coatOptions));
+      await choose(dialog, "Kaplama", touch ? "boş" : "", /Boş \(uygulanmaz\)/);
+      await choose(dialog, "Satış birimi", touch ? "pak" : "", /PAK · Paket/);
+      await choose(dialog, "Birim içeriği (adet)", touch ? "10" : "5", new RegExp("^" + content));
+      await dialog.locator(".picked").filter({hasText: sku}).waitFor();
+      log(true, tag + "#119 yedi adımla tek karta inildi (" + (touch ? "dokunma" : "klavye, F4 isteğe bağlı") + "): " + sku);
+      await dialog.getByRole("button", {name: "Devam"}).click();
+      const receipt = pg.getByRole("dialog", {name: "Stok ekle"});
+      const qty = receipt.getByRole("spinbutton", {name: "Gelen miktar (PAK)"});
+      await qty.fill("10");
+      await receipt.getByRole("textbox", {name: /toplam alış maliyeti/}).fill("1.200,00");
+      log(/Paket içeriği (5|10) ADT/.test(squash(await receipt.innerText())), tag + "#119 paket içeriği alınan miktardan ayrı gösterilir");
+      await receipt.getByRole("button", {name: "Kaydet"}).click();
+      await receipt.waitFor({state: "detached"});
+      // Tam SKU ile doğrudan seçim (F4 gerekmez): kategori alanları otomatik dolar.
+      await pg.getByRole("button", {name: "Stok ekle", exact: true}).click();
+      const d2 = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+      const search = d2.getByRole("combobox", {name: "Stok eklenecek ürünü ara"});
+      await search.fill(sku);
+      const first = d2.locator(".search-results li").first();
+      await first.waitFor();
+      const firstText = squash(await first.innerText());
+      if (touch) await first.tap(); else { await search.press("ArrowDown"); await search.press("Enter"); }
+      await d2.locator(".picked").filter({hasText: sku}).waitFor();
+      const filled = await Promise.all(["Ana grup", "Mal grubu", "Harici mal grubu", "Model", "Bıçak genişliği / Boy (mm)", "Kaplama", "Satış birimi", "Birim içeriği (adet)"]
+        .map(n => d2.getByRole("combobox", {name: n, exact: true}).inputValue()));
+      log(firstText.includes(sku) && /Tam eşleşme/.test(firstText) && JSON.stringify(filled) === JSON.stringify(["El Aletleri", "Kesici El Aletleri", "Maket Bıçağı ve Yedek Uç",
+        "Metal Gövdeli Maket Bıçağı", "18 mm", "Boş (uygulanmaz)", "PAK · Paket", content]), tag + "#119 tam SKU ilk sırada; seçimle alanlar doldu " + JSON.stringify(filled));
+      await d2.getByRole("button", {name: "Devam"}).click();
+      const r2 = pg.getByRole("dialog", {name: "Stok ekle"});
+      await r2.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).fill("20");
+      await r2.getByRole("textbox", {name: /toplam alış maliyeti/}).fill("3.000,00");
+      const rows = await r2.locator(".stock-preview tbody tr").allInnerTexts();
+      log(/alış fiyatı TL\/PAK/.test(rows[1]) && /₺150,00/.test(rows[1]) && /30\s+₺4\.200,00\s+₺140,00/.test(squash(rows[2])),
+        tag + "#119 önizleme: alış 150 TL/PAK; sonrası 30 PAK, ₺4.200,00, ₺140,00 " + JSON.stringify(rows.map(squash)));
+      await r2.getByRole("button", {name: "Kaydet"}).click();
+      await r2.waitFor({state: "detached"});
+      const after = await bal();
+      log(after.units === 30 && after.value === "420000", tag + "#119 defter: 30 PAK, 4.200 TL, 140 TL/PAK " + JSON.stringify(after));
+      // ── İnceleme regresyonları ──
+      // İkinci kart B: 360'ta 5'li paket, 1280'de Siyah kaplamalı 5'li paket (10'lu kart 360 turunda açılır).
+      const otherSku = touch ? "0105-0001-18-PAK5" : (await db.prepare("SELECT sku FROM direct_products WHERE owner='qa-owner' AND variant LIKE '%Siyah%'").first()).sku;
+      const otherId = (await db.prepare("SELECT id FROM direct_products WHERE owner='qa-owner' AND sku=?").bind(otherSku).first()).id;
+      const cardName = (await db.prepare("SELECT name FROM direct_products WHERE id=?").bind(card.id).first()).name;
+      await pg.getByRole("button", {name: "Stok ekle", exact: true}).click();
+      const d3 = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+      const s3 = d3.getByRole("combobox", {name: "Stok eklenecek ürünü ara"});
+      const searchPick = async text => { await s3.fill(text); const li = d3.locator(".search-results li").filter({hasText: text}).first(); await li.waitFor(); await li.click(); };
+      // Arama sonucu gerçek birimi ve paket içeriğini gösterir.
+      await s3.fill(sku);
+      await d3.locator(".search-results li").first().waitFor();
+      const hitText = squash(await d3.locator(".search-results li").first().innerText());
+      log(new RegExp("30 PAK · " + (touch ? "10" : "5") + " ADT/PAK").test(hitText), tag + "#119 arama sonucu birim ve paket içeriği: " + hitText);
+      // Eski kart → üst seçimi temizle: Devam kapanır.
+      await searchPick(sku);
+      await d3.locator(".picked").filter({hasText: sku}).waitFor();
+      const devam = d3.getByRole("button", {name: "Devam"});
+      const enabledBefore = await devam.isEnabled();
+      await d3.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+      log(enabledBefore && await devam.isDisabled() && await d3.locator(".picked").count() === 0, tag + "#119 üst seçim temizlenince önceki kartla devam kapalı");
+      // Geciken A yanıtı → hızlı B: son seçim B kalır.
+      const delayOf = id => pg.route(u => u.pathname === "/api/product-structure" && (u.searchParams.get("pick") ?? "").includes('"kind":"of"') && (u.searchParams.get("pick") ?? "").includes(id),
+        async route => { await new Promise(r => setTimeout(r, 900)); await route.continue(); });
+      await delayOf(card.id);
+      await searchPick(sku);
+      log(await devam.isDisabled(), tag + "#119 arama seçimi beklerken onay kapalı");
+      await searchPick(otherSku);
+      await d3.locator(".picked").filter({hasText: otherSku}).waitFor();
+      await new Promise(r => setTimeout(r, 1300));
+      const contentNow = await d3.getByRole("combobox", {name: "Birim içeriği (adet)", exact: true}).inputValue();
+      log(await d3.locator(".picked").filter({hasText: otherSku}).count() === 1 && await d3.locator(".picked").filter({hasText: sku}).count() === 0
+        && contentNow === "5 ADT" && (touch || await d3.getByRole("combobox", {name: "Kaplama", exact: true}).inputValue() === "Siyah"),
+        tag + "#119 geciken A yanıtı hızlı B seçimini ezmedi (" + otherSku + ", " + contentNow + ")");
+      // Bekleyen arama → kategori seçimi: kategori seçimi korunur, kart seçilmez.
+      await searchPick(sku);
+      await d3.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+      await choose(d3, "Ana grup", "bağlantı", /Bağlantı Elemanları/, false);
+      await new Promise(r => setTimeout(r, 1300));
+      log(await d3.getByRole("combobox", {name: "Ana grup", exact: true}).inputValue() === "Bağlantı Elemanları" && await devam.isDisabled() && await d3.locator(".picked").count() === 0,
+        tag + "#119 bekleyen arama yanıtı sonraki kategori seçimini geri almadı");
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      // Eksen önerisi yalnız önceki eksenlere göre: Kaplama Siyah seçiliyken genişlik yine bütün değerleri önerir; değişince Kaplama temizlenir.
+      await d3.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+      await choose(d3, "Ana grup", "el al", /^01\s*El Aletleri/, false);
+      await choose(d3, "Mal grubu", "kesi", /Kesici El Aletleri/, false);
+      await choose(d3, "Harici mal grubu", "maket", /Maket Bıçağı ve Yedek Uç/, false);
+      await choose(d3, "Model", "metal", /Metal Gövdeli Maket Bıçağı/, false);
+      await choose(d3, "Bıçak genişliği / Boy (mm)", "18", /18 mm/, false);
+      await choose(d3, "Kaplama", "siyah", /Siyah/, false);
+      const wbox = d3.getByRole("combobox", {name: "Bıçak genişliği / Boy (mm)", exact: true});
+      await wbox.click(); await wbox.press("F4");
+      const wlist = d3.getByRole("listbox", {name: "Bıçak genişliği / Boy (mm) seçenekleri"});
+      await wlist.getByRole("option").first().waitFor();
+      const widths = (await wlist.getByRole("option").allInnerTexts()).map(squash);
+      await wbox.press("Escape");
+      await choose(d3, "Bıçak genişliği / Boy (mm)", "30", /30 mm/, false);
+      log(widths.includes("30 mm") && widths.includes("18 mm") && await d3.getByRole("combobox", {name: "Kaplama", exact: true}).inputValue() === "",
+        tag + "#119 sonraki eksen seçimi önceki ekseni daraltmadı; değişince Kaplama temizlendi " + JSON.stringify(widths));
+      await d3.getByRole("button", {name: "Vazgeç"}).click();
+      // Kart satırından Stok ekle: birim ve paket içeriği aynı (PAK/ADT ayrımı).
+      await pg.getByPlaceholder("Fiziki envanterde ara").fill(sku);
+
+      await pg.getByRole("button", {name: cardName + " için stok ekle"}).click();
+      const rowDialog = pg.getByRole("dialog", {name: "Stok ekle"});
+      await rowDialog.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).waitFor();
+      log(new RegExp("Paket içeriği " + (touch ? "10" : "5") + " ADT").test(squash(await rowDialog.innerText())) && await rowDialog.getByRole("spinbutton", {name: "Gelen toplam adet"}).count() === 0,
+        tag + "#119 kart satırındaki Stok ekle: miktar PAK, paket içeriği ayrı");
+      await rowDialog.getByRole("button", {name: "Vazgeç"}).click();
+      // ── İnceleme 7734588265 regresyonları ──
+      const routeDelay = (match, ms) => pg.route(u => u.pathname.startsWith("/api/") && match(u), async route => { await new Promise(r => setTimeout(r, ms)); await route.continue().catch(() => undefined); });
+      const pickParam = u => u.searchParams.get("pick") ?? "";
+      // (1) Bekleyen kategori çözümü + arama seçimi: A'nın geciken resolve yanıtı B beklenirken A'yı seçmez; Devam kapalı kalır.
+      await pg.getByRole("button", {name: "Stok ekle", exact: true}).click();
+      const d4 = pg.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+      await d4.locator("summary", {hasText: "Kategoriden bul"}).click();
+      await choose(d4, "Ana grup", "el al", /^01\s*El Aletleri/, false);
+      await choose(d4, "Mal grubu", "kesi", /Kesici El Aletleri/, false);
+      await choose(d4, "Harici mal grubu", "maket", /Maket Bıçağı ve Yedek Uç/, false);
+      await choose(d4, "Model", "metal", /Metal Gövdeli Maket Bıçağı/, false);
+      await choose(d4, "Bıçak genişliği / Boy (mm)", "18", /18 mm/, false);
+      await choose(d4, "Kaplama", "boş", /Boş \(uygulanmaz\)/, false);
+      await choose(d4, "Satış birimi", "pak", /PAK/, false);
+      await routeDelay(u => pickParam(u).includes('"kind":"resolve"'), 900);
+      await routeDelay(u => pickParam(u).includes('"kind":"of"') && pickParam(u).includes(otherId), 1800);
+      await choose(d4, "Birim içeriği (adet)", touch ? "10" : "5", new RegExp("^" + content), false);
+      const s4 = d4.getByRole("combobox", {name: "Stok eklenecek ürünü ara"});
+      await s4.fill(otherSku);
+      const bItem = d4.locator(".search-results li").filter({hasText: otherSku}).first();
+      await bItem.waitFor();
+      if (touch) await bItem.tap(); else await bItem.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const midPicked = await d4.locator(".picked").count(), midDevam = await d4.getByRole("button", {name: "Devam"}).isDisabled();
+      await d4.locator(".picked").filter({hasText: otherSku}).waitFor({timeout: 10_000});
+      await new Promise(r => setTimeout(r, 1200));
+      log(midPicked === 0 && midDevam && await d4.locator(".picked").filter({hasText: sku}).count() === 0 && await d4.locator(".picked").filter({hasText: otherSku}).count() === 1,
+        tag + "#119 bekleyen kategori çözümü A arama seçimi B beklenirken seçilmedi; sonunda B");
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      // (4) Sorgu değişince eski sonuçlar ve sayfalama seçilemez: B yanıtı geciktirilir, eski A sonucu klavye/dokunmayla seçilemez.
+      await s4.fill(sku);
+      await d4.locator(".search-results li").filter({hasText: sku}).first().waitFor();
+      await routeDelay(u => u.pathname === "/api/purchases" && u.searchParams.has("search"), 1200);
+      await s4.fill(otherSku);
+      const staleCount = await d4.locator(".search-results li").count(), staleMore = await d4.locator(".search-results").getByRole("button", {name: "Daha fazla sonuç"}).count();
+      if (touch) await d4.locator(".search-results").first().tap().catch(() => undefined); else { await s4.press("ArrowDown"); await s4.press("Enter"); }
+      await new Promise(r => setTimeout(r, 300));
+      const stillB = await d4.locator(".picked").filter({hasText: otherSku}).count();
+      await d4.locator(".search-results li").filter({hasText: otherSku}).first().waitFor();
+      log(staleCount === 0 && staleMore === 0 && stillB === 1 && await d4.locator(".picked").filter({hasText: sku}).count() === 0,
+        tag + "#119 ürün ara: sorgu değişince eski sonuçlar kalktı, eski kart seçilemedi (" + (touch ? "dokunma" : "klavye") + ")");
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      const mainBox4 = d4.getByRole("combobox", {name: "Ana grup", exact: true});
+      await d4.getByRole("button", {name: "Ana grup seçimini temizle"}).click();
+      await mainBox4.click(); await mainBox4.fill("el");
+      await d4.getByRole("listbox", {name: "Ana grup seçenekleri"}).getByRole("option").first().waitFor();
+      await routeDelay(u => pickParam(u).includes('"step":"main"'), 1200);
+      await mainBox4.fill("bağ");
+      const staleOptions = await d4.getByRole("listbox", {name: "Ana grup seçenekleri"}).count();
+      if (touch) await d4.locator(".combo-results").first().tap().catch(() => undefined); else { await mainBox4.press("ArrowDown"); await mainBox4.press("Enter"); }
+      log(staleOptions === 0 && await mainBox4.inputValue() === "bağ" && await d4.getByRole("button", {name: "Ana grup seçimini temizle"}).count() === 0,
+        tag + "#119 kategori kutusu: sorgu değişince eski öneriler seçilemedi");
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      await d4.getByRole("button", {name: "Vazgeç"}).click();
+      // (3) Paket birimi: 503'te miktar ve Kaydet kapalı, Tekrar dene; gecikmede okunuyor; gerçek sınıflandırılmamış kart adet.
+      const openRow = async (cardSku, name) => { await pg.getByPlaceholder("Fiziki envanterde ara").fill(cardSku); await pg.getByRole("button", {name: name + " için stok ekle"}).click(); return pg.getByRole("dialog", {name: "Stok ekle"}); };
+      await pg.route(u => u.pathname === "/api/product-structure" && pickParam(u).includes('"kind":"of"'), route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "Geçici hata"})}));
+      const rd = await openRow(sku, cardName);
+      await rd.getByRole("alert").filter({hasText: "satış birimi okunamadı"}).waitFor();
+      const qty503 = rd.getByRole("spinbutton", {name: /Gelen miktar \(birim bekleniyor\)/});
+      log(await qty503.isDisabled() && await rd.getByRole("button", {name: "Kaydet", exact: true}).isDisabled()
+        && await rd.getByRole("spinbutton", {name: "Gelen toplam adet"}).count() === 0, tag + "#119 503: miktar ve Kaydet kapalı, adet varsayılmadı");
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      await routeDelay(u => pickParam(u).includes('"kind":"of"'), 1200);
+      await rd.getByRole("button", {name: "Tekrar dene"}).click();
+      const loadingSeen = await rd.getByText("Satış birimi okunuyor").count();
+      await rd.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).waitFor();
+      log(loadingSeen === 1 && await rd.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).isEnabled(), tag + "#119 Tekrar dene: okunurken kapalı, sonra miktar PAK cinsinden açık");
+      await rd.getByRole("button", {name: "Vazgeç"}).click();
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      const rc = await openRow("CK-100", "Cam kavanoz 1 L");
+      await rc.getByRole("spinbutton", {name: "Gelen toplam adet"}).waitFor();
+      log(await rc.getByRole("spinbutton", {name: "Gelen toplam adet"}).isEnabled() && await rc.getByRole("alert").count() === 0, tag + "#119 sınıflandırılmamış kart: başarılı yanıtla adet");
+      await rc.getByRole("button", {name: "Vazgeç"}).click();
+      await pg.getByPlaceholder("Fiziki envanterde ara").fill("");
+      // Satın alma satırı: ortak seçici; paket içeriği ve alınan miktar ayrı; birim alış TL/PAK.
+      await pg.goto(url.href + "#satin-alma");
+      const pp = pg.locator(".purchase-panel").first();
+      await pp.getByRole("button", {name: "Satır ekle"}).click();
+      const ln = pp.locator(".purchase-line").first();
+      const lineSearch = ln.getByRole("combobox", {name: /Satır 1 için ürün ara/});
+      await lineSearch.fill(sku);
+      await ln.locator(".search-results li").first().waitFor();
+      if (touch) await ln.locator(".search-results li").first().tap(); else { await lineSearch.press("ArrowDown"); await lineSearch.press("Enter"); }
+      await ln.locator(".picked").filter({hasText: sku}).waitFor();
+      const qtyLine = ln.getByRole("textbox", {name: "Alınan miktar (PAK)"});
+      await qtyLine.fill("20");
+      await ln.getByRole("textbox", {name: "Toplam matrah (KDV hariç)"}).fill("3.000,00");
+      const lineText = squash(await ln.innerText());
+      log(/Paket içeriği (5|10) ADT · toplam (100|200) ADT/.test(lineText) && /Birim alış \(TL\/PAK\)\s*₺150,00/.test(lineText) && /El Aletleri › Kesici El Aletleri/.test(lineText),
+        tag + "#119 satın alma satırı: alınan miktar PAK, paket içeriği ayrı, 150 TL/PAK " + lineText.slice(0, 200));
+      // (2) Satın almada SKU değişirken eski önizleme ve onay kapanır; B'nin yanıtı geciktirilir; açık Vazgeç mevcut ürünü korur.
+      const purchaseMoves = async () => (await db.prepare("SELECT COUNT(*) AS n FROM stock_movements WHERE owner='qa-owner' AND source_type='purchase'").first()).n;
+      const movesBefore = await purchaseMoves();
+      await pp.getByRole("button", {name: "Kontrol et"}).click();
+      await pp.locator(".purchase-check").waitFor();
+      await ln.locator(".picked").getByRole("button", {name: "Değiştir"}).click();
+      const afterChange = [await pp.locator(".purchase-check").count(), await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count(), await pp.getByRole("button", {name: "Kontrol et"}).isDisabled()];
+      await routeDelay(u => pickParam(u).includes('"kind":"of"') && pickParam(u).includes(otherId), 1500);
+      const lineSearch2 = ln.getByRole("combobox", {name: /Satır 1 için ürün ara/});
+      await lineSearch2.fill(otherSku);
+      const bl = ln.locator(".search-results li").filter({hasText: otherSku}).first();
+      await bl.waitFor();
+      if (touch) await bl.tap(); else await bl.click();
+      await new Promise(r => setTimeout(r, 500));
+      const during = [await pp.getByRole("button", {name: "Kontrol et"}).isDisabled(), await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).count(), await ln.locator(".picked").count()];
+      await ln.locator(".picked").filter({hasText: otherSku}).waitFor();
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      log(JSON.stringify(afterChange) === "[0,0,true]" && JSON.stringify(during) === "[true,0,0]" && await pp.locator(".purchase-check").count() === 0,
+        tag + "#119 satın alma: Değiştir'de önizleme/onay kapandı, geciken B beklenirken eski A ile kontrol/onay yok " + JSON.stringify([afterChange, during]));
+      await ln.locator(".picked").getByRole("button", {name: "Değiştir"}).click();
+      await ln.getByRole("button", {name: "Vazgeç, " + otherSku + " kalsın"}).click();
+      log(await ln.locator(".picked").filter({hasText: otherSku}).count() === 1 && await pp.getByRole("button", {name: "Kontrol et"}).isEnabled() && await purchaseMoves() === movesBefore,
+        tag + "#119 satın alma: açık Vazgeç ürünü korudu; stok hareketi yazılmadı");
+      // (3, satın alma satırı) Kayıtlı taslaktan açılan satırda birim 503 ile okunamazsa miktar ve kontrol kapalı; Tekrar dene ile açılır.
+      const pickNo = "PICK-" + width;
+      await pp.getByRole("textbox", {name: /^Fatura no/}).fill(pickNo);
+      await pp.getByRole("button", {name: "Taslağı kaydet"}).click();
+      await new Promise(r => setTimeout(r, 1000));
+      await pg.route(u => u.pathname === "/api/product-structure" && pickParam(u).includes('"kind":"of"'), route => route.fulfill({status: 503, contentType: "application/json", body: "{}"}));
+      await pg.reload();
+      await pg.getByRole("tab", {name: "Faturalar"}).click();
+      await pg.locator(".purchase-table tbody tr").filter({hasText: pickNo}).first().getByRole("button").first().click();
+      const ln503 = pg.locator(".purchase-panel").first().locator(".purchase-line").first();
+      await ln503.getByRole("alert").filter({hasText: "Satış birimi okunamadı"}).waitFor();
+      const qtyLine503 = ln503.getByRole("textbox", {name: /Alınan miktar \(birim bekleniyor\)/});
+      const checkBtn = pg.locator(".purchase-panel").first().getByRole("button", {name: "Kontrol et"});
+      const blocked503 = [await qtyLine503.isDisabled(), await checkBtn.isDisabled()];
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      await ln503.getByRole("button", {name: "Tekrar dene"}).click();
+      await ln503.getByRole("textbox", {name: "Alınan miktar (PAK)"}).waitFor();
+      log(JSON.stringify(blocked503) === "[true,true]" && await ln503.getByRole("textbox", {name: "Alınan miktar (PAK)"}).isEnabled() && await checkBtn.isEnabled(),
+        tag + "#119 satın alma satırı: 503'te miktar ve kontrol kapalı; Tekrar dene ile PAK cinsinden açık");
+      // İnceleme 7736125695 (1): B'nin yanıtı beklerken Vazgeç → B gelse de satır A (otherSku) kalır; yeniden kontrol A için.
+      const pp5 = pg.locator(".purchase-panel").first();
+      const lineProduct = async () => (await db.prepare("SELECT l.product_id AS p FROM purchase_lines AS l JOIN purchase_invoices AS i ON i.owner=l.owner AND i.id=l.invoice_id WHERE i.owner='qa-owner' AND i.invoice_no=? ORDER BY l.position").bind(pickNo).all()).results.map(r => r.p);
+      await ln503.locator(".picked").getByRole("button", {name: "Değiştir"}).click();
+      await routeDelay(u => pickParam(u).includes('"kind":"of"') && pickParam(u).includes(card.id), 1500);
+      const ls5 = ln503.getByRole("combobox", {name: /Satır 1 için ürün ara/});
+      await ls5.fill(sku);
+      const li5 = ln503.locator(".search-results li").filter({hasText: sku}).first();
+      await li5.waitFor();
+      if (touch) await li5.tap(); else await li5.click();
+      await ln503.getByRole("button", {name: "Vazgeç, " + otherSku + " kalsın"}).click();
+      const rightAfter = await ln503.locator(".picked").filter({hasText: otherSku}).count();
+      await new Promise(r => setTimeout(r, 2200));
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      const keptA = await ln503.locator(".picked").filter({hasText: otherSku}).count() === 1 && await ln503.locator(".picked").filter({hasText: sku}).count() === 0;
+      await pp5.getByRole("button", {name: "Kontrol et"}).click();
+      await pp5.locator(".purchase-check").waitFor();
+      log(rightAfter === 1 && keptA && JSON.stringify(await lineProduct()) === JSON.stringify([otherId]),
+        tag + "#119 Vazgeç sonrası geciken B yanıtı satırı değiştirmedi; yeniden kontrol A (" + otherSku + ") için");
+      // İnceleme 7736125695 (2): iki satırlı taslakta değiştirilen satır silinince kalan satır için Kontrol et yeniden açılır.
+      await pp5.getByRole("button", {name: "Satır ekle"}).click();
+      const ln2 = pp5.locator(".purchase-line").nth(1);
+      const ls6 = ln2.getByRole("combobox", {name: /Satır 2 için ürün ara/});
+      await ls6.fill(sku);
+      const li6 = ln2.locator(".search-results li").filter({hasText: sku}).first();
+      await li6.waitFor();
+      if (touch) await li6.tap(); else await li6.click();
+      await ln2.locator(".picked").filter({hasText: sku}).waitFor();
+      await ln503.locator(".picked").getByRole("button", {name: "Değiştir"}).click();
+      const lockedWhileChanging = await pp5.getByRole("button", {name: "Kontrol et"}).isDisabled();
+      await ln503.getByRole("button", {name: /^Satırı kaldır/}).click();
+      await new Promise(r => setTimeout(r, 300));
+      const reopened = await pp5.getByRole("button", {name: "Kontrol et"}).isEnabled();
+      await pp5.getByRole("button", {name: "Kontrol et"}).click();
+      await pp5.locator(".purchase-check").waitFor();
+      log(lockedWhileChanging && reopened && await pp5.locator(".purchase-line").count() === 1 && JSON.stringify(await lineProduct()) === JSON.stringify([card.id]),
+        tag + "#119 değiştirilen satır silinince kalan satır için Kontrol et yeniden açıldı");
+      const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      log(overflow <= 0, tag + "#119 yatay taşma yok (" + overflow + ")");
+      // 503 senaryosundaki ağ hatası beklenen yanıttır (tarayıcı ağ hatası olarak yazar); başka hata olmamalı.
+      const unexpected119 = errs.filter(e => !/status of 503/.test(e));
+      log(unexpected119.length === 0 && errs.length - unexpected119.length >= 1, tag + "#119 konsol ve sayfa hatası yok (beklenen 503 dışında) " + JSON.stringify(unexpected119.slice(0, 3)));
       await ctx.close();
     }
   }

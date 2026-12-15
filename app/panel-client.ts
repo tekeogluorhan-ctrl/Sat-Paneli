@@ -17,6 +17,7 @@ import type { OrderDetailData } from "@/lib/commerce/order-detail";
 import type { DispatchJob, FulfillmentCommand, FulfillmentData, FulfillmentTarget } from "@/lib/commerce/fulfillment";
 import type { OrderProfitReport } from "@/lib/commerce/order-profit";
 import type { StructureReply } from "@/lib/commerce/product-structure-memory";
+import type { PickQuery, PickReply } from "@/lib/commerce/product-picker";
 import type { HistoryRow, Purchase, PurchaseCheck, PurchaseSummary, ReadReply, SearchItem, Supplier } from "@/lib/commerce/purchase";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
@@ -91,6 +92,8 @@ export type StructureClient = {
   persistent: boolean;
   read: () => Promise<Reply<StructureReply>>;
   save: (command: unknown) => Promise<Reply<StructureReply>>;
+  /** Ortak ürün seçici (#119): adım önerileri, eşleşen kartlar, kartın seçimi. */
+  pick: (query: PickQuery, signal?: AbortSignal) => Promise<Reply<PickReply>>;
 };
 
 export type PanelClient = {

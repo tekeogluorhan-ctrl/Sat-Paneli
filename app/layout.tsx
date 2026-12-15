@@ -5,6 +5,7 @@ import "./inventory.css";
 import "./direct-sales.css";
 import "./purchases.css";
 import "./product-structure.css";
+import "./product-picker.css";
 import "./order-detail.css";
 import "./market-analysis.css";
 import "./profit/profit.css";

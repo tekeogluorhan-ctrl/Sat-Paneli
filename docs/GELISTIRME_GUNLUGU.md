@@ -1232,3 +1232,32 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - Excel paket içeriği birimi (4919504694): `parseUnit` içerik birimini artık okuyor; ADT/Adet veya birimsiz içerik kabul, "PAK = 10 KG" gibi desteklenmeyen birim satırda gerekçeyle reddediliyor. Bu satırlar ilk sınıflandırmada Hazır, mevcut sınıflandırmada Değişmez görünmüyor ve yazılmıyor; geçerli "PAK = 10 ADT" ve "ADT" davranışı aynı.
 - Regresyonlar: birim testi ve yerel D1 (mevcut kartta KG → Uygulanmaz, sınıflandırma aynı; ilk sınıflandırmada KG reddedilir, ADT yazılır). Önceki üç düzeltmenin testleri korunuyor. Deney: eski `parseUnit` ile yeni birim testi kırılıyor.
+
+## 2026-12-14 · #119 Nalburiye B: ortak ürün seçici ve SKU bazlı alış (PR #122)
+
+- Satın alma satırı ve Fiziki envanter → Stok ekle ortak seçiciyi kullanıyor: Ürün ara (tam SKU/barkod önce) ve yedi adımlı kategori seçimi (her varyant ekseni dahil). Yalnız üst seçime bağlı aktif kayıtlar; üst zincir sunucuda doğrulanır; üst seçim değişince alt seçimler temizlenir, bekleyen eski yanıt yok sayılır. Klavye (ok + Enter, Escape, isteğe bağlı F4) ve dokunma.
+- Seçilen sınıflandırılmış kartta kategori, model, varyant, birim ve içerik dolar. Paketli kartta alınan miktar birimde, paket içeriği ayrı; birim alış TL/PAK. Stok yazımı mevcut defter yollarından (önizleme revizyonu, çift onay, bağlı giriş).
+- Kabul: 10 PAK / 1.200 TL + 20 PAK / 3.000 TL → 30 PAK, 4.200 TL, 140 TL/PAK; alış 150 TL/PAK (yerel D1: Stok ekle ve Satın alma; ekran: 1280 klavye, 360 dokunma).
+- Şema değişikliği yok.
+
+## 2026-12-15 · #119 inceleme turu (PR #122, yorum 7733634992)
+
+- Seçim nesli: üst seçim değişince veya yeni arama seçimi beklerken önceki kartla devam kapalı; geciken ürün → seçim yanıtı yeni seçimi ezmiyor (eski kart → üst seçimi temizle, gecikmiş A → hızlı B, bekleyen arama → kategori seçimi ekranda doğrulandı).
+- Varyant önerisi yalnız önceki eksenlere göre; isteğe bağlı/koşullu boş eksen "Boş (uygulanmaz)" ile seçilebilir ve kart tekil kalıyor.
+- Arama sonucunda satış birimi ve paket içeriği ("30 PAK · 5 ADT/PAK"); kart satırından açılan Stok ekle de PAK cinsinden ve paket içeriğiyle (önceden null geçtiği için adet soruyordu).
+- Yazınca klavye vurgusu sıfırlanıyor (eski vurgu yeni listede yanlış kaydı seçebiliyordu; ekran testi bunu buldu).
+- #119 kabul kontrolleri yeniden çalıştırıldı: 30 PAK / 4.200 TL / 140 TL/PAK, alış 150 TL/PAK, tekrar güvenliği ve bağlı fatura.
+
+## 2026-12-15 · #119 ikinci inceleme turu (PR #122, yorum 7734588265)
+
+- Arama seçimi bekleyen kategori çözümünü geçersiz kılıyor (geciken A resolve → B beklenirken seçim yok, Devam kapalı, sonunda B).
+- Satın almada Değiştir eski önizlemeyi/onayı kapatıyor; açık "Vazgeç" mevcut ürünü koruyor; eski A önizlemesiyle onay sunucuda 409 (yerel D1) ve ekranda yok.
+- Paket birimi: okunuyor / hata (503, Tekrar dene) / sınıflandırılmamış ayrımı; birim bilinmeden miktar ve onay kapalı (Stok ekle ve satın alma satırı).
+- Sorgu değişince eski sonuçlar ve sayfalama hemen kalkıyor; geciktirilmiş B yanıtıyla klavye ve dokunmada eski kart seçilemiyor.
+- Test aracında `unroute(() => true)` yönlendirmeleri kaldırmıyordu; `unrouteAll` kullanıldı. #119 maliyet ve tek hareket kabul kontrolleri yeniden çalıştırıldı.
+
+## 2026-12-15 · #119 üçüncü inceleme turu (PR #122, yorum 7736125695)
+
+- Vazgeç bekleyen ürün seçimini geçersiz kılıyor: seçici kaldırılınca seçim nesli ilerliyor; satın alma satırı yalnız açık değiştirme oturumundan gelen seçimi kabul ediyor. B'nin yanıtı geciktirilip Vazgeç'e basıldığında satır ve yeniden kontrol A için kalıyor.
+- Değiştirilmekte olan satır silinince seçim oturumu (ve yeni ürün formu) kapanıyor; iki satırlı taslakta kalan satır için Kontrol et yeniden açılıyor.
+- Deney: eski kodla iki ekran regresyonu da kırılıyor (geciken B satırı değiştiriyor; Kontrol et kilitli kalıyor). #119 maliyet ve tek hareket kontrolleri yeniden çalıştırıldı.

@@ -7,6 +7,7 @@ import { expenseCategoryIds, monthPattern } from "./expenses";
 import { maxPayoutDays } from "./payout";
 import { channelIds, salesChannelIds, startOfDay } from "./model";
 import { maxLowerBp, maxMoney, maxUnits, maxUpperBp } from "./profit";
+import { pickSteps } from "./product-picker";
 import { fieldKinds, levels, maxClassifyRows, maxContent as maxClassifyContent } from "./product-structure";
 import { headerFlags, lineFlags, maxPurchaseLines, purchasePlatforms, purchaseSources } from "./purchase";
 
@@ -209,4 +210,14 @@ export const structureCommand=z.discriminatedUnion("action",[
   sc({action:z.literal("classify"),rows:z.array(sheetRow).min(1).max(maxClassifyRows),approve:z.array(importRowNumber).max(maxClassifyRows),
     expect:z.record(z.string().regex(/^\d+$/),z.string().max(400))}),
 
+]);
+
+// ── Ortak ürün seçici (`/api/product-structure?pick=`, #119) ───────────────────────────────────────────────────
+const pickSelection=z.object({main:uuid.optional(),group:uuid.optional(),external:uuid.optional(),model:uuid.optional(),
+  values:z.record(uuid,structureText(80)).optional(),unit:z.string().max(8).optional(),content:z.number().int().min(1).max(maxClassifyContent).optional()}).strict();
+export const pickQuery=z.discriminatedUnion("kind",[
+  z.object({kind:z.literal("options"),step:z.enum(pickSteps),field:uuid.optional(),selection:pickSelection,q:z.string().max(100).refine(noControls),
+    offset:z.number().int().min(0).max(10_000)}).strict(),
+  z.object({kind:z.literal("resolve"),selection:pickSelection}).strict(),
+  z.object({kind:z.literal("of"),product:uuid}).strict(),
 ]);

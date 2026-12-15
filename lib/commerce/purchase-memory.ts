@@ -14,7 +14,7 @@ import { newBalance, StockPlan, type StockBalance, type StockMovement } from "./
 
 type Reply<T> = {ok: boolean; status: number; body: T};
 type Body = Record<string, unknown> & {error?: string};
-export type MemoryCard = {id: string; sku: string; name: string; barcode: string; variant: string; units: number};
+export type MemoryCard = {id: string; sku: string; name: string; barcode: string; variant: string; units: number; unit?: string | null; content?: number};
 export type MemoryDeps = {
   now: () => number; newId: () => string;
   cards: () => MemoryCard[];
@@ -153,7 +153,8 @@ export function createMemoryPurchases(d: MemoryDeps) {
     const found = d.cards().filter(c => tokens.every(t => [c.name, c.variant, c.sku].some(v => fold(v).includes(t)) || c.barcode.includes(t)))
       .sort((a, b) => rank(a) - rank(b) || fold(a.name).localeCompare(fold(b.name)) || a.variant.localeCompare(b.variant) || a.sku.localeCompare(b.sku));
     const page = found.slice(offset, offset + searchPage);
-    return {items: page.map(c => ({id: c.id, name: c.name, sku: c.sku, barcode: c.barcode, variant: c.variant, units: c.units, exact: rank(c) === 0})),
+    return {items: page.map(c => ({id: c.id, name: c.name, sku: c.sku, barcode: c.barcode, variant: c.variant, units: c.units, exact: rank(c) === 0,
+      unit: c.unit ?? null, content: c.content ?? 0})),
       next: found.length > offset + searchPage ? offset + searchPage : null};
   }
 

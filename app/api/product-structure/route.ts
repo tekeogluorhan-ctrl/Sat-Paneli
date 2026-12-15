@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
-import { structureCommand } from "@/lib/commerce/panel-commands";
+import { pickQuery, structureCommand } from "@/lib/commerce/panel-commands";
+import { runPick, type PickQuery } from "@/lib/commerce/product-picker";
 import { effectsToken, StructureError, view, type StructureCommand } from "@/lib/commerce/product-structure";
 import { readStructure, readStructureView, runStructure } from "@/lib/commerce/product-structure-store";
 
@@ -8,10 +9,21 @@ import { readStructure, readStructureView, runStructure } from "@/lib/commerce/p
 export const dynamic = "force-dynamic";
 const json = (body: unknown, status = 200) => Response.json(body, {status, headers: {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}});
 
-/** GET: sahibin kategori ağacı, alanları, seçenekleri, birimleri, modelleri ve sınıflandırılmış kartları. */
-export async function GET() {
+/**
+ * GET: sahibin kategori ağacı, alanları, seçenekleri, birimleri, modelleri ve sınıflandırılmış kartları.
+ * `?pick=<JSON>` (#119): ortak ürün seçicinin adım önerileri, seçimle eşleşen kartlar veya kartın seçimi; yalnız sahibin aktif kayıtları.
+ */
+export async function GET(request: Request) {
   const user = await getChatGPTUser();
   if (!user) return json({error: "Ürün yapısını görmek için oturum açın."}, 401);
+  const pick = new URL(request.url).searchParams.get("pick");
+  if (pick !== null) {
+    let query: PickQuery;
+    try { if (pick.length > 4000) throw new Error(); query = pickQuery.parse(JSON.parse(pick)) as PickQuery; }
+    catch { return json({error: "Seçim isteği geçersiz."}, 400); }
+    try { return json(runPick(await readStructure(user.userId), query)); }
+    catch (e) { return e instanceof StructureError ? json({error: e.message}, e.status) : json({error: "Seçenekler yüklenemedi."}, 503); }
+  }
   try { return json({structure: await readStructureView(user.userId)}); }
   catch { return json({error: "Ürün yapısı yüklenemedi."}, 503); }
 }
