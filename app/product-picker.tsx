@@ -61,7 +61,11 @@ export function Combo({label, selected, disabled, load, onSelect, placeholder}: 
     <div className="combo-box">
       <input id={id + "-q"} role="combobox" aria-expanded={open} aria-controls={id + "-list"} aria-autocomplete="list" autoComplete="off" disabled={disabled}
         aria-activedescendant={open && active >= 0 ? id + "-" + active : undefined} value={q} placeholder={placeholder ?? "Yazın veya listeden seçin"}
-        onChange={e => { setDraft(e.target.value); setActive(-1); setOpen(true); if (selected) onSelect(null); }}
+        onChange={e => {
+          // Sorgu değişti: eski öneriler ve sayfalama hemen kaldırılır, bekleyen istek iptal edilir (yanıtı yok sayılır).
+          seq.current++; controller.current?.abort(); setItems([]); setNext(null); setState("loading");
+          setDraft(e.target.value); setActive(-1); setOpen(true); if (selected) onSelect(null);
+        }}
         onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={key}/>
       {selected && !disabled ? <button className="combo-icon" type="button" aria-label={label + " seçimini temizle"} onMouseDown={e => e.preventDefault()}
         onClick={() => { setDraft(null); onSelect(null); }}><X size={14} aria-hidden="true"/></button>
@@ -105,6 +109,7 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   const axes = useMemo(() => fresh ? resolved.axes : [], [fresh, resolved]);
   const found = useMemo(() => fresh ? resolved.found : [], [fresh, resolved]);
   const [message, setMessage] = useState("");
+  const [retry, setRetry] = useState<SearchItem | null>(null);
   // Adımlar bölümü kullanıcı açtığında açık kalır; ürün aramasıyla sınıflandırılmış kart seçilince dolu hâliyle açılır.
   const [stepsOpen, setStepsOpen] = useState(false);
   const gen = useRef(0);
@@ -136,7 +141,7 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   const order = (k: string) => k === "main" ? 0 : k === "group" ? 1 : k === "external" ? 2 : k === "model" ? 3 : k.startsWith("axis:") ? 4 + axes.findIndex(a => "axis:" + a.field === k) / 100 : k === "unit" ? 5 : 6;
   /** Adım seçimi: bu adımdan sonraki bütün seçimler temizlenir. */
   function choose(step: string, item: PickItem | null) {
-    auto.current = true; setMessage("");
+    auto.current = true; setMessage(""); setRetry(null);
     // Önceki kart geçersiz: onay yalnız son geçerli seçimle açılır; bekleyen arama seçimi bu seçimi geri alamaz.
     pickGen.current++;
     onPick(null);
@@ -159,11 +164,24 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   /** Ürün aramasından seçim: kart sınıflandırılmışsa adımlar dolar. */
   async function fromSearch(item: SearchItem) {
     const mine = ++pickGen.current;
-    onPick(null);
-    let of: PickOf = null;
-    try { const r = await structure!.pick({kind: "of", product: item.id}); if (r.ok) of = r.body.of ?? null; } catch { /* sınıflandırma okunamazsa yalnız ürün */ }
+    // Bekleyen kategori çözümü (resolve) ve otomatik seçim de geçersiz (#119 inceleme 7734588265): A'nın geciken çözümü,
+    // B'nin yanıtı beklenirken A'yı yeniden seçemez.
+    gen.current++; auto.current = false;
+    onPick(null); setMessage("");
+    let of: PickOf = null, failed = false;
+    try { const r = await structure!.pick({kind: "of", product: item.id}); if (r.ok) of = r.body.of ?? null; else failed = true; } catch { failed = true; }
     // Bu arada başka bir ürün veya kategori seçildiyse geciken yanıt yeni seçimi ezmez.
     if (mine !== pickGen.current) return;
+    if (failed) {
+      // Kategori alanları okunamadı. Arama yanıtı kartın birimini taşıyorsa (unit null → sınıflandırılmamış) kart yine seçilir;
+      // taşımıyorsa birim bilinmeden seçilmez, yeniden deneme sunulur.
+      if (item.unit === undefined) { setRetry(item); setMessage("Kartın ürün yapısı okunamadı; birim bilinmeden seçilmez."); return; }
+      setSel({}); setLabels({}); setMessage("Kategori alanları okunamadı; kart arama sonucundaki birimle seçildi.");
+      onPick({...item, pack: item.unit ? {productId: item.id, sku: item.sku, name: item.name, barcode: item.barcode, variant: item.variant, unit: item.unit,
+        content: item.content ?? 0, packLabel: item.unit + (item.content ? " · " + item.content + " ADT" : "")} : null, path: ""});
+      return;
+    }
+    setRetry(null);
     gen.current++;
     auto.current = false;
     if (of) {
@@ -193,8 +211,9 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
       </div>
       {sel.model && !found.length && <p className="search-state" role="status">Bu seçimle eşleşen kart yok.</p>}
       {sel.model && found.length > 1 && !finished && <p className="field-help">{found.length} kart eşleşiyor; kalan adımları seçin.</p>}
-      {message && <p className="field-help">{message}</p>}
+      {message && !retry && <p className="field-help">{message}</p>}
     </details>
+    {retry && <p className="field-help inline-error" role="alert">{message} <button className="text-btn" type="button" onClick={() => void fromSearch(retry)}>Tekrar dene</button></p>}
   </div>;
 }
 

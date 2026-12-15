@@ -15,7 +15,8 @@ import {
 } from "@/lib/commerce/purchase";
 import { kurusText, parseKurus, useStockLinks } from "./stock-ledger-ui";
 import { usePanelClient, type PurchaseClient, type PurchaseReply, type Reply } from "./panel-client";
-import { pathText, ProductPicker, usePacks } from "./product-picker";
+import { pathText, ProductPicker } from "./product-picker";
+import { packInfo, usePacks, type PackInfo } from "./product-packs";
 
 export type PurchaseTab = "yeni" | "faturalar" | "gecmis";
 export type PurchaseTarget = {tab: PurchaseTab; product?: string; invoice?: string; nonce: number};
@@ -24,7 +25,9 @@ const today = () => new Intl.DateTimeFormat("sv-SE", {timeZone: "Europe/Istanbul
 const dateText = (d: string | null) => d ? d.split("-").reverse().join(".") : "—";
 /** Kuruş metni → girdi metni ("1.500,00"); para simgesi ve boşluk atılır ki `parseKurus` geri okuyabilsin. */
 export const textOfKurus = (v: string | null) => v === null ? "" : minorText(BigInt(v)).replace(/[₺\s\u00a0]|TL/g, "");
-type LineState = PurchaseLineInput & {unitsText: string; totalText: string; product: {id: string; name: string; sku: string; barcode: string; variant: string} | null;
+type LineState = PurchaseLineInput & {unitsText: string; totalText: string;
+  /** `unit`/`content`/`path` (#119): seçiciden/aramadan gelen birim biliniyorsa (unit null → sınıflandırılmamış); yoksa ürün yapısından okunur. */
+  product: {id: string; name: string; sku: string; barcode: string; variant: string; unit?: string | null; content?: number; path?: string} | null;
   candidates?: SearchItem[]};
 const emptyLine = (): LineState => ({id: crypto.randomUUID(), docName: "", docCode: "", docUnit: "ADET", units: null, total: null, match: null, link: null,
   review: [], unitsText: "", totalText: "", product: null});
@@ -99,6 +102,14 @@ export function ProductSearch({client, initial, label, onPick, onNew}: {client: 
     return () => clearTimeout(timer);
   }, [q, run]);
   useEffect(() => () => controller.current?.abort(), []);
+  /**
+   * Sorgu değiştiği anda (#119 inceleme 7734588265) eski sonuçlar ve sayfalama kaldırılır, bekleyen istek iptal edilir ve
+   * yanıtı yok sayılır: yeni sonuç gelene kadar klavye, tıklama veya dokunma ile eski bir kart seçilemez.
+   */
+  function change(text: string) {
+    seq.current++; controller.current?.abort();
+    setQ(text); setItems([]); setNext(null); setActive(-1); setState(text.trim() ? "loading" : "idle");
+  }
   function key(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown") { e.preventDefault(); setActive(a => Math.min(items.length - 1, a + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive(a => Math.max(0, a - 1)); }
@@ -109,7 +120,7 @@ export function ProductSearch({client, initial, label, onPick, onNew}: {client: 
     <label className="sr-only" htmlFor={listId + "-q"}>{label}</label>
     <div className="search-box"><Search size={16} aria-hidden="true"/>
       <input id={listId + "-q"} role="combobox" aria-expanded={shown} aria-controls={listId} aria-autocomplete="list"
-        aria-activedescendant={active >= 0 ? listId + "-" + active : undefined} value={q} onChange={e => setQ(e.target.value)} onKeyDown={key}
+        aria-activedescendant={active >= 0 ? listId + "-" + active : undefined} value={q} onChange={e => change(e.target.value)} onKeyDown={key}
         placeholder="Ürün adı, SKU veya barkod yaz" autoComplete="off"/></div>
     {shown && <div className="search-results">
       {state === "loading" && !items.length && <p className="search-state" role="status">Aranıyor…</p>}
@@ -170,8 +181,19 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
   const [newSupplier, setNewSupplier] = useState<{name: string; taxNo: string} | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
   const [searching, setSearching] = useState<string | null>(null);
-  // #119: satırdaki kartların birim ve paket içeriği (ürün yapısında sınıflandırılmışsa).
-  const packs = usePacks(lines.flatMap(l => l.product && !(l.match && "new" in l.match) ? [l.product.id] : []));
+  // #119: satırdaki kartların birim ve paket içeriği. Seçici/aramadan gelen birim biliniyorsa o kullanılır; kayıtlı taslaktan
+  // gelen kartta ürün yapısından okunur. Okunurken veya hata varken satırın miktarı ve fatura kontrolü/onayı kapalıdır.
+  const packs = usePacks(lines.flatMap(l => l.product && !(l.match && "new" in l.match) && l.product.unit === undefined ? [l.product.id] : []));
+  const lineUnit = (l: LineState): {status: "loading" | "error" | "ok"; info: PackInfo | undefined; path: string} => {
+    if (!l.product || (l.match && "new" in l.match)) return {status: "ok", info: null, path: ""};
+    if (l.product.unit !== undefined) return {status: "ok", info: l.product.unit ? {unit: l.product.unit, content: l.product.content ?? 0} : null, path: l.product.path ?? ""};
+    const st = packs.state(l.product.id);
+    if (st.status !== "ok") return {status: st.status, info: undefined, path: ""};
+    return {status: "ok", info: packInfo(st), path: st.of ? pathText(st.of) + " · " + st.of.labels.model : ""};
+  };
+  // Ürün değiştirilirken (Değiştir) veya birim bilinmezken önizleme ve onay kapalı (#119 inceleme 7734588265).
+  const unitsPending = lines.some(l => lineUnit(l).status !== "ok");
+  const blocked = searching !== null || unitsPending;
   const dirty = useRef(false);
 
   const apply = useCallback((p: Purchase) => {
@@ -311,6 +333,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     finally { setBusy(""); }
   }
   async function runCheck(state?: {head: Head; lines: LineState[]}) {
+    if (blocked) { setError(searching !== null ? "Ürün değiştiriliyor; seçimi bitirin veya vazgeçin." : "Satırlardaki kartların satış birimi henüz okunmadı veya okunamadı; birim bilinince yeniden kontrol edin."); return; }
     const rev = state || dirty.current || revRef.current === null ? await save(true, state) : revRef.current;
     if (!rev) return;
     setBusy("check"); setError("");
@@ -320,6 +343,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
   }
   async function post() {
     if (!check || !revRef.current) return;
+    if (blocked) { setError("Ürün değiştiriliyor veya satış birimi bilinmiyor; önizlemeyi yenileyin."); return; }
     setBusy("post"); setError("");
     try {
       // Kullanıcının gördüğü önizlemenin bakiye revizyonları: arada stok değiştiyse sunucu 409 ve güncel önizleme döner.
@@ -450,24 +474,32 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           <span className="field-label">Paneldeki ürün</span>
           {l.product && searching !== l.id ? <div className="picked">
             <strong>{l.product.name}</strong><span>{l.product.sku}{l.product.variant ? " · " + l.product.variant : ""}{l.match && "new" in l.match ? " · Yeni ürün, onayda açılır" : ""}</span>
-            {packs[l.product.id] && <span className="picked-path">{pathText(packs[l.product.id])} · {packs[l.product.id]!.labels.model} · {packs[l.product.id]!.product.packLabel}</span>}
+            {(u => u.info && <span className="picked-path">{u.path ? u.path + " · " : ""}{u.info.unit}{u.info.content ? " · " + u.info.content + " ADT/" + u.info.unit : ""}</span>)(lineUnit(l))}
             {l.docName && l.docName !== l.product.name && <span className="picked-doc">Faturadaki ad: {l.docName}</span>}
-            {!locked && <button className="text-btn" type="button" onClick={() => setSearching(l.id)}>Değiştir</button>}
+            {!locked && <button className="text-btn" type="button" onClick={() => { setSearching(l.id); setCheck(null); setAck(false); }}>Değiştir</button>}
           </div> : creating === l.id ? <NewProductForm initial={{name: l.docName, barcode: /^\d{8,14}$/.test(l.docCode) ? l.docCode : ""}}
             onCancel={() => setCreating(null)} onSave={n => { changeLine(l.id, x => ({...x, match: {new: n}, product: {...n}, review: x.review.filter(f => f !== "match")})); setCreating(null); setSearching(null); }}/>
             : !locked && <ProductPicker purchases={client} label={"Satır " + (index + 1) + " için ürün ara"}
-              onPick={item => { if (!item) return; changeLine(l.id, x => ({...x, match: {product: item.id}, product: item, review: x.review.filter(f => f !== "match")})); setSearching(null); }}
+              onPick={item => { if (!item) return; changeLine(l.id, x => ({...x, match: {product: item.id}, review: x.review.filter(f => f !== "match"),
+                product: {id: item.id, name: item.name, sku: item.sku, barcode: item.barcode, variant: item.variant, unit: item.pack ? item.pack.unit : null,
+                  content: item.pack?.content ?? 0, path: item.path}})); setSearching(null); }}
               onNew={() => setCreating(l.id)}/>}
+          {!locked && searching === l.id && l.product && <p className="field-help">Ürün değiştiriliyor: seçim bitene kadar kontrol ve onay kapalı.
+            <button className="text-btn" type="button" onClick={() => setSearching(null)}>Vazgeç, {l.product.sku} kalsın</button></p>}
           {!l.product && !!l.candidates?.length && searching !== l.id && <p className="field-help">Benzer ürünler: {l.candidates.map(c => c.name + " · " + c.sku + (c.variant ? " (" + c.variant + ")" : "")).join("; ")}</p>}
         </div>
-        {(pack => <>
-          {/* #119: paketli kartta alınan miktar satış biriminde (ör. PAK); paket içeriği ayrı ve salt okunur. */}
-          <label className="field line-number">{pack && pack.unit !== "ADT" ? "Alınan miktar (" + pack.unit + ")" : "Gelen adet"}<input inputMode="numeric" value={l.unitsText} disabled={locked}
+        {((u, pack) => <>
+          {/* #119: paketli kartta alınan miktar satış biriminde (ör. PAK); paket içeriği ayrı ve salt okunur. Birim bilinmeden miktar girilmez. */}
+          <label className="field line-number">{u.status !== "ok" ? "Alınan miktar (birim bekleniyor)" : pack && pack.unit !== "ADT" ? "Alınan miktar (" + pack.unit + ")" : "Gelen adet"}
+            <input inputMode="numeric" value={l.unitsText} disabled={locked || u.status !== "ok"}
             onChange={e => changeLine(l.id, x => ({...x, unitsText: e.target.value}))}/>
+            {u.status === "loading" && <span className="field-help" role="status">Satış birimi okunuyor…</span>}
+            {u.status === "error" && <span className="field-help inline-error" role="alert">Satış birimi okunamadı.
+              <button className="text-btn" type="button" onClick={() => packs.retry(l.product!.id)}>Tekrar dene</button></span>}
             {pack && pack.content > 0 && <span className="field-help">Paket içeriği {pack.content} ADT{/^\d+$/.test(l.unitsText.trim()) ? " · toplam " + countText(Number(l.unitsText) * pack.content) + " ADT" : ""}</span>}</label>
           <label className="field line-number">Toplam matrah (KDV hariç)<input inputMode="decimal" placeholder="1.500,00" value={l.totalText} disabled={locked} onChange={e => changeLine(l.id, x => ({...x, totalText: e.target.value}))}/></label>
           <div className="line-unit"><span className="field-label">Birim alış{pack ? " (TL/" + pack.unit + ")" : ""}</span><b>{(u => u === null ? "—" : kurusText(u))(unitCost(parseKurus(l.totalText), Number(l.unitsText) || null))}</b></div>
-        </>)(l.product ? packs[l.product.id]?.product ?? null : null)}
+        </>)(lineUnit(l), lineUnit(l).info ?? null)}
         {l.link && <p className="line-link">Önceki elle stok girişine bağlı: ikinci stok etkisi yok.
           {!locked && <button className="text-btn" type="button" onClick={() => changeLine(l.id, x => ({...x, link: null}))}>Bağı kaldır</button>}</p>}
         {!!l.review.length && <ul className="line-flags" aria-label="Kontrol gerekli">{l.review.map(f => <li key={f}><CircleAlert size={14} aria-hidden="true"/>{flagNames[f as LineFlag]}
@@ -487,10 +519,10 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
       {!posted && <div className="purchase-actions">
         {revision && <button className="btn subtle" type="button" disabled={!!busy} onClick={() => void remove()}>Taslağı sil</button>}
         <button className="btn subtle" type="button" disabled={!!busy} onClick={() => void save()}>{busy === "save" ? "Kaydediliyor…" : "Taslağı kaydet"}</button>
-        {check && !check.problems.length && !check.duplicate
+        {check && !blocked && !check.problems.length && !check.duplicate
           ? <button className="btn primary" type="button" disabled={!!busy || (check.nearby.length > 0 && !ack)} onClick={() => void post()}>
             {busy === "post" ? "İşleniyor…" : "Onayla ve stoğa dahil et"}</button>
-          : <button className="btn primary" type="button" disabled={!!busy} onClick={() => void runCheck()}>{busy === "check" ? "Kontrol ediliyor…" : "Kontrol et"}</button>}
+          : <button className="btn primary" type="button" disabled={!!busy || blocked} onClick={() => void runCheck()}>{busy === "check" ? "Kontrol ediliyor…" : "Kontrol et"}</button>}
       </div>}
     </div>
   </section>;

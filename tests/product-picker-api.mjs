@@ -163,6 +163,26 @@ try{
   const history=(await purchases(owner,"?history=1&product="+ten)).result.rows;
   assert.deepEqual(history.map(r=>[r.units,r.total]),[[20,"300000"]],"fatura geçmişi");
 
+  // ── İnceleme 7734588265: SKU değişirken eski önizleme/onay ile stok yazılmaz ──────────────────────────────────────────
+  // A (10'lu) ile önizleme alınır; satır B'ye (5'li) değiştirilip kaydedilir; A önizlemesinin revizyonlarıyla onay 409, hareket yok.
+  const sw=uuid(), swLine=uuid();
+  saved=await purchases(owner,"",{action:"save-draft",draft:{...draft,id:sw,invoiceNo:"NB2026000009",stockTotal:"30000",
+    lines:[{id:swLine,docName:"Maket bıçağı",docCode:"",docUnit:"PAK",units:2,total:"30000",match:{product:ten},link:null,review:[]}]}});
+  const upSw=await upload(owner,sw,saved.result.purchase.revision,pdf);
+  const checkA=(await purchases(owner,"?check="+sw)).result.check;
+  const tenBefore=await balance(owner,ten), fiveBefore=await balance(owner,five);
+  const toB=await purchases(owner,"",{action:"save-draft",draft:{...draft,id:sw,revision:upSw.result.purchase.revision,invoiceNo:"NB2026000009",stockTotal:"30000",
+    lines:[{id:swLine,docName:"Maket bıçağı",docCode:"",docUnit:"PAK",units:2,total:"30000",match:{product:five},link:null,review:[]}]}});
+  assert.equal(toB.status,200);
+  const stalePost=await purchases(owner,"",{action:"post",id:sw,revision:upSw.result.purchase.revision,stock:{[ten]:checkA.items[0].revision},acknowledge:true});
+  assert.equal(stalePost.status,409,"eski A önizlemesiyle onay yazılmaz");
+  assert.deepEqual([await balance(owner,ten),await balance(owner,five),await moves(owner,ten,"source_ref='"+sw+"'"),await moves(owner,five,"source_ref='"+sw+"'")],
+    [tenBefore,fiveBefore,0,0],"A ve B'de hareket yok");
+  const staleB=await purchases(owner,"",{action:"post",id:sw,revision:toB.result.purchase.revision,stock:{[ten]:checkA.items[0].revision},acknowledge:true});
+  assert.notEqual(staleB.status,200,"B taslağı A'nın bakiye revizyonuyla onaylanmaz");
+  assert.equal(await moves(owner,five,"source_ref='"+sw+"'"),0);
+  await purchases(owner,"",{action:"delete-draft",id:sw,revision:(await purchases(owner,"?id="+sw)).result.purchase.revision});
+
   // ── Önceki elle girişe bağlanan fatura ikinci stok hareketi oluşturmaz ─────────────────────────────────────────────
   const manualReq=uuid();
   assert.equal((await direct(owner,{action:"add-stock",id:ten,revision:await stockRev(owner,ten),requestId:manualReq,units:5,totalCost:"75000"})).status,200);
