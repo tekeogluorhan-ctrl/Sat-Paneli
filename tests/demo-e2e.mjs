@@ -2080,12 +2080,14 @@ async function run(label, options) {
   await form125.getByRole("textbox", {name: "Ürün adı"}).fill("QA basit kart");
   await form125.getByRole("textbox", {name: "Ürün kodu (SKU)"}).fill("QA-125");
   await form125.getByRole("textbox", {name: "Birim satış fiyatı (TRY)"}).fill("100");
+  // İnceleme 7745266691: başlangıç miktarı temizlenir; boş alan 0 sayılır, kayıt engellenmez.
+  await form125.getByRole("spinbutton", {name: /Başlangıçtaki fiziki adet/}).fill("");
   await form125.getByRole("button", {name: "Kaydet"}).click();
   await form125.waitFor({state: "detached"});
   const simple125 = page.locator(".direct-stock-list li").filter({hasText: "QA-125"});
   await simple125.waitFor();
   log(none125 === 0 && await simple125.count() === 1 && /0 adet/.test(squash(await simple125.innerText())) && !/PAK/.test(squash(await simple125.innerText())),
-    tag + "#125 demo: Vazgeç kayıt açmadı; Basit ürün 0 adetle tek kart");
+    tag + "#125 demo: Vazgeç kayıt açmadı; Basit ürün boş başlangıç miktarıyla 0 adet tek kart");
   await page.getByPlaceholder("Fiziki envanterde ara").fill("0105-0001-18-PAK5");
   const pak125 = page.locator(".direct-stock-list li").filter({hasText: "0105-0001-18-PAK5"});
   await pak125.waitFor();

@@ -1288,3 +1288,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - 150 ADT içerik miktara yazılmaz; sınıflandırılmamış kart "adet" kalır.
 - Panel ekran testinin #125 bölümü öteki bölümlerden sonra çalışır: açtığı kartlar #98 satış fiyatı listesinin ilk sayfasını kaydırıyordu.
 - Şema değişikliği yok.
+
+## 2026-12-15 · #125 inceleme turu (PR #126, yorum 7745266691)
+
+- Birim artık satırın SKU metninden değil, kaydın fiziki karta gerçek bağlantısından çözülüyor (`entryUnit`, `linkedPhysical`).
+  - Fiziki kart ve stok eşitlemesinde ona bağlanmış ilan (`physicalLinked === true`) kartın biriminde gösterilir.
+  - Eşleşmemiş veya bağlantısı bilinmeyen ilan "adet" kalır; ham 150 bildirimi PAK olarak etiketlenmez.
+  - Birim, görünümden bağımsız tüm fiziki kartlardan çözülür. Tüm envanterden tek mağazaya geçince bağlı ilan yine PAK görünür.
+  - Hücre, detay ve dip toplam aynı kuralı kullanır.
+- Basit ürün açılışında başlangıç miktarı gerçekten isteğe bağlı: boş alan 0 sayılıyor. Fiziki sayımda alan zorunlu (tarayıcıda ve gönderimde); pozitif açılışta maliyet kuralı değişmedi.
+- Regresyonlar:
+  - Birim testi: bağlı ve eşleşmemiş ilan, Tüm envanter → tek mağaza geçişi.
+  - Panel ekran testi: 4125 mağazasında bağlı ve eşleşmeyen ilan; hücre, dip toplam, tek mağaza ve detay; boş başlangıç miktarıyla kart; boş sayım engeli.
+  - Demo: boş başlangıç miktarı.

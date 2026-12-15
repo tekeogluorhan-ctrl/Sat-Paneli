@@ -334,23 +334,39 @@ test("#42 kapsam: tüm sayfalar, aynı fiziki kayıt bir kez; filtre değişince
 });
 
 test("#125: paketli fiziki kart satış biriminde (30 PAK), paket içeriği ayrı; birimler toplanmaz; sınıflandırılmamış kart adet",async()=>{
-  const {inventoryUnitTotals,rowUnit,unitTotalText}=await import("../lib/commerce/inventory");
+  const {entryUnit,inventoryUnitTotals,unitTotalText}=await import("../lib/commerce/inventory");
   const {packContentText,stockUnit}=await import("../lib/commerce/direct-sale");
-  const card=(id:string,sku:string,quantity:number,pack:DirectProduct["pack"]):Product=>({...item(directAccount,{id,sku,quantity}),channel:"manual",pack} as Product);
+  const card=(id:string,sku:string,quantity:number,pack:DirectProduct["pack"]):Product=>({...item(directAccount,{id,sku,quantity}),channel:"manual",revision:"r-"+id,pack} as Product);
   const pak=card("p1","0105-0001-18-PAK5",30,{unit:"PAK",content:5}), adt=card("p2","EV-405",12,null), old=card("p3","ESKI",3,undefined);
   const adtUnit=card("p4","KESI-ADT",2,{unit:"ADT",content:0});
   assert.equal(stockUnit(pak),"PAK"); assert.equal(packContentText(pak),"5 ADT/PAK");
   assert.equal(stockUnit(adt),"adet"); assert.equal(packContentText(adt),null);
   assert.equal(stockUnit(old),"adet"); assert.equal(stockUnit(adtUnit),"adet"); assert.equal(packContentText(adtUnit),null);
-  // Aynı SKU'lu mağaza ilanı fiziki kartın biriminde okunur; ilansız satır adet.
-  const listing=item("1001",{sku:"0105-0001-18-PAK5",quantity:30});
-  const stores=inventoryStores([connection("1001",[listing])],[],[pak,adt]);
+  // İnceleme 7745266691: fiziki karta gerçekten bağlı ilan (1001) kartın biriminde; aynı SKU metnini taşıyan ama eşleşmemiş
+  // ilanın (1002) ham bildirimi 150 → birim SKU'dan türetilmez ("adet"), PAK'a yazılmaz.
+  const linked=item("1001",{id:"l1",sku:"0105-0001-18-PAK5",quantity:30,reportedQuantity:30,physicalLinked:true});
+  const unlinked=item("1002",{id:"l2",sku:"0105-0001-18-PAK5",quantity:null,reportedQuantity:150,physicalLinked:false});
+  const unknown=item("1003",{id:"l3",sku:"0105-0001-18-PAK5",quantity:7});
+  const stores=inventoryStores([connection("1001",[linked]),connection("1002",[unlinked]),connection("1003",[unknown])],[],[pak,adt]);
+  const physical=stores.filter(x=>x.channel==="manual").flatMap(x=>x.products);
+  const unitOf=(p:Product)=>entryUnit(p,physical);
+  assert.deepEqual([pak,adt,linked,unlinked,unknown].map(unitOf),["PAK","adet","PAK","adet","adet"]);
+  // Tüm envanter: hücre/detay birimleri ve dip toplam aynı kural.
   const rows=inventoryRows(stores);
-  const byS=(sku:string)=>rows.find(r=>r.sku===sku)!;
-  assert.equal(rowUnit(byS("0105-0001-18-PAK5")),"PAK"); assert.equal(rowUnit(byS("EV-405")),"adet");
-  const totals=inventoryUnitTotals(rows);
+  const row=rows.find(r=>r.sku==="0105-0001-18-PAK5")!;
+  assert.deepEqual(row.entries.map(p=>[p.account,unitOf(p)]),[["1001","PAK"],["1002","adet"],["1003","adet"],[directAccount,"PAK"]]);
+  const all=inventoryUnitTotals(rows,physical,inventoryQuantity);
   // 30 PAK'ın 150 ADT içeriği miktara yazılmaz; PAK ve adet ayrı toplanır.
-  assert.equal(unitTotalText(totals.get(storeKey(directStock.channel,directStock.account))),"12 adet · 30 PAK");
-  assert.equal(unitTotalText(totals.get(storeKey("trendyol","1001"))),"30 PAK");
+  assert.equal(unitTotalText(all.get(storeKey(directStock.channel,directStock.account))),"12 adet · 30 PAK");
+  assert.equal(unitTotalText(all.get(storeKey("trendyol","1001"))),"30 PAK");
+  assert.equal(unitTotalText(all.get(storeKey("trendyol","1002"))),"150 adet");
+  // Tüm envanter → tek mağaza: fiziki kart satırdan çıkar ama bağlı ilan yine PAK; eşleşmemiş ilan yine adet.
+  for (const [account,expected,total] of [["1001","PAK","30 PAK"],["1002","adet","0 adet"]] as const) {
+    const store=stores.find(x=>x.account===account)!;
+    const one=inventoryRows(stores,store);
+    assert.equal(one[0].entries.some(p=>p.channel==="manual"),false);
+    assert.equal(unitOf(one[0].entries[0]),expected);
+    assert.equal(unitTotalText(inventoryUnitTotals(one,physical).get(store.key)),total);
+  }
   assert.equal(unitTotalText(undefined),"0 adet");
 });

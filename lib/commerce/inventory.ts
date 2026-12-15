@@ -116,22 +116,25 @@ export function inventoryTotals(rows: InventoryRow[], quantityOf = stockQuantity
 }
 
 /**
- * Satırın satış birimi (#125): aynı SKU'lu fiziki kart ürün yapısında paketliyse birim kodu (PAK), değilse "adet". Aynı satırdaki
- * mağaza ilanları aynı fiziki stoğu gösterdiği için aynı birimle okunur. Paket içeriği miktara katılmaz.
+ * Kaydın satış birimi (#125, inceleme 7745266691): fiziki kartın kendi birimi (PAK) ya da stok eşitlemesinde o karta gerçekten
+ * bağlanmış (`physicalLinked === true`, `linkedPhysical`) ilan için kartın birimi. Eşleşmemiş veya bağlantısı bilinmeyen ilanın
+ * birimi SKU metninden türetilmez: "adet". `physical` görünümden bağımsız tüm fiziki kartlardır; böylece Tüm envanter ile tek
+ * mağaza görünümü aynı ilanı aynı birimle gösterir. Hücre, detay ve dip toplam bu kuralı kullanır. Paket içeriği miktara katılmaz.
  */
-export const rowUnit = (row: Pick<InventoryRow, "entries">) => {
-  const physical = row.entries.find(product => product.channel === "manual");
-  return physical ? stockUnit(physical) : "adet";
-};
+export function entryUnit(product: Product, physical: Product[]): string {
+  if (product.channel === "manual") return stockUnit(product);
+  const card = linkedPhysical(product, physical);
+  return card ? stockUnit(card) : "adet";
+}
 
-/** Sütun toplamı birim birim (#125): farklı birimler (PAK ve adet) tek sayıda toplanmaz. */
-export function inventoryUnitTotals(rows: InventoryRow[], quantityOf = stockQuantity) {
+/** Sütun toplamı birim birim (#125): her kayıt `entryUnit` ile; farklı birimler (PAK ve adet) tek sayıda toplanmaz. */
+export function inventoryUnitTotals(rows: InventoryRow[], physical: Product[], quantityOf = stockQuantity) {
   const totals = new Map<string, Map<string, number>>();
   for (const row of rows) {
-    const unit = rowUnit(row);
     for (const product of row.entries) {
       const quantity = quantityOf(product);
       if (quantity === null) continue;
+      const unit = entryUnit(product, physical);
       const key = storeKey(product.channel, product.account), units = totals.get(key) ?? new Map<string, number>();
       units.set(unit, (units.get(unit) ?? 0) + quantity);
       totals.set(key, units);

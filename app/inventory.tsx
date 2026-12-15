@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronRight, Clock3, Download, GitCompareArrows, Layers, PackageX, RefreshCw, Search } from "lucide-react";
 import {
   inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, inventoryUnitTotals, liquidation,
-  minorText, parseDiscountRate, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, rowUnit, stockFilterLabels, stockState, stockStateLabels, unitTotalText,
+  minorText, parseDiscountRate, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, entryUnit, stockFilterLabels, stockState, stockStateLabels, unitTotalText,
   type InventoryRow, type InventoryStore, type PhysicalTotal, type StockFilter,
 } from "@/lib/commerce/inventory";
 import { directStock, packContentText } from "@/lib/commerce/direct-sale";
@@ -41,7 +41,7 @@ function InventoryScope({stores, selected, onSelect}:{
   </div>;
 }
 
-/** `unit`: satırın satış birimi (#125, `rowUnit`); paketli kartta "PAK", aksi hâlde "adet". */
+/** `unit`: kaydın satış birimi (#125, `entryUnit`); paketli karta bağlı kayıtta "PAK", aksi hâlde "adet". */
 function StockQuantity({product,unit}:{product:Product;unit:string}) {
   const state=stockState(product.quantity), content=packContentText(product);
   return <div className={"inventory-quantity inventory-"+state}>
@@ -62,12 +62,12 @@ function ListingStore({product, showVariant=false}:{product:Product; showVariant
   </div>;
 }
 
-function StoreQuantities({products,unit}:{products:Product[];unit:string}) {
+function StoreQuantities({products,unitOf}:{products:Product[];unitOf:(product:Product)=>string}) {
   if (!products.length) return <>
     <span aria-hidden="true">—</span><span className="sr-only">Kayıt yok</span>
   </>;
   return products.map(product => {
-    const quantity = inventoryQuantity(product);
+    const quantity = inventoryQuantity(product), unit = unitOf(product);
     return <div key={recordKey(product)} className={"inventory-quantity inventory-"+stockState(quantity)}>
       <b>{quantity===null?"—":countText(quantity)}{unit!=="adet"&&quantity!==null?" "+unit:""}</b>
       {quantity===null&&<small>Stok belirtilmedi</small>}
@@ -129,8 +129,9 @@ function LiquidationScenario({total, filtered, rate, setRate}:{total:PhysicalTot
   </section>;
 }
 
-function InventoryTable({rows, columns, totals, unitTotals, physical, valued, combined, filtered, onDetail}:{
-  rows:InventoryRow[]; columns:InventoryStore[]; totals:ReturnType<typeof inventoryTotals>; unitTotals:ReturnType<typeof inventoryUnitTotals>; physical:PhysicalTotal;
+function InventoryTable({rows, columns, totals, unitTotals, unitOf, physical, valued, combined, filtered, onDetail}:{
+  rows:InventoryRow[]; columns:InventoryStore[]; totals:ReturnType<typeof inventoryTotals>; unitTotals:ReturnType<typeof inventoryUnitTotals>;
+  unitOf:(product:Product)=>string; physical:PhysicalTotal;
   valued:boolean; combined:boolean; filtered:boolean; onDetail:(key:string)=>void;
 }) {
   const table = <table className={"inventory-table"+(combined?" inventory-matrix":"")} role="table" aria-label="Envanter kayıtları">
@@ -165,9 +166,9 @@ function InventoryTable({rows, columns, totals, unitTotals, physical, valued, co
         </th>
         {combined ? columns.map(store => <td key={store.key} className="inventory-stock" role="cell"
           data-physical={store.channel==="manual"||undefined}>
-          <StoreQuantities products={row.entries.filter(item=>storeKey(item.channel,item.account)===store.key)} unit={rowUnit(row)}/>
+          <StoreQuantities products={row.entries.filter(item=>storeKey(item.channel,item.account)===store.key)} unitOf={unitOf}/>
         </td>) : <>
-          <td className="inventory-stock" role="cell"><StockQuantity product={product} unit={rowUnit(row)}/></td>
+          <td className="inventory-stock" role="cell"><StockQuantity product={product} unit={unitOf(product)}/></td>
           <td className="inventory-price" role="cell">
             <b>{amountText(product.price,product.currency,true)}</b>
             <small>{product.price===null?"Fiyat belirtilmedi":product.currency}</small>
@@ -203,7 +204,7 @@ function PhysicalDetail({product}:{product:Product}) {
 }
 
 type ScenarioProps = {source:ScenarioSource|undefined; at:number; drafts:ScenarioDrafts; setDraft:(key:string,draft:ScenarioDraft)=>void};
-function InventoryDetail({row,stores,scenario,onClose,onAnalyze,onMarket}:{
+function InventoryDetail({row,stores,unitOf,scenario,onClose,onAnalyze,onMarket}:{unitOf:(product:Product)=>string;
   row:InventoryRow;stores:InventoryStore[];scenario:ScenarioProps;onClose:()=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
 }) {
   const catalog=stores.flatMap(store=>store.products);
@@ -220,7 +221,7 @@ function InventoryDetail({row,stores,scenario,onClose,onAnalyze,onMarket}:{
             {connection&&<span className="inventory-synced">{dateTime(connection.syncedAt,{dateStyle:"short",timeStyle:"short"})}</span>}
           </div>
           <dl className="inventory-detail-values">
-            <div><dt>Stok</dt><dd><StockQuantity product={product} unit={rowUnit(row)}/></dd></div>
+            <div><dt>Stok</dt><dd><StockQuantity product={product} unit={unitOf(product)}/></dd></div>
             <div><dt>Satış fiyatı</dt><dd>{amountText(product.price,product.currency,true)} {product.price!==null&&<small>{product.currency}</small>}</dd></div>
             {product.channel==="manual"&&<PhysicalDetail product={product}/>}
             {product.barcode&&<div><dt>Barkod</dt><dd className="mono">{product.barcode}</dd></div>}
@@ -261,7 +262,10 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
   const source=useMemo(()=>inventoryRows(stores,selected),[stores,selected]);
   const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter,quantityOf),[source,query,filter,quantityOf]);
   const totals=useMemo(()=>inventoryTotals(rows,quantityOf),[rows,quantityOf]);
-  const unitTotals=useMemo(()=>inventoryUnitTotals(rows,quantityOf),[rows,quantityOf]);
+  // #125: birim tüm fiziki kartlardan (görünümden bağımsız) çözülür; seçili mağazada da bağlı ilan kartın biriminde kalır.
+  const physicalCards=useMemo(()=>stores.filter(store=>store.channel==="manual").flatMap(store=>store.products),[stores]);
+  const unitOf=useCallback((product:Product)=>entryUnit(product,physicalCards),[physicalCards]);
+  const unitTotals=useMemo(()=>inventoryUnitTotals(rows,physicalCards,quantityOf),[rows,physicalCards,quantityOf]);
   // Fiziki değer yalnızca Tüm envanter ve Fiziki envanter görünümlerinde; dip toplam filtreye uyan bütün sayfaları kapsar.
   // Örnek hesapta değerler bellekteki örnek fiziki kartlardan gelir.
   const valued=!selected||selected.channel==="manual";
@@ -333,7 +337,7 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
       </div>
       <span className="sr-only" role="status">{countText(rows.length)} envanter kaydı</span>
       {rows.length
-        ? <InventoryTable rows={rows.slice((current-1)*pageSize,current*pageSize)} columns={columns} totals={totals} unitTotals={unitTotals}
+        ? <InventoryTable rows={rows.slice((current-1)*pageSize,current*pageSize)} columns={columns} totals={totals} unitTotals={unitTotals} unitOf={unitOf}
             physical={physicalTotal} valued={valued} combined={!selected} filtered={activeFilters} onDetail={setDetailKey}/>
         : <div className="empty inventory-empty"><Search size={25} aria-hidden="true"/>
           <h3>{activeFilters?"Eşleşen ürün bulunamadı":"Envanterde ürün yok"}</h3>
@@ -348,6 +352,6 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
       </p>}
       {demo&&<p className="inventory-note inventory-example" role="note"><b>Örnek veriler</b> {exampleNote??"Fiziki sayım, birim alış maliyeti ve stok değeri temsilidir; kaydedilmez. İlk mağaza bağlantısı veya ilk fiziki ürün kaydıyla gerçek kayıtlar gösterilir."}</p>}
     </section>
-    {detail&&<InventoryDetail row={detail} stores={stores} scenario={scenarioProps} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze} onMarket={onMarket}/>}
+    {detail&&<InventoryDetail row={detail} stores={stores} unitOf={unitOf} scenario={scenarioProps} onClose={()=>setDetailKey(null)} onAnalyze={onAnalyze} onMarket={onMarket}/>}
   </div>;
 }

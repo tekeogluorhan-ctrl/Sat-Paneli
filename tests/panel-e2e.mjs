@@ -1140,6 +1140,13 @@ try {
     }
   }
   // #125 diğer genişlik turlarından sonra: açtığı kartlar önceki bölümlerin (ör. #98 satış fiyatı sayfası) sırasını değiştirmez.
+  // İnceleme 7745266691: bağlı ve eşleşmemiş ilan. 4125 mağazasında #123'ün 5'li PAK kartına (1280: 40) bağlı ilan ve SKU metninde
+  // PAK5 geçen ama fiziki karta bağlanmamış, ham bildirimi 150 olan ilan.
+  await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?)")
+    .bind("qa-owner", "trendyol", "4125", "opaque-fixture", JSON.stringify({orders: [], partial: false, products: [
+      {id: "l-125-a", channel: "trendyol", name: "QA125 maket 40 mm", sku: "0105-0001-40-PAK5", quantity: 30, price: 120, currency: "TRY"},
+      {id: "l-125-b", channel: "trendyol", name: "QA125 eşleşmeyen paket", sku: "QA-125-PAK5-ESLESMEZ", quantity: 150, price: 90, currency: "TRY"}]}),
+      Date.now(), crypto.randomUUID()).run();
   for (const width of [1280, 360]) {
     const tag = `[${width}] `;
     // #125 Fiziki envanter: "Yeni ürün kartı aç" (Basit ürün / Kategorili-paketli ürün) ve "Mevcut ürüne stok gir" ayrı; paketli kart
@@ -1199,11 +1206,32 @@ try {
       await form.getByRole("textbox", {name: "Ürün kodu (SKU)"}).fill(simple);
       await form.getByRole("textbox", {name: "Barkod"}).fill(barcode);
       await form.getByRole("textbox", {name: "Birim satış fiyatı (TRY)"}).fill("100");
+      // İnceleme 7745266691: isteğe bağlı başlangıç miktarı gerçekten temizlenir; boş alan 0 sayılır ve tarayıcı kaydı engellemez.
+      const qty = form.getByRole("spinbutton", {name: /Başlangıçtaki fiziki adet/});
+      await qty.fill("");
+      const emptyOk = await qty.inputValue() === "" && !await qty.evaluate(e => e.validity.valueMissing);
       await tap(form.getByRole("button", {name: "Kaydet"}));
       await form.waitFor({state: "detached"});
       const simpleId = await bySku(simple);
-      log(costRule && cancelled && await all() === before + 1 && simpleId && await receipts(simpleId) === 0,
-        tag + "#125 Basit ürün: miktar varsa maliyet istenir, Vazgeç kayıt açmaz, 0 miktarla tek kart");
+      const simpleUnits = (await db.prepare("SELECT received_units AS n FROM direct_products WHERE id=?").bind(simpleId ?? "").first())?.n;
+      log(costRule && cancelled && emptyOk && await all() === before + 1 && simpleId && simpleUnits === 0 && await receipts(simpleId) === 0,
+        tag + "#125 Basit ürün: miktar varsa maliyet istenir, Vazgeç kayıt açmaz, boş başlangıç miktarı 0 ile tek kart");
+      // Fiziki sayımda miktar zorunlu kalır: boş alanla Kaydet sayım yazmaz.
+      await pg.getByPlaceholder("Fiziki envanterde ara").fill(simple);
+      const srowCard = pg.locator(".direct-stock-list li").filter({hasText: simple});
+      await tap(srowCard.locator("summary"));
+      await tap(srowCard.getByRole("button", {name: /için fiziki sayımı kaydet$/}));
+      const count = pg.getByRole("dialog", {name: "Fiziki sayımı kaydet"});
+      const countQty = count.getByRole("spinbutton", {name: "Sayılan fiziki adet"});
+      await countQty.fill("");
+      const countedBefore = (await db.prepare("SELECT counted_at AS c, revision AS r FROM direct_products WHERE id=?").bind(simpleId).first());
+      await tap(count.getByRole("button", {name: "Kaydet"}));
+      await wait(300);
+      const countedAfter = (await db.prepare("SELECT counted_at AS c, revision AS r FROM direct_products WHERE id=?").bind(simpleId).first());
+      const blocked = await count.isVisible() && await countQty.evaluate(e => e.validity.valueMissing) && JSON.stringify(countedBefore) === JSON.stringify(countedAfter);
+      await tap(count.getByRole("button", {name: "Vazgeç"}));
+      await pg.getByPlaceholder("Fiziki envanterde ara").fill("");
+      log(blocked, tag + "#125 fiziki sayımda miktar zorunlu: boş alanla sayım yazılmadı");
       // Basit kart barkodla "Mevcut ürüne stok gir"de bulunur ve adet sorulur (sınıflandırılmamış kart).
       await tap(stockIn);
       const pick = pg.getByRole("dialog", {name: "Mevcut ürüne stok gir"});
@@ -1254,7 +1282,36 @@ try {
       const srowText = squash(await srow.locator("td[data-physical]").first().innerText());
       log(/^30 PAK/.test(crowText) && /5 ADT\/PAK/.test(crowText) && !/150/.test(crowText) && !/PAK/.test(srowText),
         tag + "#125 birleşik envanter: " + crowText + " | basit kart: " + srowText);
+      // İnceleme 7745266691: bağlı ilan kartın biriminde (30 PAK), eşleşmemiş ilan SKU metninden PAK almaz (150); dip toplam
+      // birimleri ayrı; Tüm envanter → tek mağaza geçişinde bağlı ilan yine PAK, detay da aynı kural.
+      const col = async (rowSku, store) => {
+        const tr = pg.locator(".inventory-table tbody tr").filter({hasText: rowSku});
+        await tr.waitFor();
+        const idx = await pg.locator(".inventory-table thead th").evaluateAll((ths, label) => ths.findIndex(th => th.textContent.includes(label)), store);
+        return squash(await tr.locator("th, td").nth(idx).innerText());
+      };
+      await combined.fill("QA125");
+      const linkedCell = await col("0105-0001-40-PAK5", "4125"), unlinkedCell = await col("QA-125-PAK5-ESLESMEZ", "4125");
+      const idxF = await pg.locator(".inventory-table thead th").evaluateAll(ths => ths.findIndex(th => th.textContent.includes("4125")));
+      const footAll = squash(await pg.locator(".inventory-table tfoot tr th, .inventory-table tfoot tr td").nth(idxF).innerText());
       await combined.fill("");
+      await tap(pg.getByRole("group", {name: "Envanter görünümü"}).getByRole("button", {name: /4125/}));
+      await combined.fill("QA125");
+      const one = pg.locator(".inventory-table tbody tr").filter({hasText: "0105-0001-40-PAK5"});
+      await one.waitFor();
+      const oneCell = squash(await one.locator("td").first().innerText());
+      const oneUnlinked = squash(await pg.locator(".inventory-table tbody tr").filter({hasText: "QA-125-PAK5-ESLESMEZ"}).locator("td").first().innerText());
+      const footOne = squash(await pg.locator(".inventory-table tfoot td").first().innerText());
+      await tap(one.getByRole("button").first());
+      const det = pg.locator("dialog.inventory-dialog");
+      await det.waitFor();
+      const detStock = squash(await det.locator(".inventory-detail-values").first().innerText());
+      await tap(det.getByRole("button", {name: /Kapat/}).first());
+      await combined.fill("");
+      await tap(pg.getByRole("group", {name: "Envanter görünümü"}).getByRole("button", {name: /Tüm/}).first());
+      log(/^30 PAK$/.test(linkedCell) && /^150$/.test(unlinkedCell) && footAll === "150 adet · 30 PAK" && /^30 PAK/.test(oneCell) && !/PAK/.test(oneUnlinked)
+        && /^30 PAK/.test(footOne) && /Stok 30 PAK/.test(detStock),
+        tag + "#125 bağlı ilan PAK, eşleşmeyen ilan SKU'dan PAK almaz; tek mağazada ve detayda aynı " + JSON.stringify([linkedCell, unlinkedCell, footAll, oneCell, oneUnlinked, footOne, detStock.slice(0, 40)]));
       // Kategorili / paketli ürün → Ürün Yapısı Bakımı; 5'li PAK kaydı aynı oturumda envanterde ve stok girişinde.
       const cardsBefore = await all();
       await tap(newCard);

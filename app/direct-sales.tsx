@@ -148,7 +148,10 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
     if(lock.current)return;
     const form=new FormData(event.currentTarget);
     const get=(field:string)=>String(form.get(field)??"").trim();
-    const units=Number(get("quantity"));
+    // #125 (inceleme 7745266691): yeni kartta başlangıç miktarı isteğe bağlı; boş alan 0 sayılır. Sayımda miktar zorunlu
+    // (tarayıcı `required` ile ve burada da: boş sayım 0 adet olarak yazılmaz).
+    if(counting&&!get("quantity")){setError("Sayılan fiziki miktarı girin.");return;}
+    const units=get("quantity")?Number(get("quantity")):0;
     setError("");
     if(!Number.isSafeInteger(units)||units<0||units>maxDirectStock){
       setError("Geçerli bir stok adedi girin.");return;
@@ -184,7 +187,7 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
           <label className="field">Birim satış fiyatı (TRY)<input name="price" inputMode="decimal" required/></label>
         </>}
         <label className="field">{counting?(unit==="adet"?"Sayılan fiziki adet":"Sayılan fiziki miktar ("+unit+")"):"Başlangıçtaki fiziki adet (isteğe bağlı)"}
-          <input name="quantity" type="number" min={0} max={maxDirectStock} step={1} defaultValue={counting?product?.quantity:0} required/></label>
+          <input name="quantity" type="number" min={0} max={maxDirectStock} step={1} defaultValue={counting?product?.quantity:0} required={counting}/></label>
         {!product&&<label className="field">Bu adedin toplam alış maliyeti (KDV hariç, TL)<input name="cost" inputMode="decimal" placeholder="Adet varsa zorunlu"/></label>}
         {counting&&<p className="dialog-help">Azalan adet işlem anındaki ortalama maliyetle stok farkına çıkar. Artan adedin kaynağı ve değeri bilinmediği için
           stok değeri “Maliyet bekliyor” olur; değer mutabakatıyla tamamlayın.</p>}
