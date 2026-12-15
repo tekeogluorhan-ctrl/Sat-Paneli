@@ -150,7 +150,7 @@ export function StockReceiptDialog({product, close, save, pack}: {product: Direc
         {after && after.state !== "known" && <p className="dialog-help">Kalan stokta değeri bilinmeyen birim var; yeni ortalama türetilemez. Giriş defterde saklanır; değer mutabakatıyla tamamlayın.</p>}
         {changed && <p className="notice warning" role="status">Stok bu arada değişti. Güncel kalan adet ve değerle önizlemeyi kontrol edip yeniden kaydedin.</p>}
         <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
-          <button className="btn primary" type="submit" disabled={!known}>{!known ? "Birim okunuyor…" : saving ? "Kaydediliyor…" : changed ? "Güncel önizlemeyle kaydet" : "Kaydet"}</button></div>
+          <button className="btn primary" type="submit" disabled={!known}>{state.status === "loading" ? "Birim okunuyor…" : saving ? "Kaydediliyor…" : changed ? "Güncel önizlemeyle kaydet" : "Kaydet"}</button></div>
       </fieldset>
       {error && <p className="inline-error" role="alert">{error}</p>}
     </form>

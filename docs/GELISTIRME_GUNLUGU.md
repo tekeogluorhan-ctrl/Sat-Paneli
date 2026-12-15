@@ -1247,3 +1247,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Arama sonucunda satış birimi ve paket içeriği ("30 PAK · 5 ADT/PAK"); kart satırından açılan Stok ekle de PAK cinsinden ve paket içeriğiyle (önceden null geçtiği için adet soruyordu).
 - Yazınca klavye vurgusu sıfırlanıyor (eski vurgu yeni listede yanlış kaydı seçebiliyordu; ekran testi bunu buldu).
 - #119 kabul kontrolleri yeniden çalıştırıldı: 30 PAK / 4.200 TL / 140 TL/PAK, alış 150 TL/PAK, tekrar güvenliği ve bağlı fatura.
+
+## 2026-12-15 · #119 ikinci inceleme turu (PR #122, yorum 7734588265)
+
+- Arama seçimi bekleyen kategori çözümünü geçersiz kılıyor (geciken A resolve → B beklenirken seçim yok, Devam kapalı, sonunda B).
+- Satın almada Değiştir eski önizlemeyi/onayı kapatıyor; açık "Vazgeç" mevcut ürünü koruyor; eski A önizlemesiyle onay sunucuda 409 (yerel D1) ve ekranda yok.
+- Paket birimi: okunuyor / hata (503, Tekrar dene) / sınıflandırılmamış ayrımı; birim bilinmeden miktar ve onay kapalı (Stok ekle ve satın alma satırı).
+- Sorgu değişince eski sonuçlar ve sayfalama hemen kalkıyor; geciktirilmiş B yanıtıyla klavye ve dokunmada eski kart seçilemiyor.
+- Test aracında `unroute(() => true)` yönlendirmeleri kaldırmıyordu; `unrouteAll` kullanıldı. #119 maliyet ve tek hareket kabul kontrolleri yeniden çalıştırıldı.

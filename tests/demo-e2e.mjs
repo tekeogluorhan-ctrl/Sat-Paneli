@@ -2010,6 +2010,13 @@ async function run(label, options) {
   await row119.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).waitFor();
   log(/Paket içeriği 10 ADT/.test(squash(await row119.textContent())), tag + "#119 demo: kart satırındaki Stok ekle PAK cinsinden");
   await row119.getByRole("button", {name: "Vazgeç"}).click();
+  // Sınıflandırılmamış kart (EV-405): başarılı yanıtla adet cinsinden, uyarı yok.
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("EV-405");
+  await page.getByRole("button", {name: /için stok ekle$/}).first().click();
+  const ev119 = page.getByRole("dialog", {name: "Stok ekle"});
+  await ev119.getByRole("spinbutton", {name: "Gelen toplam adet"}).waitFor();
+  log(await ev119.getByRole("spinbutton", {name: "Gelen toplam adet"}).isEnabled() && await ev119.getByRole("alert").count() === 0, tag + "#119 demo: sınıflandırılmamış kart adet");
+  await ev119.getByRole("button", {name: "Vazgeç"}).click();
   await page.getByPlaceholder("Fiziki envanterde ara").fill("");
   log(await overflow() <= 0, tag + "#119 taşma yok " + await overflow());
   log(errors.length === 0, tag + "#119 hata yok " + JSON.stringify(errors.slice(0, 3)));
