@@ -25,6 +25,23 @@ export type DirectProduct = Product & {
   leadDays?:number|null;
   /** Satış fiyatı toleransı (#102): kartın özel alt/üst yüzdesi (baz puan) ve revizyonu; yoksa null (varsayılan −%5 / +%5). */
   tolerance?:{lowerBp:number; upperBp:number; revision:string}|null;
+  /**
+   * Satış birimi ve paket içeriği (#125): kart ürün yapısında sınıflandırılmışsa `product_skus` kaydından (PAK, 5); değilse null.
+   * Envanter okumasıyla aynı sorguda gelir: miktar ve birimi birbirinden ayrı yüklenmez, satır başına istek yoktur.
+   */
+  pack?:StockPack|null;
+};
+/** Kartın satış birimi (ör. PAK) ve birim içeriği (paketsiz birimde 0). Stok miktarı her zaman bu birimdedir. */
+export type StockPack = {unit:string; content:number};
+const packOfProduct = (product:Product):StockPack|null => ("pack" in product ? (product as DirectProduct).pack : null) ?? null;
+/**
+ * Miktar etiketi (#125): paketli/sınıflandırılmış kartta birim kodu (PAK), ADT veya sınıflandırılmamış kartta "adet".
+ * Paket içeriği miktara katılmaz; ayrı `packContentText` ile gösterilir.
+ */
+export const stockUnit = (product:Product):string => { const pack=packOfProduct(product); return pack&&pack.unit!=="ADT"?pack.unit:"adet"; };
+/** "5 ADT/PAK": paket içeriği varsa; yoksa null. */
+export const packContentText = (product:Product):string|null => {
+  const pack=packOfProduct(product); return pack&&pack.content>0?pack.content.toLocaleString("tr-TR")+" ADT/"+pack.unit:null;
 };
 /** `unitCost` eski kayıtlarda formdan gelen maliyettir; #112'den sonra satış maliyeti sunucuda stoktan ayrılır (istemci alanı yok sayılır). */
 export type DirectSaleLineInput = {

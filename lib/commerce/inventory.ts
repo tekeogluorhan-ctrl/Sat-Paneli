@@ -1,4 +1,5 @@
-import { salesNames, recordKey, stockGroups, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
+import { countText, salesNames, recordKey, stockGroups, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
+import { stockUnit } from "./direct-sale";
 
 // Birleşik envanter süzgeçleri mağaza ilan adedine bakar (#84): fiziki stok durumlarıyla ("Tükendi", Stok yeterliliği)
 // karışmasın diye adlarında "ilan" geçer. Hücre etiketleri mağaza sütununda kaldığı için kısa adlarını korur.
@@ -113,6 +114,36 @@ export function inventoryTotals(rows: InventoryRow[], quantityOf = stockQuantity
   }
   return totals;
 }
+
+/**
+ * Satırın satış birimi (#125): aynı SKU'lu fiziki kart ürün yapısında paketliyse birim kodu (PAK), değilse "adet". Aynı satırdaki
+ * mağaza ilanları aynı fiziki stoğu gösterdiği için aynı birimle okunur. Paket içeriği miktara katılmaz.
+ */
+export const rowUnit = (row: Pick<InventoryRow, "entries">) => {
+  const physical = row.entries.find(product => product.channel === "manual");
+  return physical ? stockUnit(physical) : "adet";
+};
+
+/** Sütun toplamı birim birim (#125): farklı birimler (PAK ve adet) tek sayıda toplanmaz. */
+export function inventoryUnitTotals(rows: InventoryRow[], quantityOf = stockQuantity) {
+  const totals = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    const unit = rowUnit(row);
+    for (const product of row.entries) {
+      const quantity = quantityOf(product);
+      if (quantity === null) continue;
+      const key = storeKey(product.channel, product.account), units = totals.get(key) ?? new Map<string, number>();
+      units.set(unit, (units.get(unit) ?? 0) + quantity);
+      totals.set(key, units);
+    }
+  }
+  return totals;
+}
+
+/** "12 adet · 30 PAK": önce adet, sonra birim kodları alfabetik. Boşsa "0 adet". */
+export const unitTotalText = (units: Map<string, number> | undefined) => units?.size
+  ? [...units].sort(([a], [b]) => a === "adet" ? -1 : b === "adet" ? 1 : a.localeCompare(b)).map(([unit, n]) => countText(n) + " " + unit).join(" · ")
+  : "0 adet";
 
 export function inventoryCsvRows(rows: InventoryRow[], quantityOf = stockQuantity) {
   return [["Ürün kodu","Ürün","Barkod","Kanal","Mağaza","Stok","Satış fiyatı","Para birimi","Stok durumu"],

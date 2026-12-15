@@ -96,7 +96,9 @@ export const pathText = (of: PickOf) => !of ? "" : [of.labels.main, of.labels.gr
  * Ortak seçici. `onPick`: seçilen kart (ürün aramasından veya adımlarla tek karta inince). Ürün aramasıyla seçilen kart
  * sınıflandırılmışsa adımlar o kartın kategori, model, varyant, birim ve içeriğiyle dolar.
  */
-export function ProductPicker({purchases, label, onPick, onNew}: {purchases: PurchaseClient; label: string;
+export function ProductPicker({purchases, label, onPick, onNew, stepsNote}: {purchases: PurchaseClient; label: string;
+  /** #125: kategori adımlarının üstünde açıklama (ör. stok girişinde yalnız kayıtlı kartlar arasında arandığı). */
+  stepsNote?: string;
   /** null: önceki seçim artık geçerli değil (üst seçim değişti veya yeni arama seçimi bekleniyor); çağıran onayı kapatır. */
   onPick: (item: Picked | null) => void; onNew?: (text: string) => void}) {
   const structure = usePanelClient().structure;
@@ -203,6 +205,7 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
     <ProductSearch client={purchases} initial="" label={label} onPick={item => void fromSearch(item)} onNew={onNew}/>
     <details className="picker-steps" open={stepsOpen} onToggle={e => setStepsOpen((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>Kategoriden bul</summary>
+      {stepsNote && <p className="field-help">{stepsNote}</p>}
       <div className="picker-grid" role="group" aria-label="Kategoriden ürün bul">
         {(["main", "group", "external", "model"] as const).map((step, i) => <Combo key={step + dep(step)} label={stepLabels[step]} selected={labels[step] ?? null}
           disabled={i > 0 && !sel[(["main", "group", "external"] as const)[i - 1]]} load={loader(step)} onSelect={item => choose(step, item)}/>)}

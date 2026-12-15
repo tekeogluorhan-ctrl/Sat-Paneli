@@ -332,3 +332,25 @@ test("#42 kapsam: tüm sayfalar, aynı fiziki kayıt bir kez; filtre değişince
   liquidation(physicalTotals(all),2000);
   assert.equal(JSON.stringify(cards),before);
 });
+
+test("#125: paketli fiziki kart satış biriminde (30 PAK), paket içeriği ayrı; birimler toplanmaz; sınıflandırılmamış kart adet",async()=>{
+  const {inventoryUnitTotals,rowUnit,unitTotalText}=await import("../lib/commerce/inventory");
+  const {packContentText,stockUnit}=await import("../lib/commerce/direct-sale");
+  const card=(id:string,sku:string,quantity:number,pack:DirectProduct["pack"]):Product=>({...item(directAccount,{id,sku,quantity}),channel:"manual",pack} as Product);
+  const pak=card("p1","0105-0001-18-PAK5",30,{unit:"PAK",content:5}), adt=card("p2","EV-405",12,null), old=card("p3","ESKI",3,undefined);
+  const adtUnit=card("p4","KESI-ADT",2,{unit:"ADT",content:0});
+  assert.equal(stockUnit(pak),"PAK"); assert.equal(packContentText(pak),"5 ADT/PAK");
+  assert.equal(stockUnit(adt),"adet"); assert.equal(packContentText(adt),null);
+  assert.equal(stockUnit(old),"adet"); assert.equal(stockUnit(adtUnit),"adet"); assert.equal(packContentText(adtUnit),null);
+  // Aynı SKU'lu mağaza ilanı fiziki kartın biriminde okunur; ilansız satır adet.
+  const listing=item("1001",{sku:"0105-0001-18-PAK5",quantity:30});
+  const stores=inventoryStores([connection("1001",[listing])],[],[pak,adt]);
+  const rows=inventoryRows(stores);
+  const byS=(sku:string)=>rows.find(r=>r.sku===sku)!;
+  assert.equal(rowUnit(byS("0105-0001-18-PAK5")),"PAK"); assert.equal(rowUnit(byS("EV-405")),"adet");
+  const totals=inventoryUnitTotals(rows);
+  // 30 PAK'ın 150 ADT içeriği miktara yazılmaz; PAK ve adet ayrı toplanır.
+  assert.equal(unitTotalText(totals.get(storeKey(directStock.channel,directStock.account))),"12 adet · 30 PAK");
+  assert.equal(unitTotalText(totals.get(storeKey("trendyol","1001"))),"30 PAK");
+  assert.equal(unitTotalText(undefined),"0 adet");
+});

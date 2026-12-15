@@ -29,7 +29,7 @@ const dialect=new SQLiteAsyncDialect();
 type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:string; countedAt:number|null; quantity:number; shortage:number;
   price:number; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null;
   units:number|null; stockValue:string|null; costState:StockBalance["costState"]|null; stockRevision:string|null; cutoverAt:number|null;
-  valuedSince:number|null; legacyPending:0|1};
+  valuedSince:number|null; legacyPending:0|1; packUnit:string|null; packContent:number|null};
 type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
 type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
   reason:string|null; cancelledAt:number|null; restock:0|1|null};
@@ -51,9 +51,12 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
         -- Eski kayıttan türetilmiş değer (açılış veya eski sürüm alımı) sonraki bir değer mutabakatıyla doğrulanmadıysa işaretlenir.
         EXISTS (SELECT 1 FROM stock_movements AS m WHERE m.owner=${owner} AND m.product_id=s.id AND m.note LIKE '%"legacy":1%'
           AND m.value_minor IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stock_movements AS r WHERE r.owner=m.owner AND r.product_id=m.product_id
-            AND r.kind='revalue' AND r.seq>m.seq)) AS legacyPending
+            AND r.kind='revalue' AND r.seq>m.seq)) AS legacyPending,
+        -- #125: satış birimi ve paket içeriği (ürün yapısı sınıflandırması); aynı sorguda, hesap sahibine göre sınırlı.
+        k.unit AS packUnit,k.content AS packContent
       FROM physical_stock AS s
       LEFT JOIN price_tolerances AS t ON t.owner=${owner} AND t.physical_product_id=s.id
+      LEFT JOIN product_skus AS k ON k.owner=${owner} AND k.product_id=s.id
       LEFT JOIN stock_balances AS b ON b.owner=${owner} AND b.product_id=s.id
       ORDER BY s.name
     `),
@@ -71,10 +74,11 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   ]);
   const productRows=productResult.results as ProductRow[], storeRows=storeResult.results as StoreRow[];
   const saleRows=saleResult.results as SaleRow[];
-  const products=productRows.map(({tolerance,legacyPending,units,stockValue,costState,stockRevision,cutoverAt,valuedSince,...row})=>{
+  const products=productRows.map(({tolerance,legacyPending,units,stockValue,costState,stockRevision,cutoverAt,valuedSince,packUnit,packContent,...row})=>{
     const pool=costState?poolOf({units:units??row.quantity-row.shortage,value:stockValue,costState}):null;
     const average=pool?averageCost(pool):null;
     return {...row,tolerance:tolerance?JSON.parse(tolerance) as DirectProduct["tolerance"]:null,
+      pack:packUnit?{unit:packUnit,content:packContent??0}:null,
       unitCost:average===null||average>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(average),
       stock:{value:costState==="known"?stockValue:null,costState:costState??"unknown",revision:stockRevision??"",cutoverAt,valuedSince,
         legacyOpening:!!legacyPending&&(units??0)>0&&costState==="known"}};

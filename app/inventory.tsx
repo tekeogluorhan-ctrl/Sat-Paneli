@@ -3,11 +3,11 @@
 import { useCallback, useMemo, useState } from "react";
 import { AlertTriangle, Boxes, ChevronRight, Clock3, Download, GitCompareArrows, Layers, PackageX, RefreshCw, Search } from "lucide-react";
 import {
-  inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, liquidation,
-  minorText, parseDiscountRate, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, stockFilterLabels, stockState, stockStateLabels,
+  inventoryCsvRows, inventoryPivot, inventoryQuantity, inventoryRows, inventoryStores, inventoryTotals, inventoryUnitTotals, liquidation,
+  minorText, parseDiscountRate, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, rowUnit, stockFilterLabels, stockState, stockStateLabels, unitTotalText,
   type InventoryRow, type InventoryStore, type PhysicalTotal, type StockFilter,
 } from "@/lib/commerce/inventory";
-import { directStock } from "@/lib/commerce/direct-sale";
+import { directStock, packContentText } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, salesNames, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
 import { ChannelMark, ChannelName, Dialog, saveCsv } from "./panel-ui";
 import { Pagination, SearchBox } from "./list-controls";
@@ -41,13 +41,15 @@ function InventoryScope({stores, selected, onSelect}:{
   </div>;
 }
 
-function StockQuantity({product}:{product:Product}) {
-  const state=stockState(product.quantity);
+/** `unit`: satırın satış birimi (#125, `rowUnit`); paketli kartta "PAK", aksi hâlde "adet". */
+function StockQuantity({product,unit}:{product:Product;unit:string}) {
+  const state=stockState(product.quantity), content=packContentText(product);
   return <div className={"inventory-quantity inventory-"+state}>
-    <b>{product.quantity===null?"—":countText(product.quantity)}</b>
-    <small>{product.physicalLinked===false?"Fiziki SKU eşleşmedi":state==="available"?"adet":stockStateLabels[state]}</small>
+    <b>{product.quantity===null?"—":countText(product.quantity)}{unit!=="adet"&&product.quantity!==null?" "+unit:""}</b>
+    <small>{product.physicalLinked===false?"Fiziki SKU eşleşmedi":state==="available"?(unit==="adet"?"adet":stockStateLabels.available):stockStateLabels[state]}</small>
+    {content&&<small>{content}</small>}
     {product.reportedQuantity!=null&&product.reportedQuantity!==product.quantity&&
-      <small>Mağaza bildirimi {countText(product.reportedQuantity)} adet</small>}
+      <small>Mağaza bildirimi {countText(product.reportedQuantity)} {unit}</small>}
   </div>;
 }
 
@@ -60,15 +62,16 @@ function ListingStore({product, showVariant=false}:{product:Product; showVariant
   </div>;
 }
 
-function StoreQuantities({products}:{products:Product[]}) {
+function StoreQuantities({products,unit}:{products:Product[];unit:string}) {
   if (!products.length) return <>
     <span aria-hidden="true">—</span><span className="sr-only">Kayıt yok</span>
   </>;
   return products.map(product => {
     const quantity = inventoryQuantity(product);
     return <div key={recordKey(product)} className={"inventory-quantity inventory-"+stockState(quantity)}>
-      <b>{quantity===null?"—":countText(quantity)}</b>
+      <b>{quantity===null?"—":countText(quantity)}{unit!=="adet"&&quantity!==null?" "+unit:""}</b>
       {quantity===null&&<small>Stok belirtilmedi</small>}
+      {product.channel==="manual"&&packContentText(product)&&<small>{packContentText(product)}</small>}
       {products.length>1&&<small>{product.barcode||product.name}</small>}
     </div>;
   });
@@ -126,8 +129,8 @@ function LiquidationScenario({total, filtered, rate, setRate}:{total:PhysicalTot
   </section>;
 }
 
-function InventoryTable({rows, columns, totals, physical, valued, combined, filtered, onDetail}:{
-  rows:InventoryRow[]; columns:InventoryStore[]; totals:ReturnType<typeof inventoryTotals>; physical:PhysicalTotal;
+function InventoryTable({rows, columns, totals, unitTotals, physical, valued, combined, filtered, onDetail}:{
+  rows:InventoryRow[]; columns:InventoryStore[]; totals:ReturnType<typeof inventoryTotals>; unitTotals:ReturnType<typeof inventoryUnitTotals>; physical:PhysicalTotal;
   valued:boolean; combined:boolean; filtered:boolean; onDetail:(key:string)=>void;
 }) {
   const table = <table className={"inventory-table"+(combined?" inventory-matrix":"")} role="table" aria-label="Envanter kayıtları">
@@ -162,9 +165,9 @@ function InventoryTable({rows, columns, totals, physical, valued, combined, filt
         </th>
         {combined ? columns.map(store => <td key={store.key} className="inventory-stock" role="cell"
           data-physical={store.channel==="manual"||undefined}>
-          <StoreQuantities products={row.entries.filter(item=>storeKey(item.channel,item.account)===store.key)}/>
+          <StoreQuantities products={row.entries.filter(item=>storeKey(item.channel,item.account)===store.key)} unit={rowUnit(row)}/>
         </td>) : <>
-          <td className="inventory-stock" role="cell"><StockQuantity product={product}/></td>
+          <td className="inventory-stock" role="cell"><StockQuantity product={product} unit={rowUnit(row)}/></td>
           <td className="inventory-price" role="cell">
             <b>{amountText(product.price,product.currency,true)}</b>
             <small>{product.price===null?"Fiyat belirtilmedi":product.currency}</small>
@@ -179,7 +182,7 @@ function InventoryTable({rows, columns, totals, physical, valued, combined, filt
         const total = totals.get(store.key);
         return <td key={store.key} className="inventory-stock" role="cell"
           data-physical={store.channel==="manual"||undefined}>
-          <b>{total&&total.known===0?"—":countText(total?.quantity??0)+" adet"}</b>
+          <b>{total&&total.known===0?"—":unitTotalText(unitTotals.get(store.key))}</b>
           {!!total?.unknown&&<small>{countText(total.unknown)} ilanın stoku belirsiz</small>}
         </td>;
       })}
@@ -217,7 +220,7 @@ function InventoryDetail({row,stores,scenario,onClose,onAnalyze,onMarket}:{
             {connection&&<span className="inventory-synced">{dateTime(connection.syncedAt,{dateStyle:"short",timeStyle:"short"})}</span>}
           </div>
           <dl className="inventory-detail-values">
-            <div><dt>Stok</dt><dd><StockQuantity product={product}/></dd></div>
+            <div><dt>Stok</dt><dd><StockQuantity product={product} unit={rowUnit(row)}/></dd></div>
             <div><dt>Satış fiyatı</dt><dd>{amountText(product.price,product.currency,true)} {product.price!==null&&<small>{product.currency}</small>}</dd></div>
             {product.channel==="manual"&&<PhysicalDetail product={product}/>}
             {product.barcode&&<div><dt>Barkod</dt><dd className="mono">{product.barcode}</dd></div>}
@@ -258,6 +261,7 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
   const source=useMemo(()=>inventoryRows(stores,selected),[stores,selected]);
   const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter,quantityOf),[source,query,filter,quantityOf]);
   const totals=useMemo(()=>inventoryTotals(rows,quantityOf),[rows,quantityOf]);
+  const unitTotals=useMemo(()=>inventoryUnitTotals(rows,quantityOf),[rows,quantityOf]);
   // Fiziki değer yalnızca Tüm envanter ve Fiziki envanter görünümlerinde; dip toplam filtreye uyan bütün sayfaları kapsar.
   // Örnek hesapta değerler bellekteki örnek fiziki kartlardan gelir.
   const valued=!selected||selected.channel==="manual";
@@ -329,7 +333,7 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
       </div>
       <span className="sr-only" role="status">{countText(rows.length)} envanter kaydı</span>
       {rows.length
-        ? <InventoryTable rows={rows.slice((current-1)*pageSize,current*pageSize)} columns={columns} totals={totals}
+        ? <InventoryTable rows={rows.slice((current-1)*pageSize,current*pageSize)} columns={columns} totals={totals} unitTotals={unitTotals}
             physical={physicalTotal} valued={valued} combined={!selected} filtered={activeFilters} onDetail={setDetailKey}/>
         : <div className="empty inventory-empty"><Search size={25} aria-hidden="true"/>
           <h3>{activeFilters?"Eşleşen ürün bulunamadı":"Envanterde ürün yok"}</h3>

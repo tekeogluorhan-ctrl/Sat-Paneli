@@ -1,9 +1,9 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { Banknote, Boxes, ChevronDown, CircleCheck, FileSpreadsheet, PackagePlus, Plus, Store, Trash2 } from "lucide-react";
+import { Banknote, Boxes, ChevronDown, CircleCheck, FileSpreadsheet, FolderTree, PackagePlus, Plus, Store, Trash2 } from "lucide-react";
 import {
-  directStock, maxDirectLines, maxDirectStock, stockSourceName,
+  directStock, maxDirectLines, maxDirectStock, packContentText, stockSourceName, stockUnit,
   type DirectCommand, type DirectPanel, type DirectProduct, type DirectSaleLineInput,
 } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, storeKey, type Connected, type Order, type Product } from "@/lib/commerce/model";
@@ -12,6 +12,7 @@ import { inputMinor, maxUnits, money, parseMinor, percent } from "@/lib/commerce
 import { Dialog } from "./panel-ui";
 import { usePanelClient, type PurchaseClient } from "./panel-client";
 import { ProductPicker, type Picked } from "./product-picker";
+import { productTabHash } from "./product-tabs";
 import { SupplyDialog, type SaveSupply } from "./supply-dialog";
 import { StockImportDialog, type ImportStock } from "./stock-import";
 import { Pagination, SearchBox } from "./records";
@@ -170,17 +171,19 @@ function StockDialog({product,counting,close,save}:{product?:DirectProduct;count
     }catch(e){setError(e instanceof Error?e.message:"Stok kaydedilemedi.");}
     finally{lock.current=false;setSaving(false);}
   }
-  const dialogTitle=product?"Fiziki sayımı kaydet":"Fiziki envantere ürün ekle";
+  // #125: yeni kart "Yeni ürün kartı aç → Basit ürün" yolundan açılır; sayımda miktar kartın satış birimindedir (PAK).
+  const unit=product?stockUnit(product):"adet";
+  const dialogTitle=product?"Fiziki sayımı kaydet":"Yeni ürün kartı: basit ürün";
   return <Dialog title={dialogTitle} onClose={close} freeze={saving}>
     <form onSubmit={submit}>
       <fieldset className="direct-fields" disabled={saving}>
-        {product?<p className="dialog-help">{product.name} · Mevcut stok {countText(product.quantity)} adet</p>:<>
+        {product?<p className="dialog-help">{product.name} · Mevcut stok {countText(product.quantity)} {unit}{packContentText(product)?" · paket içeriği "+packContentText(product):""}</p>:<>
           <label className="field">Ürün adı<input name="name" required maxLength={180}/></label>
           <label className="field">Ürün kodu (SKU)<input name="sku" required maxLength={150}/></label>
           <label className="field">Barkod<input name="barcode" inputMode="numeric" maxLength={100}/></label>
           <label className="field">Birim satış fiyatı (TRY)<input name="price" inputMode="decimal" required/></label>
         </>}
-        <label className="field">{counting?"Sayılan fiziki adet":"Başlangıçtaki fiziki adet"}
+        <label className="field">{counting?(unit==="adet"?"Sayılan fiziki adet":"Sayılan fiziki miktar ("+unit+")"):"Başlangıçtaki fiziki adet (isteğe bağlı)"}
           <input name="quantity" type="number" min={0} max={maxDirectStock} step={1} defaultValue={counting?product?.quantity:0} required/></label>
         {!product&&<label className="field">Bu adedin toplam alış maliyeti (KDV hariç, TL)<input name="cost" inputMode="decimal" placeholder="Adet varsa zorunlu"/></label>}
         {counting&&<p className="dialog-help">Azalan adet işlem anındaki ortalama maliyetle stok farkına çıkar. Artan adedin kaynağı ve değeri bilinmediği için
@@ -207,7 +210,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
   const [replacing,setReplacing]=useState<DirectProduct|null>(null);
   // #119: Stok ekle → ortak ürün seçici; seçilen kart ve birim/paket içeriğiyle stok girişi.
   const purchaseClient=usePanelClient().purchases;
-  const [choosing,setChoosing]=useState(false);
+  const [choosing,setChoosing]=useState(false),[creating,setCreating]=useState(false);
   const [receiptPack,setReceiptPack]=useState<{unit:string;content:number;path:string}|null>(null);
   const [query,setQuery]=useState(""),[page,setPage]=useState(1);
   const matches=products.filter(product=>match(product,query));
@@ -221,8 +224,9 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
       <div className="section-inline"><span className="section-icon"><Boxes size={19}/></span><h2 id="direct-stock-title">Fiziki envanter</h2></div>
       <div className="direct-stock-buttons">
         <button className="btn subtle" type="button" onClick={()=>setImporting(true)}><FileSpreadsheet size={16} aria-hidden="true"/> Excel’den stok yükle</button>
-        {purchaseClient&&<button className="btn subtle" type="button" onClick={()=>setChoosing(true)}><PackagePlus size={16} aria-hidden="true"/> Stok ekle</button>}
-        <button className="btn subtle" type="button" onClick={()=>setEditing({counting:false})}><Plus size={16}/> Ürün ekle</button>
+        {/* #125: iki ayrı işlem — yeni ürün kaydı (kart) ve var olan karta stok hareketi. */}
+        <button className="btn subtle" type="button" onClick={()=>setCreating(true)}><Plus size={16} aria-hidden="true"/> Yeni ürün kartı aç</button>
+        {purchaseClient&&<button className="btn primary" type="button" onClick={()=>setChoosing(true)}><PackagePlus size={16} aria-hidden="true"/> Mevcut ürüne stok gir</button>}
       </div>
     </div>
     <p className="direct-help">Mağaza SKU’sunu fiziki envanterde kullanın. Doğrudan satışlar ve mağaza siparişleri bu adedi düşürür.</p>
@@ -230,7 +234,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
     {matches.length?<ul className="direct-stock-list">{matches.slice((current-1)*size,current*size).map(product=><li key={product.id}>
       <div><strong>{product.name}</strong><small>{product.sku} · {amountText(product.price,product.currency,true)}</small>
         <small>{countText(listings.get(product.sku)??0)} bağlı ilan</small>
-        {product.shortage>0&&<small className="negative-amount">{countText(product.shortage)} adet stok açığı</small>}
+        {product.shortage>0&&<small className="negative-amount">{countText(product.shortage)} {stockUnit(product)} stok açığı</small>}
         {product.countedAt===null&&<small>Mağaza düşümü için fiziki sayımı kaydedin.</small>}
         <StockFigures product={product}/>
         {product.leadDays!=null&&<small>Tedarik süresi {countText(product.leadDays)} gün</small>}
@@ -238,7 +242,8 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
           {product.unitCost?" ("+(product.replacementCost>product.unitCost?"+":"")+percent(100*(product.replacementCost-product.unitCost)/product.unitCost)+")":""}
           {product.replacementAt?" · "+dateTime(product.replacementAt,{day:"numeric",month:"short",year:"numeric"}):""}</small>}
       </div>
-      <div className="direct-stock-actions"><b>{countText(product.quantity)} adet</b>
+      <div className="direct-stock-actions"><b>{countText(product.quantity)} {stockUnit(product)}</b>
+        {packContentText(product)&&<small>{packContentText(product)}</small>}
         <button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
           onClick={()=>setStockDialog({product,kind:"receipt"})}>Stok ekle</button>
         {/* #86: seyrek işler "Diğer" menüsünde; menü bir düğmeye basınca kapanır. */}
@@ -262,6 +267,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
       </div>
     </li>)}</ul>:<p className="direct-help">{query?"Aramanıza uygun ürün yok.":"Ürünlerinizi ve saydığınız başlangıç adetlerini ekleyin."}</p>}
     <Pagination page={current} setPage={setPage} total={matches.length} size={size}/>
+    {creating&&<NewCardChoice close={()=>setCreating(false)} simple={()=>{setCreating(false);setEditing({counting:false});}}/>}
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
     {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>{setStockDialog(null);setReceiptPack(null);}} save={save} pack={receiptPack ?? undefined}/>}
     {choosing&&purchaseClient&&<ChooseStockProduct purchases={purchaseClient} products={products} refresh={refresh} close={()=>setChoosing(false)}
@@ -300,16 +306,37 @@ function ChooseStockProduct({purchases,products,refresh,close,onChoose}:{purchas
   // #123: seçilen kart listede yoksa (ör. Ürün Yapısı'nda yeni açıldı, envanter okuması başarısız oldu) yalnız liste yeniden okunur.
   const [reading,setReading]=useState<"idle"|"loading"|"error">("idle");
   const reread=async()=>{if(!refresh)return;setReading("loading");setReading(await refresh().catch(()=>false)?"idle":"error");};
-  return <Dialog title="Stok ekle: ürün seç" onClose={close} className="picker-dialog">
-    <ProductPicker purchases={purchases} label="Stok eklenecek ürünü ara" onPick={setPicked}/>
+  return <Dialog title="Mevcut ürüne stok gir" onClose={close} className="picker-dialog">
+    <p className="dialog-help">Kayıtlı kartlar arasında SKU, barkod veya ürün adıyla arayın ya da kategoriden bulun. Burada yeni kart açılmaz.</p>
+    <ProductPicker purchases={purchases} label="Stok eklenecek ürünü ara" onPick={setPicked}
+      stepsNote="Kategori adımları yalnız kayıtlı kartları süzer; yeni kart için “Yeni ürün kartı aç”ı kullanın."/>
     {picked&&<div className="picked" role="status"><strong>{picked.name}</strong>
       <span>{picked.sku}{picked.pack?" · "+picked.pack.packLabel:""}{picked.path?" · "+picked.path:""}</span>
-      {card?<span>Güncel stok {countText(card.quantity)} {picked.pack&&picked.pack.unit!=="ADT"?picked.pack.unit:"adet"}</span>
+      {card?<span>Güncel stok {countText(card.quantity)} {picked.pack?(picked.pack.unit!=="ADT"?picked.pack.unit:"adet"):stockUnit(card)}</span>
         :<><span>Kart fiziki envanter listesinde henüz yok; stok girişi kart doğrulanınca açılır.</span>
           {refresh&&<button className="text-btn" type="button" disabled={reading==="loading"} onClick={()=>void reread()}>
             {reading==="loading"?"Envanter okunuyor…":"Envanteri yeniden oku"}</button>}
           {reading==="error"&&<span className="inline-error" role="alert">Envanter okunamadı; yeniden deneyin.</span>}</>}</div>}
     <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
       <button className="btn primary" type="button" disabled={!card} onClick={()=>card&&onChoose(card,picked!.pack?{unit:picked!.pack.unit,content:picked!.pack.content,path:picked!.path}:null)}>Devam</button></div>
+  </Dialog>;
+}
+
+/**
+ * #125: Yeni ürün kartı aç. Basit ürün mevcut hızlı kart formunu açar; kategorili/paketli ürün Ürün Yapısı Bakımı'na gider
+ * (kart orada SKU kaydıyla açılır ve #123 ile aynı oturumda envantere gelir). Vazgeç kayıt oluşturmaz.
+ */
+function NewCardChoice({close,simple}:{close:()=>void;simple:()=>void}) {
+  return <Dialog title="Yeni ürün kartı aç" onClose={close} className="new-card-dialog">
+    <p className="dialog-help">Yeni bir ürün kaydı açar. Var olan karta stok girmek için “Mevcut ürüne stok gir”i kullanın.</p>
+    <div className="new-card-options">
+      <button className="new-card-option" type="button" onClick={simple}>
+        <Plus size={18} aria-hidden="true"/><span><strong>Basit ürün</strong>
+          <small>Ad, SKU, barkod ve satış fiyatıyla hızlı kart. Başlangıç miktarı isteğe bağlı; miktar girilirse toplam alış maliyeti istenir.</small></span></button>
+      <a className="new-card-option" href={productTabHash("urun-yapisi")} onClick={close}>
+        <FolderTree size={18} aria-hidden="true"/><span><strong>Kategorili / paketli ürün</strong>
+          <small>Ürün Yapısı Bakımı: kategori, model, varyant, satış birimi ve paket içeriğiyle SKU. Kart kaydedilince envanterde görünür.</small></span></a>
+    </div>
+    <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button></div>
   </Dialog>;
 }

@@ -155,3 +155,18 @@
   .stock-movements li > .num { justify-items: start; text-align: left; }
   .order-stock-actions { justify-content: flex-start; }
 }
+
+/* #125: Yeni ürün kartı aç — iki seçenek (basit ürün / kategorili-paketli ürün); telefonda tek sütun, tam dokunma alanı. */
+.new-card-dialog[open] { width: min(620px, calc(100vw - var(--space-8))); }
+.new-card-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin: var(--space-3) 0; }
+.new-card-option { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); min-height: 48px; text-align: left; font: inherit; color: var(--ink);
+  text-decoration: none; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--rounded-md); cursor: pointer; }
+.new-card-option:hover { border-color: var(--primary-line); background: var(--primary-tint); }
+.new-card-option:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.new-card-option > svg { flex: none; margin-top: 2px; color: var(--primary); }
+.new-card-option > span { display: grid; gap: var(--space-1); min-width: 0; }
+.new-card-option small { color: var(--muted); font-size: .8125rem; line-height: 1.35; }
+@media (max-width: 560px) {
+  .new-card-dialog[open] { width: calc(100vw - var(--space-4)); }
+  .new-card-options { grid-template-columns: minmax(0, 1fr); }
+}

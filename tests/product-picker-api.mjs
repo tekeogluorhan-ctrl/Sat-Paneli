@@ -123,6 +123,13 @@ try{
   assert.equal((await direct(owner,{action:"add-product",id:plain,sku:"SINIFSIZ-1",name:"Sınıflandırılmamış kart",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
   const plainHit=(await purchases(owner,"?search=SINIFSIZ-1")).result.items[0];
   assert.deepEqual([plainHit.id,plainHit.unit,plainHit.content],[plain,null,0],"sınıflandırılmamış kart aranır");
+  // #125: envanter okuması kartın satış birimini aynı yanıtta taşır (30 PAK, 5 ADT/PAK ayrı; 150 ADT miktara yazılmaz);
+  // sınıflandırılmamış kart null (adet); başka hesabın okuması bu birimi görmez.
+  const cardsOf=async user=>(await direct(user)).result.panel.products;
+  const fiveCard=(await cardsOf(owner)).find(p=>p.id===five), plainCard=(await cardsOf(owner)).find(p=>p.id===plain);
+  assert.deepEqual([fiveCard.quantity,fiveCard.pack],[30,{unit:"PAK",content:5}],"envanter 30 PAK · 5 ADT/PAK");
+  assert.equal(plainCard.pack,null,"sınıflandırılmamış kart adet");
+  assert.equal((await cardsOf(other)).some(p=>p.id===five||p.pack),false,"başka hesap kartı ve birimi görmez");
   assert.deepEqual((await purchases(other,"?search=0105-0001")).result.items,[],"başka hesap");
   // İsteğe bağlı "Kaplama" ekseni: değeri olan ve olmayan iki 18 mm / 5'li kart.
   const coat=uuid(), black=uuid();
