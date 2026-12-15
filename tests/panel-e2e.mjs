@@ -934,6 +934,43 @@ try {
       await ln503.getByRole("textbox", {name: "Alınan miktar (PAK)"}).waitFor();
       log(JSON.stringify(blocked503) === "[true,true]" && await ln503.getByRole("textbox", {name: "Alınan miktar (PAK)"}).isEnabled() && await checkBtn.isEnabled(),
         tag + "#119 satın alma satırı: 503'te miktar ve kontrol kapalı; Tekrar dene ile PAK cinsinden açık");
+      // İnceleme 7736125695 (1): B'nin yanıtı beklerken Vazgeç → B gelse de satır A (otherSku) kalır; yeniden kontrol A için.
+      const pp5 = pg.locator(".purchase-panel").first();
+      const lineProduct = async () => (await db.prepare("SELECT l.product_id AS p FROM purchase_lines AS l JOIN purchase_invoices AS i ON i.owner=l.owner AND i.id=l.invoice_id WHERE i.owner='qa-owner' AND i.invoice_no=? ORDER BY l.position").bind(pickNo).all()).results.map(r => r.p);
+      await ln503.locator(".picked").getByRole("button", {name: "Değiştir"}).click();
+      await routeDelay(u => pickParam(u).includes('"kind":"of"') && pickParam(u).includes(card.id), 1500);
+      const ls5 = ln503.getByRole("combobox", {name: /Satır 1 için ürün ara/});
+      await ls5.fill(sku);
+      const li5 = ln503.locator(".search-results li").filter({hasText: sku}).first();
+      await li5.waitFor();
+      if (touch) await li5.tap(); else await li5.click();
+      await ln503.getByRole("button", {name: "Vazgeç, " + otherSku + " kalsın"}).click();
+      const rightAfter = await ln503.locator(".picked").filter({hasText: otherSku}).count();
+      await new Promise(r => setTimeout(r, 2200));
+      await pg.unrouteAll({behavior: "ignoreErrors"});
+      const keptA = await ln503.locator(".picked").filter({hasText: otherSku}).count() === 1 && await ln503.locator(".picked").filter({hasText: sku}).count() === 0;
+      await pp5.getByRole("button", {name: "Kontrol et"}).click();
+      await pp5.locator(".purchase-check").waitFor();
+      log(rightAfter === 1 && keptA && JSON.stringify(await lineProduct()) === JSON.stringify([otherId]),
+        tag + "#119 Vazgeç sonrası geciken B yanıtı satırı değiştirmedi; yeniden kontrol A (" + otherSku + ") için");
+      // İnceleme 7736125695 (2): iki satırlı taslakta değiştirilen satır silinince kalan satır için Kontrol et yeniden açılır.
+      await pp5.getByRole("button", {name: "Satır ekle"}).click();
+      const ln2 = pp5.locator(".purchase-line").nth(1);
+      const ls6 = ln2.getByRole("combobox", {name: /Satır 2 için ürün ara/});
+      await ls6.fill(sku);
+      const li6 = ln2.locator(".search-results li").filter({hasText: sku}).first();
+      await li6.waitFor();
+      if (touch) await li6.tap(); else await li6.click();
+      await ln2.locator(".picked").filter({hasText: sku}).waitFor();
+      await ln503.locator(".picked").getByRole("button", {name: "Değiştir"}).click();
+      const lockedWhileChanging = await pp5.getByRole("button", {name: "Kontrol et"}).isDisabled();
+      await ln503.getByRole("button", {name: /^Satırı kaldır/}).click();
+      await new Promise(r => setTimeout(r, 300));
+      const reopened = await pp5.getByRole("button", {name: "Kontrol et"}).isEnabled();
+      await pp5.getByRole("button", {name: "Kontrol et"}).click();
+      await pp5.locator(".purchase-check").waitFor();
+      log(lockedWhileChanging && reopened && await pp5.locator(".purchase-line").count() === 1 && JSON.stringify(await lineProduct()) === JSON.stringify([card.id]),
+        tag + "#119 değiştirilen satır silinince kalan satır için Kontrol et yeniden açıldı");
       const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       log(overflow <= 0, tag + "#119 yatay taşma yok (" + overflow + ")");
       // 503 senaryosundaki ağ hatası beklenen yanıttır (tarayıcı ağ hatası olarak yazar); başka hata olmamalı.

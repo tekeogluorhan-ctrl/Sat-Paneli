@@ -1255,3 +1255,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Paket birimi: okunuyor / hata (503, Tekrar dene) / sınıflandırılmamış ayrımı; birim bilinmeden miktar ve onay kapalı (Stok ekle ve satın alma satırı).
 - Sorgu değişince eski sonuçlar ve sayfalama hemen kalkıyor; geciktirilmiş B yanıtıyla klavye ve dokunmada eski kart seçilemiyor.
 - Test aracında `unroute(() => true)` yönlendirmeleri kaldırmıyordu; `unrouteAll` kullanıldı. #119 maliyet ve tek hareket kabul kontrolleri yeniden çalıştırıldı.
+
+## 2026-12-15 · #119 üçüncü inceleme turu (PR #122, yorum 7736125695)
+
+- Vazgeç bekleyen ürün seçimini geçersiz kılıyor: seçici kaldırılınca seçim nesli ilerliyor; satın alma satırı yalnız açık değiştirme oturumundan gelen seçimi kabul ediyor. B'nin yanıtı geciktirilip Vazgeç'e basıldığında satır ve yeniden kontrol A için kalıyor.
+- Değiştirilmekte olan satır silinince seçim oturumu (ve yeni ürün formu) kapanıyor; iki satırlı taslakta kalan satır için Kontrol et yeniden açılıyor.
+- Deney: eski kodla iki ekran regresyonu da kırılıyor (geciken B satırı değiştiriyor; Kontrol et kilitli kalıyor). #119 maliyet ve tek hareket kontrolleri yeniden çalıştırıldı.

@@ -116,6 +116,9 @@ export function ProductPicker({purchases, label, onPick, onNew}: {purchases: Pur
   const auto = useRef(true);
   // Seçim nesli: her kategori seçimi ve her arama seçimi yeni nesil açar; eski neslin (geciken) yanıtı yok sayılır.
   const pickGen = useRef(0);
+  // Seçici kaldırılınca (Vazgeç, satır silme, pencere kapatma) bekleyen arama ve kategori yanıtları geçersiz: sonradan gelen
+  // yanıt çağırana seçim bildirmez (#119 inceleme 7736125695).
+  useEffect(() => () => { pickGen.current++; gen.current++; auto.current = false; }, []);
   // Model seçiliyken eksenler ve eşleşen kartlar; eski seçimin yanıtı yok sayılır.
   useEffect(() => {
     const mine = ++gen.current;

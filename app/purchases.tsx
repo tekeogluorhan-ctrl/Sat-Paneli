@@ -180,7 +180,11 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
   const setRev = (r: string | null) => { revRef.current = r; setRevision(r); };
   const [newSupplier, setNewSupplier] = useState<{name: string; taxNo: string} | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
-  const [searching, setSearching] = useState<string | null>(null);
+  const [searching, setSearchingState] = useState<string | null>(null);
+  // Değiştirilmekte olan satır; ref, geciken seçim yanıtının hâlâ geçerli bir değiştirme oturumuna ait olup olmadığını
+  // denetler (#119 inceleme 7736125695): Vazgeç veya satır silme oturumu kapatır, sonradan gelen seçim yok sayılır.
+  const searchingRef = useRef<string | null>(null);
+  const setSearching = (id: string | null) => { searchingRef.current = id; setSearchingState(id); };
   // #119: satırdaki kartların birim ve paket içeriği. Seçici/aramadan gelen birim biliniyorsa o kullanılır; kayıtlı taslaktan
   // gelen kartta ürün yapısından okunur. Okunurken veya hata varken satırın miktarı ve fatura kontrolü/onayı kapalıdır.
   const packs = usePacks(lines.flatMap(l => l.product && !(l.match && "new" in l.match) && l.product.unit === undefined ? [l.product.id] : []));
@@ -480,7 +484,10 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           </div> : creating === l.id ? <NewProductForm initial={{name: l.docName, barcode: /^\d{8,14}$/.test(l.docCode) ? l.docCode : ""}}
             onCancel={() => setCreating(null)} onSave={n => { changeLine(l.id, x => ({...x, match: {new: n}, product: {...n}, review: x.review.filter(f => f !== "match")})); setCreating(null); setSearching(null); }}/>
             : !locked && <ProductPicker purchases={client} label={"Satır " + (index + 1) + " için ürün ara"}
-              onPick={item => { if (!item) return; changeLine(l.id, x => ({...x, match: {product: item.id}, review: x.review.filter(f => f !== "match"),
+              onPick={item => {
+                // Ürünü olan satırda seçim yalnız açık değiştirme oturumunda kabul edilir; Vazgeç/silme sonrası gelen yanıt yok sayılır.
+                if (!item || (l.product && searchingRef.current !== l.id)) return;
+                changeLine(l.id, x => ({...x, match: {product: item.id}, review: x.review.filter(f => f !== "match"),
                 product: {id: item.id, name: item.name, sku: item.sku, barcode: item.barcode, variant: item.variant, unit: item.pack ? item.pack.unit : null,
                   content: item.pack?.content ?? 0, path: item.path}})); setSearching(null); }}
               onNew={() => setCreating(l.id)}/>}
@@ -505,7 +512,12 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
         {!!l.review.length && <ul className="line-flags" aria-label="Kontrol gerekli">{l.review.map(f => <li key={f}><CircleAlert size={14} aria-hidden="true"/>{flagNames[f as LineFlag]}
           {!locked && f !== "match" && <button className="text-btn" type="button" onClick={() => changeLine(l.id, x => ({...x, review: x.review.filter(r => r !== f)}))}>Doğrula</button>}</li>)}</ul>}
         {!locked && <button className="icon-btn line-remove" type="button" aria-label={"Satırı kaldır: " + (l.docName || index + 1)}
-          onClick={() => { dirty.current = true; setCheck(null); setLines(ls => ls.filter(x => x.id !== l.id)); }}><Trash2 size={16}/></button>}
+          onClick={() => {
+            // Değiştirilmekte olan satır silinirse seçim oturumu ve yeni ürün formu kapanır; kalan satırlar için kontrol yeniden açılır.
+            if (searchingRef.current === l.id) setSearching(null);
+            if (creating === l.id) setCreating(null);
+            dirty.current = true; setCheck(null); setLines(ls => ls.filter(x => x.id !== l.id));
+          }}><Trash2 size={16}/></button>}
       </li>)}</ul>
       {!lines.length && <p className="direct-help">Satır yok. PDF&apos;den doldurun veya satır ekleyin.</p>}
       {!posted && <button className="text-btn" type="button" disabled={!!busy || lines.length >= 200} onClick={() => { dirty.current = true; setLines(ls => [...ls, emptyLine()]); }}>
