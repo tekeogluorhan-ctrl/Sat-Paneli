@@ -305,9 +305,10 @@ function ChooseStockProduct({purchases,products,refresh,close,onChoose}:{purchas
     {picked&&<div className="picked" role="status"><strong>{picked.name}</strong>
       <span>{picked.sku}{picked.pack?" · "+picked.pack.packLabel:""}{picked.path?" · "+picked.path:""}</span>
       {card?<span>Güncel stok {countText(card.quantity)} {picked.pack&&picked.pack.unit!=="ADT"?picked.pack.unit:"adet"}</span>
-        :<span>Kart fiziki envanter listesinde henüz yok; stok girişi kart doğrulanınca açılır.{refresh&&<> <button className="text-btn" type="button" disabled={reading==="loading"}
-          onClick={()=>void reread()}>{reading==="loading"?"Envanter okunuyor…":"Envanteri yeniden oku"}</button></>}
-          {reading==="error"&&<span className="inline-error" role="alert"> Envanter okunamadı; yeniden deneyin.</span>}</span>}</div>}
+        :<><span>Kart fiziki envanter listesinde henüz yok; stok girişi kart doğrulanınca açılır.</span>
+          {refresh&&<button className="text-btn" type="button" disabled={reading==="loading"} onClick={()=>void reread()}>
+            {reading==="loading"?"Envanter okunuyor…":"Envanteri yeniden oku"}</button>}
+          {reading==="error"&&<span className="inline-error" role="alert">Envanter okunamadı; yeniden deneyin.</span>}</>}</div>}
     <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close}>Vazgeç</button>
       <button className="btn primary" type="button" disabled={!card} onClick={()=>card&&onChoose(card,picked!.pack?{unit:picked!.pack.unit,content:picked!.pack.content,path:picked!.path}:null)}>Devam</button></div>
   </Dialog>;
