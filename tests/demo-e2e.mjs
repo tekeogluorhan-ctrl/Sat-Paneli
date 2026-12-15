@@ -1962,8 +1962,8 @@ async function run(label, options) {
   // #119 Ortak ürün seçici (demo, bellek içi): #118'de açılan 0401-0001-M10X30-PAK10 kartına kategori adımlarıyla inilir;
   // tam SKU ile doğrudan seçimde alanlar dolar; Stok ekle miktarı PAK cinsinden, paket içeriği ayrı. Ağ isteği yok.
   await page.goto(origin + "/#urunler");
-  await page.getByRole("button", {name: "Stok ekle", exact: true}).click();
-  const pdlg = page.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+  await page.getByRole("button", {name: "Mevcut ürüne stok gir", exact: true}).click();
+  const pdlg = page.getByRole("dialog", {name: "Mevcut ürüne stok gir"});
   await pdlg.locator("summary", {hasText: "Kategoriden bul"}).click();
   const step = async (name, text, option) => {
     const box = pdlg.getByRole("combobox", {name, exact: true});
@@ -1985,7 +1985,7 @@ async function run(label, options) {
   log(await rdlg.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).count() === 1 && /Paket içeriği 10 ADT/.test(squash(await rdlg.textContent())),
     tag + "#119 demo: miktar PAK cinsinden, paket içeriği ayrı");
   await rdlg.getByRole("button", {name: "Vazgeç"}).click();
-  await page.getByRole("button", {name: "Stok ekle", exact: true}).click();
+  await page.getByRole("button", {name: "Mevcut ürüne stok gir", exact: true}).click();
   const sbox = pdlg.getByRole("combobox", {name: "Stok eklenecek ürünü ara"});
   await sbox.fill("0401-0001-M10X30-PAK10");
   await pdlg.locator(".search-results li").first().waitFor();
@@ -2040,8 +2040,8 @@ async function run(label, options) {
   await row123.waitFor();
   log(await row123.count() === 1, tag + "#123 demo: yeni 5'li PAK kart sayfa yenilenmeden envanterde");
   const add123 = async (qty, cost) => {
-    await page.getByRole("button", {name: "Stok ekle", exact: true}).click();
-    const d = page.getByRole("dialog", {name: "Stok ekle: ürün seç"});
+    await page.getByRole("button", {name: "Mevcut ürüne stok gir", exact: true}).click();
+    const d = page.getByRole("dialog", {name: "Mevcut ürüne stok gir"});
     await d.getByRole("combobox", {name: "Stok eklenecek ürünü ara"}).fill("0105-0001-18-PAK5");
     await d.locator(".search-results li").filter({hasText: "0105-0001-18-PAK5"}).first().click();
     await d.locator(".picked").filter({hasText: "Güncel stok"}).waitFor();
@@ -2061,6 +2061,58 @@ async function run(label, options) {
     tag + "#123 demo: aynı oturumda Stok ekle 30 PAK / 4.200 / 140, son alış 150 " + JSON.stringify(b123.rows));
   await page.getByPlaceholder("Fiziki envanterde ara").fill("");
   log(await overflow() <= 0 && errors.length === 0, tag + "#123 demo: taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // #125 Fiziki envanter: "Yeni ürün kartı aç" (Basit ürün / Kategorili-paketli ürün) ve "Mevcut ürüne stok gir" ayrı; #123'te 30 PAK
+  // girilen kart satış biriminde (30 PAK), paket içeriği ayrı (5 ADT/PAK); sınıflandırılmamış kart adet.
+  const head125 = page.locator(".direct-stock-heading");
+  const new125 = head125.getByRole("button", {name: "Yeni ürün kartı aç"}), in125 = head125.getByRole("button", {name: "Mevcut ürüne stok gir"});
+  log(await new125.isVisible() && await in125.isVisible() && await head125.getByRole("button", {name: /^(Ürün ekle|Stok ekle)$/}).count() === 0,
+    tag + "#125 demo: başlıkta Yeni ürün kartı aç ve Mevcut ürüne stok gir");
+  const choice125 = page.getByRole("dialog", {name: "Yeni ürün kartı aç"});
+  await new125.click();
+  await choice125.getByRole("button", {name: "Vazgeç"}).click();
+  await choice125.waitFor({state: "detached"});
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("QA-125");
+  const none125 = await page.locator(".direct-stock-list li").count();
+  await new125.click();
+  await choice125.getByRole("button", {name: /Basit ürün/}).click();
+  const form125 = page.getByRole("dialog", {name: "Yeni ürün kartı: basit ürün"});
+  await form125.getByRole("textbox", {name: "Ürün adı"}).fill("QA basit kart");
+  await form125.getByRole("textbox", {name: "Ürün kodu (SKU)"}).fill("QA-125");
+  await form125.getByRole("textbox", {name: "Birim satış fiyatı (TRY)"}).fill("100");
+  await form125.getByRole("button", {name: "Kaydet"}).click();
+  await form125.waitFor({state: "detached"});
+  const simple125 = page.locator(".direct-stock-list li").filter({hasText: "QA-125"});
+  await simple125.waitFor();
+  log(none125 === 0 && await simple125.count() === 1 && /0 adet/.test(squash(await simple125.innerText())) && !/PAK/.test(squash(await simple125.innerText())),
+    tag + "#125 demo: Vazgeç kayıt açmadı; Basit ürün 0 adetle tek kart");
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("0105-0001-18-PAK5");
+  const pak125 = page.locator(".direct-stock-list li").filter({hasText: "0105-0001-18-PAK5"});
+  await pak125.waitFor();
+  const pakText = squash(await pak125.innerText());
+  await pak125.getByRole("button", {name: /için stok ekle$/}).click();
+  const rec125 = page.getByRole("dialog", {name: "Stok ekle"});
+  await rec125.getByRole("spinbutton", {name: "Gelen miktar (PAK)"}).waitFor();
+  const recHead = squash(await rec125.locator(".stock-preview thead").innerText());
+  await rec125.getByRole("button", {name: "Vazgeç"}).click();
+  log(/Fiziki miktar 30 PAK/.test(pakText) && /5 ADT\/PAK/.test(pakText) && !/150/.test(pakText) && !/30 adet/.test(pakText) && /Miktar \(PAK\)/.test(recHead),
+    tag + "#125 demo: kart 30 PAK, 5 ADT/PAK ayrı; satırdan stok girişi PAK " + pakText.slice(0, 160));
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("");
+  const all125 = page.getByPlaceholder("Ürün adı, SKU veya barkod ara");
+  await all125.fill("0105-0001-18-PAK5");
+  const crow125 = page.locator(".inventory-table tbody tr").filter({hasText: "0105-0001-18-PAK5"});
+  await crow125.waitFor();
+  const cell125 = squash(await crow125.locator("td[data-physical]").first().innerText());
+  await all125.fill("");
+  log(/^30 PAK/.test(cell125) && /5 ADT\/PAK/.test(cell125), tag + "#125 demo: birleşik envanter " + cell125);
+  await new125.click();
+  await choice125.getByRole("link", {name: /Kategorili \/ paketli ürün/}).click();
+  await page.locator(".structure-panel").waitFor();
+  log(/#urunler\/urun-yapisi$/.test(page.url()) && await choice125.count() === 0, tag + "#125 demo: Kategorili / paketli ürün → Ürün Yapısı Bakımı");
+  await page.screenshot({path: path.join(shotDir, label + "-125-urun-yapisi.png")});
+  await page.locator(".product-tab", {hasText: "Envanter"}).click();
+  await new125.waitFor();
+  log(await overflow() <= 0 && errors.length === 0, tag + "#125 demo: taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
