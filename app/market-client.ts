@@ -6,6 +6,8 @@ import type { MarketCheck, ProfitRecord } from "@/lib/commerce/profit";
 
 /** check (#98): kartın saklanan son piyasa özeti; yalnız fiziki karta bağlı aramada gelir (hata yanıtında da önceki özet). */
 export type MarketReply = { result?: MarketResult; check?: MarketCheck | null; error?: string; code?: string };
+/** #127: maliyet kayıtlarını görme yetkisi olmayan üyeye öneri kartında gösterilen açıklama. */
+export const restrictedRecords = "Birim kâr ve önerilen fiyat, Fiyat ve maliyet planındaki alış ve gider kayıtlarını kullanır; bu kayıtları görme yetkiniz yok. Piyasa karşılaştırması aşağıda.";
 export type MarketClient = {
   /** Canlı arama; `ok` yanıtın HTTP durumudur. Ağ hatasında promise reddedilir. */
   search: (query: string, signal: AbortSignal, productId?: string) => Promise<{ ok: boolean; reply: MarketReply | null }>;
@@ -35,8 +37,10 @@ export const marketClient: MarketClient = {
   },
   async records() {
     const response = await fetch("/api/profits", {cache: "no-store"});
-    const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string} | null;
+    const reply = await response.json().catch(() => null) as {records?: ProfitRecord[]; error?: string; restricted?: boolean} | null;
     if (!response.ok || !Array.isArray(reply?.records)) throw new Error(reply?.error || "Kârlılık kayıtları yüklenemedi.");
+    // #127: yalnız Piyasa Analizi yetkisi: maliyet kaydı gelmez; öneri birim kâr hesaplamaz, piyasa karşılaştırması gösterilir.
+    if (reply.restricted) throw new Error(restrictedRecords);
     return reply.records;
   },
 };

@@ -87,7 +87,12 @@ export const needs = {
   expenses: {read: view("ozet", "yonetim"), save: write("yonetim")},
   payoutTerms: {read: view("ozet", "yonetim"), save: write("yonetim")},
   commissions: {read: view("komisyonlar", "karlilik", "urunler"), report: view("komisyonlar"), save: write("komisyonlar")},
-  profits: {read: view("karlilik", "piyasa", "urunler"), save: write("karlilik")},
+  /**
+   * Kârlılık kayıtları (#127 inceleme 7853058366): uç Piyasa Analizi için de açılır ama ham kayıtlar (alış, kargo, ek gider,
+   * komisyon) yalnız Fiyat ve maliyet planı veya Ürünler (stok senaryosu) yetkisiyle döner; yalnız Piyasa yetkili üyeye kayıt
+   * gitmez, yanıt `restricted` taşır ve fiyat önerisi maliyetsiz kalır (piyasa karşılaştırması aynıdır).
+   */
+  profits: {read: view("karlilik", "piyasa", "urunler"), records: view("karlilik", "urunler"), save: write("karlilik")},
   market: {read: view("piyasa", "urunler"), run: write("piyasa", "urunler")},
   orders: {read: view("siparisler")},
   fulfillment: {read: view("siparisler"), save: write("siparisler")},

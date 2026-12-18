@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { authorize, forbidden } from "@/app/access";
+import { authorize, forbidden, ledgerRead } from "@/app/access";
 import { needs, permits } from "@/lib/commerce/access";
 import { purchaseCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
@@ -45,7 +45,7 @@ export async function GET(request: Request) {
     }
     if (check !== null) {
       if (!isUuid(check)) return json({error: "Fatura seçimi geçersiz."}, 400);
-      return json({check: await checkPurchase(owner, check)});
+      return json({check: await ledgerRead(auth.access, () => checkPurchase(owner, check))});
     }
     const q = p.get("q")?.slice(0, 100) || undefined, from = date(p.get("from")), to = date(p.get("to"));
     const supplier = p.get("supplier"), supplierId = isUuid(supplier) ? supplier : undefined;

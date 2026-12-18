@@ -5,6 +5,8 @@ import { env } from "cloudflare:workers";
 import { getChatGPTUser } from "./chatgpt-auth";
 import { fullPermissions, permits, type Access, type Need } from "@/lib/commerce/access";
 import { resolveMembership } from "@/lib/commerce/members-store";
+import { withoutLedgerMaintenance } from "@/lib/commerce/ledger-scope";
+import { allows } from "@/lib/commerce/access";
 
 export type AccessResult =
   | {kind: "anon"}
@@ -38,3 +40,10 @@ export async function authorize(need?: Need): Promise<{kind: "anon"} | {kind: "d
   if (need && !permits(r.access, need)) return {kind: "denied", response: forbidden()};
   return r;
 }
+
+/**
+ * #127 inceleme 7853058366: okuma isteğini erişime göre çalıştırır. Sahip ve Ürünler'de yazma yetkili üye stok defteri bakımını
+ * (eksik bakiye açılışı, eski kayıt aktarımı) eskisi gibi yapar; diğer üyelerin okuması D1'e stok hareketi veya bakiye yazmaz.
+ */
+export const maintainsLedger = (a: Access) => a.role === "owner" || allows(a, "urunler", "write");
+export const ledgerRead = <T>(a: Access, fn: () => Promise<T>): Promise<T> => maintainsLedger(a) ? fn() : withoutLedgerMaintenance(fn);

@@ -1,5 +1,5 @@
 import Panel from "./panel";
-import { disabledMessage, resolveAccess } from "./access";
+import { disabledMessage, ledgerRead, resolveAccess } from "./access";
 import { chatGPTSignOutPath } from "./chatgpt-auth";
 import { listChannels } from "@/lib/commerce/storage";
 import { readDirectPanel } from "@/lib/commerce/direct-store";
@@ -19,7 +19,7 @@ export default async function Home() {
   const access=auth.kind==="ok"?auth.access:null;
   const [channels,direct]=access?await Promise.allSettled([
     permits(access,needs.channels.read)?listChannels(access.owner).then(list=>filterChannels(access,list)):Promise.resolve([]),
-    permits(access,needs.direct.read)?readDirectPanel(access.owner).then(panel=>filterDirect(access,panel)):Promise.resolve(emptyDirectPanel),
+    permits(access,needs.direct.read)?ledgerRead(access,()=>readDirectPanel(access.owner)).then(panel=>filterDirect(access,panel)):Promise.resolve(emptyDirectPanel),
   ]):[];
   return <Panel initial={channels?.status==="fulfilled"?channels.value:[]}
     initialError={channels?.status==="rejected"?"Kayıtlı mağazalar yüklenemedi. Paneli yenileyip tekrar deneyin.":""}

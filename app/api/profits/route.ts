@@ -4,7 +4,7 @@ import { profitCommand } from "@/lib/commerce/panel-commands";
 import { getDb } from "@/db";
 import { channels, productAnalyses as table } from "@/db/schema";
 import { authorize } from "@/app/access";
-import { needs } from "@/lib/commerce/access";
+import { needs, permits } from "@/lib/commerce/access";
 
 export const dynamic = "force-dynamic";
 const mutation=profitCommand;
@@ -20,6 +20,8 @@ export async function GET() {
   const auth=await authorize(needs.profits.read);
   if(auth.kind==="anon")return unauth();
   if(auth.kind==="denied")return auth.response;
+  // #127: ham kayıtlar yalnız maliyet gösteren yetkiyle; yalnız Piyasa yetkisinde D1'den okunmaz bile.
+  if(!permits(auth.access,needs.profits.records))return json({records:[],restricted:true});
   try {
     const rows=await getDb().select().from(table).where(eq(table.owner,auth.access.owner)).orderBy(table.sku,table.channel);
     return json({records:rows.map(publicRecord)});

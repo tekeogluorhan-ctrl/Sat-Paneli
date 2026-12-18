@@ -258,6 +258,64 @@ try{
   assert.deepEqual([r.status,r.result.suppliers?.map(x=>x.name)],[200,["Kendi tedarikçim"]],"bağımsız sahip kendi verisine erişir");
   assert.equal((await one("SELECT user_id FROM workspace_members WHERE owner=? AND email='tedarikci@example.test'",OWNER)).user_id,null);
 
+  // ══ İnceleme 7853058366 regresyonları ═══════════════════════════════════════════════════════════════════════════════
+  // 1) Kârlılık kayıtları: dolu kayıt; yalnız Piyasa üyesine alış/kargo/ek gider/komisyon gitmez; yetkili kullanıcı tam kaydı alır.
+  const profitId=uuid();
+  r=await call(owner,"profits",{action:"save",id:profitId,revision:null,entry:{sku:"EKIP-1",name:"Ekip kartı",channel:"trendyol",account:"5127",
+    currency:"TRY",sale:15000,purchase:6123,shipping:777,extra:333,commissionBp:1250,units:4}});
+  assert.equal(r.status,200,JSON.stringify(r.result));
+  r=await call(market,"profits");
+  assert.deepEqual([r.status,r.result],[200,{records:[],restricted:true}],"yalnız Piyasa: ham kayıt yok");
+  assert.ok(!/6123|777|333|1250/.test(JSON.stringify(r.result)));
+  const fullRecord=rec=>rec&&rec.purchase===6123&&rec.shipping===777&&rec.extra===333&&rec.commissionBp===1250&&rec.sale===15000;
+  assert.ok(fullRecord((await call(owner,"profits")).result.records.find(x=>x.id===profitId)),"sahip tam kaydı alır");
+  const planner=["uye-plan","plan@example.test"];
+  await join(planner,"plan@example.test",{karlilik:"view"});
+  assert.ok(fullRecord((await call(planner,"profits")).result.records.find(x=>x.id===profitId)),"Fiyat ve maliyet planı yetkili üye tam kaydı alır (fiyat önerisi)");
+  assert.ok(!/6123|1250/.test(await page(market)),"yalnız Piyasa üyesinin ilk sayfasında kârlılık maliyeti yok");
+
+  // 2) Stok defteri bakımı: bakiyesi açılmamış eski kart + eski satış, iade (stoğa dönüşlü iptal) ve mağaza düşümü.
+  const legacy=["eski-sahip","eski-sahip@example.test"], LEG="eski-sahip", legCard=uuid(), soldId=uuid(), returnedId=uuid();
+  const legLine=units=>JSON.stringify([{productId:legCard,physicalProductId:legCard,units,price:1000,vatBp:0,unitCost:60000,name:"Eski",sku:"LEG-127",barcode:""}]);
+  await db.batch([
+    db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(LEG,legCard,uuid(),"LEG-127","Eski kart","",12,now-5*day,1000,60000),
+    db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(LEG,soldId,"h1","manual","İşletme stoğu","TRY",now-3*day,legLine(3)),
+    db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(LEG,returnedId,"h2","manual","İşletme stoğu","TRY",now-2*day,legLine(1)),
+    db.prepare("INSERT INTO direct_sale_cancellations (owner,sale_id,reason,restock,cancelled_at) VALUES (?,?,?,?,?)").bind(LEG,returnedId,"Eski iade",1,now-day),
+    db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?)").bind(LEG,"trendyol","9","O-127",legCard,2),
+  ]);
+  const ledger=async()=>({balances:(await one("SELECT COUNT(*) AS n FROM stock_balances WHERE owner=?",LEG)).n,
+    movements:(await one("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?",LEG)).n,
+    rows:JSON.stringify((await db.prepare("SELECT * FROM stock_balances WHERE owner=? ORDER BY product_id").bind(LEG).all()).results)});
+  const legReader=["eski-okur","eski-okur@example.test"], legWriter=["eski-yazar","eski-yazar@example.test"];
+  assert.equal((await act(legacy,{action:"invite",email:"eski-okur@example.test",permissions:{urunler:"view",siparisler:"view",piyasa:"view"}})).status,200);
+  assert.equal((await act(legacy,{action:"invite",email:"eski-yazar@example.test",permissions:{urunler:"write"}})).status,200);
+  const before=await ledger();
+  assert.deepEqual([before.balances,before.movements],[0,0],"bakiyesi açılmamış eski kart");
+  const readerHtml=await page(legReader);
+  r=await call(legReader,"direct-sales");
+  const legSeen=r.result.panel.products.find(p=>p.id===legCard);
+  await call(legReader,"direct-sales?"+new URLSearchParams({simulate:legCard}));
+  await call(legReader,"direct-sales?"+new URLSearchParams({movements:legCard}));
+  await call(legReader,"channels");
+  const afterReader=await ledger();
+  assert.deepEqual(afterReader,before,"salt okunur ilk sayfa ve GET'ler stok defterine yazmadı");
+  assert.ok(readerHtml.includes("LEG-127"),"ilk sayfa kartı eski hesapla gösterir");
+  assert.equal(legSeen.quantity,7,"eski hesap: 12 − 3 satış − 2 mağaza (iade edilen satış düşmez)");
+  // Yetkili bakım (Ürünler yazma): açılış ve eski kayıt aktarımı doğru; tekrar okuma ikinci hareket yazmaz.
+  r=await call(legWriter,"direct-sales");
+  const opened=await one("SELECT units,value_minor AS v,cost_state AS st FROM stock_balances WHERE owner=? AND product_id=?",LEG,legCard);
+  assert.deepEqual([opened.units,opened.v,opened.st],[7,"420000","known"],"bakım: 7 adet × 600,00 TL açılış");
+  assert.equal(r.result.panel.products.find(p=>p.id===legCard).quantity,7,"bakım sonrası adet aynı");
+  const afterWriter=await ledger();
+  assert.ok(afterWriter.movements>=1&&afterWriter.balances===1,"açılış hareketi ve bakiye yazıldı");
+  await call(legWriter,"direct-sales"); await call(legReader,"direct-sales"); await page(legacy);
+  assert.deepEqual(await ledger(),afterWriter,"tekrar okuma ikinci açılış yazmaz");
+  assert.equal((await call(legacy,"direct-sales")).result.panel.products.find(p=>p.id===legCard).stock.costState,"known","sahip defteri görür");
+
   // ── Kendi verisi olan hesap (panel sahibi) başka çalışma alanının davetine bağlanmaz; sahip erişimi korunur ───────────
   assert.equal((await act(stranger,{action:"invite",email:"panel-owner@example.test",permissions:{urunler:"write"}})).status,200);
   r=await call(owner,"direct-sales");

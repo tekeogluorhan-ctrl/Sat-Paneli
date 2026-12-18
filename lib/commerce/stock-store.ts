@@ -7,6 +7,7 @@
  * ek koşulları, örn. mağaza aktarım revizyonu) tutmuyorsa CHECK ihlali bütün batch'i geri alır; sıfır satır güncelleyen bir
  * ifade sessizce geçmez. D1 batch'i tek işlem olduğundan koşul batch boyunca geçerlidir. Son ifade koruma satırını siler.
  */
+import { ledgerMaintenanceAllowed } from "./ledger-scope";
 import { env } from "cloudflare:workers";
 import { sql, type SQL } from "drizzle-orm";
 import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
@@ -93,6 +94,8 @@ const legacyOpeningMovements = (owner: string) => sql`
  * mutabık; kart başına tek bakiye ve tek açılış. Tekrar çalıştırılabilir.
  */
 export async function ensureBalances(owner: string) {
+  // #127: salt okunur üyenin okumasında bakım yazmaz (bkz. ledger-scope).
+  if (!ledgerMaintenanceAllowed()) return;
   const d1 = getD1();
   const missing = await statement(sql`SELECT 1 AS m FROM direct_products AS p WHERE p.owner=${owner}
     AND NOT EXISTS (SELECT 1 FROM stock_balances AS b WHERE b.owner=p.owner AND b.product_id=p.id) LIMIT 1`).first();

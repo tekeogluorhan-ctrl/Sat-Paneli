@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { authorize, forbidden } from "@/app/access";
+import { authorize, forbidden, ledgerRead } from "@/app/access";
 import { needs, permits } from "@/lib/commerce/access";
 import { filterDirect } from "@/lib/commerce/access-filter";
 import { addDirectProduct, addDirectStock, cancelDirectSale, countPhysicalStock, importStockRows, matchMarketPrice, resetPriceTolerance, resolveStock,
@@ -41,14 +41,14 @@ export async function GET(request:Request) {
     if(simulate!==null){
       const opening=url.searchParams.get("opening");
       if(!uuidPattern.test(simulate)||(opening!==null&&!stockMoney.safeParse(opening).success))return json({error:"İstek geçersiz."},400);
-      const {balance,simulation,pending}=await stockSimulation(owner,simulate,opening);
+      const {balance,simulation,pending}=await ledgerRead(access,()=>stockSimulation(owner,simulate,opening));
       const text=(v:bigint|null)=>v===null?null:moneyText(v);
       return json({revision:balance.revision,units:balance.units,resolvable:simulation.resolvable&&simulation.pool.units===BigInt(balance.units),
         pool:{units:Number(simulation.pool.units),value:text(simulation.pool.value),state:simulation.pool.state},current:{value:balance.value,state:balance.costState},
         exits:simulation.exits.map(x=>({id:x.id,state:x.state,recorded:text(x.recorded),simulated:text(x.simulated),difference:text(x.difference)})),
         pending:pending.length});
     }
-    return json({panel:filterDirect(access,await readDirectPanel(owner))});
+    return json({panel:filterDirect(access,await ledgerRead(access,()=>readDirectPanel(owner)))});
   }catch(e){
     if(e instanceof PanelError)return json({error:e.message},e.status);
     return json({error:"Doğrudan satış kayıtları yüklenemedi."},503);

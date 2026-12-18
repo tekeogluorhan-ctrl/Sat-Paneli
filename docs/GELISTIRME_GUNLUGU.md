@@ -1331,3 +1331,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **[P1] Kart maliyetleri:** Maliyet gösteren sekmesi (Genel bakış, Ürünler, Satın alma, Fiyat ve maliyet planı, Yönetim) olmayan üyeye kartlar açıkça seçilmiş maliyetsiz alanlarla gidiyor (`publicCard`). Alış maliyeti, stok değeri, tedarik fiyatı/süresi ve tolerans çıkarılıyor. Bu, API gövdesinde ve ilk sayfa verisinde doğrulandı.
 - **[P2] İlk girişten önce kapatılan davet:** Bu davet "erişimi kapalı" çözülüyor; kişisel alan açılmıyor, D1'e kayıt yazılamıyor. Yeniden açılınca davet bekleyen duruma dönüyor ve sonraki ilk girişte bağlanıyor. Kendi kaydı olan bağımsız sahip, başkasının kapalı davetinden etkilenmiyor.
 - Eski kodla yeni API regresyonu ilk adımda (salt okunur rapor `commission_facts`'e yazdı) düşüyor.
+
+## 2026-12-18 · #127 ikinci inceleme turu (PR #128, yorum 7853058366)
+
+- **[P1] Kârlılık kayıtları:** `/api/profits` Piyasa Analizi için açık kalıyor. Ham kayıtlar (alış, kargo, ek gider, komisyon) yalnız Fiyat ve maliyet planı veya Ürünler yetkisiyle dönüyor.
+  - Yalnız Piyasa yetkili üyeye `{records: [], restricted: true}` gidiyor; kayıtlar D1'den okunmuyor.
+  - Öneri kartı nedeni yazıyor; birim kâr ve önerilen fiyat hesaplanmıyor, piyasa karşılaştırması aynı kalıyor.
+  - Yetkili kullanıcının fiyat önerisi değişmedi (birim testi).
+- **[P1] Stok defteri bakımı:** Eksik bakiye açılışı ve eski kayıt aktarımı (`ensureBalances`) istek kapsamlı bir bayrakla (`ledger-scope`, AsyncLocalStorage) yalnız sahibin, Ürünler'de yazma yetkili üyenin ve yazma komutlarının isteğinde çalışıyor.
+  - Salt okunur üyenin ilk sayfa, envanter, hareket/önizleme ve satın alma kontrolü okumaları D1'e bakiye veya hareket yazmıyor; kart eski hesapla (`physicalStock`) gösteriliyor.
+  - Yerel D1'de eski kart + eski satış, iade ve mağaza düşümüyle doğrulandı: okur sonrası satırlar aynı; yetkili bakım 7 adet / 4.200 TL açılış yazıyor; tekrar okuma ikinci açılış yazmıyor.
+- Eski kod deneyi: düzeltmeler geri alınınca kârlılık regresyonu, yalnız bakım düzeltmesi geri alınınca defter regresyonu düşüyor.
