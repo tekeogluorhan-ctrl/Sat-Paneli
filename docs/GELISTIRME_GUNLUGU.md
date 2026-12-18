@@ -1342,3 +1342,4 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Salt okunur üyenin ilk sayfa, envanter, hareket/önizleme ve satın alma kontrolü okumaları D1'e bakiye veya hareket yazmıyor; kart eski hesapla (`physicalStock`) gösteriliyor.
   - Yerel D1'de eski kart + eski satış, iade ve mağaza düşümüyle doğrulandı: okur sonrası satırlar aynı; yetkili bakım 7 adet / 4.200 TL açılış yazıyor; tekrar okuma ikinci açılış yazmıyor.
 - Eski kod deneyi: düzeltmeler geri alınınca kârlılık regresyonu, yalnız bakım düzeltmesi geri alınınca defter regresyonu düşüyor.
+- Saat notu (2026-12-18, 21:00–22:10 UTC): `tests/panel-api.mjs` (önce "bugün" geçmişi, sonra satır 1091 sayım maliyet durumu) ve demo ekran testinin iki komisyon denetimi saate bağlı olarak düştü. Aynı anda `main` (`2acd0c2`) ve önceki head (`ece2798`) de aynı noktalarda düştüğü için #127 kaynaklı değil. Ayrı bir issue'da ele alınmalı.
