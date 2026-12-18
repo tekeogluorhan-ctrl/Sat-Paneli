@@ -369,7 +369,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const freshness=connected.length?Math.min(...connected.map(r=>r.syncedAt)):0;
   const hasError=connected.some(r=>r.error);
   // #127: hiçbir bölüme yetkisi olmayan üye: menü ve veri yok, yalnız bilgi.
-  if(!visibleNav.length)return <div className="shell access-empty"><main id="main" tabIndex={-1}><div className="heading"><div><h1>{siteName}</h1>
+  if(!visibleNav.length)return <div className="access-empty"><main id="main" tabIndex={-1}><div className="access-message"><div><h1>{siteName}</h1>
     <p>Çalışma alanı sahibi size henüz bir bölüm açmadı. Yetki verildiğinde sayfayı yenileyin.</p></div></div></main></div>;
   return <PanelClientProvider value={client}><StockLinksContext.Provider value={stockLinks}><div className={sandbox?"shell demo-shell":"shell"}><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href={"#"+firstView} onClick={()=>navGo(firstView)} aria-label={siteName+" ana sayfa"}><Brand/></a>
     <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{visibleNav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
@@ -393,7 +393,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {directProblem&&page!=="kanallar"&&page!=="komisyonlar"&&page!=="piyasa"&&<div className="notice warning" role="alert">
       <CircleAlert size={18}/>{directProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button>
     </div>}
-    {(!loadFailed&&hasError&&page!=="kanallar"&&page!=="piyasa")&&<div className="notice warning"><CircleAlert size={18}/>En az bir mağaza yenilenemedi. Son başarılı aktarım gösteriliyor.<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button></div>}
+    {(!loadFailed&&hasError&&page!=="kanallar"&&page!=="piyasa")&&<div className="notice warning"><CircleAlert size={18}/>En az bir mağaza yenilenemedi. Son başarılı aktarım gösteriliyor.{can("kanallar")&&<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button>}</div>}
     {data.partial&&!loadFailed&&page!=="karlilik"&&page!=="piyasa"&&<div className="notice warning"><Info size={17}/>Aktarım sınırına ulaşıldı. Tablolar ve toplamlar yalnızca getirilen kayıtları kapsıyor.</div>}
     {problem&&<div className="notice warning" role="status"><CircleAlert size={17}/>{problem}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setProblem("")}><X size={16}/></button></div>}
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}

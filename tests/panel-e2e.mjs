@@ -1354,6 +1354,109 @@ try {
       await ctx.close();
     }
   }
+  // #127 Kullanıcılar ve yetkiler: sahip arayüzden üye ekler ve Envanter Yaz + Siparişler Görüntüle verir; üye ilk girişte
+  // bağlanır, menüde yalnız açık bölümler, doğrudan #yonetim bağlantısı açılmaz, Siparişler'de salt okunur uyarısı, sahibin
+  // kartına stok girer (sahibin çalışma alanına yazılır). Sahip erişimi kapatınca açık oturumdaki sonraki kayıt reddedilir.
+  for (const width of [1280, 360]) {
+    const tag = `[${width}] `, touch = width === 360;
+    const ctxFor = (id, email) => browser.newContext({viewport: {width, height: 900}, hasTouch: touch,
+      extraHTTPHeaders: {"oai-authenticated-user-email": email, "oai-authenticated-user-id": id}});
+    const tap = async loc => { if (touch) await loc.tap(); else await loc.click(); };
+    const email = "ekip-" + width + "@example.test", memberId = "uye-127-" + width;
+    const ownerCtx = await ctxFor("qa", "panel-owner@example.test");
+    await ownerCtx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const op = await ownerCtx.newPage();
+    const errs = [];
+    op.on("pageerror", e => errs.push(String(e)));
+    await op.goto(url.href + "#kullanicilar");
+    const panel = op.locator(".members-panel");
+    await panel.getByRole("textbox", {name: "E-posta adresi"}).fill(email.toUpperCase());
+    await tap(panel.getByRole("button", {name: "Üye ekle"}));
+    const row = panel.locator(".members-row").filter({hasText: email});
+    await row.waitFor();
+    const invited = /Davet bekliyor/.test(squash(await row.innerText()));
+    await tap(row.locator("summary", {hasText: "Yetkileri düzenle"}));
+    await row.getByRole("combobox", {name: email + " · Ürünler ve stok"}).selectOption("write");
+    await row.getByRole("combobox", {name: email + " · Siparişler"}).selectOption("view");
+    await tap(row.getByRole("button", {name: "Yetkileri kaydet"}));
+    await panel.getByRole("status").filter({hasText: "yetkiler kaydedildi"}).waitFor();
+    const saved = await db.prepare("SELECT status, permissions FROM workspace_members WHERE owner='qa-owner' AND email=?").bind(email).first();
+    await op.screenshot({path: path.join(shots, "panel-" + width + "-kullanicilar.png")});
+    log(invited && saved.status === "invited" && JSON.parse(saved.permissions).urunler === "write" && JSON.parse(saved.permissions).siparisler === "view"
+      && JSON.parse(saved.permissions).yonetim === "none", tag + "#127 sahip e-postayla üye ekledi, Envanter Yaz + Siparişler Görüntüle verdi");
+    // Üye: ilk giriş, menü, doğrudan bağlantı.
+    const memberCtx = await ctxFor(memberId, email);
+    await memberCtx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const mp = await memberCtx.newPage();
+    mp.on("pageerror", e => errs.push(String(e)));
+    const denied = [];
+    mp.on("response", r => { if (r.status() === 403) denied.push(new URL(r.url()).pathname); });
+    await mp.goto(url.href + "#yonetim");
+    await mp.getByRole("heading", {level: 1, name: "Siparişler"}).waitFor();
+    const directBlocked = await mp.getByText("Bu bölüme erişim yetkiniz yok.").isVisible();
+    const menu = touch ? mp.locator(".phone-nav") : mp.getByRole("navigation", {name: "Ana menü"});
+    if (touch) await tap(menu.getByRole("button", {name: "Diğer"}));
+    const links = (await menu.getByRole("link").allInnerTexts()).map(squash);
+    if (touch) await tap(menu.getByRole("button", {name: "Diğer"}));
+    const bound = await db.prepare("SELECT user_id AS u, status FROM workspace_members WHERE owner='qa-owner' AND email=?").bind(email).first();
+    log(directBlocked && bound.u === memberId && bound.status === "active" && links.some(l => /Ürünler/.test(l)) && links.some(l => /Siparişler/.test(l))
+      && !links.some(l => /Rapor|Yönetim|Bağlantılar|Kullanıcılar|Satın alma|Doğrudan satış/.test(l)),
+      tag + "#127 üye ilk girişte bağlandı; menüde yalnız açık bölümler, doğrudan #yonetim açılmadı " + JSON.stringify(links));
+    const readonly = await mp.locator(".access-readonly").filter({hasText: "yalnız görüntüleme"}).isVisible();
+    log(readonly && await mp.getByRole("button", {name: "Doğrudan satış"}).count() === 0, tag + "#127 Siparişler salt okunur uyarısı; Doğrudan satış düğmesi yok");
+    await mp.screenshot({path: path.join(shots, "panel-" + width + "-uye.png")});
+    // Envanter Yaz: sahibin MT-132 kartına satırdan 2 adet / 300 TL.
+    const balance = async () => (await db.prepare("SELECT b.units AS u FROM stock_balances b JOIN direct_products p ON p.owner=b.owner AND p.id=b.product_id WHERE b.owner='qa-owner' AND p.sku='MT-132'").first())?.u;
+    const before = await balance();
+    const goInventory = async () => {
+      if (touch) await tap(mp.locator(".phone-nav").getByRole("link", {name: "Ürünler"}));
+      else await tap(mp.getByRole("navigation", {name: "Ana menü"}).getByRole("link", {name: "Ürünler ve stok"}));
+      await mp.getByPlaceholder("Fiziki envanterde ara").fill("MT-132");
+    };
+    await goInventory();
+    const addRow = async () => {
+      await tap(mp.locator(".direct-stock-list li").filter({hasText: "MT-132"}).getByRole("button", {name: /için stok ekle$/}));
+      const d = mp.getByRole("dialog", {name: "Stok ekle"});
+      await d.getByRole("spinbutton", {name: /Gelen/}).fill("2");
+      await d.getByRole("textbox", {name: /toplam alış maliyeti/}).fill("300,00");
+      await tap(d.getByRole("button", {name: "Kaydet"}));
+      return d;
+    };
+    const d1 = await addRow();
+    await d1.waitFor({state: "detached"});
+    const after = await balance();
+    log(after === before + 2 && await mp.locator(".access-readonly").count() === 0 && (await db.prepare("SELECT COUNT(*) AS n FROM stock_balances WHERE owner=?").bind(memberId).first()).n === 0,
+      tag + "#127 üye stok girişi sahibin çalışma alanına yazıldı (" + before + " → " + after + ")");
+    // Sahip erişimi kapatır; üyenin açık oturumdaki sonraki kaydı ve okuması reddedilir.
+    await op.reload();
+    const row2 = op.locator(".members-panel .members-row").filter({hasText: email});
+    await tap(row2.getByRole("button", {name: "Erişimi kapat"}));
+    await op.locator(".members-panel").getByRole("status").filter({hasText: "erişim kapatıldı"}).waitFor();
+    // Açık oturum: pencerenin birim okuması reddedilir (miktar kapalı); doğrudan gönderilen stok girişi de 403.
+    await tap(mp.locator(".direct-stock-list li").filter({hasText: "MT-132"}).getByRole("button", {name: /için stok ekle$/}));
+    const d2 = mp.getByRole("dialog", {name: "Stok ekle"});
+    await d2.getByRole("alert").filter({hasText: "satış birimi okunamadı"}).waitFor();
+    const lockedQty = await d2.getByRole("spinbutton").isDisabled();
+    const card = await db.prepare("SELECT p.id, b.revision FROM direct_products p JOIN stock_balances b ON b.owner=p.owner AND b.product_id=p.id WHERE p.owner='qa-owner' AND p.sku='MT-132'").first();
+    const post = await mp.evaluate(async c => { const r = await fetch("/api/direct-sales", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({action: "add-stock", id: c.id, revision: c.revision, requestId: crypto.randomUUID(), units: 1, totalCost: "15000"})});
+      return {status: r.status, body: await r.json()}; }, card);
+    const unchanged = lockedQty && post.status === 403 && /erişiminiz kapatıldı/.test(post.body.error) && await balance() === after;
+    await tap(d2.getByRole("button", {name: "Vazgeç"}));
+    await mp.reload();
+    await mp.getByText("Bu panele erişiminiz kapatıldı").waitFor();
+    const html = await mp.content();
+    log(unchanged && !html.includes("MT-132") && (await db.prepare("SELECT status FROM workspace_members WHERE owner='qa-owner' AND email=?").bind(email).first()).status === "disabled",
+      tag + "#127 erişimi kapatılan üyenin açık oturumdaki kaydı reddedildi; yeniden yüklemede veri yok");
+    // Sahip mevcut işlevlerine erişir.
+    await op.goto(url.href + "#yonetim");
+    await op.getByRole("heading", {level: 1, name: "Yönetim raporu"}).waitFor();
+    const overflow = await mp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const opOverflow = await op.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const unexpected = errs.filter(e => !/403/.test(e));
+    log(unexpected.length === 0 && overflow <= 0 && opOverflow <= 0, tag + "#127 sahip Yönetim raporunu açar; taşma ve sayfa hatası yok " + JSON.stringify(unexpected.slice(0, 3)) + " 403: " + JSON.stringify([...new Set(denied)]));
+    await ownerCtx.close(); await memberCtx.close();
+  }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
 } finally {

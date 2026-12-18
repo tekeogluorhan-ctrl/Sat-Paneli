@@ -27,10 +27,14 @@
 .members-log li { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--ink-2); }
 .members-log li span { color: var(--muted); }
 .access-readonly { background: var(--info-bg); color: var(--info); }
-.access-empty main { max-width: 640px; }
+.access-empty { min-height: 100vh; background: var(--canvas); padding: var(--space-8) var(--space-4); }
+.access-empty main { max-width: 640px; margin: 0 auto; padding: 0; }
+.access-empty h1 { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .members-panel > .section-heading, .members-row { padding-left: var(--space-4); padding-right: var(--space-4); }
   .members-help, .members-invite, .members-panel > .notice, .members-empty, .members-log { margin-left: var(--space-4); margin-right: var(--space-4); }
   .members-invite .btn { width: 100%; justify-content: center; }
   .members-permissions td { width: 46%; }
 }
+.access-message h1 { font-size: 1.25rem; font-weight: 680; margin: 0 0 var(--space-2); }
+.access-message p { margin: 0 0 var(--space-3); color: var(--ink-2); }

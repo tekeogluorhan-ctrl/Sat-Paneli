@@ -1301,3 +1301,25 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Birim testi: bağlı ve eşleşmemiş ilan, Tüm envanter → tek mağaza geçişi.
   - Panel ekran testi: 4125 mağazasında bağlı ve eşleşmeyen ilan; hücre, dip toplam, tek mağaza ve detay; boş başlangıç miktarıyla kart; boş sayım engeli.
   - Demo: boş başlangıç miktarı.
+
+## 2026-12-18 · #127 Kullanıcılar ve Yetkiler (PR #128)
+
+- Migration 0023 eklemeli: `workspace_members` ve `workspace_member_events`.
+  - `workspace_members`: sahip + normalize e-posta tekil, bağlı Sites kimliği tekil, durum, sekme yetkileri, revizyon.
+  - `workspace_member_events`: kim, ne zaman, işlem, önce/sonra.
+  - Mevcut hesap kapsamlı satırlar ve anahtarlar değişmedi.
+- Her istekte erişim çözümü (`app/access.ts`):
+  - Sahip kendi kimliğiyle çalışır. Etkin üye sahibin çalışma alanına bağlanır. Kapatılmış üye 403 alır.
+  - Bekleyen davet, aynı e-postayla doğrulanmış ilk girişte tekil bağlanır; koşullu güncelleme ve eşzamanlı girişte tek olay.
+  - Kendi kaydı olan hesap davetle bağlanmaz: hesap kapsamlı bütün kök tablolar denetlenir; güvenlik incelemesi sonrası genişletildi ve test, şemadaki tabloları kapsadığını doğrular.
+- Merkezi izin tablosu (`needs`) bütün API ve dosya uçlarında komut düzeyinde uygulanıyor:
+  - Satış, iptal/dönüş, stok, fiyat, satın alma, PDF yükleme/okuma, fatura/kargo, ürün yapısı uygulama, rapor kayıtları, komisyon, gider, vade ve kârlılık komutları ilgili yazma yetkisini ister.
+  - Önizleme ve rapor okumaları görüntüleme sayılır. Bağlama/ayırma, üye yönetimi, MCP ve zamanlanmış işler sahibindir.
+  - Mağaza ve envanter okumaları yalnız açık sekmelerin alanlarını döndürür.
+- İlk sayfa yanıtı, masaüstü ve telefon menüsü ile doğrudan `#bölüm` bağlantısı aynı kuralla süzülüyor.
+  - Salt okunur bölümde bilgi notu görünür. Yetkisi olmayan veya erişimi kapalı üyeye veri gönderilmez.
+- Kullanıcılar ve Yetkiler ekranı (yalnız sahip): e-postayla üye ekleme, sekme başına Erişim yok / Görüntüle / Yaz, erişimi kapatma/yeniden açma, değişiklik kaydı.
+  - Panel e-posta göndermez; Sites paylaşımı ayrı verilir.
+- Testler:
+  - `tests/members-api.mjs`: yerel D1/API izin matrisi.
+  - Panel ekran testi #127 (1280/360): sahip arayüzden davet ve yetki, üye menüsü ve doğrudan bağlantı, salt okunur notu, stok girişinin sahibin alanına yazılması, kapatma sonrası açık oturumun reddi.

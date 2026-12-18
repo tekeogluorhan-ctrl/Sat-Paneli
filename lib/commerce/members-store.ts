@@ -17,6 +17,16 @@ export type Resolved =
   | {kind: "member"; owner: string; memberId: string; permissions: Permissions}
   | {kind: "disabled"};
 
+/**
+ * Kendi çalışma alanında kaydı olan hesap davetle başka alana bağlanmaz (güvenlik incelemesi): kullanıcının oluşturduğu her
+ * kayıt bu kök tablolardan birinde başlar (mağaza, kart, satış, stok/eşitleme, rapor, gider, vade, komisyon, piyasa, satın alma,
+ * ürün yapısı, üyelik). Yeni hesap kapsamlı kök tablo eklenirse buraya da eklenmeli (`tests/members-api.mjs` denetler).
+ */
+export const ownedTables = ["channels", "product_analyses", "management_entries", "commission_rules", "commission_categories", "commission_facts",
+  "direct_products", "direct_sales", "stock_balances", "stock_movements", "stock_sync_runs", "order_history", "business_expenses", "payout_terms",
+  "market_checks", "price_tolerances", "order_invoices", "order_packages", "suppliers", "purchase_invoices", "product_nodes", "product_units",
+  "product_templates", "product_structure_state", "workspace_members"] as const;
+
 /** Olay kaydı yalnız `revision` yeni değerdeyse yazılır (önceki ifade gerçekten değiştirdiyse). */
 function eventStatement(owner: string, memberId: string, revision: string, actor: {userId: string; email: string}, at: number,
   action: MemberEvent["action"], before: string | null) {
@@ -41,8 +51,8 @@ export async function resolveMembership(user: {userId: string; email: string}, p
     ? {kind: "member", owner: row.owner, memberId: row.id, permissions: parsePermissions(row.permissions)} : {kind: "disabled"};
   // Bekleyen davet: sahibi korunan hesap veya kendi verisi olan hesap bağlanmaz.
   if (user.userId === protectedOwner || depth > 2) return {kind: "owner"};
-  const own = await d1.prepare(`SELECT EXISTS (SELECT 1 FROM direct_products WHERE owner=?1) OR EXISTS (SELECT 1 FROM channels WHERE owner=?1)
-      OR EXISTS (SELECT 1 FROM workspace_members WHERE owner=?1) AS owns`).bind(user.userId).first<{owns: number}>();
+  const own = await d1.prepare(`SELECT ${ownedTables.map(t => `EXISTS (SELECT 1 FROM ${t} WHERE owner=?1)`).join(" OR ")} AS owns`)
+    .bind(user.userId).first<{owns: number}>();
   if (own?.owns) return {kind: "owner"};
   const now = Date.now(), revision = crypto.randomUUID();
   try {

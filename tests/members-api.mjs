@@ -160,6 +160,21 @@ try{
   assert.equal(log.actor,OWNER); assert.equal(log.e,"panel-owner@example.test");
   assert.equal(JSON.parse(log.after).permissions.yonetim,"view"); assert.equal(JSON.parse(log.before).permissions.yonetim,"none");
 
+  // ── Güvenlik incelemesi: yalnız tedarikçi kaydı olan (kart/mağaza yok) hesap da davetle başka alana bağlanmaz ─────────────
+  const supplierOnly=["yalniz-tedarikci","tedarikci@example.test"];
+  assert.equal((await call(supplierOnly,"purchases",{action:"save-supplier",id:uuid(),name:"Kendi tedarikçim",taxNo:null})).status,200);
+  assert.equal((await act(owner,{action:"invite",email:"tedarikci@example.test",permissions:{urunler:"write"}})).status,200);
+  r=await call(supplierOnly,"direct-sales");
+  assert.deepEqual([r.status,r.result.panel.products.length],[200,0],"kendi kaydı olan hesap sahibin alanına bağlanmadı");
+  assert.equal((await one("SELECT user_id FROM workspace_members WHERE owner=? AND email='tedarikci@example.test'",OWNER)).user_id,null);
+  // Kök tablo listesi şemadaki bütün hesap kapsamlı kök tabloları kapsar (yeni tablo eklenince bu test hatırlatır).
+  const schema=await readFile("db/schema.ts","utf8");
+  const ownerTables=[...schema.matchAll(/sqliteTable\("(\w+)", \{\n\s*owner\s*:/g)].map(m=>m[1]);
+  const store=await readFile("lib/commerce/members-store.ts","utf8");
+  const derived=new Set(["direct_sale_cancellations","shop_stock_sales","stock_sync_stores","order_history_windows","dispatch_jobs","invoice_file_cleanup",
+    "purchase_lines","supplier_product_matches","purchase_file_cleanup","product_fields","product_options","product_models","product_skus","workspace_member_events"]);
+  for(const t of ownerTables)assert.ok(derived.has(t)||store.includes('"'+t+'"'),"kendi veri denetimi tabloyu kapsamalı: "+t);
+
   // ── Kendi verisi olan hesap (panel sahibi) başka çalışma alanının davetine bağlanmaz; sahip erişimi korunur ───────────
   assert.equal((await act(stranger,{action:"invite",email:"panel-owner@example.test",permissions:{urunler:"write"}})).status,200);
   r=await call(owner,"direct-sales");

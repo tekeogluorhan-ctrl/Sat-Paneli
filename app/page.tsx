@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function Home() {
   const auth=await resolveAccess();
-  if(auth.kind==="disabled")return <div className="shell access-empty"><main id="main" tabIndex={-1}><div className="heading"><div><h1>{siteName}</h1>
+  if(auth.kind==="disabled")return <div className="access-empty"><main id="main" tabIndex={-1}><div className="access-message"><div><h1>{siteName}</h1>
     <p role="alert">{disabledMessage}</p><a className="text-btn" href={chatGPTSignOutPath("/")}>Oturumu kapat</a></div></div></main></div>;
   const access=auth.kind==="ok"?auth.access:null;
   const [channels,direct]=access?await Promise.allSettled([
