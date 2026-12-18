@@ -175,6 +175,89 @@ try{
     "purchase_lines","supplier_product_matches","purchase_file_cleanup","product_fields","product_options","product_models","product_skus","workspace_member_events"]);
   for(const t of ownerTables)assert.ok(derived.has(t)||store.includes('"'+t+'"'),"kendi veri denetimi tabloyu kapsamalı: "+t);
 
+  // ══ İnceleme 7852694611 regresyonları: yanıt alanları ve D1'deki kalıcı değişiklikler ayrı ayrı ══════════════════════
+  const day=86_400_000, istanbul=3*3_600_000, startOfDay=t=>Math.floor((t+istanbul)/day)*day-istanbul, ymd=t=>new Date(t+istanbul).toISOString().slice(0,10);
+  const now=Date.now();
+  await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?)").bind(OWNER,"trendyol","5127","opaque-fixture",
+    JSON.stringify({partial:false,products:[],orders:[{id:"c127-1",number:"7001",channel:"trendyol",at:now-2*day,status:"delivered",amount:500,currency:"TRY",raw:"Delivered",
+      title:"Kupa",sku:"EKIP-1",lines:[{id:"c127-1-l",name:"Kupa",sku:"EKIP-1",currency:"TRY",ordered:1,units:1,sales:500,shippedValue:500,category:{id:"KUPA",name:"Kupa"}}]}]}),
+    now,uuid()).run();
+  assert.equal((await call(owner,"commissions",{action:"save",channel:"trendyol",account:"5127",categoryId:"KUPA",categoryName:"Kupa",currency:"TRY",
+    from:startOfDay(now-30*day),until:null,minimum:0,maximum:null,basis:"net",rateBp:1000,includedVatBp:0,note:""})).status,201);
+  assert.equal((await call(owner,"management",{action:"save",channel:"trendyol",account:"5127",currency:"TRY",key:"EKIP-1",kind:"cost",effective:startOfDay(now-10*day),amount:12000})).status,200);
+  const join=async (user,emailAddr,permissions)=>{
+    assert.equal((await act(owner,{action:"invite",email:emailAddr,permissions})).status,200);
+    assert.equal((await call(user,"direct-sales")).status,200);
+  };
+  const facts=async()=>(await one("SELECT COUNT(*) AS n FROM commission_facts WHERE owner=?",OWNER)).n;
+  // 1) Komisyonlar Görüntüle: rapor veri döner, commission_facts yazılmaz; Siparişler'in sipariş kârı da yazmaz.
+  const viewer=["uye-komisyon","komisyon@example.test"];
+  await join(viewer,"komisyon@example.test",{komisyonlar:"view",siparisler:"view"});
+  assert.equal(await facts(),0,"henüz sabitlenmemiş satır");
+  r=await call(viewer,"commissions",{action:"report"});
+  assert.equal(r.status,200);
+  const line=r.result.results.find(x=>x.key.includes("c127-1"));
+  assert.ok(line&&line.amount===50,"salt okunur rapor komisyonu hesaplar "+JSON.stringify(r.result.results).slice(0,200));
+  assert.equal(await facts(),0,"salt okunur rapor commission_facts'e yazmadı");
+  assert.equal((await call(viewer,"management",{action:"order-profits"})).status,200);
+  assert.equal(await facts(),0,"Siparişler görüntüleme (sipariş kârı) commission_facts'e yazmadı");
+  // Sahip (yazma) mevcut davranış: rapor kuralı sabitler.
+  r=await call(owner,"commissions",{action:"report"});
+  assert.equal(r.status,200); assert.ok(await facts()>=1,"sahip raporu kuralı sabitler (mevcut davranış)");
+
+  // 2) Yalnız Ürünler ve stok: stok planının sipariş geçmişi talep girdisiyle; Yönetim girdileri/komisyon/tutar yok.
+  const range="start="+ymd(now-7*day)+"&end="+ymd(now);
+  const ownerHistory=(await call(owner,"management?view=history&"+range)).result;
+  assert.ok(ownerHistory.entries.some(e=>e.key==="EKIP-1"&&e.amount===12000)&&ownerHistory.commissions.length>0&&ownerHistory.orders.find(o=>o.id==="c127-1").amount===500,"sahip geçmişi tam");
+  r=await call(reader,"management?view=history&"+range);
+  assert.equal(r.status,200);
+  const demand=r.result.orders.find(o=>o.id==="c127-1");
+  assert.deepEqual([r.result.entries,r.result.commissions,demand.amount,demand.lines[0].sales,demand.lines[0].shippedValue,demand.lines[0].units,demand.lines[0].sku],
+    [[],[],null,null,null,1,"EKIP-1"],"talep girdisi: SKU ve adet var, rapor verisi yok");
+  const body=JSON.stringify(r.result);
+  assert.ok(!body.includes("12000")&&!body.includes('"rateBp"')&&!body.includes("category"),"gövdede Yönetim/komisyon verisi yok");
+
+  // 3) Yalnız Piyasa Analizi + değerli stok: kartlar maliyetsiz; API gövdesi ve ilk sayfa verisi ayrı ayrı.
+  const market=["uye-piyasa","piyasa@example.test"];
+  await join(market,"piyasa@example.test",{piyasa:"view"});
+  const book=await one("SELECT value_minor AS v FROM stock_balances WHERE owner=? AND product_id=?",OWNER,card);
+  assert.equal((await call(owner,"direct-sales",{action:"set-replacement",id:card,revision:(await call(owner,"direct-sales")).result.panel.products[0].revision,replacementCost:9876})).status,200);
+  r=await call(market,"direct-sales");
+  const seen=r.result.panel.products.find(p=>p.id===card);
+  assert.ok(seen&&seen.sku==="EKIP-1"&&seen.unitCost===null&&!("stock" in seen)&&!("replacementCost" in seen)&&!("tolerance" in seen)&&!("leadDays" in seen),
+    "Piyasa: kart maliyetsiz "+JSON.stringify(seen));
+  assert.ok(!JSON.stringify(r.result).includes(book.v)&&!JSON.stringify(r.result).includes("9876")&&!("stock" in r.result.panel),"API gövdesinde stok değeri/tedarik fiyatı yok");
+  const ownerHtml=await page(owner), marketHtml=await page(market);
+  assert.ok(ownerHtml.includes(book.v)&&ownerHtml.includes("9876"),"sondaj: sahip sayfasında değer ve tedarik fiyatı var");
+  assert.ok(marketHtml.includes("EKIP-1")&&!marketHtml.includes(book.v)&&!marketHtml.includes("9876")&&!marketHtml.includes("12000"),"ilk sayfa verisinde maliyet yok");
+
+  // 4) İlk girişten önce kapatılan davet: erişimi kapalı (kişisel alan açılmaz, D1'e kayıt yazılamaz); yeniden açılınca bağlanır.
+  const late=["uye-gec","gec@example.test"];
+  r=await act(owner,{action:"invite",email:"gec@example.test",permissions:{urunler:"view"}});
+  r=await act(owner,{action:"disable",id:r.result.member.id,revision:r.result.member.revision});
+  assert.deepEqual([r.result.member.status,r.result.member.activatedAt],["disabled",null]);
+  r=await call(late,"direct-sales");
+  assert.deepEqual([r.status,r.result.error?.includes("kapatıldı")],[403,true],"kapalı bekleyen davet → erişim kapalı");
+  await deny(late,"direct-sales",{action:"add-product",id:uuid(),sku:"KENDI",name:"Kendi",barcode:"",quantity:0,price:0,totalCost:null},"kapalı davetli kişisel kart açamaz");
+  await deny(late,"members",undefined,"kapalı davetli kendi alanının sahibi sayılmaz");
+  const lateHtml=await page(late);
+  assert.ok(lateHtml.includes("erişiminiz kapatıldı")&&!lateHtml.includes("EKIP-1"),"ilk sayfa: kapalı, veri yok");
+  const anyRow=await one(`SELECT ${["channels","direct_products","stock_balances","stock_movements","suppliers","workspace_members"].map(t=>`(SELECT COUNT(*) FROM ${t} WHERE owner='uye-gec')`).join("+")} AS n`);
+  assert.equal(anyRow.n,0,"D1: kapalı davetlinin kişisel kaydı yok");
+  assert.equal((await one("SELECT user_id FROM workspace_members WHERE owner=? AND email='gec@example.test'",OWNER)).user_id,null);
+  const lateRow=(await members(owner)).result.members.find(m=>m.email==="gec@example.test");
+  r=await act(owner,{action:"enable",id:lateRow.id,revision:lateRow.revision});
+  assert.equal(r.result.member.status,"invited","yeniden açılan bağlanmamış davet bekliyor");
+  r=await call(late,"direct-sales");
+  assert.deepEqual([r.status,r.result.panel.products.map(p=>p.id)],[200,[card]],"yeniden açılınca ilk girişte bağlanır");
+  assert.deepEqual(await one("SELECT user_id AS u,status FROM workspace_members WHERE owner=? AND email='gec@example.test'",OWNER),{u:"uye-gec",status:"active"});
+  // Bağımsız sahip korunur: kendi kaydı olan hesabın başka alandaki daveti kapatılsa da kendi alanına erişir.
+  const ted=(await members(owner)).result.members.find(m=>m.email==="tedarikci@example.test");
+  assert.equal((await act(owner,{action:"disable",id:ted.id,revision:ted.revision})).status,200);
+  r=await call(supplierOnly,"purchases");
+  assert.deepEqual([r.status,r.result.suppliers?.map(x=>x.name)],[200,["Kendi tedarikçim"]],"bağımsız sahip kendi verisine erişir");
+  assert.equal((await one("SELECT user_id FROM workspace_members WHERE owner=? AND email='tedarikci@example.test'",OWNER)).user_id,null);
+
   // ── Kendi verisi olan hesap (panel sahibi) başka çalışma alanının davetine bağlanmaz; sahip erişimi korunur ───────────
   assert.equal((await act(stranger,{action:"invite",email:"panel-owner@example.test",permissions:{urunler:"write"}})).status,200);
   r=await call(owner,"direct-sales");

@@ -1323,3 +1323,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - Testler:
   - `tests/members-api.mjs`: yerel D1/API izin matrisi.
   - Panel ekran testi #127 (1280/360): sahip arayüzden davet ve yetki, üye menüsü ve doğrudan bağlantı, salt okunur notu, stok girişinin sahibin alanına yazılması, kapatma sonrası açık oturumun reddi.
+
+## 2026-12-18 · #127 inceleme turu (PR #128, yorum 7852694611)
+
+- **[P1] Komisyon:** Komisyonlar görüntüleme raporu ve Siparişler'in sipariş kârı artık yazmasız hesaplanıyor (`pin:false`). Yeni kuralı `commission_facts`'e sabitleme yalnız Komisyonlar yazma yetkisiyle yapılıyor; sahipte mevcut davranış korunuyor.
+- **[P1] Sipariş geçmişi:** Yalnız Ürünler/Siparişler yetkili üye geçmişi talep girdisi olarak alıyor (`demandOrders`): sipariş kimliği, tarih, durum, satır SKU ve adedi. Yönetim girdileri, komisyon sonuçları, tutar, fatura, takip ve kategori gövdeye girmiyor. Tam geçmiş Yönetim veya Genel bakış yetkisi ister. Stok planı aynı satış adedini hesaplıyor (birim testi).
+- **[P1] Kart maliyetleri:** Maliyet gösteren sekmesi (Genel bakış, Ürünler, Satın alma, Fiyat ve maliyet planı, Yönetim) olmayan üyeye kartlar açıkça seçilmiş maliyetsiz alanlarla gidiyor (`publicCard`). Alış maliyeti, stok değeri, tedarik fiyatı/süresi ve tolerans çıkarılıyor. Bu, API gövdesinde ve ilk sayfa verisinde doğrulandı.
+- **[P2] İlk girişten önce kapatılan davet:** Bu davet "erişimi kapalı" çözülüyor; kişisel alan açılmıyor, D1'e kayıt yazılamıyor. Yeniden açılınca davet bekleyen duruma dönüyor ve sonraki ilk girişte bağlanıyor. Kendi kaydı olan bağımsız sahip, başkasının kapalı davetinden etkilenmiyor.
+- Eski kodla yeni API regresyonu ilk adımda (salt okunur rapor `commission_facts`'e yazdı) düşüyor.

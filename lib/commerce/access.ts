@@ -106,6 +106,8 @@ export const directFields = (a: Pick<Access, "role" | "permissions">) => ({
   products: allowsAny(a, ["ozet", "dogrudan-satis", "satin-alma", "urunler", "karlilik", "piyasa", "yonetim"]),
   orders: allowsAny(a, ["ozet", "siparisler", "dogrudan-satis", "yonetim", "karlilik"]),
   stock: allowsAny(a, ["urunler", "siparisler", "yonetim"]),
+  /** Kart maliyetleri (ortalama alış, stok değeri, tedarik fiyatı/süresi, tolerans) yalnız onları gösteren sekmelerle. */
+  costs: allowsAny(a, ["ozet", "urunler", "satin-alma", "karlilik", "yonetim"]),
 });
 
 /** E-posta: kırpılır, küçük harfe indirilir; basit biçim denetimi (doğrulamayı Sites girişi yapar). */

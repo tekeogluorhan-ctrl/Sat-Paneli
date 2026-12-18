@@ -45,7 +45,10 @@ export async function POST(request:Request){
     }
     const connections=await listChannels(owner);
     // Yanıt hangi mağaza aktarımlarıyla hesaplandığını da bildirir (#46): panel farklı aktarımla tutar göstermez.
-    if(input.action==="report")return respond({results:await readCommissionReport(owner,connections),revisions:storeRevisions(connections)});
+    // #127 inceleme 7852694611: rapor görüntülemede yazmasız hesaplanır; yeni kuralı commission_facts'e sabitleme yalnız
+    // Komisyonlar yazma yetkisiyle (sahip ve yazma yetkili üyede mevcut davranış).
+    if(input.action==="report")return respond({results:await readCommissionReport(owner,connections,{pin:permits(auth.access,needs.commissions.save)}),
+      revisions:storeRevisions(connections)});
     if(input.action==="verify"){
       for(const c of connections)for(const o of c.orders){
         const shipment={...o,account:c.label};

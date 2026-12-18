@@ -44,8 +44,8 @@ function eventStatement(owner: string, memberId: string, revision: string, actor
 export async function resolveMembership(user: {userId: string; email: string}, protectedOwner?: string, depth = 0): Promise<Resolved> {
   const d1 = getD1(), email = normalizeEmail(user.email);
   const row = await d1.prepare(`SELECT ${columns} FROM workspace_members
-      WHERE user_id=?1 OR (user_id IS NULL AND status='invited' AND email=?2 AND owner<>?1)
-      ORDER BY user_id IS NULL, created_at, id LIMIT 1`).bind(user.userId, email).first<Row>();
+      WHERE user_id=?1 OR (user_id IS NULL AND status IN ('invited','disabled') AND email=?2 AND owner<>?1)
+      ORDER BY user_id IS NULL, status='disabled', created_at, id LIMIT 1`).bind(user.userId, email).first<Row>();
   if (!row) return {kind: "owner"};
   if (row.userId === user.userId) return row.status === "active"
     ? {kind: "member", owner: row.owner, memberId: row.id, permissions: parsePermissions(row.permissions)} : {kind: "disabled"};
@@ -54,6 +54,10 @@ export async function resolveMembership(user: {userId: string; email: string}, p
   const own = await d1.prepare(`SELECT ${ownedTables.map(t => `EXISTS (SELECT 1 FROM ${t} WHERE owner=?1)`).join(" OR ")} AS owns`)
     .bind(user.userId).first<{owns: number}>();
   if (own?.owns) return {kind: "owner"};
+  // #127 inceleme 7852694611: ilk girişten önce kapatılan davet bu kimlik için "erişimi kapalı" çözülür (boş kişisel alan
+  // açılmaz, kayıt yazılamaz). Yeniden açılınca davet `invited` olur ve sonraki ilk girişte bağlanır. Kendi kaydı olan veya
+  // korunan sahip hesabı yukarıda sahip olarak kalır: başkasının kapalı daveti onların erişimini kesmez.
+  if (row.status === "disabled") return {kind: "disabled"};
   const now = Date.now(), revision = crypto.randomUUID();
   try {
     await d1.batch([
