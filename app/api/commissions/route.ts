@@ -1,5 +1,6 @@
 import { storeRevisions } from "@/lib/commerce/sales-lines";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { authorize, forbidden } from "@/app/access";
+import { needs, permits } from "@/lib/commerce/access";
 import { commissionKey, commissionSnapshot } from "@/lib/commerce/commission";
 import { closeCommissionRule, commissionSettings, readCommissionReport, saveCategoryMapping,
   saveCommissionRule, saveVerifiedCommission } from "@/lib/commerce/commission-store";
@@ -13,15 +14,17 @@ const fail=(error:string,status:number)=>respond({error},status);
 const inputSchema=commissionCommand;
 
 export async function GET(){
-  const user=await getChatGPTUser();
-  if(!user)return fail("Komisyon kayıtları için oturum açın.",401);
-  try{return respond(await commissionSettings(user.userId));}
+  const auth=await authorize(needs.commissions.read);
+  if(auth.kind==="anon")return fail("Komisyon kayıtları için oturum açın.",401);
+  if(auth.kind==="denied")return auth.response;
+  try{return respond(await commissionSettings(auth.access.owner));}
   catch{return fail("Komisyon kayıtları okunamadı.",503);}
 }
 
 export async function POST(request:Request){
-  const user=await getChatGPTUser();
-  if(!user)return fail("Komisyon kayıtları için oturum açın.",401);
+  const auth=await authorize();
+  if(auth.kind==="anon")return fail("Komisyon kayıtları için oturum açın.",401);
+  if(auth.kind==="denied")return auth.response;
   if(request.headers.get("origin")!==new URL(request.url).origin)return fail("İstek kaynağı doğrulanamadı.",403);
   if(!request.headers.get("content-type")?.startsWith("application/json"))return fail("İstek biçimi geçersiz.",415);
   if(Number(request.headers.get("content-length"))>8192)return fail("Form çok büyük.",413);
@@ -32,7 +35,9 @@ export async function POST(request:Request){
     input=inputSchema.parse(JSON.parse(body));
   }catch{return fail("Komisyon formundaki alanları kontrol edin.",400);}
 
-  const owner=user.userId;
+  // #127: rapor okuma; kural, kategori eşleme, kapatma ve doğrulanmış kesinti kaydı Komisyonlar yazma yetkisi ister.
+  if(!permits(auth.access,input.action==="report"?needs.commissions.report:needs.commissions.save))return forbidden();
+  const owner=auth.access.owner;
   try{
     if(input.action==="close"){
       const closed=await closeCommissionRule(owner,input.id,input.revision,input.until);

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { authorize } from "@/app/access";
+import { needs } from "@/lib/commerce/access";
 import { marketQuery } from "@/lib/commerce/market";
 import { MarketError, searchMarket } from "@/lib/commerce/market-search";
 import { readCard, readMarketCheck, readMarketChecks, saveMarketCheck } from "@/lib/commerce/market-store";
@@ -20,9 +21,10 @@ const invalid = "Aramak için 2–120 karakterlik bir ürün adı, marka/model v
 
 /** Satış fiyatları (#98): oturumdaki kullanıcının saklanan piyasa özetleri. Sağlayıcıya istek göndermez. */
 export async function GET() {
-  const user = await getChatGPTUser();
-  if (!user) return json({error:"Piyasa özetleri için ChatGPT ile oturum açın.", code:"unauthorized"}, 401);
-  try { return json({checks: await readMarketChecks(user.userId)}); }
+  const auth=await authorize(needs.market.read);
+  if(auth.kind==="anon")return json({error:"Piyasa özetleri için ChatGPT ile oturum açın.", code:"unauthorized"}, 401);
+  if(auth.kind==="denied")return auth.response;
+  try { return json({checks: await readMarketChecks(auth.access.owner)}); }
   catch { return json({error:"Piyasa özetleri yüklenemedi.", code:"unavailable"}, 503); }
 }
 
@@ -33,12 +35,13 @@ export async function GET() {
  */
 export async function POST(request: Request) {
   const startedAt = Date.now();
-  const user = await getChatGPTUser();
-  if (!user) return json({error:"Piyasa Analizi için ChatGPT ile oturum açın.", code:"unauthorized"}, 401);
+  const auth=await authorize(needs.market.run);
+  if(auth.kind==="anon")return json({error:"Piyasa Analizi için ChatGPT ile oturum açın.", code:"unauthorized"}, 401);
+  if(auth.kind==="denied")return auth.response;
   if (request.headers.get("origin") !== new URL(request.url).origin) return json({error:"İstek kaynağı doğrulanamadı.", code:"origin"}, 403);
   const body = input.safeParse(await request.json().catch(() => null));
   if (!body.success) return json({error:invalid, code:"invalid_query"}, 400);
-  const owner = user.userId, {productId} = body.data;
+  const owner = auth.access.owner, {productId} = body.data;
   let card: Awaited<ReturnType<typeof readCard>> = null;
   if (productId) {
     try { card = await readCard(owner, productId); }

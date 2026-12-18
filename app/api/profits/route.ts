@@ -3,7 +3,8 @@ import type { z } from "zod";
 import { profitCommand } from "@/lib/commerce/panel-commands";
 import { getDb } from "@/db";
 import { channels, productAnalyses as table } from "@/db/schema";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { authorize } from "@/app/access";
+import { needs } from "@/lib/commerce/access";
 
 export const dynamic = "force-dynamic";
 const mutation=profitCommand;
@@ -16,16 +17,18 @@ function publicRecord(row: typeof table.$inferSelect) {
   return {...record,account:record.account||undefined};
 }
 export async function GET() {
-  const user=await getChatGPTUser();
-  if (!user) return unauth();
+  const auth=await authorize(needs.profits.read);
+  if(auth.kind==="anon")return unauth();
+  if(auth.kind==="denied")return auth.response;
   try {
-    const rows=await getDb().select().from(table).where(eq(table.owner,user.userId)).orderBy(table.sku,table.channel);
+    const rows=await getDb().select().from(table).where(eq(table.owner,auth.access.owner)).orderBy(table.sku,table.channel);
     return json({records:rows.map(publicRecord)});
   } catch { return json({error:"Kârlılık kayıtları yüklenemedi."},503); }
 }
 export async function POST(request: Request) {
-  const user=await getChatGPTUser();
-  if (!user) return unauth();
+  const auth=await authorize(needs.profits.save);
+  if(auth.kind==="anon")return unauth();
+  if(auth.kind==="denied")return auth.response;
   if (request.headers.get("origin")!==new URL(request.url).origin) return json({error:"İstek kaynağı doğrulanamadı."},403);
   if (!request.headers.get("content-type")?.startsWith("application/json")) return json({error:"İstek biçimi geçersiz."},415);
   if (Number(request.headers.get("content-length"))>8192) return json({error:"Form çok büyük."},413);
@@ -36,7 +39,7 @@ export async function POST(request: Request) {
     m=mutation.parse(JSON.parse(raw));
   } catch { return json({error:"Ürün, tutar, oran veya adet geçersiz. Girdiğiniz değerleri kontrol edin."},400); }
   try {
-    const db=getDb(), owner=user.userId;
+    const db=getDb(), owner=auth.access.owner;
     const identity=and(eq(table.owner,owner),eq(table.id,m.id));
     if(m.action==="remove") {
       const deleted=await db.delete(table).where(and(identity,eq(table.revision,m.revision))).returning({id:table.id}).get();
