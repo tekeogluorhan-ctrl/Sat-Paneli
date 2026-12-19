@@ -100,3 +100,4 @@
 .market-suggestions li[data-active],.market-suggestions li:hover{background:var(--primary-tint)}
 .market-suggestions b{font-size:.875rem;font-weight:600;color:var(--ink)}
 .market-suggestions small{font-size:.8125rem;color:var(--muted)}
+@media(max-width:640px){.market-combo{flex-direction:column}.market-suggestions{position:static;margin-top:var(--space-1);max-height:none}}
