@@ -164,3 +164,38 @@ export function allocationProblem(input: Pick<PaymentInput, "supplierId" | "curr
   if (total > amount) return "Dağıtım toplamı ödeme tutarını aşamaz.";
   return null;
 }
+
+/**
+ * Formdaki vade girişi (#137): gün ve tarih alanı birlikte gösterilir; son düzenlenen alan (`basis`) kaynaktır, diğeri fatura
+ * tarihinden hesaplanır. Fatura tarihi değişince kaynak korunarak türetilen alan yeniden hesaplanır.
+ */
+export type DueDraft = {basis: DueBasis | null; daysText: string; date: string};
+export const emptyDue: DueDraft = {basis: null, daysText: "", date: ""};
+export const dueDraftOf = (d: Partial<Due>): DueDraft =>
+  ({basis: d.dueBasis ?? null, daysText: d.dueDays === null || d.dueDays === undefined ? "" : String(d.dueDays), date: d.dueDate ?? ""});
+export function editDue(invoiceDate: string | null, draft: DueDraft): DueDraft {
+  const known = validDate(invoiceDate) ? invoiceDate : null;
+  if (draft.basis === "days") {
+    const text = draft.daysText.trim(), days = /^\d{1,4}$/.test(text) ? Number(text) : null;
+    return {...draft, date: known && days !== null && days <= maxDueDays ? addDays(known, days) : ""};
+  }
+  if (draft.basis === "date") {
+    const days = known && validDate(draft.date) ? daysBetween(known, draft.date) : null;
+    return {...draft, daysText: days !== null && days >= 0 && days <= maxDueDays ? String(days) : ""};
+  }
+  return draft;
+}
+/** Form girişini kayıt alanlarına çevirir; kaynak alan geçersizse hata döner (kayıt yapılmaz). */
+export function dueInputOf(draft: DueDraft): {input: DueInput; error?: string} {
+  if (draft.basis === "days") {
+    const text = draft.daysText.trim();
+    if (!text) return {input: {basis: null, days: null, date: null}};
+    if (!/^\d{1,4}$/.test(text) || Number(text) > maxDueDays) return {input: {basis: null, days: null, date: null}, error: `Vade günü 0 ile ${maxDueDays} arasında tam sayı olmalı.`};
+    return {input: {basis: "days", days: Number(text), date: draft.date || null}};
+  }
+  if (draft.basis === "date") {
+    if (!draft.date) return {input: {basis: null, days: null, date: null}};
+    return {input: {basis: "date", days: draft.daysText ? Number(draft.daysText) : null, date: draft.date}};
+  }
+  return {input: {basis: null, days: null, date: null}};
+}
