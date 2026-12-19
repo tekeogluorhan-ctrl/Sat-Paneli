@@ -134,20 +134,35 @@ export async function applyListing(owner: string, command: Extract<ListingComman
   }
   const open = await openCreate(owner, command.account, card.id);
   if (open && (await resolveCreate(owner, open, shop)).state === "pending") return {status: 409, body: {pending: true, error: listingMessages.pending}};
+  const checkedAt = Date.now();
   const preview = listingPreview(command.account, card, await liveMatches(owner, command.account, card, shop));
   if (preview.token !== command.token) return {status: 409, body: {stale: true, preview, error: listingMessages.stale}};
   if (preview.kind === "update" && preview.unchanged) throw new ListingError(listingMessages.unchanged, 409);
   // Test kancası (yalnız PANEL_TEST_HOOKS): önizleme doğrulandıktan sonra, yazmadan önce bekletilir (yarış testi).
   await testPause("listing_apply");
-  return preview.kind === "update" ? applyUpdate(owner, command.requestId, preview, shop) : applyCreate(owner, command.requestId, preview, shop);
+  if (preview.kind === "update") return applyUpdate(owner, command.requestId, preview, shop);
+  const created = await applyCreate(owner, command.requestId, preview, shop, checkedAt);
+  if (created !== "raced") return created;
+  // Önizleme doğrulandıktan sonra aynı kart için başka bir oluşturma başladı veya bitti: ikinci ürün açılmaz, güncel önizleme döner.
+  const open2 = await openCreate(owner, command.account, card.id);
+  if (open2 && (await resolveCreate(owner, open2, shop)).state === "pending") return {status: 409, body: {pending: true, error: listingMessages.pending}};
+  return {status: 409, body: {stale: true, preview: listingPreview(command.account, card, await liveMatches(owner, command.account, card, shop)), error: listingMessages.stale}};
 }
 
-async function insertOp(owner: string, requestId: string, p: ListingPreview, handle: string | null) {
+/**
+ * İşlem kaydı. Taslak oluşturmada (`since`) koşullu: önizlemenin doğrulandığı andan sonra aynı mağaza + kart için başlamış
+ * (çözülmemiş veya tamamlanmış) bir oluşturma varsa satır yazılmaz ve false döner; böylece yarışta ikinci ürün açılmaz.
+ */
+async function insertOp(owner: string, requestId: string, p: ListingPreview, handle: string | null, since?: number) {
   const now = Date.now();
-  await getD1().prepare(`INSERT INTO listing_title_ops (owner,request_id,kind,channel,account,product_id,sku,handle,old_title,new_title,shopify_product_id,
-    shopify_variant_id,state,message,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'sending',NULL,?,?)`)
+  const r = await getD1().prepare(`INSERT INTO listing_title_ops (owner,request_id,kind,channel,account,product_id,sku,handle,old_title,new_title,shopify_product_id,
+    shopify_variant_id,state,message,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'sending',NULL,?,?
+    WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM listing_title_ops WHERE owner=? AND channel='shopify' AND account=? AND product_id=? AND kind='create'
+      AND state<>'failed' AND created_at>=?)`)
     .bind(owner, requestId, p.kind, "shopify", p.account, p.cardId, p.sku, handle, p.kind === "update" ? p.oldTitle : null, p.newTitle,
-      p.kind === "update" ? p.productId : null, p.kind === "update" ? p.variantId : null, now, now).run();
+      p.kind === "update" ? p.productId : null, p.kind === "update" ? p.variantId : null, now, now,
+      since ?? null, owner, p.account, p.cardId, since ?? 0).run();
+  return (r.meta?.changes ?? 0) > 0;
 }
 
 async function applyUpdate(owner: string, requestId: string, p: Extract<ListingPreview, {kind: "update"}>, shop: ShopifyListing) {
@@ -168,12 +183,12 @@ async function applyUpdate(owner: string, requestId: string, p: Extract<ListingP
   return {status: 200, body: {result: resultOf(op, product)} as ListingReply};
 }
 
-async function applyCreate(owner: string, requestId: string, p: Extract<ListingPreview, {kind: "create"}>, shop: ShopifyListing) {
+async function applyCreate(owner: string, requestId: string, p: Extract<ListingPreview, {kind: "create"}>, shop: ShopifyListing, checkedAt: number) {
   const handle = draftHandle(requestId);
-  try { await insertOp(owner, requestId, p, handle); }
+  try { if (!await insertOp(owner, requestId, p, handle, checkedAt)) return "raced" as const; }
   catch (e) {
     // Aynı mağaza + kart için çözülmemiş oluşturma başka bir istekte başladı (kısmi tekil indeks): ikinci gönderim yok.
-    if (/UNIQUE|constraint/i.test(String((e as Error)?.message))) return {status: 409, body: {pending: true, error: listingMessages.pending} as ListingReply};
+    if (/UNIQUE|constraint/i.test(String((e as Error)?.message))) return "raced" as const;
     throw e;
   }
   const op = (await readOp(owner, requestId))!;

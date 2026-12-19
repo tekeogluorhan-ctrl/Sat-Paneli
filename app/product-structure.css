@@ -53,7 +53,7 @@ td.structure-row-actions > * { margin-left: var(--space-2); }
 .structure-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-2) var(--space-4); align-items: end; border: 1px solid var(--line);
   background: var(--surface-sunken); border-radius: var(--rounded-md); padding: var(--space-3) var(--space-4); }
 .structure-form .field, .structure-dialog .field { display: grid; gap: var(--space-1); font-size: .875rem; font-weight: 550; color: var(--ink); }
-.structure-form .field input, .structure-form .field select { min-height: 40px; padding: var(--space-2) var(--space-3); border-radius: var(--rounded-md);
+.structure-form .field input, .structure-form .field select, .listing-title .field select { min-height: 40px; padding: var(--space-2) var(--space-3); border-radius: var(--rounded-md);
   border: 1px solid var(--line-input); background: var(--surface); font-size: .9375rem; color: var(--ink); width: 100%; min-width: 0; }
 .structure-form .field input:disabled { background: var(--surface-sunken); color: var(--ink-2); }
 .structure-form .dialog-actions, .structure-form .structure-condition, .structure-form .structure-name { grid-column: 1 / -1; }
@@ -106,3 +106,8 @@ td.structure-row-actions > * { margin-left: var(--space-2); }
 .listing-values dt{font-size:.8125rem;font-weight:500;color:var(--muted)}
 .listing-values dd{margin:var(--space-1) 0 0;font-size:.875rem;font-weight:550;overflow-wrap:anywhere;display:flex;align-items:center;gap:var(--space-1);flex-wrap:wrap}
 @media (max-width:640px){.listing-values{grid-template-columns:minmax(0,1fr)}}
+/* #120: mobilde SKU tablosu satırı tek sütun (Shopify düğmesiyle yedi hücre); uzun SKU kodu bölünür, yan hücreye taşmaz. */
+@media (max-width:640px){
+  .structure-skus .structure-table tr{grid-template-columns:minmax(0,1fr)}
+  .structure-skus .structure-table td{overflow-wrap:anywhere}
+}
