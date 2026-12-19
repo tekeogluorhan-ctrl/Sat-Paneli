@@ -395,3 +395,12 @@ td small{display:block;font-size:.77rem;color:var(--muted);margin-top:3px}
   .select select{height:44px}
   .main-cta{min-height:44px}
 }
+/* #140 Siparişler dönem seçimi: yıl ve özel aralık girişleri; mobilde dokunma alanı ≥ 44 px. */
+.order-period{display:flex;flex-wrap:wrap;align-items:end;gap:var(--space-2)}
+.order-period-range{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+.order-period-field{margin:0;min-width:140px}
+.order-period-field select,.order-period-field input{min-height:40px}
+.order-period-clear{min-height:40px}
+.order-period-notice{margin-bottom:var(--space-3)}
+.order-period-ok{display:flex;align-items:center;gap:var(--space-1);margin:0 0 var(--space-3);color:var(--muted);font-size:.8125rem}
+@media(max-width:640px){.order-period{width:100%}.order-period .segmented{flex-wrap:wrap}.order-period-range,.order-period-field{flex:1 1 140px}.order-period-clear{min-height:44px}.order-period-field select,.order-period-field input{min-height:44px}}
