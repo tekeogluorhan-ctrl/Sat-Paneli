@@ -1872,6 +1872,86 @@ try {
       tag + "#134 yatay taşma yok, bütün Yenile düğmeleri ≥ 44 × 44" + (touch ? ", alt menü son içeriği örtmüyor" : "") + " " + JSON.stringify({overflow, allBtns, covered}));
     await ctx.close();
   }
+  // #139 Piyasa Analizi: yazdıkça kendi ürün önerisi (gerçek Worker + D1 kataloğu). Yazarken piyasa sorgusu yok; seçim Kendi ürünüm bağını
+  // kurar (dokunma 360/390, klavye 1280); tam barkod doğru varyant; metin değişince bağ kalkar; eşleşmesiz sorgu Ara ile; geciken yanıt yeni seçime bağlanmaz.
+  for (const width of [360, 390, 1280]) {
+    const tag = `[${width}] `, user = "qa-139-" + width, t0 = Date.now(), ids = {};
+    for (const [key, name, sku, barcode, content] of [["k5", "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)", "0105-0001-18-PAK5", "8690000000501", 5],
+      ["k10", "Metal Gövdeli Maket Bıçağı 18 mm (10'lu Paket)", "0105-0001-18-PAK10", "8690000000510", 10]]) {
+      ids[key] = crypto.randomUUID();
+      await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(user, ids[key], crypto.randomUUID(), sku, name, barcode, 4, t0, 9000, 5000).run();
+      await db.prepare("INSERT INTO product_skus (owner,product_id,model_id,variant_key,axis_values,unit,content,status,revision,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(user, ids[key], crypto.randomUUID(), crypto.randomUUID(), "{}", "PAK", content, "ok", crypto.randomUUID(), t0).run();
+    }
+    const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width < 700,
+      extraHTTPHeaders: {"oai-authenticated-user-email": user + "@example.test", "oai-authenticated-user-id": user}});
+    await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const pg = await ctx.newPage(), errs = [], posts = [];
+    pg.on("pageerror", e => errs.push(String(e)));
+    let delay = 0;
+    const result = query => ({query, kind: /^\d+$/.test(query) ? "barcode" : "text", provider: "serpapi-google-shopping", checkedAt: Date.now(), currency: "TRY",
+      reference: {storage: null, measures: [], pack: 1, condition: "new", productId: null}, modelCheck: "verified", alternatives: [], offers: [], winnerId: null});
+    await pg.route("**/api/market", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = JSON.parse(route.request().postData() || "{}");
+      posts.push(body);
+      if (delay) await new Promise(r => setTimeout(r, delay));
+      await route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({result: result(body.query)})}).catch(() => {});
+    });
+    await pg.goto(url.href + "#piyasa");
+    const input = pg.locator("#market-query"), list = pg.getByRole("listbox", {name: "Kendi ürünlerim"});
+    const linked = () => pg.$eval("#market-product", s => s.selectedIndex > 0 ? s.options[s.selectedIndex].textContent : "");
+    const choose = async option => { if (width < 700) await option.tap(); else await option.click(); };
+    await input.click();
+    await input.pressSequentially("maket", {delay: 30});
+    const five = list.getByRole("option").filter({hasText: "5'li paket"}).first();
+    await five.waitFor();
+    const labels = (await list.getByRole("option").allInnerTexts()).map(squash);
+    if (width < 700) await choose(five);
+    else { const idx = labels.findIndex(l => /5'li paket/.test(l)); for (let i = 0; i <= idx; i++) await input.press("ArrowDown"); await input.press("Enter"); }
+    const linked5 = await linked(), text5 = await input.inputValue();
+    log(labels.some(l => /Metal Gövdeli Maket Bıçağı 18 mm \(5'li Paket\) · 5'li paket/.test(l) && /0105-0001-18-PAK5/.test(l)) && /PAK5/.test(linked5)
+      && text5 === "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)" && posts.length === 0,
+      tag + "#139 “maket” → 18 mm 5'li paket önerisi; " + (width < 700 ? "dokunarak" : "klavyeyle") + " seçildi, Kendi ürünüm bağı kuruldu, piyasa sorgusu yok " + JSON.stringify({labels: labels.slice(0, 2), linked5, posts: posts.length}));
+    await pg.getByRole("button", {name: "Ara", exact: true}).click();
+    await pg.locator("#market-advice-title").waitFor();
+    log(posts.length === 1 && posts[0].productId === ids.k5 && posts[0].query === text5, tag + "#139 Ara: bağlı kartla tek piyasa sorgusu " + JSON.stringify(posts[0]));
+    // Tam barkod doğru varyantı en üstte bulur; seçimde barkod korunur.
+    await input.fill("");
+    await input.pressSequentially("8690000000510", {delay: 10});
+    const top = squash(await list.getByRole("option").first().innerText());
+    await choose(list.getByRole("option").first());
+    log(/10'lu paket/.test(top) && /Tam eşleşme/.test(top) && /PAK10/.test(await linked()) && await input.inputValue() === "8690000000510" && posts.length === 1,
+      tag + "#139 tam barkod 10'lu varyantı buldu; bağ kuruldu " + top);
+    // Metin değişince bağ yeniden denetlenir ve kalkar; eşleşmesiz sorgu Ara ile serbest arama.
+    await input.fill("Zzqx genel ürün");
+    const unlinked = await linked(), none = await list.count();
+    await pg.getByRole("button", {name: "Ara", exact: true}).click();
+    await pg.waitForFunction(n => document.querySelector(".market-summary")?.textContent?.includes(n), "Zzqx genel ürün");
+    log(unlinked === "" && none === 0 && posts.length === 2 && posts[1].productId === undefined && await pg.locator("#market-advice-title").count() === 0,
+      tag + "#139 metin değişince bağ kalktı; eşleşmesiz sorgu Ara ile bağsız çalıştı " + JSON.stringify(posts[1]));
+    // Geciken yanıt: 5'li için Ara, yanıt beklerken 10'lu seçilir; gelen sonuç 10'luya bağlanmaz (kart gösterilmez).
+    delay = 1500;
+    await input.fill("");
+    await input.pressSequentially("maket", {delay: 10});
+    await choose(list.getByRole("option").filter({hasText: "5'li paket"}).first());
+    await pg.getByRole("button", {name: "Ara", exact: true}).click();
+    await input.fill("");
+    await input.pressSequentially("8690000000510", {delay: 10});
+    await choose(list.getByRole("option").first());
+    await pg.waitForFunction(() => document.querySelector(".market-summary")?.textContent?.includes("5'li Paket"), null, {timeout: 10_000});
+    delay = 0;
+    const stale = await pg.locator("#market-advice-title").count(), linkedAfter = await linked();
+    const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await input.fill("");
+    await input.pressSequentially("maket", {delay: 10});
+    await list.getByRole("option").first().waitFor();
+    await pg.screenshot({path: path.join(shots, "piyasa-oneri-139-" + width + ".png")});
+    log(stale === 0 && /PAK10/.test(linkedAfter) && posts.at(-1).productId === ids.k5 && overflow <= 0 && errs.length === 0,
+      tag + "#139 geciken 5'li yanıtı 10'lu seçime bağlanmadı; taşma ve hata yok " + JSON.stringify({stale, linkedAfter, overflow, errs: errs.slice(0, 2)}));
+    await ctx.close();
+  }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
 } finally {
