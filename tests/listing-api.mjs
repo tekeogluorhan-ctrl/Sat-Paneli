@@ -9,7 +9,8 @@ import { Miniflare } from "miniflare";
 const example="Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)";
 /** Sahte Shopify mağazası: ürünler, mutasyon kayıtları ve hata modları. */
 function fakeShop(products){
-  return {products:new Map(products.map(p=>[p.id,p])),mutations:[],mode:{},seq:100,searchLag:new Set()};
+  // hidden: ürün geçici olarak hiçbir okumada görünmez (belirsiz yanıt sonrası gecikmeli görünürlük); pageSize: SKU arama sayfası.
+  return {products:new Map(products.map(p=>[p.id,p])),mutations:[],mode:{},seq:100,searchLag:new Set(),hidden:new Set(),pageSize:50,reads:0};
 }
 const shops={"test-shop.myshopify.com":fakeShop([
   {id:"gid://shopify/Product/1",title:"Maket bıçağı 18mm 5 li",status:"ACTIVE",handle:"maket-18",variants:[{id:"gid://shopify/ProductVariant/11",sku:"0105-0001-18-PAK5"}]},
@@ -27,13 +28,17 @@ async function shopify(request){
   const denied=()=>Response.json({errors:[{message:"Access denied",extensions:{code:"ACCESS_DENIED"}}]});
   if(query.startsWith("query Orders"))return Response.json({data:{orders:{nodes:[],pageInfo:{hasNextPage:false,endCursor:null}}}});
   if(query.startsWith("query Products"))return Response.json({data:{shop:{currencyCode:"TRY"},productVariants:{nodes:[],pageInfo:{hasNextPage:false,endCursor:null}}}});
+  const visible=p=>p&&!shop.hidden.has(p.id)?p:null;
   if(query.startsWith("query PanelListingBySku")){
-    const sku=JSON.parse(variables.q.slice(4));
-    const nodes=[...shop.products.values()].filter(p=>!shop.searchLag.has(p.id)).flatMap(p=>p.variants.filter(v=>v.sku.startsWith(sku)).map(v=>({...v,product:node(p)})));
-    return Response.json({data:{productVariants:{nodes}}});
+    shop.reads++;
+    const sku=JSON.parse(variables.q.slice(4)), start=variables.cursor?Number(variables.cursor):0;
+    if(shop.mode.searchFail&&start>0)return new Response("search failed",{status:500});
+    const all=[...shop.products.values()].filter(p=>!shop.searchLag.has(p.id)&&visible(p)).flatMap(p=>p.variants.filter(v=>v.sku.startsWith(sku)).map(v=>({...v,product:node(p)})));
+    const nodes=all.slice(start,start+shop.pageSize), more=start+shop.pageSize<all.length;
+    return Response.json({data:{productVariants:{nodes,pageInfo:{hasNextPage:more,endCursor:more?String(start+shop.pageSize):null}}}});
   }
-  if(query.startsWith("query PanelListingProduct")){const p=shop.products.get(variables.id);return Response.json({data:{product:p?node(p):null}});}
-  if(query.startsWith("query PanelListingHandle")){const p=[...shop.products.values()].find(x=>x.handle===variables.handle);return Response.json({data:{productByIdentifier:p?node(p):null}});}
+  if(query.startsWith("query PanelListingProduct")){const p=visible(shop.products.get(variables.id));return Response.json({data:{product:p?node(p):null}});}
+  if(query.startsWith("query PanelListingHandle")){const p=visible([...shop.products.values()].find(x=>x.handle===variables.handle));return Response.json({data:{productByIdentifier:p?node(p):null}});}
   if(query.startsWith("mutation PanelListingTitle")){
     shop.mutations.push({op:"title",variables});
     if(shop.mode.deny)return denied();
@@ -116,6 +121,10 @@ try{
   await ok({action:"add-sku",productId:single25,combo:{modelId:maketModel,values:{[width.id]:"25"},unit:"ADT",content:null},sku:null,barcode:""});
   await ok({action:"add-sku",productId:single18,combo:{modelId:maketModel,values:{[width.id]:"18"},unit:"ADT",content:null},sku:null,barcode:""});
   await ok({action:"add-sku",productId:bolt,combo:{modelId:civataModel,values:{[thread.id]:m10,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""});
+  // İnceleme 7864670778 regresyonları için ayrı kartlar (30/35/40/45 mm, ADT).
+  const k30=uuid(), k35=uuid(), k40=uuid(), k45=uuid();
+  for(const [id,w] of [[k30,"30"],[k35,"35"],[k40,"40"],[k45,"45"]])
+    await ok({action:"add-sku",productId:id,combo:{modelId:maketModel,values:{[width.id]:w},unit:"ADT",content:null},sku:null,barcode:""});
   assert.equal((await call(owner,"direct-sales",{action:"add-product",id:loose,sku:"ELLE-1",name:"Sınıflandırılmamış",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
   const stockBefore={moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
     cards:JSON.stringify((await db.prepare("SELECT id,sku,name,sale_minor,cost_minor FROM direct_products WHERE owner=? ORDER BY id").bind(owner).all()).results)};
@@ -234,6 +243,135 @@ try{
   assert.deepEqual([late.status,late.result.stale,late.result.preview?.kind],[409,true,"update"],"bekleyen onay ikinci taslak açmaz: "+JSON.stringify(late.result));
   assert.equal([...test.products.values()].filter(p=>p.variants.some(v=>v.sku==="0105-0001-18")).length,1,"aynı SKU'da tek taslak");
 
+  // ══ İnceleme 7864670778 regresyonları (dört bulgu ayrı) ═══════════════════════════════════════════════════════
+  const opRow=async requestId=>JSON.stringify(await db.prepare("SELECT * FROM listing_title_ops WHERE owner=? AND request_id=?").bind(owner,requestId).first());
+  const paused=async (point,request,during)=>{
+    await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES (?,'armed')").bind(point).run();
+    const pending=request();
+    let held=false;
+    for(let i=0;i<500&&!held;i++){held=(await db.prepare("SELECT state FROM qa_pause WHERE point=?").bind(point).first()).state==="held";if(!held)await new Promise(res=>setTimeout(res,10));}
+    assert.ok(held,point+": istek kancada bekledi");
+    try{await during();}finally{await db.prepare("UPDATE qa_pause SET state='released' WHERE point=?").bind(point).run();}
+    return pending;
+  };
+  // LISTING_ONLY=B1..B4: yalnız o bulgunun regresyonu (eski kod deneyi için); boşsa hepsi.
+  const want=name=>!process.env.LISTING_ONLY||process.env.LISTING_ONLY===name;
+  const pv=async product=>(await call(owner,"listing-titles",{action:"preview",product,account:"test-shop.myshopify.com"}));
+  const apply=(product,token,requestId=uuid())=>call(owner,"listing-titles",{action:"apply",product,account:"test-shop.myshopify.com",token,requestId});
+  const withSku=sku=>[...test.products.values()].filter(p=>p.variants.some(v=>v.sku===sku));
+
+  if(want("B1")){
+  // B1) Önizleme yalnız okur: bekleyen taslak varken önizleme SKU yazmaz, D1 işlem satırını değiştirmez. SKU yalnız açık devamda.
+  r=await pv(k30);
+  test.mode.create="lost";
+  const reqB1=uuid(), createsB1=sendCount("create");
+  r=await apply(k30,r.result.preview.token,reqB1);
+  test.mode.create=undefined;
+  assert.deepEqual([r.status,r.result.pending],[409,true],"B1: belirsiz yanıt bekleyen işlem");
+  const b1Row=await opRow(reqB1), b1Mutations=test.mutations.length, b1Replies=[];
+  for(let i=0;i<2;i++)b1Replies.push((await pv(k30)).result);
+  // Önce yazma denetimi (bulgunun kendisi), sonra yanıt biçimi.
+  assert.deepEqual([await opRow(reqB1),test.mutations.length,withSku("0105-0001-30").length],[b1Row,b1Mutations,0],"B1: önizleme Shopify'a ve D1 işlem satırına yazmadı");
+  for(const x of b1Replies)assert.deepEqual([x.pending,x.pendingCreate?.requestId,x.pendingCreate?.found,"preview" in x],[true,reqB1,true,false],"B1: önizleme bekleyen taslağı bildirir "+JSON.stringify(x));
+  const skuB1=sendCount("sku");
+  r=await call(owner,"listing-titles",{action:"resume",product:k30,account:"test-shop.myshopify.com",requestId:reqB1});
+  assert.deepEqual([r.status,r.result.result?.kind,sendCount("sku")-skuB1,withSku("0105-0001-30").length,sendCount("create")-createsB1],
+    [200,"create",1,1,1],"B1: açık devam SKU'yu yazar, yeni ürün açmaz");
+  assert.equal(JSON.parse(await opRow(reqB1)).state,"done");
+  }
+
+  if(want("B2")){
+  // B2) Mevcut ilan: son kontrol ve sıralama. Önizleme doğrulandıktan sonra SKU veya başlık değişirse, kilit alındıktan sonra
+  // değişirse ve eşzamanlı onayda yazım sıralanır; değişen hedefe yazılmaz.
+  const P1=test.products.get("gid://shopify/Product/1");
+  const titles=()=>sendCount("title");
+  for(const [point,change,what] of [
+    ["listing_apply",()=>{P1.variants[0].sku="0105-0001-18-PAK5-YENI";},"önizleme sonrası SKU değişti"],
+    ["listing_apply",()=>{P1.title="Shopify yöneticisinde değişti";},"önizleme sonrası başlık değişti"],
+    ["listing_locked",()=>{P1.variants[0].sku="0105-0001-18-PAK5-YENI";},"kilitten sonra SKU değişti"],
+    ["listing_locked",()=>{P1.title="Kilitten sonra değişti";},"kilitten sonra başlık değişti"],
+    ["listing_locked",()=>{P1.variants.push({id:"gid://shopify/ProductVariant/12",sku:"0105-0001-18-PAK5-B"});},"kilitten sonra ikinci varyant eklendi"],
+  ]){
+    P1.variants=[{id:"gid://shopify/ProductVariant/11",sku:"0105-0001-18-PAK5"}]; P1.title="Eski başlık B2";
+    const t=(await pv(five)).result.preview.token, before=titles();
+    const res=await paused(point,()=>apply(five,t),async()=>change());
+    assert.ok(res.status===409||res.status===422,"B2: "+what+" → yazılmadı "+res.status+" "+JSON.stringify(res.result).slice(0,200));
+    assert.deepEqual([titles(),P1.title===example],[before,false],"B2: "+what+" → başlık mutasyonu yok");
+  }
+  P1.variants=[{id:"gid://shopify/ProductVariant/11",sku:"0105-0001-18-PAK5"}]; P1.title="Eski başlık B2";
+  const t2=(await pv(five)).result.preview.token, before2=titles();
+  const firstWrite=await paused("listing_locked",()=>apply(five,t2),async()=>{
+    const other=await apply(five,t2);
+    assert.deepEqual([other.status,/başka bir başlık güncellemesi/.test(other.result.error??"")],[409,true],"B2: yazım sürerken aynı hedefe ikinci onay sıralanır "+JSON.stringify(other.result));
+  });
+  assert.deepEqual([firstWrite.status,titles()-before2,P1.title],[200,1,example],"B2: eşzamanlı onaylarda tek başlık mutasyonu");
+  r=await apply(five,t2);
+  assert.deepEqual([r.status,titles()-before2],[409,1],"B2: kilit bırakıldıktan sonra eski önizleme yine yazmaz");
+  }
+
+  if(want("B3")){
+  // B3) Belirsiz oluşturma: taslak Shopify'da geçici görünmez, süre dolmuş olsa da ikinci taslak açılmaz; yeni işlem numarası aşamaz.
+  r=await pv(k35);
+  const c35=r.result.preview.token;
+  test.mode.create="lost";
+  const reqB3=uuid(), createsB3=sendCount("create");
+  r=await apply(k35,c35,reqB3);
+  test.mode.create=undefined;
+  const lost=withSku("").find(p=>p.title==="Metal Gövdeli Maket Bıçağı 35 mm");
+  test.hidden.add(lost.id);
+  await db.prepare("UPDATE listing_title_ops SET created_at=created_at-600000, updated_at=updated_at-600000 WHERE owner=? AND request_id=?").bind(owner,reqB3).run();
+  for(const attempt of [()=>apply(k35,c35),()=>apply(k35,c35,reqB3),()=>pv(k35)]){
+    r=await attempt();
+    assert.deepEqual([r.result.pending,r.result.pendingCreate?.found,sendCount("create")-createsB3],[true,false,1],"B3: süre ve boş okuma ikinci taslağa izin vermez "+JSON.stringify(r.result));
+  }
+  assert.equal(JSON.parse(await opRow(reqB3)).state,"uncertain","B3: süre dolunca başarısız sayılmadı");
+  test.hidden.delete(lost.id);
+  r=await call(owner,"listing-titles",{action:"release",product:k35,account:"test-shop.myshopify.com",requestId:reqB3});
+  assert.deepEqual([r.status,r.result.pendingCreate?.found,"released" in r.result],[409,true,false],"B3: taslak yeniden görünürken kapatılamaz");
+  r=await call(owner,"listing-titles",{action:"resume",product:k35,account:"test-shop.myshopify.com",requestId:reqB3});
+  assert.deepEqual([r.status,r.result.result?.productId,withSku("0105-0001-35").length,sendCount("create")-createsB3],[200,lost.id,1,1],"B3: ilk taslak bulundu ve tamamlandı; tek ürün");
+  // Gerçekten oluşmamış istek: yalnız açık "oluşmadı" onayıyla kapanır, sonra yeni önizleme açılabilir.
+  r=await pv(k40);
+  const reqB3b=uuid();
+  test.mode.create="lost"; const before40=test.products.size;
+  r=await apply(k40,r.result.preview.token,reqB3b);
+  test.mode.create=undefined;
+  const ghost=[...test.products.values()].slice(before40)[0];
+  test.products.delete(ghost.id);
+  r=await pv(k40);
+  assert.deepEqual([r.result.pending,r.result.pendingCreate?.found],[true,false],"B3: oluşmamış taslak da kendiliğinden kapanmaz");
+  r=await call(owner,"listing-titles",{action:"release",product:k40,account:"test-shop.myshopify.com",requestId:reqB3b});
+  assert.deepEqual([r.status,r.result.released],[200,true],"B3: açık onayla kapatıldı");
+  assert.equal((await pv(k40)).result.preview?.kind,"create","B3: kapatma sonrası yeni önizleme");
+  }
+
+  if(want("B4")){
+  // B4) SKU araması sayfalı: tam eşleşme sonraki sayfada; ikinci tam eşleşme sonraki sayfada belirsizlik; tarama tamamlanamazsa taslak önerilmez.
+  test.pageSize=5;
+  for(let i=0;i<5;i++)test.products.set("gid://shopify/Product/45"+i,{id:"gid://shopify/Product/45"+i,title:"Benzer "+i,status:"ACTIVE",handle:"b45-"+i,
+    variants:[{id:"gid://shopify/ProductVariant/45"+i,sku:"0105-0001-45"+i}]});
+  test.products.set("gid://shopify/Product/4599",{id:"gid://shopify/Product/4599",title:"Maket 45",status:"ACTIVE",handle:"m45",variants:[{id:"gid://shopify/ProductVariant/4599",sku:"0105-0001-45"}]});
+  const readsB4=test.reads;
+  r=await pv(k45);
+  assert.deepEqual([r.status,r.result.preview?.kind,r.result.preview?.productId,test.reads-readsB4],[200,"update","gid://shopify/Product/4599",2],"B4: ikinci sayfadaki tam eşleşme bulundu");
+  test.products.set("gid://shopify/Product/4598",{id:"gid://shopify/Product/4598",title:"Kopya 45",status:"ACTIVE",handle:"k45",variants:[{id:"gid://shopify/ProductVariant/4598",sku:"0105-0001-45"}]});
+  for(let i=5;i<10;i++)test.products.set("gid://shopify/Product/45"+i,{id:"gid://shopify/Product/45"+i,title:"Benzer "+i,status:"ACTIVE",handle:"b45-"+i,
+    variants:[{id:"gid://shopify/ProductVariant/45"+i,sku:"0105-0001-45"+i}]});
+  r=await pv(k45);
+  assert.deepEqual([r.status,/2 varyantta/.test(r.result.error??"")],[409,true],"B4: sonraki sayfadaki ikinci tam eşleşme belirsizlik "+r.result.error);
+  test.products.delete("gid://shopify/Product/4598"); test.products.delete("gid://shopify/Product/4599");
+  test.mode.searchFail=true;
+  r=await pv(k45);
+  assert.deepEqual([r.status>=500,"preview" in r.result],[true,false],"B4: sonraki sayfa okunamazsa taslak önerilmez "+JSON.stringify(r.result));
+  test.mode.searchFail=false; test.pageSize=1;
+  // 12 benzer sonuç, 1'lik sayfa: 10 sayfalık tarama sınırı aşılır.
+  for(const i of [10,11])test.products.set("gid://shopify/Product/45"+i,{id:"gid://shopify/Product/45"+i,title:"Benzer "+i,status:"ACTIVE",handle:"b45-"+i,
+    variants:[{id:"gid://shopify/ProductVariant/45"+i,sku:"0105-0001-45"+i}]});
+  r=await pv(k45);
+  assert.deepEqual([r.status,/tamamlanamadı/.test(r.result.error??""),"preview" in r.result],[503,true,false],"B4: tarama sınırda kesilirse taslak önerilmez");
+  test.pageSize=50;
+  }
+
   // ── Stok, kart ve maliyet değişmedi; işlem kayıtları sahibe bağlı ─────────────────────────────────────────────
   assert.deepEqual({moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
     cards:JSON.stringify((await db.prepare("SELECT id,sku,name,sale_minor,cost_minor FROM direct_products WHERE owner=? ORDER BY id").bind(owner).all()).results)},stockBefore,"stok defteri, kart, fiyat ve maliyet değişmedi");
@@ -242,7 +380,8 @@ try{
   assert.equal(shops["other-shop.myshopify.com"].mutations.length,0,"başka hesabın mağazasına yazılmadı");
 
   console.log("PASS Shopify ilan başlığı: doğru mağaza/ürün ve birebir SKU, başka hesap, salt okunur üye, onay öncesi yazmama, yalnız başlık, tekrar, "+
-    "eski önizleme (başlık ve eşleşme), çok varyant, izin eksikliği, sağlayıcı hatası, taslak + belirsiz yanıt sonrası tek ürün, dizin gecikmesi, kesin ret, eşzamanlı onay");
+    "eski önizleme (başlık ve eşleşme), çok varyant, izin eksikliği, sağlayıcı hatası, taslak + belirsiz yanıt sonrası tek ürün, dizin gecikmesi, kesin ret, eşzamanlı onay; "+
+    "B1 salt okunur önizleme, B2 son kontrol ve sıralama, B3 belirsiz taslak süre/boş okuma/yeni kimlik, B4 sayfalı SKU araması");
 } finally {
   await mf.dispose();
 }
