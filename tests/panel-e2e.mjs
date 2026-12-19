@@ -1872,6 +1872,66 @@ try {
       tag + "#134 yatay taşma yok, bütün Yenile düğmeleri ≥ 44 × 44" + (touch ? ", alt menü son içeriği örtmüyor" : "") + " " + JSON.stringify({overflow, allBtns, covered}));
     await ctx.close();
   }
+  // #136 Doğrudan satış (gerçek Worker + D1): stok kaynağı sabit Fiziki envanter, ürün fiziki katalogdan; 10 → 8 bir kez düşer, iki bağlı
+  // ilanın hedefi 8, bağsız ilan etkilenmez. Mağaza durumları ayrı: A eşitlendi (mağaza 8 bildirir), B hata verir.
+  for (const width of [360, 390, 1280]) {
+    const tag = `[${width}] `, user = "qa-136-" + width, sku = "S136-" + width, t0 = Date.now();
+    const listing = (id, q, s = sku) => ({id, sku: s, name: "Ürün 136", barcode: "", quantity: q, price: 100, currency: "TRY"});
+    const shop = (label, products) => db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?) "
+      + "ON CONFLICT(owner,channel,label) DO UPDATE SET snapshot=excluded.snapshot, revision=excluded.revision")
+      .bind(user, "trendyol", label, "opaque-fixture", JSON.stringify({orders: [], products, partial: false}), t0, crypto.randomUUID()).run();
+    await shop("A136", [listing("LA", 10), listing("LU", 5, "BAGSIZ-136")]);
+    await shop("B136", [listing("LB", 10)]);
+    const card = crypto.randomUUID();
+    await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(user, card, crypto.randomUUID(), sku, "Ürün 136", "", 10, t0, 15000, 5000).run();
+    const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width < 700,
+      extraHTTPHeaders: {"oai-authenticated-user-email": user + "@example.test", "oai-authenticated-user-id": user}});
+    await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const pg = await ctx.newPage();
+    const errs = [];
+    pg.on("pageerror", e => errs.push(String(e)));
+    // Eşitleme sonucu (yerel ortamda iş yalnız panel sahibi için tetiklenir): A eşitlendi, B reddetti; ikisi de satıştan sonra.
+    let syncAt = 0;
+    await pg.route("**/api/stock-sync", route => route.request().method() === "GET" ? route.fulfill({status: 200, contentType: "application/json",
+      body: JSON.stringify(syncAt ? {running: false, finishedAt: syncAt, stores: [
+        {channel: "trendyol", account: "A136", state: "matched", detail: "1 ilanın stoğu fiziki adetle eşleşiyor.", updatedAt: syncAt},
+        {channel: "trendyol", account: "B136", state: "error", detail: "Mağaza bazı stok güncellemelerini reddetti.", updatedAt: syncAt}]}
+        : {running: false, finishedAt: null, stores: []})}) : route.continue());
+    await pg.goto(url.href + "#dogrudan-satis");
+    const line = pg.getByRole("group", {name: "Satış satırı 1"});
+    await line.waitFor();
+    const opts = (await line.getByLabel("Ürün").locator("option").allTextContents()).map(squash);
+    log(await pg.getByRole("combobox", {name: "Stok kaynağı"}).count() === 0 && squash(await pg.locator(".direct-source-value").textContent()) === "Fiziki envanter"
+      && opts.includes("Ürün 136 · " + sku + " · 10 adet") && !opts.some(o => /BAGSIZ|A136|B136/.test(o)),
+      tag + "#136 stok kaynağı sabit Fiziki envanter; seçenekler fiziki katalog " + JSON.stringify(opts));
+    await line.getByLabel("Ürün").selectOption({value: card});
+    await line.getByRole("spinbutton", {name: "Adet"}).fill("2");
+    await pg.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+    await pg.locator(".direct-success").waitFor();
+    const read = () => pg.evaluate(async () => (await (await fetch("/api/direct-sales")).json()).panel);
+    const panel = await read();
+    const ss = k => panel.storeStock[JSON.stringify(["trendyol", ...k])];
+    log(panel.products.find(p => p.id === card).quantity === 8 && ss(["A136", "LA"]).quantity === 8 && ss(["B136", "LB"]).quantity === 8
+      && ss(["A136", "LU"]).linked === false && ss(["A136", "LU"]).quantity === null && panel.orders.length === 1,
+      tag + "#136 fiziki 10 → 8; iki bağlı ilan hedefi 8; bağsız ilan fiziki adet almaz");
+    // Mağaza A yazımı tamamladı (8 bildiriyor), B reddetti.
+    await shop("A136", [listing("LA", 8), listing("LU", 5, "BAGSIZ-136")]);
+    syncAt = Date.now();
+    const box = pg.locator(".direct-sync");
+    const done = box.locator('li[data-state="done"]', {hasText: "A136"}), failed = box.locator('li[data-state="failed"]', {hasText: "B136"});
+    const seen = await Promise.all([done.waitFor({timeout: 20_000}), failed.waitFor({timeout: 20_000})]).then(() => true, () => false);
+    const items = (await box.locator("li").allInnerTexts()).map(squash);
+    log(seen && items.length === 2 && /Eşitlendi/.test(items[0]) && /Eşitleme başarısız/.test(items[1]) && await box.getByRole("button", {name: "Eşitlemeyi yeniden dene"}).count() === 1,
+      tag + "#136 mağaza bazında durum: A eşitlendi, B hata; bağımsız " + JSON.stringify(items));
+    const after = await read();
+    const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await box.scrollIntoViewIfNeeded();
+    await pg.screenshot({path: path.join(shots, "dogrudan-satis-136-" + width + ".png")});
+    log(after.products.find(p => p.id === card).quantity === 8 && after.orders.length === 1 && overflow <= 0 && errs.length === 0,
+      tag + "#136 mağaza hatası satışı geri almaz; tek satış, taşma yok, hata yok " + JSON.stringify({overflow, errs: errs.slice(0, 2)}));
+    await ctx.close();
+  }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
 } finally {

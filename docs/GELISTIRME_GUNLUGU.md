@@ -1495,3 +1495,15 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **4988940131:** Mağaza seçicisindeki yerel `outline-offset: 2px` kaldırıldı; seçici `app/globals.css`'teki ortak 3 px boşluğu (DESIGN.md `stroke.focus-offset`) ve 3 px halkayı kullanıyor.
 - **Ekran denetimleri (panel 360/390/1280, demo 1280/360/390):** Tab odağında halka `solid 3px`, boşluk `3px`, sarmalayıcıda halka yok. Halkanın dış kutusu kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde (kırpılmıyor).
 - **Eski kod deneyi:** `outline-offset: 2px` geri konunca boşluk denetimi düşer (`offset` "2px").
+
+## 2026-12-19 · #136 Doğrudan satışta fiziki envanter stok kaynağı (PR #141)
+
+- **Kural:** Yeni elden satışın stok kaynağı yalnız fiziki envanterdir. Form kaynağı sabit "Fiziki envanter" gösterir, ürün fiziki katalogdan (kart kimliği) seçilir; miktar kartın satış birimindedir (ADT → "Adet", PAK → "Miktar (PAK)", paket içeriği ayrı).
+- **API ve demo:** `recordDirectSale` ve demo `sell` mağaza kaynaklı yeni satışı 422 ile reddeder (kayıt, stok düşümü ve mağaza yazımı yok). Kayıt ve çıkış mevcut `StockPlan` / `commitStock` yolunda tek işlemde. Aynı kimlikli tekrar, kaynak denetiminden önce mevcut idempotency kuralıyla döner: önceden kaydedilmiş mağaza kaynaklı satışlar okunur, tekrarı ikinci düşüm yapmaz, iptal edilir.
+- **Eşitleme:** Satıştan sonra mevcut SKU eşitlemesi tetiklenir (üretimde `triggerStockSync`, demoda hemen `syncStores`). Yanıt `syncFrom` (sunucunun isteği aldığı an) taşır; yalnız bu andan sonraki mağaza sonucu bu satışın sonucu sayılır.
+- **Durum ekranı:** İptal ekranının eşitleme görünümü `stockEventSyncView` olarak genelleştirildi (`cancelSyncView` aynı davranışla onu çağırır). Yeni satış onayının altında `SaleSyncStatus` her bağlı mağazayı ayrı gösterir (henüz çalışmadı / işleniyor / eşitlendi / başarısız); "Eşitlendi" yalnız mağazanın bildirdiği adet güncel fiziki adede eşitse verilir. Bağsız ilan listelenmez.
+- **Testler:**
+  - Birim (demo): fiziki 10 → 2 satış → 8, iki ilan 8; tekrar ve farklı içerikli tekrar; yetersiz stok; mağaza kaynaklı yeni satış reddi; bir mağaza hatası/eski sonuç/doğrulanmamış adet görünümü.
+  - API: iki mağaza + bağsız ilan, tek mağaza yazım hatası ve iyileşme, tekrar, yetersiz stok, eski mağaza kaynaklı kayıt (okuma, tekrar, iptal).
+  - Panel ekran testi (360/390/1280) ve demo ekran testi (1280/360): sabit kaynak, satış, mağaza bazında durum, PAK satışı (30 → 28 PAK).
+- **Not:** #106 testlerindeki mağaza kaynaklı demo satışları fiziki kaynaklı satışa çevrildi (iptal ve eşitleme denetimleri aynı).
