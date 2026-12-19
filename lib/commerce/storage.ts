@@ -26,6 +26,15 @@ export async function stockWriteCredentials(owner:string, channel:Channel, accou
   if(!row)throw changed();
   return channelCredentials(owner,channel,row);
 }
+/** Shopify ilan başlığı (#120): yalnız oturum sahibinin bu Shopify mağazası; yoksa null (başka hesabın mağazası görünmez). */
+export async function listingCredentials(owner:string, account:string) {
+  const row=await getDb().select({secret:channels.secret,label:channels.label}).from(channels).where(owned(owner,"shopify",account)).get();
+  return row?channelCredentials(owner,"shopify",row):null;
+}
+/** Oturum sahibinin bağlı Shopify mağazaları (yalnız mağaza adresi). */
+export async function listingStores(owner:string) {
+  return (await getDb().select({account:channels.label}).from(channels).where(owned(owner,"shopify")).all()).map(r=>({account:r.account}));
+}
 /** Siparişi yalnızca oturumdaki kullanıcının bu kanal ve mağazasına ait son aktarımda arar. */
 export async function readStoreOrder(owner:string, channel:Channel, account:string, id:string) {
   const row=await getDb().select({secret:channels.secret,label:channels.label,snapshot:channels.snapshot}).from(channels)

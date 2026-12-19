@@ -281,8 +281,11 @@ export async function shopifyGraphQL(c: Credentials) {
     method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
     body:new URLSearchParams({grant_type:"client_credentials",client_id:c.key,client_secret:c.secret}).toString(),
   })).access_token;
-  /** partial: korunan alan reddedilse de dönen izinli alanlar kullanılır (yalnızca salt okunur ayrıntı için). */
-  return async function query(document: string, variables: Record<string,unknown>, options: {partial?: boolean} = {}) {
+  /**
+   * partial: korunan alan reddedilse de dönen izinli alanlar kullanılır (yalnızca salt okunur ayrıntı için).
+   * denied: izin reddinde gösterilecek işlem özel mesaj (#120 ürün yazma izni).
+   */
+  return async function query(document: string, variables: Record<string,unknown>, options: {partial?: boolean; denied?: string} = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = z.object({data:z.unknown(),errors:z.array(z.object({extensions:z.object({code:z.string().optional()}).optional()})).optional()})
         .parse(await providerJson(base+"/admin/api/2026-10/graphql.json", {
@@ -294,7 +297,7 @@ export async function shopifyGraphQL(c: Credentials) {
       if (codes.includes("THROTTLED") && attempt === 0) { await pause(3500); continue; }
       if (codes.includes("THROTTLED")) throw new PanelError("Shopify istek sınırına ulaşıldı. Biraz sonra tekrar deneyin.",429);
       if (options.partial) return res.data ?? null;
-      if (codes.includes("ACCESS_DENIED")) throw new PanelError("Shopify API izni eksik. Uygulamanın sipariş, ürün ve stok izinlerini kontrol edin.",422);
+      if (codes.includes("ACCESS_DENIED")) throw new PanelError(options.denied ?? "Shopify API izni eksik. Uygulamanın sipariş, ürün ve stok izinlerini kontrol edin.",422);
       throw invalidReply();
     }
     throw invalidReply();

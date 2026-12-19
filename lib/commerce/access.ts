@@ -98,6 +98,8 @@ export const needs = {
   fulfillment: {read: view("siparisler"), save: write("siparisler")},
   purchases: {read: view("satin-alma"), search: view("satin-alma", "urunler"), history: view("satin-alma", "urunler"), save: write("satin-alma")},
   structure: {read: view("urunler"), pick: view("urunler", "satin-alma"), preview: view("urunler"), apply: write("urunler")},
+  /** Shopify ilan başlığı (#120): önizleme mağazadan canlı okur, uygulama Shopify'a yazar; ikisi de Ürünler yazma yetkisi ister. */
+  listingTitles: {read: view("urunler"), preview: write("urunler"), apply: write("urunler")},
   members: ownerOnly,
 } satisfies Record<string, unknown>;
 

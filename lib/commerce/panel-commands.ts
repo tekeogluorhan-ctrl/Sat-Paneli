@@ -221,3 +221,11 @@ export const pickQuery=z.discriminatedUnion("kind",[
   z.object({kind:z.literal("resolve"),selection:pickSelection}).strict(),
   z.object({kind:z.literal("of"),product:uuid}).strict(),
 ]);
+
+/** Shopify ilan başlığı komutu (#120): hedef mağaza ve kart; uygulama önizleme kimliği ve istek kimliği taşır. */
+const listingId = z.string().trim().min(1).max(100);
+export const listingCommand = z.discriminatedUnion("action", [
+  z.object({action: z.literal("preview"), product: listingId, account: z.string().trim().min(3).max(200)}).strict(),
+  z.object({action: z.literal("apply"), product: listingId, account: z.string().trim().min(3).max(200), token: z.string().min(1).max(40),
+    requestId: z.string().uuid()}).strict(),
+]);

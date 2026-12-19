@@ -169,6 +169,13 @@
       "when": 1797624372556,
       "tag": "0023_workspace_members",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797657701383,
+      "tag": "0024_listing_title_ops",
+      "breakpoints": true
     }
   ]
 }
