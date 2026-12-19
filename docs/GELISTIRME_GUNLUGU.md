@@ -1419,3 +1419,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - B3: geçici görünmezlik + süre dolmuş kayıt + yeni işlem numarası; ilk taslak yeniden bulunup tamamlanıyor; gerçekten oluşmamış istekte açık kapatma.
   - B4: ikinci sayfadaki eşleşme, sonraki sayfadaki ikinci eşleşme, okunamayan sayfa, tarama sınırı.
 - **Eski kod deneyi:** `LISTING_ONLY=B1..B4` ile her blok `b9814ce` kodunda ayrı ayrı düşüyor (B1 yazma denetimi, B2 değişen SKU'da 200, B3 ikinci taslak, B4 ikinci sayfa).
+
+## 2026-12-19 · #120 ikinci inceleme turu (PR #129, yorum 7864932475)
+
+- **[P1] Gönderimi süren taslak:** Taslak işlemine sahiplik eklendi (`claim`, `0026`). Gönderim, tamamlama ve kapatma koşullu geçişle sahipliği alıyor; her durum yazımı sahiplik koşullu. Süren işlem kapatılamıyor, devam edilemiyor; yeni onay ikinci create göndermiyor. Kayıtlı ürün kimliği olan işlem ancak 1 dakika arayla ikinci boş okumada kapatılabiliyor.
+- **[P1] Tamamlamada yeniden doğrulama:** Ürün/varyant kimliği, DRAFT durumu, varyant SKU'su (boş veya aynı) ve kartın güncel SKU'su kontrol ediliyor. Tutmazsa SKU yazılmıyor, işlem açık kalıyor, yeni taslak açılmıyor.
+- **[P1] Gönderim öncesi son tarama:** Yerel sıradan sonra, `productCreate`'ten hemen önce tam SKU araması yapılıyor. Eşleşme oluştuysa 409 + güncel önizleme, tarama tamamlanamadıysa hata; ikisinde create yok.
+- **[P2] Mağaza değişimi:** Bekleyen işlem, onay kutusu, bildirim, hata ve işlem numarası sıfırlanıyor; mağaza listesi sıralı.
+- **Regresyonlar:**
+  - `tests/listing-api.mjs` C1 (create Shopify'da bekletilirken kapatma/devam/yeni onay), C2 (ACTIVE, farklı SKU, değişen varyant, değişen kart SKU'su), C3 (`listing_apply` ve `listing_locked` sırasında eşleşme, son taramanın düşmesi). B1–B4 korunuyor.
+  - Panel ekran testi: A'da bekleyen taslak → B'ye geçiş → sıfırlama ve B'de yeni önizleme.
+- **Eski kod deneyi:** `LISTING_ONLY=C1..C3` ile her blok `24fdc7a` kodunda düşüyor. Mağaza sıfırlaması geri alınınca A→B ekran denetimi düşüyor.

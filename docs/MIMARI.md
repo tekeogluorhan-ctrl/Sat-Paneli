@@ -695,6 +695,21 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Taslak açılıp SKU yazılamazsa kayıt `partial` kalır; açık devam yalnız SKU'yu tamamlar.
   - Shopify arama dizini gecikse de yerelde tamamlanmış taslak eşleşmeye eklenir; ikinci taslak önerilmez.
   - Stok defteri, maliyet, fiyat ve kart tablolarına yazılmaz.
+- **Taslak işleminin sahipliği (#120 inceleme 7864932475, `drizzle/0026_listing_title_claim.sql`: `claim`, `missing_since` sütunları, yalnız ekleme):**
+  - Gönderim, tamamlama ve kapatma önce koşullu geçişle işlemin sahipliğini alır (`state='sending'`, `claim`). Sonraki her durum yazımı aynı sahiplik koşuluyla yapılır; sahipliği kaybeden istek ilerletemez (409).
+  - Gönderimi veya tamamlaması süren işlem kapatılamaz ve ona devam edilemez. Eşzamanlı kapatma, devam ya da yeni onay ikinci create göndermez.
+  - Çökmüş isteğin sahipliği 5 dakika sonra devralınabilir. Shopify isteği 18 sn'de zaman aşımına uğradığı için süren bir gönderim bu sürede bitmiş olur.
+- **Tamamlamada yeniden doğrulama:** SKU yazmadan önce kontrol edilenler:
+  - ürün kimliği (kayıtlıysa);
+  - ürünün hâlâ DRAFT olması;
+  - tek varyant ve varyant kimliği (kayıtlıysa);
+  - varyant SKU'sunun boş veya aynı olması;
+  - işlemdeki SKU'nun panel kartının güncel SKU'suyla aynı olması.
+
+  Biri tutmazsa SKU yazılmaz. İşlem `partial` ve açık kalır (yeni taslak açılmaz); ilk görülen ürün/varyant kimliği kaydedilir. Shopify'da düzeltilip yeniden doğrulanır.
+- **Kayıtlı ürünü olan işlemin kapatılması:** Shopify ürün kimliği kaydedilmiş işlem tek boş okumayla oluşmamış sayılmaz. İlk boş okuma `missing_since` yazar; kapatma en az 1 dakika sonraki ikinci boş okumada mümkündür. Ürün görünürse sayaç sıfırlanır.
+- **Taslak gönderiminden hemen önce son tarama:** Yerel sıra (koşullu kayıt + kısmi tekil indeks) alındıktan sonra tam SKU araması tekrarlanır. Eşleşme oluştuysa 409 ve güncel önizleme döner, tarama tamamlanamadıysa hata verilir. İki durumda da create gönderilmez ve kayıt kapanır.
+- **Mağaza değişimi (arayüz):** Önceki mağazanın önizlemesi, bekleyen işlemi, onay kutusu, bildirimi, hatası ve işlem numarası sıfırlanır. Mağaza listesi adrese göre sıralıdır.
 - **SKU araması sayfalıdır:** `productVariants(first: 50, after)`, en çok 10 sayfa. Sonraki sayfalardaki tam eşleşmeler ve birden çok tam eşleşme (belirsiz, 409) bulunur. Tarama tamamlanamazsa (okunamayan sayfa veya sınır) "SKU yok" sayılmaz ve yeni taslak önerilmez (503).
 - **Demo (`lib/commerce/listing-title-memory.ts`):** aynı kural ve önizleme kimliği bellekteki örnek Shopify mağazasında çalışır. Örnekler: 5'li maket bıçağı tek varyantlı mevcut ürün (eski başlık), cıvata M10 iki varyantlı ürün (engel). Diğer SKU'lar taslak olur. Ağ isteği yoktur.
 - **Kapsam dışı:** Trendyol, Hepsiburada, n11; çok varyantlı Shopify ürünlerinde başlık; toplu yeniden adlandırma; stok/fiyat değişimi ve otomatik yayın.
