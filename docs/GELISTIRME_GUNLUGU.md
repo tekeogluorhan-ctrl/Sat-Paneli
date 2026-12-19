@@ -1495,3 +1495,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **4988940131:** Mağaza seçicisindeki yerel `outline-offset: 2px` kaldırıldı; seçici `app/globals.css`'teki ortak 3 px boşluğu (DESIGN.md `stroke.focus-offset`) ve 3 px halkayı kullanıyor.
 - **Ekran denetimleri (panel 360/390/1280, demo 1280/360/390):** Tab odağında halka `solid 3px`, boşluk `3px`, sarmalayıcıda halka yok. Halkanın dış kutusu kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde (kırpılmıyor).
 - **Eski kod deneyi:** `outline-offset: 2px` geri konunca boşluk denetimi düşer (`offset` "2px").
+
+## 2026-12-20 · #139 Piyasa Analizi'nde yazdıkça kendi ürün önerisi (PR #143)
+
+- **Kaynak:** Öneriler Piyasa Analizi'nin zaten okuduğu katalogdan (canlıda sahibin ilanları ve fiziki kartları, demoda örnek/bellek katalog) `lib/commerce/market-suggest.ts` ile üretilir; yazarken ağ isteği ve piyasa sorgusu yoktur. Ürün Seçici araması Ürünler/Satın alma yetkisi istediği için Piyasa'ya özel üyenin kapsamına uymaz; bu yüzden kullanılmadı.
+- **Sıralama:** tam SKU/barkod (Tam eşleşme) → SKU/barkod başı → ad, SKU, barkod, varyant ve paket metninde bütün kelimeler; Türkçe harfler katlanır; aynı sırada fiziki kart önce. Paketli kartta "5'li paket" etiketi (`countSuffix`).
+- **Bağ:** Öneri seçimi (dokunma, fare veya ok tuşları + Enter) mevcut Kendi ürünüm bağını kurar; tam barkod yazıldıysa barkod korunur. Metin ürünün adı, SKU'su veya barkodu değilse bağ kalkar. Piyasa çağrısı yalnız Ara ile; eşleşmesiz sorgu bağsız serbest aramadır. Sonuç, arandığı andaki bağı (`state.product`) taşır; geciken yanıt sonradan seçilen ürünün kartlarına bağlanmaz.
+- **Testler:** `tests/market-suggest.test.ts`; panel ekran testi 360/390 (dokunma) ve 1280 (klavye): “maket” → 5'li paket, tam barkod → 10'lu, bağın kalkması, eşleşmesiz Ara, geciken yanıt. Demo ekran testine #123'te açılan kartla denetim eklendi.
+- **Dikkat:** Demo ekran testinin Stok planı adımı İstanbul tarihi 20.12.2026 olduğunda örnek veride "Atıl" çipi oluşmadığı için düşüyor; #136 dalında da aynı (bu işten bağımsız, tarihe bağlı).
