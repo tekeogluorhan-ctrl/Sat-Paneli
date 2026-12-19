@@ -45,5 +45,7 @@ export async function authorize(need?: Need): Promise<{kind: "anon"} | {kind: "d
  * #127 inceleme 7853058366: okuma isteğini erişime göre çalıştırır. Sahip ve Ürünler'de yazma yetkili üye stok defteri bakımını
  * (eksik bakiye açılışı, eski kayıt aktarımı) eskisi gibi yapar; diğer üyelerin okuması D1'e stok hareketi veya bakiye yazmaz.
  */
-export const maintainsLedger = (a: Access) => a.role === "owner" || allows(a, "urunler", "write");
+export const maintainsLedger = (a: Access) => a.role === "owner" || stockWriters.some(s => allows(a, s, "write"));
+/** Stok defterine zaten yazabilen yetkiler (stok işlemi, satış, satın alma onayı, iptal/dönüş): bunların okuması bakımı da yapar. */
+const stockWriters = ["urunler", "dogrudan-satis", "satin-alma", "siparisler"] as const;
 export const ledgerRead = <T>(a: Access, fn: () => Promise<T>): Promise<T> => maintainsLedger(a) ? fn() : withoutLedgerMaintenance(fn);

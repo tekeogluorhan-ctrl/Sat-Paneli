@@ -42,14 +42,18 @@ function InventoryScope({stores, selected, onSelect}:{
 }
 
 /** `unit`: kaydın satış birimi (#125, `entryUnit`); paketli karta bağlı kayıtta "PAK", aksi hâlde "adet". */
+/** #127: salt okunur okumada eski kayıtları deftere aktarılmamış fiziki kart (adet doğrulanmayı bekler). */
+const pendingLedger=(p:Product)=>(p as {ledger?:string}).ledger==="pending";
+
 function StockQuantity({product,unit}:{product:Product;unit:string}) {
   const state=stockState(product.quantity), content=packContentText(product);
   return <div className={"inventory-quantity inventory-"+state}>
+    {pendingLedger(product)?<><b>—</b><small>Doğrulanmayı bekliyor</small></>:<>
     <b>{product.quantity===null?"—":countText(product.quantity)}{unit!=="adet"&&product.quantity!==null?" "+unit:""}</b>
     <small>{product.physicalLinked===false?"Fiziki SKU eşleşmedi":state==="available"?(unit==="adet"?"adet":stockStateLabels.available):stockStateLabels[state]}</small>
     {content&&<small>{content}</small>}
     {product.reportedQuantity!=null&&product.reportedQuantity!==product.quantity&&
-      <small>Mağaza bildirimi {countText(product.reportedQuantity)} {unit}</small>}
+      <small>Mağaza bildirimi {countText(product.reportedQuantity)} {unit}</small>}</>}
   </div>;
 }
 
@@ -69,7 +73,8 @@ function StoreQuantities({products,unitOf}:{products:Product[];unitOf:(product:P
   return products.map(product => {
     const quantity = inventoryQuantity(product), unit = unitOf(product);
     return <div key={recordKey(product)} className={"inventory-quantity inventory-"+stockState(quantity)}>
-      <b>{quantity===null?"—":countText(quantity)}{unit!=="adet"&&quantity!==null?" "+unit:""}</b>
+      <b>{pendingLedger(product)?"—":quantity===null?"—":countText(quantity)}{!pendingLedger(product)&&unit!=="adet"&&quantity!==null?" "+unit:""}</b>
+      {pendingLedger(product)&&<small>Doğrulanmayı bekliyor</small>}
       {quantity===null&&<small>Stok belirtilmedi</small>}
       {product.channel==="manual"&&packContentText(product)&&<small>{packContentText(product)}</small>}
       {products.length>1&&<small>{product.barcode||product.name}</small>}

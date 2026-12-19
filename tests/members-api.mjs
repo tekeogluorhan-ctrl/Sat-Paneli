@@ -316,6 +316,76 @@ try{
   assert.deepEqual(await ledger(),afterWriter,"tekrar okuma ikinci açılış yazmaz");
   assert.equal((await call(legacy,"direct-sales")).result.panel.products.find(p=>p.id===legCard).stock.costState,"known","sahip defteri görür");
 
+  // ══ İnceleme 7860387049 regresyonları (iki ayrı yerel D1 senaryosu) ═══════════════════════════════════════════════
+  const ledgerOf=async owner=>({balances:(await one("SELECT COUNT(*) AS n FROM stock_balances WHERE owner=?",owner)).n,
+    movements:(await one("SELECT COUNT(*) AS n FROM stock_movements WHERE owner=?",owner)).n,
+    rows:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,cost_state,revision,direct_mark,cancel_mark FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results)});
+  // R1) Defteri açılmış kartta eski sürüm satışı (aktarılmamış): salt okunur liste eski adedi göstermez, yazmaz; yetkili bakım işler.
+  const legacySaleId=uuid();
+  await db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+    .bind(LEG,legacySaleId,"h3","manual","İşletme stoğu","TRY",now-3_600_000,legLine(2)).run();
+  const r1Before=await ledgerOf(LEG);
+  r=await call(legReader,"direct-sales");
+  const stale=r.result.panel.products.find(p=>p.id===legCard);
+  assert.deepEqual([stale.ledger,stale.unitCost,stale.stock.value],["pending",null,null],"R1: eski defter adedi doğrulanmayı bekliyor "+JSON.stringify(stale));
+  const r1Html=await page(legReader);
+  assert.ok(/ledger\\?":\\?"pending/.test(r1Html),"R1: ilk sayfa verisi aynı durumu taşır");
+  r=await call(legReader,"direct-sales?"+new URLSearchParams({simulate:legCard}));
+  assert.deepEqual([r.status,/aktarılmadı/.test(r.result.error)],[409,true],"R1: düzeltme önizlemesi nedenini yazar");
+  assert.deepEqual(await ledgerOf(LEG),r1Before,"R1: salt okunur liste, ilk sayfa ve önizleme D1'e yazmadı");
+  r=await call(legWriter,"direct-sales");
+  const synced=r.result.panel.products.find(p=>p.id===legCard);
+  assert.deepEqual([synced.quantity,synced.ledger],[5,undefined],"R1: yetkili bakım eski satışı işler (7 − 2 = 5)");
+  const r1After=await ledgerOf(LEG);
+  assert.ok(r1After.movements===r1Before.movements+1&&(await one("SELECT units FROM stock_balances WHERE owner=? AND product_id=?",LEG,legCard)).units===5,"R1: tek satış hareketi, bakiye 5");
+  r=await call(legReader,"direct-sales");
+  assert.deepEqual([r.result.panel.products.find(p=>p.id===legCard).quantity,r.result.panel.products.find(p=>p.id===legCard).ledger],[5,undefined],"R1: bakım sonrası üye güncel adedi görür");
+  assert.deepEqual(await ledgerOf(LEG),r1After,"R1: üyenin sonraki okuması yazmaz");
+
+  // R2) Defteri hiç açılmamış kart: salt okunur envanter ve satın alma önizlemesi güncel değeri yazmadan hesaplar.
+  const own2=["eski-sahip-2","eski-sahip-2@example.test"], O2="eski-sahip-2", card2=uuid();
+  await db.batch([
+    db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(O2,card2,uuid(),"LEG-227","Eski kart 2","",12,now-5*day,1000,60000),
+    db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(O2,uuid(),"h4","manual","İşletme stoğu","TRY",now-3*day,JSON.stringify([{productId:card2,physicalProductId:card2,units:3,price:1000,vatBp:0,unitCost:60000,name:"Eski",sku:"LEG-227",barcode:""}])),
+    db.prepare("INSERT INTO shop_stock_sales (owner,channel,account,order_number,product_id,units) VALUES (?,?,?,?,?,?)").bind(O2,"trendyol","9","O-227",card2,2),
+  ]);
+  const buyer=["eski-alici","eski-alici@example.test"];
+  assert.equal((await act(own2,{action:"invite",email:"eski-alici@example.test",permissions:{urunler:"view","satin-alma":"view"}})).status,200);
+  const sup=uuid();
+  assert.equal((await call(own2,"purchases",{action:"save-supplier",id:sup,name:"Eski tedarikçi",taxNo:null})).status,200);
+  const inv2=uuid();
+  r=await call(own2,"purchases",{action:"save-draft",draft:{id:inv2,revision:null,source:"offline",platform:null,supplierId:sup,invoiceNo:"ES2026000001",
+    invoiceDate:"2026-12-18",purchaseDate:null,deliveredDate:null,currency:"TRY",stockTotal:"100000",waybillNo:null,waybillDate:null,review:[],
+    lines:[{id:uuid(),docName:"Eski kart 2",docCode:"",docUnit:"ADT",units:2,total:"100000",match:{product:card2},link:null,review:[]}]}});
+  assert.equal(r.status,200,JSON.stringify(r.result));
+  const r2Before=await ledgerOf(O2);
+  assert.deepEqual([r2Before.balances,r2Before.movements],[0,0],"R2: defter açılmamış");
+  r=await call(buyer,"direct-sales");
+  const open2=r.result.panel.products.find(p=>p.id===card2);
+  assert.deepEqual([open2.ledger,open2.quantity,open2.stock.value,open2.stock.costState,open2.unitCost],["opening",7,"420000","known",60000],"R2: güncel adet ve değer açılış formülüyle "+JSON.stringify(open2));
+  r=await call(buyer,"purchases?"+new URLSearchParams({check:inv2}));
+  assert.equal(r.status,200);
+  const it=r.result.check.items.find(x=>x.productId===card2);
+  assert.deepEqual([it?.before.units,it?.before.value,it?.after.units,it?.after.value],[7,"420000",9,"520000"],"R2: önizleme 7 → 9 (sessizce çıkarılmadı) "+JSON.stringify(r.result.check.items));
+  r=await call(buyer,"direct-sales?"+new URLSearchParams({simulate:card2}));
+  assert.deepEqual([r.status,/henüz açılmadı/.test(r.result.error)],[409,true],"R2: düzeltme önizlemesi nedenini yazar");
+  await page(buyer);
+  assert.deepEqual(await ledgerOf(O2),r2Before,"R2: salt okunur envanter, ilk sayfa, kontrol ve önizleme D1'e yazmadı");
+  // Yetkili bakım (sahibin kontrolü) aynı önizlemeyi verir ve açılışı doğru yazar.
+  r=await call(own2,"purchases?"+new URLSearchParams({check:inv2}));
+  const ownIt=r.result.check.items.find(x=>x.productId===card2);
+  assert.deepEqual([ownIt.before.units,ownIt.before.value,ownIt.after.units,ownIt.after.value],[7,"420000",9,"520000"],"R2: sahibin önizlemesi aynı");
+  assert.deepEqual(await one("SELECT units,value_minor AS v,cost_state AS st FROM stock_balances WHERE owner=? AND product_id=?",O2,card2),{units:7,v:"420000",st:"known"},"R2: bakım açılışı 7 / 4.200 TL");
+  // Açılmış kartta aktarılmamış eski satış: salt okunur kontrol etkiyi hesaplamaz, nedenini sorun olarak yazar; yazmaz.
+  await db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+    .bind(O2,uuid(),"h5","manual","İşletme stoğu","TRY",now-3_600_000,JSON.stringify([{productId:card2,physicalProductId:card2,units:1,price:1000,vatBp:0,unitCost:60000,name:"Eski",sku:"LEG-227",barcode:""}])).run();
+  const r2Mid=await ledgerOf(O2);
+  r=await call(buyer,"purchases?"+new URLSearchParams({check:inv2}));
+  assert.ok(!r.result.check.items.some(x=>x.productId===card2)&&r.result.check.problems.some(p=>/aktarılmadı/.test(p.text)),"R2: eski defterli kartta neden yazılı "+JSON.stringify(r.result.check.problems));
+  assert.deepEqual(await ledgerOf(O2),r2Mid,"R2: kontrol yazmadı");
+
   // ── Kendi verisi olan hesap (panel sahibi) başka çalışma alanının davetine bağlanmaz; sahip erişimi korunur ───────────
   assert.equal((await act(stranger,{action:"invite",email:"panel-owner@example.test",permissions:{urunler:"write"}})).status,200);
   r=await call(owner,"direct-sales");

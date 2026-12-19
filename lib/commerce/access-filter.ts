@@ -26,7 +26,7 @@ export function filterDirect(a: Who, panel: DirectPanel): DirectPanel {
  */
 export const publicCard = (p: DirectProduct): DirectProduct => ({id: p.id, channel: p.channel, account: p.account, currency: p.currency,
   sku: p.sku, name: p.name, barcode: p.barcode, revision: p.revision, countedAt: p.countedAt, quantity: p.quantity, shortage: p.shortage,
-  price: p.price, unitCost: null, ...(p.pack !== undefined ? {pack: p.pack} : {})});
+  price: p.price, unitCost: null, ...(p.pack !== undefined ? {pack: p.pack} : {}), ...(p.ledger ? {ledger: p.ledger} : {})});
 
 /** Sipariş geçmişinin tam hâli (Yönetim girdileri, komisyon sonuçları, tutarlar) yalnız Yönetim veya Genel bakış açıksa. */
 export const fullHistory = (a: Who) => a.role === "owner" || allowsAny(a, ["yonetim", "ozet"]);

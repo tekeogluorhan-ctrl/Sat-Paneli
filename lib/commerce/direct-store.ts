@@ -14,10 +14,11 @@ import { importMessages, type ImportResult, type ImportRow } from "./stock-impor
 import { averageCost, moneyText, parseMoney } from "./stock-ledger";
 import { newBalance, poolOf, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
 import {
-  allocationOpenCondition, commitStock, ensureBalances, readBalances, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
+  allocationOpenCondition, commitStock, ensureBalances, ledgerPreview, readBalances, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
   StockReplay, testPause,
 } from "./stock-store";
 import { allocationShare, simulateMovements } from "./stock-view";
+import { ledgerMaintenanceAllowed, ledgerNotOpen, ledgerPending } from "./ledger-scope";
 
 /**
  * Doğrudan satış paneli. Fiziki stok, mağaza stoğu ve satış/iptal satırları tek D1 batch'inde okunur (#106 inceleme
@@ -97,9 +98,21 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
     }
   }
   const summary=await readStockSummary(owner,new Map(products.map(p=>[p.id,p.sku])));
+  // #127 inceleme 7860387049: bakım yapılmayan (salt okunur) okumada defter durumu yazmadan çözülür. Açılmamış kart açılış
+  // formülüyle güncel adet/değer alır; eski kayıtları aktarılmamış kartın eski defter değerleri gösterilmez (doğrulanmayı bekler).
+  const preview=ledgerMaintenanceAllowed()?null:await ledgerPreview(owner);
+  const shown=preview?products.map(p=>{
+    const open=preview.opening.get(p.id);
+    if(open){
+      const pool=poolOf({units:open.units,value:open.value,costState:open.costState}),average=open.units>0?averageCost(pool):null;
+      return {...p,ledger:"opening" as const,unitCost:average===null||average>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(average),
+        stock:{...p.stock,value:open.costState==="known"?open.value:null,costState:open.costState,legacyOpening:false}};
+    }
+    return preview.pending.has(p.id)?{...p,ledger:"pending" as const,unitCost:null,stock:{...p.stock,value:null}}:p;
+  }):products;
   return {
     stock:summary,
-    products:products.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
+    products:shown.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
     orders:sales.map(directSaleOrder),
     deductions:Object.fromEntries(used),
     storeStock:Object.fromEntries(stores.map(store=>[
@@ -577,6 +590,12 @@ export async function returnStock(owner:string,allocation:string,requestId:strin
  * `openingValue` (belgeli açılış değeri) açılış anına yazılır. Bütün bekleyenler çözülemiyorsa yazılmaz (422).
  */
 export async function stockSimulation(owner:string,id:string,openingValue:string|null) {
+  // #127: salt okunur okumada defteri açılmamış veya eski kayıtları aktarılmamış kartın önizlemesi yazmadan hesaplanamaz.
+  if(!ledgerMaintenanceAllowed()){
+    const preview=await ledgerPreview(owner);
+    if(preview.opening.has(id))throw new PanelError(ledgerNotOpen,409);
+    if(preview.pending.has(id))throw new PanelError(ledgerPending,409);
+  }
   const balances=await readBalances(owner,[id]),b=balances.get(id);
   if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
   const movements=await readMovementsBy(owner,sql`product_id=${id}`);

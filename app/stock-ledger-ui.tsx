@@ -12,6 +12,7 @@ import type { StockMovement } from "@/lib/commerce/stock-plan";
 import { stockReportEntries, type StockAllocation, type StockSummary } from "@/lib/commerce/stock-view";
 import type { ReportEntry } from "@/lib/commerce/management";
 import { Dialog } from "./panel-ui";
+import { ledgerNotOpen, ledgerPending } from "@/lib/commerce/ledger-scope";
 import { usePacks, type PackState } from "./product-packs";
 
 /** "4.000,00", "4000,5", "4000" → kanonik kuruş metni; geçersiz veya negatifse null. BigInt ile; büyük değer güvenli. */
@@ -71,6 +72,11 @@ const averageText = (pool: Pool) => { const a = averageCost(pool); return a === 
 export function StockFigures({product}: {product: DirectProduct}) {
   const pool = poolOfProduct(product), known = pool.state === "known";
   const unit = stockUnit(product), content = packContentText(product);
+  // #127: salt okunur okumada eski kayıtları deftere aktarılmamış kartın adet ve değeri doğrulanmayı bekler (gösterilmez).
+  if (product.ledger === "pending") return <dl className="stock-figures">
+    <div><dt>{unit === "adet" ? "Fiziki adet" : "Fiziki miktar"}</dt><dd>Doğrulanmayı bekliyor</dd></div>
+    <p className="stock-state" role="note">{ledgerPending}</p>
+  </dl>;
   return <dl className="stock-figures">
     {unit === "adet" ? <div><dt>Fiziki adet</dt><dd>{countText(Number(pool.units))}</dd></div>
       : <div><dt>Fiziki miktar</dt><dd>{countText(Number(pool.units))} {unit}</dd></div>}
@@ -79,6 +85,7 @@ export function StockFigures({product}: {product: DirectProduct}) {
     <div><dt>Fiziki stok değeri</dt><dd>{known && pool.value !== null ? minorText(pool.value) : "—"}</dd></div>
     {!known && <p className="stock-state" role="note">{pool.state === "review" ? costStateLabel.review
       : pool.units < BigInt(0) ? costStateLabel.shortage : costStateLabel["unknown-cost"]}</p>}
+    {product.ledger === "opening" && <p className="stock-state" role="note">{ledgerNotOpen}</p>}
     {product.stock?.legacyOpening && <p className="stock-state" role="note">Eski kayıttan açılış: değer eski birim maliyetten türetildi; değer mutabakatıyla doğrulayın.</p>}
   </dl>;
 }

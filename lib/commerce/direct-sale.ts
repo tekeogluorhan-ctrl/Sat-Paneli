@@ -30,6 +30,11 @@ export type DirectProduct = Product & {
    * Envanter okumasıyla aynı sorguda gelir: miktar ve birimi birbirinden ayrı yüklenmez, satır başına istek yoktur.
    */
   pack?:StockPack|null;
+  /**
+   * #127: salt okunur okumada stok defteri durumu. `opening`: defter bakiyesi henüz açılmadı; adet ve değer açılış formülüyle
+   * yazmadan hesaplandı. `pending`: eski sürüm kayıtları deftere aktarılmadı; adet ve değer doğrulanmayı bekliyor (gösterilmez).
+   */
+  ledger?:"opening"|"pending";
 };
 /** Kartın satış birimi (ör. PAK) ve birim içeriği (paketsiz birimde 0). Stok miktarı her zaman bu birimdedir. */
 export type StockPack = {unit:string; content:number};

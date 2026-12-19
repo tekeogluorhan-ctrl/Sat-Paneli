@@ -23,7 +23,8 @@ import {
 import { readSchema, suggestionFromRead, type ReadSuggestion } from "./purchase-read";
 import { parseMoney } from "./stock-ledger";
 import { newBalance, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
-import { commitStock, guardedBatch, readBalances, statement, StockReplay, testPause, type Statement } from "./stock-store";
+import { commitStock, guardedBatch, ledgerPreview, readBalances, statement, StockReplay, testPause, type Statement } from "./stock-store";
+import { ledgerMaintenanceAllowed, ledgerPending } from "./ledger-scope";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const changedMessage = "Bu fatura başka bir oturumda değişti. Güncel taslağı açıp yeniden kaydedin.";
@@ -453,11 +454,19 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
   const purchase = await readPurchase(owner, id);
   if (!purchase) throw new PanelError("Fatura bulunamadı.", 404);
   const balances = await readBalances(owner);
+  // #127 inceleme 7860387049: salt okunur kontrolde defteri açılmamış kart açılış formülünün güncel değeriyle önizlenir (yazmaz);
+  // eski kayıtları aktarılmamış kartın etkisi hesaplanmaz ve sorun olarak açıkça yazılır (sessizce çıkarılmaz).
+  const preview = ledgerMaintenanceAllowed() ? null : await ledgerPreview(owner);
+  if (preview) for (const [pid, o] of preview.opening) balances.set(pid, {...newBalance(pid, Date.now(), ""), units: o.units, value: o.value, costState: o.costState});
   // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden okunur (yayın bulgusu, DEMO-115-001).
   const own = purchase.status === "posted" ? await postedMovements(owner, purchase.lines) : [];
   const items = purchase.status === "posted" ? postedPreview(purchase.lines, own, await previousMovements(owner, own))
     : purchasePreview(purchase.lines, balances);
   const problems = purchase.status === "posted" ? [] : purchaseProblems(purchase, {hasFile: !!purchase.file});
+  if (preview && purchase.status === "draft") for (const item of [...items]) if (preview.pending.has(item.productId)) {
+    items.splice(items.indexOf(item), 1);
+    problems.push({line: null, text: item.name + ": " + ledgerPending});
+  }
   // Yeni kart SKU/barkod çakışması: mevcut ürün gösterilir.
   if (purchase.status === "draft") for (const l of purchase.lines) if (l.match && "new" in l.match) {
     const n = l.match.new;

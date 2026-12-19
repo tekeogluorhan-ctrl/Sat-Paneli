@@ -133,7 +133,8 @@ export function inventoryUnitTotals(rows: InventoryRow[], physical: Product[], q
   for (const row of rows) {
     for (const product of row.entries) {
       const quantity = quantityOf(product);
-      if (quantity === null) continue;
+      // #127: doğrulanmayı bekleyen fiziki kartın (eski defter) adedi toplama girmez.
+      if (quantity === null || (product as {ledger?: string}).ledger === "pending") continue;
       const unit = entryUnit(product, physical);
       const key = storeKey(product.channel, product.account), units = totals.get(key) ?? new Map<string, number>();
       units.set(unit, (units.get(unit) ?? 0) + quantity);

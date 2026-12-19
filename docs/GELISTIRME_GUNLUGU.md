@@ -1343,3 +1343,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Yerel D1'de eski kart + eski satış, iade ve mağaza düşümüyle doğrulandı: okur sonrası satırlar aynı; yetkili bakım 7 adet / 4.200 TL açılış yazıyor; tekrar okuma ikinci açılış yazmıyor.
 - Eski kod deneyi: düzeltmeler geri alınınca kârlılık regresyonu, yalnız bakım düzeltmesi geri alınınca defter regresyonu düşüyor.
 - Saat notu (2026-12-18, 21:00–22:10 UTC): `tests/panel-api.mjs` (önce "bugün" geçmişi, sonra satır 1091 sayım maliyet durumu) ve demo ekran testinin iki komisyon denetimi saate bağlı olarak düştü. Aynı anda `main` (`2acd0c2`) ve önceki head (`ece2798`) de aynı noktalarda düştüğü için #127 kaynaklı değil. Ayrı bir issue'da ele alınmalı.
+
+## 2026-12-19 · #127 üçüncü inceleme turu (PR #128, yorum 7860387049)
+
+- Salt okunur okumada stok defteri durumu yazmadan çözülüyor (`ledgerPreview`).
+  - **Defteri açılmamış kart:** Açılış SQL'iyle aynı formülle güncel adet, değer ve maliyet durumu gösteriliyor (`ledger: "opening"`). Satın alma önizlemesi bu değerle hesaplanıyor (7 → 9); kart artık sessizce çıkarılmıyor.
+  - **Defteri açılmış ama eski sürüm kaydı aktarılmamış kart:** `reconcileOnce` ile aynı koşullar (alım/sayım farkı, satış, iptal, pazaryeri). Adet ve değer gösterilmiyor; ekranda "Doğrulanmayı bekliyor" ve nedeni yazıyor (`ledger: "pending"`). Satın alma kontrolü bu kartın etkisini hesaplamıyor, nedenini sorun olarak yazıyor. Kronolojik düzeltme önizlemesi iki durumda da 409 ve açıklama döndürüyor.
+- Stok defteri bakımı, stok defterine zaten yazabilen yetkilerin (Ürünler, Doğrudan satış, Satın alma, Siparişler yazma) ve sahibin okumasında eskisi gibi çalışıyor.
+- İki ayrı yerel D1 regresyonu:
+  - **R1 (aktarılmamış eski satış):** salt okunur liste, ilk sayfa ve önizleme yazmıyor; yetkili bakım 7 − 2 = 5 ve tek satış hareketi yazıyor; üye sonra 5 görüyor.
+  - **R2 (açılmamış defter):** envanter 7 adet / 4.200 TL, önizleme 7 → 9 yazmadan hesaplanıyor; sahibin bakımı aynı önizlemeyi ve 7 / 4.200 TL açılışı veriyor.
+- Eski kod deneyi: R1 eski kodda düşüyor (7 işaretsiz gösteriliyor). Yalnız satın alma düzeltmesi geri alınınca R2 düşüyor (boş önizleme).
