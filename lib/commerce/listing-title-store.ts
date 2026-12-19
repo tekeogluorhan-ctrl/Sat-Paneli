@@ -37,6 +37,8 @@ import { testPause } from "./stock-store";
  *   önizleme, tarama tamamlanamadıysa hata; ikisinde de gönderim yok.
  * - Kayıtlı Shopify ürün kimliği olan işlem tek boş okumayla oluşmamış sayılmaz: kapatma için en az `missingWait` arayla ikinci
  *   boş okuma gerekir.
+ * - İnceleme 7865312292: her Shopify mutasyonundan (create, SKU, başlık) hemen önce sahiplik/kilit koşullu yenilenir; devredilmiş
+ *   istek yazamaz. Son kontrol panel kartını D1'den yeniden okur. Kapatmadaki geçici Shopify hatası kaydı açık durumuna döndürür.
  * - Aynı istek kimliği tamamlanmışsa önceki sonuç döner (`repeated`).
  * - Shopify arama dizini gecikse de yerelde tamamlanmış taslak eşleşmeye eklenir (ikinci ilan açılmaz).
  */
@@ -89,9 +91,20 @@ const lostClaim = () => new ListingError("Bu taslak işlemi başka bir istekte i
 async function moveOp(owner: string, requestId: string, claim: string, state: OpState,
   fields: {message?: string | null; shopifyProductId?: string | null; shopifyVariantId?: string | null; missingSince?: number | null} = {}) {
   const r = await getD1().prepare(`UPDATE listing_title_ops SET state=?, message=COALESCE(?, message), shopify_product_id=COALESCE(?, shopify_product_id),
-    shopify_variant_id=COALESCE(?, shopify_variant_id), missing_since=?, updated_at=? WHERE owner=? AND request_id=? AND claim=? AND state='sending'`)
+    shopify_variant_id=COALESCE(?, shopify_variant_id), missing_since=CASE WHEN ?=1 THEN ? ELSE missing_since END, updated_at=?
+    WHERE owner=? AND request_id=? AND claim=? AND state='sending'`)
     .bind(state, fields.message ?? null, fields.shopifyProductId ?? null, fields.shopifyVariantId ?? null,
-      fields.missingSince === undefined ? null : fields.missingSince, Date.now(), owner, requestId, claim).run();
+      fields.missingSince === undefined ? 0 : 1, fields.missingSince ?? null, Date.now(), owner, requestId, claim).run();
+  if ((r.meta?.changes ?? 0) === 0) throw lostClaim();
+}
+/**
+ * #120 inceleme 7865312292: Shopify mutasyonundan hemen önce sahiplik koşullu yenilenir (`updated_at` tazelenir). Sahiplik
+ * devredildiyse mutasyon başlamaz; yenilenen kayıt `staleSending` dolana kadar devralınamaz, bu süre Shopify isteğinin zaman
+ * aşımından (18 sn) çok uzundur. Böylece devredilmiş eski istek Shopify'a yazamaz.
+ */
+async function renewClaim(owner: string, requestId: string, claim: string) {
+  const r = await getD1().prepare(`UPDATE listing_title_ops SET updated_at=? WHERE owner=? AND request_id=? AND claim=? AND state='sending'`)
+    .bind(Date.now(), owner, requestId, claim).run();
   if ((r.meta?.changes ?? 0) === 0) throw lostClaim();
 }
 /** Sahiplik bırakılırken dönülecek açık durum: Shopify ürünü biliniyorsa `partial`, değilse `uncertain`. */
@@ -128,7 +141,7 @@ const pendingReply = (p: PendingCreate): ListingReply => ({pending: true, pendin
  * bulunursa ürün/varyant kimliği, DRAFT durumu, varyant SKU'su ve kartın güncel SKU'su yeniden doğrulanır; yalnız hepsi
  * tutarsa (ve SKU boşsa) SKU yazılır. Bulunmazsa veya doğrulama tutmazsa işlem açık kalır (yeni taslak açılmaz). Yeni ürün göndermez.
  */
-async function completeCreate(owner: string, op: Op, claim: string, api: ShopifyListing, cardSku: string, known?: ListingProduct):
+async function completeCreate(owner: string, op: Op, claim: string, api: ShopifyListing, known?: ListingProduct):
   Promise<{state: "done"; result: ListingResult} | {state: "pending"; pending: PendingCreate} | {state: "blocked"; message: string}> {
   const product = known ?? (op.shopifyProductId ? await api.byId(op.shopifyProductId) : await api.byHandle(op.handle!));
   if (!product) {
@@ -141,7 +154,6 @@ async function completeCreate(owner: string, op: Op, claim: string, api: Shopify
     : product.variantsCount !== 1 || !variant ? listingMessages.multiVariant(product.variantsCount)
     : op.shopifyVariantId && variant.id !== op.shopifyVariantId ? "Shopify varyantı kayıtlı taslakla aynı değil; SKU yazılmadı."
     : variant.sku.trim() && variant.sku.trim() !== op.sku ? `Shopify varyantına başka bir SKU (${variant.sku.trim()}) atanmış; SKU yazılmadı.`
-    : op.sku !== cardSku.trim() ? `Panel kartının SKU'su değişti (${op.sku} → ${cardSku.trim()}); SKU yazılmadı.`
     : null;
   if (problem) {
     // Engellenen işlem açık kalır (`partial`): aynı kart için yeni taslak açılmaz; Shopify'da düzeltilip yeniden doğrulanır.
@@ -150,15 +162,25 @@ async function completeCreate(owner: string, op: Op, claim: string, api: Shopify
       shopifyVariantId: op.shopifyVariantId ?? variant?.id ?? null});
     return {state: "blocked", message: problem};
   }
+  // Panel kartının güncel SKU'su SKU mutasyonuna en yakın anda yeniden okunur (inceleme 7865312292).
+  const cardSku = (await listingCard(owner, op.productId)).sku.trim();
+  if (op.sku !== cardSku) {
+    const message = `Panel kartının SKU'su değişti (${op.sku} → ${cardSku}); SKU yazılmadı.`;
+    await moveOp(owner, op.requestId, claim, "partial", {message, shopifyProductId: op.shopifyProductId ?? product.id, shopifyVariantId: op.shopifyVariantId ?? variant.id});
+    return {state: "blocked", message};
+  }
   await moveOp(owner, op.requestId, claim, "sending", {shopifyProductId: product.id, shopifyVariantId: variant.id});
-  if (!variant.sku.trim()) await api.setSku(product.id, variant.id, op.sku);
+  if (!variant.sku.trim()) {
+    await renewClaim(owner, op.requestId, claim);
+    await api.setSku(product.id, variant.id, op.sku);
+  }
   await moveOp(owner, op.requestId, claim, "done", {message: null});
   return {state: "done", result: resultOf(op, product)};
 }
 const blockedError = (message: string) => new ListingError(message + " Shopify'da düzeltip (taslak, tek varyant, SKU boş veya aynı) yeniden doğrulayın; yeni taslak açılmaz.", 409);
 
 /** Açık onaylı devam: sahipliği alır, tamamlamayı dener; süren işlem varsa beklenir (yeni gönderim yok). */
-async function resumeCreate(owner: string, op: Op, api: ShopifyListing, cardSku: string, repeated: boolean): Promise<{status: number; body: ListingReply}> {
+async function resumeCreate(owner: string, op: Op, api: ShopifyListing, repeated: boolean): Promise<{status: number; body: ListingReply}> {
   const claim = crypto.randomUUID();
   if (!await claimOp(owner, op.requestId, claim)) {
     const now = await readOp(owner, op.requestId);
@@ -166,7 +188,7 @@ async function resumeCreate(owner: string, op: Op, api: ShopifyListing, cardSku:
     return {status: 409, body: busyReply()};
   }
   let r: Awaited<ReturnType<typeof completeCreate>>;
-  try { r = await completeCreate(owner, {...op, claim}, claim, api, cardSku); }
+  try { r = await completeCreate(owner, {...op, claim}, claim, api); }
   catch (e) {
     // Shopify okuması/SKU yazımı belirsiz kaldı: sahiplik bırakılır, işlem açık kalır.
     await moveOp(owner, op.requestId, claim, openState((await readOp(owner, op.requestId)) ?? op), {message: e instanceof Error ? e.message.slice(0, 300) : null}).catch(() => {});
@@ -214,11 +236,18 @@ export async function settleListing(owner: string, command: Extract<ListingComma
     return {status: 200, body: {repeated: true, result: resultOf(op, p ?? {id: op.shopifyProductId ?? "", title: op.newTitle, status: ""})}};
   }
   if (op.state === "failed") throw new ListingError((op.message ? op.message + " " : "") + listingMessages.failed, 409);
-  if (command.action === "resume") return resumeCreate(owner, op, shop, card.sku, false);
+  if (command.action === "resume") return resumeCreate(owner, op, shop, false);
   // Kapatma: önce sahiplik (gönderimi veya tamamlaması süren işlem kapatılamaz), sonra Shopify okuması.
   const claim = crypto.randomUUID();
   if (!await claimOp(owner, op.requestId, claim)) return {status: 409, body: busyReply()};
-  const product = op.shopifyProductId ? await shop.byId(op.shopifyProductId) ?? await shop.byHandle(op.handle!) : await shop.byHandle(op.handle!);
+  let product: ListingProduct | null;
+  try { product = op.shopifyProductId ? await shop.byId(op.shopifyProductId) ?? await shop.byHandle(op.handle!) : await shop.byHandle(op.handle!); }
+  catch (e) {
+    // Geçici Shopify hatası (inceleme 7865312292): kayıt önceki açık durumuna döner, sahiplik bırakılır, önceki doğrulama bilgisi
+    // (`missing_since`) korunur; sağlayıcı toparlanınca hemen yeniden doğrulanabilir.
+    await moveOp(owner, op.requestId, claim, openState(op));
+    throw e;
+  }
   if (product) {
     await moveOp(owner, op.requestId, claim, openState(op), {missingSince: null});
     return {status: 409, body: {...pendingReply({requestId: op.requestId, handle: op.handle ?? "", found: true, productId: product.id, createdAt: op.createdAt}),
@@ -247,7 +276,7 @@ export async function applyListing(owner: string, command: Extract<ListingComman
     if (prior.state === "failed") throw new ListingError((prior.message ? prior.message + " " : "") + listingMessages.failed, 409);
     if (prior.kind === "update") throw new ListingError("Önceki başlık güncellemesinin sonucu doğrulanamadı. Yeniden önizleyin.", 409);
     // Aynı işlem numarasıyla tekrar = açık onaylı devam: yalnız doğrular ve SKU'yu tamamlar, yeni ürün göndermez.
-    return resumeCreate(owner, prior, shop, card.sku, true);
+    return resumeCreate(owner, prior, shop, true);
   }
   // Yeni işlem numarası bekleyen taslağı aşamaz: yalnız okunur, durum bildirilir.
   const open = await openCreate(owner, command.account, card.id);
@@ -258,9 +287,15 @@ export async function applyListing(owner: string, command: Extract<ListingComman
   if (preview.kind === "update" && preview.unchanged) throw new ListingError(listingMessages.unchanged, 409);
   // Test kancası (yalnız PANEL_TEST_HOOKS): önizleme doğrulandıktan sonra, yazmadan önce bekletilir (yarış testi).
   await testPause("listing_apply");
-  if (preview.kind === "update") return applyUpdate(owner, command.requestId, preview, shop, () => liveMatches(owner, command.account, card, shop).then(m => listingPreview(command.account, card, m)));
-  const created = await applyCreate(owner, command.requestId, preview, shop, checkedAt, card.sku,
-    () => liveMatches(owner, command.account, card, shop).then(m => listingPreview(command.account, card, m)));
+  // Son kontrol (inceleme 7865312292): yazım sırası alındıktan sonra panel kartı (SKU, sınıflandırma, standart ad) D1'den
+  // yeniden okunur ve önizleme canlı Shopify verisiyle yeniden üretilir; kart değiştiyse kimlik tutmaz, Shopify'a yazılmaz.
+  const recheck = async () => {
+    const now = await listingCard(owner, command.product);
+    if (!now.card) throw new ListingError(now.problem! + " Önizlemeden sonra kart değişti; Shopify'a yazılmadı.", 409);
+    return listingPreview(command.account, now.card, await liveMatches(owner, command.account, now.card, shop));
+  };
+  if (preview.kind === "update") return applyUpdate(owner, command.requestId, preview, shop, recheck);
+  const created = await applyCreate(owner, command.requestId, preview, shop, checkedAt, recheck);
   if (created !== "raced") return created;
   // Önizleme doğrulandıktan sonra aynı kart için başka bir oluşturma başladı veya bitti: ikinci ürün açılmaz, güncel önizleme döner.
   const open2 = await openCreate(owner, command.account, card.id);
@@ -310,6 +345,12 @@ async function applyUpdate(owner: string, requestId: string, p: Extract<ListingP
     await setOp(owner, requestId, "failed", {message: listingMessages.stale});
     return {status: 409, body: {stale: true, preview: fresh, error: listingMessages.stale} as ListingReply};
   }
+  // Test kancası: son kontrolden sonra, Shopify mutasyonundan önce (kilit devri testi).
+  await testPause("listing_title_send");
+  // Kilit süresi dolup başka istek devraldıysa (kayıt artık `sending` değil) eski istek Shopify'a yazmaz.
+  const lease = await getD1().prepare(`UPDATE listing_title_ops SET updated_at=? WHERE owner=? AND request_id=? AND kind='update' AND state='sending'`)
+    .bind(Date.now(), owner, requestId).run();
+  if ((lease.meta?.changes ?? 0) === 0) throw new ListingError("Bu başlık güncellemesinin kilidi zaman aşımıyla başka bir isteğe geçti; Shopify'a yazılmadı. Yeniden önizleyin.", 409);
   let product: ListingProduct;
   try { product = await shop.setTitle(p.productId, p.newTitle); }
   catch (e) {
@@ -331,7 +372,7 @@ async function applyUpdate(owner: string, requestId: string, p: Extract<ListingP
  * gönderim yok ve kayıt kapanır (`failed`, Shopify'a hiçbir şey gitmedi).
  */
 async function applyCreate(owner: string, requestId: string, p: Extract<ListingPreview, {kind: "create"}>, shop: ShopifyListing, checkedAt: number,
-  cardSku: string, recheck: () => Promise<ListingPreview>) {
+  recheck: () => Promise<ListingPreview>) {
   const handle = draftHandle(requestId), claim = crypto.randomUUID();
   try { if (!await insertOp(owner, requestId, p, handle, checkedAt, claim)) return "raced" as const; }
   catch (e) {
@@ -351,6 +392,8 @@ async function applyCreate(owner: string, requestId: string, p: Extract<ListingP
   }
   // Test kancası: son taramadan sonra, Shopify gönderiminden önce (gönderim süren işlemin kapatılamadığını sınar).
   await testPause("listing_send");
+  // Sahiplik mutasyondan hemen önce koşullu yenilenir; devredildiyse create gönderilmez.
+  await renewClaim(owner, requestId, claim);
   let product: ListingProduct;
   try { product = await shop.createDraft(p.newTitle, handle); }
   catch (e) {
@@ -362,7 +405,7 @@ async function applyCreate(owner: string, requestId: string, p: Extract<ListingP
   // Ürün açıldı: kimlik hemen kaydedilir (sahiplik korunur), sonra aynı doğrulamayla SKU tamamlanır.
   await moveOp(owner, requestId, claim, "sending", {shopifyProductId: product.id, shopifyVariantId: product.variants[0]?.id ?? null});
   let r: Awaited<ReturnType<typeof completeCreate>>;
-  try { r = await completeCreate(owner, {...op, shopifyProductId: product.id, shopifyVariantId: product.variants[0]?.id ?? null}, claim, shop, cardSku, product); }
+  try { r = await completeCreate(owner, {...op, shopifyProductId: product.id, shopifyVariantId: product.variants[0]?.id ?? null}, claim, shop, product); }
   catch (e) {
     // Taslak açıldı ama SKU yazılamadı: kayıt `partial` kalır; açık devam yalnız SKU'yu tamamlar (ikinci ürün açmaz).
     await moveOp(owner, requestId, claim, "partial", {message: e instanceof Error ? e.message.slice(0, 300) : null}).catch(() => {});

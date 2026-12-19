@@ -38,6 +38,8 @@ async function shopify(request){
     const nodes=all.slice(start,start+shop.pageSize), more=start+shop.pageSize<all.length;
     return Response.json({data:{productVariants:{nodes,pageInfo:{hasNextPage:more,endCursor:more?String(start+shop.pageSize):null}}}});
   }
+  // readDown: ürün/adres okuması geçici olarak 502 (kapatma sırasında sağlayıcı hatası).
+  if(shop.mode.readDown&&(query.startsWith("query PanelListingProduct")||query.startsWith("query PanelListingHandle")))return new Response("bad gateway",{status:502});
   if(query.startsWith("query PanelListingProduct")){const p=visible(shop.products.get(variables.id));return Response.json({data:{product:p?node(p):null}});}
   if(query.startsWith("query PanelListingHandle")){const p=visible([...shop.products.values()].find(x=>x.handle===variables.handle));return Response.json({data:{productByIdentifier:p?node(p):null}});}
   if(query.startsWith("mutation PanelListingTitle")){
@@ -126,8 +128,10 @@ try{
   await ok({action:"add-sku",productId:single18,combo:{modelId:maketModel,values:{[width.id]:"18"},unit:"ADT",content:null},sku:null,barcode:""});
   await ok({action:"add-sku",productId:bolt,combo:{modelId:civataModel,values:{[thread.id]:m10,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""});
   // İnceleme 7864670778 regresyonları için ayrı kartlar (30/35/40/45 mm, ADT).
-  const k30=uuid(), k35=uuid(), k40=uuid(), k45=uuid(), k50=uuid(), k55=uuid(), k60=uuid(), k65=uuid(), k70=uuid();
-  for(const [id,w] of [[k30,"30"],[k35,"35"],[k40,"40"],[k45,"45"],[k50,"50"],[k55,"55"],[k60,"60"],[k65,"65"],[k70,"70"]])
+  const k30=uuid(), k35=uuid(), k40=uuid(), k45=uuid(), k50=uuid(), k55=uuid(), k60=uuid(), k65=uuid(), k70=uuid(),
+    k75=uuid(), k80=uuid(), k85=uuid(), k90=uuid(), k95=uuid();
+  for(const [id,w] of [[k30,"30"],[k35,"35"],[k40,"40"],[k45,"45"],[k50,"50"],[k55,"55"],[k60,"60"],[k65,"65"],[k70,"70"],
+    [k75,"75"],[k80,"80"],[k85,"85"],[k90,"90"],[k95,"95"]])
     await ok({action:"add-sku",productId:id,combo:{modelId:maketModel,values:{[width.id]:w},unit:"ADT",content:null},sku:null,barcode:""});
   assert.equal((await call(owner,"direct-sales",{action:"add-product",id:loose,sku:"ELLE-1",name:"Sınıflandırılmamış",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
   const stockBefore={moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
@@ -454,6 +458,88 @@ try{
   assert.equal((await pv(k65)).result.preview?.kind,"create","C3: kayıt kapandı; yeni önizleme açılabilir");
   }
 
+  // ══ İnceleme 7865312292 regresyonları (üç bulgu ayrı) ═══════════════════════════════════════════════════════
+  if(want("D1")){
+  const P1=test.products.get("gid://shopify/Product/1");
+  // D1) Sahipliği devredilen eski istek Shopify'a yazamaz. Taslak: eski istek `listing_send`te beklerken kayıt devir eşiğinin
+  // gerisine alınır, başka istek kapatır ve yeni onayla taslak açar; eski istek serbest kalınca create göndermez.
+  const t75=(await pv(k75)).result.preview.token, req75=uuid(), creates75=sendCount("create");
+  const old75=await paused("listing_send",()=>apply(k75,t75,req75),async()=>{
+    await db.prepare("UPDATE listing_title_ops SET updated_at=updated_at-600000 WHERE owner=? AND request_id=?").bind(owner,req75).run();
+    r=await call(owner,"listing-titles",{action:"release",product:k75,account:"test-shop.myshopify.com",requestId:req75});
+    assert.deepEqual([r.status,r.result.released],[200,true],"D1: devir eşiğini geçmiş kayıt başka istekte kapatıldı");
+    r=await apply(k75,(await pv(k75)).result.preview.token);
+    assert.equal(r.status,200,"D1: yeni onay taslağı açtı "+JSON.stringify(r.result));
+  });
+  assert.deepEqual([old75.status,sendCount("create")-creates75,withSku("0105-0001-75").length],[409,1,1],"D1: eski istek Shopify'a create göndermedi "+JSON.stringify(old75.result));
+  // Başlık: eski istek son kontrolden sonra beklerken kilidi zaman aşımıyla başka isteğe geçer; eski istek başlık yazmaz.
+  P1.variants=[{id:"gid://shopify/ProductVariant/11",sku:"0105-0001-18-PAK5"}]; P1.title="Eski başlık D1";
+  const tD1=(await pv(five)).result.preview.token, reqOld=uuid(), titlesD1=sendCount("title");
+  const oldTitle=await paused("listing_title_send",()=>apply(five,tD1,reqOld),async()=>{
+    await db.prepare("UPDATE listing_title_ops SET updated_at=updated_at-600000 WHERE owner=? AND request_id=?").bind(owner,reqOld).run();
+    P1.title="Eski başlık D1"; // hedef aynı; yeni istek kendi kilidiyle yazar
+    const fresh=await apply(five,tD1);
+    assert.equal(fresh.status,200,"D1: süresi dolan kilit başka isteğe geçti "+JSON.stringify(fresh.result));
+  });
+  assert.deepEqual([oldTitle.status,sendCount("title")-titlesD1],[409,1],"D1: kilidi devredilen eski istek başlık yazmadı "+JSON.stringify(oldTitle.result));
+  }
+
+  if(want("D2")){
+  const P1=test.products.get("gid://shopify/Product/1");
+  // D2) Son kontrol panel kartını yeniden okur: sıra alındıktan sonra kartın SKU'su veya standart adı değişirse Shopify'a yazılmaz.
+  const creates=()=>sendCount("create");
+  const t80=(await pv(k80)).result.preview.token, c80=creates();
+  const r80=await paused("listing_locked",()=>apply(k80,t80),async()=>{
+    await db.prepare("UPDATE direct_products SET sku='0105-0001-80-YENI' WHERE owner=? AND id=?").bind(owner,k80).run();
+  });
+  assert.deepEqual([r80.status,r80.result.stale,r80.result.preview?.sku,creates()-c80,withSku("0105-0001-80").length],[409,true,"0105-0001-80-YENI",0,0],
+    "D2: kartın SKU'su değişti → eski SKU ile taslak açılmadı "+JSON.stringify(r80.result).slice(0,200));
+  await db.prepare("UPDATE direct_products SET sku='0105-0001-80' WHERE owner=? AND id=?").bind(owner,k80).run();
+  const t85=(await pv(k85)).result.preview.token, c85=creates();
+  const rename=name=>db.prepare("UPDATE product_models SET name=? WHERE owner=? AND id=?").bind(name,owner,maketModel).run();
+  const r85=await paused("listing_locked",()=>apply(k85,t85),async()=>{await rename("Çelik Maket Bıçağı");});
+  assert.deepEqual([r85.status,r85.result.stale,r85.result.preview?.newTitle,creates()-c85],[409,true,"Çelik Maket Bıçağı 85 mm",0],
+    "D2: standart ad değişti → taslak açılmadı "+JSON.stringify(r85.result).slice(0,200));
+  await rename("Metal Gövdeli Maket Bıçağı");
+  // Güncelleme yolunda da: kilitten sonra standart ad değişirse başlık yazılmaz.
+  P1.variants=[{id:"gid://shopify/ProductVariant/11",sku:"0105-0001-18-PAK5"}]; P1.title="Eski başlık D2";
+  const tU=(await pv(five)).result.preview.token, titlesD2=sendCount("title");
+  const rU=await paused("listing_locked",()=>apply(five,tU),async()=>{await rename("Çelik Maket Bıçağı");});
+  await rename("Metal Gövdeli Maket Bıçağı");
+  assert.deepEqual([rU.status,rU.result.stale,rU.result.preview?.newTitle,sendCount("title")-titlesD2,P1.title],[409,true,"Çelik Maket Bıçağı 18 mm (5'li Paket)",0,"Eski başlık D2"],
+    "D2: güncellemede standart ad değişti → başlık yazılmadı "+JSON.stringify(rU.result).slice(0,200));
+  }
+
+  if(want("D3")){
+  // D3) Kapatma sırasında Shopify okuması 502: kayıt önceki açık durumuna döner, önceki doğrulama bilgisi korunur; sağlayıcı
+  // toparlanınca hemen yeniden doğrulanır (409 "başka istekte sürüyor" yok).
+  const t90=(await pv(k90)).result.preview.token, req90=uuid();
+  test.mode.create="lost";
+  r=await apply(k90,t90,req90);
+  test.mode.create=undefined;
+  await db.prepare("UPDATE listing_title_ops SET missing_since=12345 WHERE owner=? AND request_id=?").bind(owner,req90).run();
+  const before90=JSON.parse(await opRow(req90));
+  test.mode.readDown=true;
+  r=await call(owner,"listing-titles",{action:"release",product:k90,account:"test-shop.myshopify.com",requestId:req90});
+  test.mode.readDown=false;
+  const after90=JSON.parse(await opRow(req90));
+  assert.deepEqual([r.status>=500,"released" in r.result,after90.state,after90.missing_since],[true,false,before90.state,12345],"D3: hata sonrası kayıt açık durumda, doğrulama bilgisi korundu "+JSON.stringify({status:r.status,after90}));
+  r=await call(owner,"listing-titles",{action:"resume",product:k90,account:"test-shop.myshopify.com",requestId:req90});
+  assert.deepEqual([r.status,r.result.result?.kind,withSku("0105-0001-90").length],[200,"create",1],"D3: sağlayıcı toparlanınca hemen tamamlandı "+JSON.stringify(r.result));
+  // Gerçekten oluşmamış istekte de 502 sonrası kapatma hemen yeniden denenebilir.
+  const t95=(await pv(k95)).result.preview.token, req95=uuid(), before95=test.products.size;
+  test.mode.create="lost";
+  r=await apply(k95,t95,req95);
+  test.mode.create=undefined;
+  test.products.delete([...test.products.keys()][before95]);
+  test.mode.readDown=true;
+  r=await call(owner,"listing-titles",{action:"release",product:k95,account:"test-shop.myshopify.com",requestId:req95});
+  test.mode.readDown=false;
+  assert.ok(r.status>=500,"D3: 502 kapatmayı tamamlamadı");
+  r=await call(owner,"listing-titles",{action:"release",product:k95,account:"test-shop.myshopify.com",requestId:req95});
+  assert.deepEqual([r.status,r.result.released],[200,true],"D3: sağlayıcı toparlanınca kapatma hemen yeniden denendi "+JSON.stringify(r.result));
+  }
+
   // ── Stok, kart ve maliyet değişmedi; işlem kayıtları sahibe bağlı ─────────────────────────────────────────────
   assert.deepEqual({moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
     cards:JSON.stringify((await db.prepare("SELECT id,sku,name,sale_minor,cost_minor FROM direct_products WHERE owner=? ORDER BY id").bind(owner).all()).results)},stockBefore,"stok defteri, kart, fiyat ve maliyet değişmedi");
@@ -464,7 +550,8 @@ try{
   console.log("PASS Shopify ilan başlığı: doğru mağaza/ürün ve birebir SKU, başka hesap, salt okunur üye, onay öncesi yazmama, yalnız başlık, tekrar, "+
     "eski önizleme (başlık ve eşleşme), çok varyant, izin eksikliği, sağlayıcı hatası, taslak + belirsiz yanıt sonrası tek ürün, dizin gecikmesi, kesin ret, eşzamanlı onay; "+
     "B1 salt okunur önizleme, B2 son kontrol ve sıralama, B3 belirsiz taslak süre/boş okuma/yeni kimlik, B4 sayfalı SKU araması; "+
-    "C1 gönderimi süren taslak kapatılamaz, C2 tamamlamada yeniden doğrulama, C3 gönderim öncesi son SKU taraması");
+    "C1 gönderimi süren taslak kapatılamaz, C2 tamamlamada yeniden doğrulama, C3 gönderim öncesi son SKU taraması; "+
+    "D1 devredilen istek yazamaz, D2 son kontrolde kart yeniden okunur, D3 kapatmada geçici Shopify hatası");
 } finally {
   await mf.dispose();
 }
