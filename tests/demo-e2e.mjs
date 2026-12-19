@@ -1959,50 +1959,6 @@ async function run(label, options) {
   log(await overflow() <= 0, tag + "#118 taşma yok " + await overflow());
   log(errors.length === 0, tag + "#118 hata yok " + JSON.stringify(errors.slice(0, 3)));
 
-  // #120 Shopify ilan başlığı (demo): aynı önizleme ve onay akışı örnek Shopify mağazasında; Shopify'a ve başka adrese istek yok.
-  {
-    const beforeListing = requests.length;
-    const openListing = async sku => {
-      await sp.locator(".structure-skus tbody tr").filter({hasText: sku}).first().getByRole("button", {name: /Shopify başlığı/}).click();
-      const dialog = page.getByRole("dialog", {name: "Shopify ilan başlığı"});
-      await dialog.getByRole("button", {name: "Önizle"}).click();
-      return dialog;
-    };
-    // Çok varyantlı örnek ürün (M10 30/40 mm aynı Shopify ürününde): başlık uygulanmaz, neden yazılır.
-    let dialog = await openListing("0401-0001-M10X30-PAK10");
-    await dialog.getByRole("alert").first().waitFor();
-    log(/2 varyant/.test(squash(await dialog.getByRole("alert").first().textContent())) && await dialog.getByRole("button", {name: "Başlığı güncelle"}).count() === 0,
-      tag + "#120 demo çok varyant engeli");
-    await dialog.getByRole("button", {name: "Kapat"}).click();
-    // 18 mm 5'li maket bıçağı: örnek mağazadaki tek varyantlı ürünün başlığı standart adla güncellenir.
-    await sp.getByRole("textbox", {name: "Kategori ara"}).fill("maket");
-    await sp.locator(".structure-tree").getByRole("button", {name: /010501/}).click();
-    await sp.getByRole("heading", {name: /Maket Bıçağı ve Yedek Uç/}).first().waitFor();
-    const mform = sp.getByRole("form", {name: /Metal Gövdeli Maket Bıçağı için SKU kombinasyonu/});
-    await mform.getByLabel(/Bıçak genişliği \/ Boy \(mm\)/).fill("18");
-    await mform.getByLabel("Satış birimi").selectOption("PAK");
-    await mform.getByLabel("Birim içeriği (adet)").fill("5");
-    await mform.getByRole("button", {name: "Önizle"}).click();
-    await sconfirm.waitFor();
-    await sconfirm.getByRole("button", {name: "Uygula"}).click();
-    await sconfirm.waitFor({state: "detached"});
-    dialog = await openListing("0105-0001-18-PAK5");
-    const preview = dialog.getByRole("region", {name: "Önizleme"});
-    await preview.waitFor();
-    const text = squash(await preview.textContent());
-    log(/Örnek Shopify/.test(text) && /gid:\/\/shopify\/Product\/9120001/.test(text) && /Maket bıçağı 18mm 5 li/.test(text)
-      && text.includes("Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)") && /Shopify'a istek gönderilmez/.test(squash(await dialog.textContent())),
-      tag + "#120 demo önizleme: mağaza, ürün kimliği, eski/yeni başlık " + text.slice(0, 200));
-    await dialog.getByRole("button", {name: "Başlığı güncelle"}).click();
-    const done = dialog.locator("dl[aria-label='Shopify sonucu']");
-    await done.waitFor();
-    log(squash(await done.textContent()).includes("Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)"), tag + "#120 demo onay sonrası standart başlık");
-    await page.screenshot({path: path.join(shotDir, label + "-shopify-baslik.png"), fullPage: true});
-    await dialog.getByRole("button", {name: "Kapat"}).first().click();
-    const listingRequests = requests.slice(beforeListing).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
-    log(listingRequests.length === 0, tag + "#120 demo ağ isteği yok " + JSON.stringify(listingRequests.slice(0, 3)));
-    log(await overflow() <= 0 && errors.length === 0, tag + "#120 demo taşma ve hata yok " + await overflow() + " " + JSON.stringify(errors.slice(0, 3)));
-  }
 
   // #119 Ortak ürün seçici (demo, bellek içi): #118'de açılan 0401-0001-M10X30-PAK10 kartına kategori adımlarıyla inilir;
   // tam SKU ile doğrudan seçimde alanlar dolar; Stok ekle miktarı PAK cinsinden, paket içeriği ayrı. Ağ isteği yok.
@@ -2160,6 +2116,49 @@ async function run(label, options) {
   await page.locator(".product-tab", {hasText: "Envanter"}).click();
   await new125.waitFor();
   log(await overflow() <= 0 && errors.length === 0, tag + "#125 demo: taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // #120 Shopify ilan başlığı (demo): aynı önizleme ve onay akışı örnek Shopify mağazasında; Shopify'a ve başka adrese istek yok.
+  {
+    await page.goto(origin + "/#urunler/urun-yapisi");
+    const sp = page.locator(".structure-panel");
+    await sp.getByRole("heading", {name: "Ürün Yapısı Bakımı"}).waitFor();
+    await sp.getByRole("textbox", {name: "Kategori ara"}).fill("altıbaşlı");
+    await sp.locator(".structure-tree").getByRole("button", {name: /040101/}).click();
+    await sp.getByRole("heading", {name: /Altıbaşlı Cıvata/}).first().waitFor();
+    const beforeListing = requests.length;
+    const openListing = async sku => {
+      await sp.locator(".structure-skus tbody tr").filter({hasText: sku}).first().getByRole("button", {name: /Shopify başlığı/}).click();
+      const dialog = page.getByRole("dialog", {name: "Shopify ilan başlığı"});
+      await dialog.getByRole("button", {name: "Önizle"}).click();
+      return dialog;
+    };
+    // Çok varyantlı örnek ürün (M10 30/40 mm aynı Shopify ürününde): başlık uygulanmaz, neden yazılır.
+    let dialog = await openListing("0401-0001-M10X30-PAK10");
+    await dialog.getByRole("alert").first().waitFor();
+    log(/2 varyant/.test(squash(await dialog.getByRole("alert").first().textContent())) && await dialog.getByRole("button", {name: "Başlığı güncelle"}).count() === 0,
+      tag + "#120 demo çok varyant engeli");
+    await dialog.getByRole("button", {name: "Kapat"}).click();
+    // 18 mm 5'li maket bıçağı (#123'te açılan kart): örnek mağazadaki tek varyantlı ürünün başlığı standart adla güncellenir.
+    await sp.getByRole("textbox", {name: "Kategori ara"}).fill("maket");
+    await sp.locator(".structure-tree").getByRole("button", {name: /010501/}).click();
+    await sp.getByRole("heading", {name: /Maket Bıçağı ve Yedek Uç/}).first().waitFor();
+    dialog = await openListing("0105-0001-18-PAK5");
+    const preview = dialog.getByRole("region", {name: "Önizleme"});
+    await preview.waitFor();
+    const text = squash(await preview.textContent());
+    log(/Örnek Shopify/.test(text) && /gid:\/\/shopify\/Product\/9120001/.test(text) && /Maket bıçağı 18mm 5 li/.test(text)
+      && text.includes("Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)") && /Shopify'a istek gönderilmez/.test(squash(await dialog.textContent())),
+      tag + "#120 demo önizleme: mağaza, ürün kimliği, eski/yeni başlık " + text.slice(0, 200));
+    await dialog.getByRole("button", {name: "Başlığı güncelle"}).click();
+    const done = dialog.locator("dl[aria-label='Shopify sonucu']");
+    await done.waitFor();
+    log(squash(await done.textContent()).includes("Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)"), tag + "#120 demo onay sonrası standart başlık");
+    await page.screenshot({path: path.join(shotDir, label + "-shopify-baslik.png"), fullPage: true});
+    await dialog.getByRole("button", {name: "Kapat"}).first().click();
+    const listingRequests = requests.slice(beforeListing).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
+    log(listingRequests.length === 0, tag + "#120 demo ağ isteği yok " + JSON.stringify(listingRequests.slice(0, 3)));
+    log(await overflow() <= 0 && errors.length === 0, tag + "#120 demo taşma ve hata yok " + await overflow() + " " + JSON.stringify(errors.slice(0, 3)));
+  }
 
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
