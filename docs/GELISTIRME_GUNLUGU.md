@@ -1443,3 +1443,13 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   
   B1–B4 ve C1–C3 korunuyor. Migration yok.
 - **Eski kod deneyi:** `LISTING_ONLY=D1..D3` ile her blok `23a7611` kodunda düşüyor.
+
+## 2026-12-19 · #120 dördüncü inceleme turu (PR #129, yorum 7865498041)
+
+- **[P1] Tarama sürerken kart değişimi:** Son Shopify SKU taraması bittikten ve sahiplik/kilit yenilendikten sonra, `productCreate` / `productUpdate`'ten hemen önce panel kartı D1'den yeniden okunuyor. SKU, sınıflandırma veya standart ad önizlemeden farklıysa Shopify'a yazılmıyor; 409 + "yeniden önizleyin". Eski SKU'nun tarama sonucu yeni SKU için kullanılmıyor.
+- **Regresyonlar (`tests/listing-api.mjs`):**
+  - E1: kilitten sonraki son `PanelListingBySku` bekletilirken kart SKU'su değişti → create 0, Shopify'da SKU'suz veya yeni ürün yok; yeni önizleme yeni SKU ile.
+  - E2: aynı bekleme sırasında model adı (standart ad) değişti → başlık mutasyonu 0, başlık aynı.
+  
+  B1–B4, C1–C3 ve D1–D3 korunuyor. Migration yok.
+- **Eski kod deneyi:** `LISTING_ONLY=E1` ve `E2` `5c4da29` kodunda ayrı ayrı düşüyor.
