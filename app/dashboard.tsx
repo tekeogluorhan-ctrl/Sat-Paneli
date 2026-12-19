@@ -236,22 +236,36 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const todayStore=scopeOf(todayStoreRaw,scopes);
   const canOrders=can("siparisler");
   const todayRecords=useFulfillment(client.fulfillment,page==="ozet"&&!demo&&canOrders);
-  const workSource:WorkSource|null=demo?null:!client.fulfillment?null:!canOrders?"denied":todayRecords?.data?"ready":todayRecords?.failed?"error":"loading";
+  // #132 inceleme 4988734617: son okumanın hatası eski veriden önce değerlendirilir. Önceki başarılı okumanın kayıtları hata
+  // sonrası güncelmiş gibi sayılmaz; hata ve yeniden deneme görünür, sonraki başarılı okumada liste toparlanır.
+  const workSource:WorkSource|null=demo?null:!client.fulfillment?null:!canOrders?"denied":todayRecords?.failed?"error":todayRecords?.data?"ready":"loading";
   const work=useMemo(()=>todayWork({orders:rows,data:workSource==="ready"?todayRecords?.data??null:null,store:todayStore,connections:stocked,
     example:demo?[...example.listings,...example.physical]:[],direct:direct.products}),[rows,workSource,todayRecords?.data,todayStore,stocked,demo,example,direct.products]);
-  // Stok eşitleme sonucu (mevcut durum okuması, salt okunur); Genel Bakış açıkken okunur.
   const syncAllowed=allows(access,"urunler")||allows(access,"kanallar");
-  const [syncStatus,setSyncStatus]=useState<{state:"loading"|"error"|"ready"|"denied";status:StockSyncStatus|null}>({state:"loading",status:null});
+  // #132 inceleme 4988734620: stok eşitleme sonucu Genel Bakış açıkken yeniden okunur (salt okunur durum). Arka planda süren
+  // eşitleme (gönderiliyor, mağaza işliyor) varken kısa aralıkla, değilse Bağlantılar ekranındaki gibi 20 sn'de bir; böylece
+  // mağaza yenilemesinden sonra gelen nihai "Eşitlendi" veya "Hata" sonucu ekrandan ayrılmadan görünür.
+  const [syncRead,setSyncRead]=useState<{state:"loading"|"error"|"ready";status:StockSyncStatus|null}>({state:"loading",status:null});
+  const syncStatus=useMemo(()=>syncAllowed?syncRead:{state:"denied" as const,status:null},[syncAllowed,syncRead]);
+  const syncLive=page==="ozet"&&signedIn&&!demo&&connected.length>0&&syncAllowed;
   useEffect(()=>{
-    if(page!=="ozet"||!signedIn||demo||!connected.length)return;
-    if(!syncAllowed){setSyncStatus({state:"denied",status:null});return;}
+    if(!syncLive)return;
     const controller=new AbortController();
-    void client.stockSync.read(controller.signal).then(r=>{
-      if(controller.signal.aborted)return;
-      setSyncStatus(r.ok&&Array.isArray(r.body.stores)?{state:"ready",status:r.body}:{state:"error",status:null});
-    }).catch(()=>{if(!controller.signal.aborted)setSyncStatus({state:"error",status:null});});
-    return ()=>controller.abort();
-  },[page,signedIn,demo,connected,syncAllowed,client]);
+    let timer=0;
+    const busy=(st:StockSyncStatus|null)=>!!st&&(st.running||st.stores.some(x=>x.state==="sending"||x.state==="pending"));
+    async function update(){
+      let next:StockSyncStatus|null=null;
+      try{
+        const r=await client.stockSync.read(controller.signal);
+        if(controller.signal.aborted)return;
+        if(r.ok&&Array.isArray(r.body.stores)){next=r.body;setSyncRead({state:"ready",status:r.body});}
+        else setSyncRead(prev=>({state:"error",status:prev.status}));
+      }catch{if(controller.signal.aborted)return;setSyncRead(prev=>({state:"error",status:prev.status}));}
+      timer=window.setTimeout(()=>void update(),busy(next)?3_000:20_000);
+    }
+    void update();
+    return ()=>{controller.abort();window.clearTimeout(timer);};
+  },[syncLive,connected,client]);
   const health=useMemo(()=>storeHealth(connected,syncStatus.status?.stores??null).filter(h=>todayStore==="all"||h.scope.key===todayStore),[connected,syncStatus,todayStore]);
   const canRefresh=signedIn&&!demo&&allows(access,"kanallar","write");
   const stockDiff=work.stockDiff;

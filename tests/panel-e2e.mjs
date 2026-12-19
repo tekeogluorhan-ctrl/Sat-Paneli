@@ -1730,6 +1730,58 @@ try {
     log(await otodo.locator(".cockpit-item").filter({hasText: "Fatura eksiği"}).count() === 0 && await otodo.getByRole("button", {name: "Yeniden dene"}).count() === 1,
       "[1280] #132 fatura ve kargo kaydı okunamadı: iş sayılmadı, hata ve yeniden deneme gösterildi");
     await octx.close();
+
+    // İnceleme 4988734617: ilk okuma başarılı → sekme değişimi → dönüşte 503. Eski kayıtlar güncelmiş gibi sayılmaz; hata ve
+    // Yeniden dene görünür. Yeniden deneme başarılı olunca iş listesi toparlanır.
+    {
+      const rctx = await browser.newContext({viewport: {width: 1280, height: 900}, extraHTTPHeaders: {"oai-authenticated-user-email": "qa-today@example.test", "oai-authenticated-user-id": T}});
+      await rctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const rp = await rctx.newPage();
+      let failing = false;
+      await rp.route("**/api/fulfillment**", route => failing && route.request().method() === "GET"
+        ? route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "geçici"})}) : route.continue());
+      await rp.goto(url.href + "#ozet");
+      const rtodo = rp.locator(".cockpit-todo");
+      const invoiceItem = rtodo.locator(".cockpit-item").filter({hasText: "Fatura eksiği"});
+      await invoiceItem.waitFor();
+      const first = (await invoiceItem.locator(".cockpit-item-value").innerText()).trim();
+      failing = true;
+      await rp.evaluate(() => { location.hash = "#siparisler"; });
+      await rp.getByRole("heading", {level: 1, name: "Siparişler"}).waitFor();
+      await rp.evaluate(() => { location.hash = "#ozet"; });
+      // Eski davranışta hata hiç görünmez; bekleme düşerse denetim FAIL olarak raporlanır (süreç durmaz).
+      const shown = await rtodo.getByText(/Fatura ve kargo kayıtları okunamadı; bu işler sayılmadı/).waitFor({timeout: 8_000}).then(() => true, () => false);
+      const stale = await invoiceItem.count(), retry = rtodo.getByRole("button", {name: "Yeniden dene"});
+      const retryShown = shown && await retry.count() === 1;
+      failing = false;
+      if (retryShown) await retry.click();
+      await invoiceItem.waitFor();
+      const recovered = (await invoiceItem.locator(".cockpit-item-value").innerText()).trim();
+      log(shown && stale === 0 && retryShown && recovered === first && await rtodo.getByText(/okunamadı/).count() === 0,
+        "[1280] #132 başarılı okumadan sonraki 503 gösterilir (eski iş sayılmaz); yeniden deneme başarılı olunca liste toparlanır " + JSON.stringify({first, stale, retryShown, recovered}));
+      await rctx.close();
+    }
+
+    // İnceleme 4988734620: Genel Bakış'tan ayrılmadan stok eşitleme rozeti gecikmeli nihai sonuca güncellenir
+    // (Gönderiliyor → Hata). Durum okuması salt okunur GET'tir; sonuç gecikmeli değişir.
+    {
+      const sctx = await browser.newContext({viewport: {width: 1280, height: 900}, extraHTTPHeaders: {"oai-authenticated-user-email": "qa-today@example.test", "oai-authenticated-user-id": T}});
+      await sctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const sp = await sctx.newPage();
+      let reads = 0;
+      const status = state => ({running: state === "sending", finishedAt: state === "sending" ? null : Date.now(),
+        stores: [{channel: "trendyol", account: "1001", state, detail: state === "error" ? "Mağaza stok güncellemesini reddetti." : "Fiziki adetler mağazaya gönderiliyor.", updatedAt: Date.now()}]});
+      await sp.route("**/api/stock-sync", route => route.request().method() === "GET"
+        ? route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(status(++reads <= 1 ? "sending" : "error"))}) : route.continue());
+      await sp.goto(url.href + "#ozet");
+      const row = sp.locator(".cockpit-todo").getByRole("list", {name: "Mağaza durumu"}).locator("li", {hasText: "Trendyol · 1001"});
+      await row.getByText("Gönderiliyor").waitFor();
+      const hash0 = await sp.evaluate(() => location.hash);
+      const final = await row.getByText("Hata", {exact: true}).waitFor({timeout: 15_000}).then(() => true, () => false);
+      log(final && reads >= 2 && hash0 === "#ozet" && await sp.evaluate(() => location.hash) === "#ozet" && await row.getByText("Gönderiliyor").count() === 0,
+        "[1280] #132 stok eşitleme rozeti Genel Bakış'tan ayrılmadan gecikmeli nihai sonuca güncellendi (Gönderiliyor → Hata) " + JSON.stringify({reads}));
+      await sctx.close();
+    }
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
