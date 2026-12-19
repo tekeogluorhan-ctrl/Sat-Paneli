@@ -106,6 +106,13 @@ function ListingTitleDialog({client, product, close}: {client: ListingClient; pr
     finally { setBusy(false); }
   }
 
+  // #120 inceleme 7864932475: mağaza değişince önceki mağazanın önizlemesi, bekleyen işlemi, onay kutusu, hatası ve tekrar
+  // durumu sıfırlanır; yeni mağazada yeniden önizlenir (eski işlem numarası yeni mağazaya gönderilmez).
+  function switchStore(next: string) {
+    setAccount(next); setPreview(null); setOutcome(null); setResult(null); setPending(null); setNotCreated(false); setError(""); setRetry(false);
+    setRequestId(uuid());
+  }
+
   const card = info?.card, stores = info?.stores ?? [];
   return <Dialog title="Shopify ilan başlığı" onClose={close} freeze={busy} channel="shopify">
     <div className="listing-title">
@@ -115,7 +122,7 @@ function ListingTitleDialog({client, product, close}: {client: ListingClient; pr
       {card && !card.problem && !stores.length && <p className="notice info"><Info size={16} aria-hidden="true"/>Bağlı Shopify mağazası yok. Bağlantılar ekranından Shopify mağazası ekleyin.</p>}
       {card?.standardName && !!stores.length && <>
         <label className="field">Hedef Shopify mağazası
-          <select value={account} disabled={busy} onChange={e => { setAccount(e.target.value); setPreview(null); setOutcome(null); setResult(null); }}>
+          <select value={account} disabled={busy} onChange={e => switchStore(e.target.value)}>
             {stores.map(s => <option key={s.account} value={s.account}>{s.account}</option>)}
           </select></label>
         <p className="dialog-help">Standart ad: <b>{card.standardName}</b></p>

@@ -736,6 +736,13 @@ export const listingTitleOps = sqliteTable("listing_title_ops", {
   message:text("message"),
   createdAt:integer("created_at").notNull(),
   updatedAt:integer("updated_at").notNull(),
+  /**
+   * #120 inceleme 7864932475: taslak işleminin o an sahibi olan isteğin kimliği. Gönderim, tamamlama ve kapatma önce bu alanı
+   * koşullu geçişle alır; sonraki her durum değişikliği aynı sahiplik koşuluyla yazılır (sahipliği kaybeden istek ilerletemez).
+   */
+  claim:text("claim"),
+  /** Kayıtlı Shopify ürünü ilk kez bulunamadığı an; kapatma için ikinci bir boş okuma ve bekleme gerekir. */
+  missingSince:integer("missing_since"),
 }, t=>[
   primaryKey({columns:[t.owner,t.requestId]}),
   uniqueIndex("listing_title_ops_open").on(t.owner,t.channel,t.account,t.productId)
