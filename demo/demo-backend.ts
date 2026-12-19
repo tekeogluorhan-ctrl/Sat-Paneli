@@ -356,36 +356,19 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     }
     const now = clock(), today = istanbulDate(now), dateAt = dateFloor(input.date);
     if (!Number.isFinite(dateAt) || input.date > today || istanbulDate(dateAt) !== input.date) throw new DemoError(422, "Bugün veya daha önceki bir satış tarihi girin.");
-    const manual = input.source.channel === "manual";
-    let catalog: Pick<Product, "id" | "name" | "sku" | "barcode" | "currency" | "quantity">[];
-    if (manual) {
-      if (input.source.account !== directAccount || input.currency !== "TRY") throw new DemoError(422, "Fiziki envanteri ve para birimini kontrol edin.");
-      catalog = s.physical.map(p => ({...p, currency: "TRY", quantity: 0}));
-    } else {
-      const shop = store(input.source.channel, input.source.account);
-      if (!shop) throw new DemoError(404, "Seçilen mağaza bağlantısı bulunamadı.");
-      catalog = shop.products;
-    }
+    // #136 (üretimdeki `recordDirectSale`): yeni satış yalnız fiziki envanterden; ürün fiziki kart kimliğiyle seçilir.
+    if (input.source.channel !== "manual") throw new DemoError(422, "Yeni satış yalnız fiziki envanterden kaydedilir. Ürünü fiziki envanterden seçin.");
+    if (input.source.account !== directAccount || input.currency !== "TRY") throw new DemoError(422, "Fiziki envanteri ve para birimini kontrol edin.");
     const items: DirectSaleLine[] = input.lines.map(l => {
-      const matches = catalog.filter(p => p.id === l.productId);
-      if (matches.length !== 1 || matches[0].currency !== input.currency) throw new DemoError(422, "Ürün, mağaza veya para birimi doğrulanamadı.");
-      const {name, sku, barcode} = matches[0];
-      const physical = s.physical.find(p => p.sku === sku);
-      if (!physical) throw new DemoError(422, "Önce bu SKU’yu fiziki envantere ekleyin.");
-      return {...l, name, sku, barcode, physicalProductId: physical.id};
+      const physical = s.physical.find(p => p.id === l.productId);
+      if (!physical) throw new DemoError(422, "Ürün fiziki envanterde bulunamadı. Listeyi yenileyip yeniden seçin.");
+      return {...l, name: physical.name, sku: physical.sku, barcode: physical.barcode, physicalProductId: physical.id};
     });
     // Aynı fiziki ürüne düşen adetler birlikte denetlenir (üretimdeki tek yazımlı stok denetimiyle aynı kural).
     const need = new Map<string, number>();
     for (const l of items) need.set(l.physicalProductId!, (need.get(l.physicalProductId!) ?? 0) + l.units);
-    for (const [id, units] of need) {
-      const p = s.physical.find(x => x.id === id)!;
-      const stock = manual ? balance(p) : (() => {
-        const product = catalog.find(x => items.some(l => l.productId === x.id && l.physicalProductId === id)) as Product;
-        const a = available(product);
-        return a.physical?.id === id ? a.quantity : null;
-      })();
-      if (stock === null || stock < units) throw new DemoError(409, "Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.");
-    }
+    for (const [id, units] of need)
+      if (balance(s.physical.find(x => x.id === id)!) < units) throw new DemoError(409, "Fiziki stok yetersiz. Güncel stoğu kontrol edin.");
     // #112: maliyet stoktan ayrılır (formdaki birim maliyet yok sayılır); aynı ürüne bağlı satırlar tek çıkıştır.
     const at = input.date === today ? now : dateAt;
     const plan = new StockPlan(balancesOf([...need.keys()]), now, newId, hash);
@@ -578,13 +561,14 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         if (!input.success) return reply({error: "Ürün kodu, satış tutarı, tarih veya adet geçersiz."}, 400);
         try {
           const c = input.data;
-          let saleId: string | undefined, revision: string | undefined, imported: ImportResult[] | undefined;
+          let saleId: string | undefined, revision: string | undefined, imported: ImportResult[] | undefined, syncFrom: number | undefined;
           const own = (id: string, revision: string, message: string) => {
             const p = s.physical.find(x => x.id === id && x.revision === revision);
             if (!p) throw new DemoError(409, message);
             return p;
           };
-          if (c.action === "sell") saleId = sell(c);
+          // #136: satıştan sonra bağlı örnek ilanlar fiziki bakiyeye eşitlenir (üretimde SKU eşitlemesi arka planda tetiklenir).
+          if (c.action === "sell") { syncFrom = clock(); saleId = sell(c); syncStores(); }
           else if (c.action === "cancel-sale") {
             // Üretimdeki `cancelDirectSale` kuralı: satış başına tek iptal; stoğa dönüşte bütün kalemlerin fiziki bağı doğrulanır.
             const sale = s.sales.find(x => x.id === c.id);
@@ -725,7 +709,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
                 received: c.quantity, countedAt: clock(), revision: newId()});
             }
           }
-          return reply({panel: panel(), saleId, revision, imported});
+          return reply({panel: panel(), saleId, revision, imported, syncFrom});
         } catch (e) { return failure(e, {status: 503, error: "Kayıt doğrulanamadı. Aynı formu tekrar gönderin."}); }
       },
     },

@@ -3,7 +3,7 @@
 // kaydı üzerinden; üretim D1/R2 senaryoları tests/panel-api.mjs içinde).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createDemoBackend, demoAccounts } from "../demo/demo-backend";
+import { createDemoBackend } from "../demo/demo-backend";
 import { applySharedStock, checkCancelReason, directAccount, directSaleOrder, type DirectPanel, type DirectSaleRecord } from "../lib/commerce/direct-sale";
 import { istanbulDate, reportRows, totals } from "../lib/commerce/management";
 import { counted } from "../lib/commerce/model";
@@ -155,15 +155,16 @@ test("#106 eski sayım formu: iptalden sonra bakiye değiştiği için 409; iki 
   assert.deepEqual([q(back.body.panel!, product), q(back.body.panel!, other)], [10, 5]);
 });
 
-test("#106 mağaza stok kaynaklı doğrudan satış: stoğa dönüşte fiziki bağ kullanılır ve bağlı ilan eşitlenir", async () => {
+test("#106/#136 fiziki envanterden doğrudan satış: stoğa dönüşte fiziki bağ kullanılır ve bağlı ilan eşitlenir", async () => {
   const backend = open();
   const channels = (await backend.client.channels.list()).body.channels!;
   const shop = channels.find(c => c.channel === "trendyol")!;
   const listing = shop.products.find(p => p.sku === "EV-405" && p.currency === "TRY")!;
+  const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.sku === "EV-405")!;
   const ev405 = () => backend.client.direct.read().then(r => r.body.panel!.products.find(p => p.sku === "EV-405")!.quantity);
   const before = await ev405();
-  const sold = await backend.client.direct.save({action: "sell", id: uuid(30), source: {channel: "trendyol", account: demoAccounts.trendyol},
-    currency: "TRY", date: today, lines: [{productId: listing.id, units: 1, price: 46500, vatBp: 2000, unitCost: 22000}]});
+  const sold = await backend.client.direct.save({action: "sell", id: uuid(30), source: {channel: "manual", account: directAccount},
+    currency: "TRY", date: today, lines: [{productId: card.id, units: 1, price: 46500, vatBp: 2000, unitCost: 22000}]});
   assert.equal(sold.ok, true, JSON.stringify(sold.body));
   assert.equal(await ev405(), before - 1);
   const back = await cancel(backend, uuid(30), true);
@@ -297,12 +298,11 @@ test("#106 inceleme 4898178001: mağaza işlemi pending ve çalışma durmuşken
   assert.ok(busy.kind === "stores" && !busy.check && !busy.retry, "çalışma sürerken düğme yok");
 });
 
-test("#106 inceleme: demoda mağaza kaynaklı satış iptali sonrası eşitleme durumu bu iptalden sonra güncellenir; yeniden deneme adedi artırmaz", async () => {
+test("#106 inceleme: demoda satış iptali sonrası eşitleme durumu bu iptalden sonra güncellenir; yeniden deneme adedi artırmaz", async () => {
   const backend = open();
-  const channels = (await backend.client.channels.list()).body.channels!;
-  const listing = channels.find(c => c.channel === "trendyol")!.products.find(p => p.sku === "EV-405" && p.currency === "TRY")!;
-  await backend.client.direct.save({action: "sell", id: uuid(40), source: {channel: "trendyol", account: demoAccounts.trendyol},
-    currency: "TRY", date: today, lines: [{productId: listing.id, units: 1, price: 46500, vatBp: 2000, unitCost: 22000}]});
+  const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.sku === "EV-405")!;
+  await backend.client.direct.save({action: "sell", id: uuid(40), source: {channel: "manual", account: directAccount},
+    currency: "TRY", date: today, lines: [{productId: card.id, units: 1, price: 46500, vatBp: 2000, unitCost: 22000}]});
   const back = await cancel(backend, uuid(40), true);
   const order = back.body.panel!.orders.find(o => o.id === uuid(40))!;
   const ev = () => backend.client.direct.read().then(r => r.body.panel!.products.find(p => p.sku === "EV-405")!.quantity);

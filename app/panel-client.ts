@@ -36,7 +36,7 @@ export type ChannelCommand = {action: "connect"; channel: Channel; values: Crede
 /** `imported` (#100): Excel stok yüklemesinin satır sonuçları. */
 /** `repeated`: satış iptali (#106) aynı içerikle daha önce kaydedilmişti; durum değişmedi. */
 /** `current` (#112): stok önizlemesi değiştiyse güncel bakiye (409). */
-export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; repeated?: boolean; error?: string;
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; syncFrom?: number; imported?: ImportResult[]; repeated?: boolean; error?: string;
   current?: StockPreviewData};
 export type MovementsReply = {items?: StockMovement[]; next?: number | null; error?: string};
 export type SimulationResult = SimulationReply & {error?: string};

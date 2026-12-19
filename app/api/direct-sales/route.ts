@@ -75,6 +75,9 @@ export async function POST(request:Request) {
   const panelOf=async()=>filterDirect(access,await readDirectPanel(owner));
   try{
     let saleId:string|undefined,revision:string|undefined,imported:ImportResult[]|undefined,repeated:boolean|undefined;
+    // #136: satış fiziki envanterden düşer; ardından bağlı ilanlar mevcut SKU eşitlemesine alınır. `syncFrom` bu isteğin sunucu
+    // zamanıdır: istemci yalnız bu andan sonra yazılmış mağaza sonuçlarını bu satışın eşitlemesi sayar.
+    const syncFrom=input.action==="sell"?Date.now():undefined;
     if(input.action==="sell")saleId=await recordDirectSale(owner,input);
     // Satışı iptal et (#106): stok eşitlemesi yalnız stoğa dönüşte tetiklenir (bakiye iptal kaydından türer; tekrar adedi
     // ikinci kez eklemez, eşitleme güncel bakiyeyi yazar). Stoğa dönüşsüz iptal mağaza stoğunu değiştirmez.
@@ -104,7 +107,7 @@ export async function POST(request:Request) {
     // Excel sayımı (#100) yalnız en az bir satır yazıldıysa bağlı ilanları mevcut SKU eşitleme akışına alır.
     const priceOnly=input.action==="revalue-stock"||input.action==="resolve-stock"||(input.action==="return-stock"&&!input.sellable)||input.action==="set-replacement"||input.action==="set-lead-time"||input.action==="set-price"||input.action==="match-market"||input.action==="set-tolerance"||input.action==="reset-tolerance";
     if(input.action==="import-stock"?imported!.some(r=>(r.status==="counted"||r.status==="created")&&!r.repeated):!priceOnly)triggerStockSync(owner);
-    return json({panel:await panelOf(),saleId,revision,imported});
+    return json({panel:await panelOf(),saleId,revision,imported,syncFrom});
   }catch(e){
     // İptal çakışmasında (#106) güncel iptal panelle birlikte döner.
     // Stok önizlemesi değiştiyse (#112) güncel bakiye ve panel döner; istemci yeniden onay ister.

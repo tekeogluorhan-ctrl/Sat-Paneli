@@ -62,17 +62,22 @@ test("EV-405: fiziki 34 → 2 adet örnek doğrudan satışla 32; satış sipari
   assert.equal(fresh.panel.orders.some(o => o.id === reply.body.saleId), false);
 });
 
-test("yetersiz stokta satış reddedilir; mağaza kaynaklı satış da aynı fiziki stoktan düşer", async () => {
+test("yetersiz stokta satış reddedilir; mağaza ilanı kaynaklı yeni satış kaydedilmez (#136)", async () => {
   const backend = open();
   const refused = await sell(backend, 35);
   assert.equal(refused.status, 409);
-  assert.match(refused.body.error!, /Stok yetersiz/);
+  assert.match(refused.body.error!, /stok yetersiz/i);
   assert.equal(ev405((await backend.client.direct.read()).body.panel!).quantity, 34);
+  const listingBefore = (await backend.client.channels.list()).body.channels!.find(c => c.channel === "trendyol")!.products.find(p => p.id === "v-EV-405")!.quantity;
   const fromStore = await sell(backend, 3, uuid(2), {channel: "trendyol", account: demoAccounts.trendyol}, "v-EV-405");
-  assert.equal(fromStore.ok, true, JSON.stringify(fromStore.body));
-  const panel = fromStore.body.panel!;
-  assert.equal(ev405(panel).quantity, 31);
-  assert.equal(panel.deductions[recordKey({channel: "trendyol", account: demoAccounts.trendyol, id: "v-EV-405"})], 3);
+  assert.equal(fromStore.status, 422, JSON.stringify(fromStore.body));
+  assert.match(fromStore.body.error!, /fiziki envanter/);
+  const panel = (await backend.client.direct.read()).body.panel!;
+  assert.equal(ev405(panel).quantity, 34, "reddedilen satış stok düşmez");
+  assert.equal(panel.orders.some(o => o.id === uuid(2)), false, "satış kaydı yok");
+  assert.equal(panel.deductions[recordKey({channel: "trendyol", account: demoAccounts.trendyol, id: "v-EV-405"})], undefined);
+  assert.equal((await backend.client.channels.list()).body.channels!.find(c => c.channel === "trendyol")!.products.find(p => p.id === "v-EV-405")!.quantity,
+    listingBefore, "mağaza ilanına yazım yok");
   // Yarın tarihli satış ve fiziki kaydı olmayan ürün reddedilir.
   const tomorrow = await backend.client.direct.save({action: "sell", id: uuid(3), source: {channel: "manual", account: directAccount}, currency: "TRY",
     date: istanbulDate(start + day), lines: [{productId: ev405(panel).id, units: 1, price: 100, vatBp: 0, unitCost: null}]});
