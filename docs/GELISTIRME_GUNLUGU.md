@@ -1469,3 +1469,12 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Panel ekran testi (1280/360): mağaza seçimi ve sayaçlar, tek kaydın açılması, 2. paketin açılması, Fatura alanı, panel kaydı ↔ mağaza teyidi, hatalı mağaza, geciken Yenile yanıtı, yetkisi sınırlı üye, okunamayan fatura kaydı.
   - Demo ekran testi (1280/360): aynı akış, ağ isteği yok.
 - **Not:** Panel ekran testinin ilk çalıştırmasında #127'nin 360 px üyelik denetimi bir kez düştü; sonraki iki çalıştırmada geçti (bu dalın değiştirmediği akış).
+
+## 2026-12-19 · #132 inceleme turu (PR #133, inceleme 6424792834)
+
+- **4988734617:** `workSource` son okumanın hatasını eski veriden önce değerlendiriyor. Başarılı ilk okumadan sonra sekme değişimi ve dönüşte gelen 503'te eski fatura/takip işleri sayılmıyor; hata ve Yeniden dene görünüyor, başarılı yeniden denemede liste toparlanıyor.
+- **4988734620:** Stok eşitleme durumu Genel Bakış açıkken yeniden okunuyor (salt okunur GET). Gönderiliyor/mağaza işliyor iken 3 sn, diğerlerinde Bağlantılar'daki gibi 20 sn; okuma hatası son bilinen durumu korur ve "Okunamadı" yazar.
+- **Ekran regresyonları (panel, 1280):**
+  - ilk başarılı okuma → Siparişler → Genel Bakış'ta 503 → hata ve Yeniden dene, eski iş yok → başarılı yeniden deneme 4 iş;
+  - Genel Bakış'tan ayrılmadan Gönderiliyor → Hata.
+- **Eski kod deneyi:** `app/dashboard.tsx` `dce35e1` hâline döndürülünce iki denetim ayrı ayrı düşüyor (eski iş sayıldı ve yeniden deneme yok; tek okuma).

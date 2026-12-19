@@ -742,6 +742,8 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Eksik iş tamamlandı olarak gösterilmez.
 - **Durumlar ve yetki:**
   - Fatura ve kargo kayıtları okunuyor / okunamadı (iş sayılmaz, yeniden dene) / yetki yok (Siparişler görüntüleme gerekir; kayıt istenmez) ayrı yazılır. Sıfır işte "Bugün acil iş yok".
+  - Fatura ve kargo okumasında son okumanın hatası eski veriden önce değerlendirilir (inceleme 4988734617). Önceki başarılı okumanın kayıtları sonraki 503'te güncelmiş gibi sayılmaz; hata ve Yeniden dene görünür.
+  - Stok eşitleme sonucu Genel Bakış açıkken salt okunur yeniden okunur (inceleme 4988734620): gönderiliyor/mağaza işliyor durumunda 3 sn, diğerlerinde 20 sn. Mağaza yenilemesinin arka plandaki nihai sonucu sayfadan ayrılmadan görünür.
   - Seçim yalnız istemci durumudur; Yenile veya okuma yanıtı seçimi değiştirmez.
   - Ekran ve açma işlemleri mevcut sekme izinlerine bağlıdır.
 - **Şema:** değişiklik yok.
