@@ -1824,14 +1824,23 @@ try {
     for (let i = 0; i < 80 && !reached; i++) { await pg.keyboard.press("Tab"); reached = await select.evaluate(e => document.activeElement === e); }
     const ring = await pg.evaluate(() => {
       const sel = document.querySelector(".today-store select"), wrap = sel.parentElement, a = getComputedStyle(sel), b = getComputedStyle(wrap);
+      // Halkanın dış kutusu (öğe + boşluk + kalınlık) kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde kalmalı.
       const panel = sel.closest(".cockpit-area"), pr = panel.getBoundingClientRect(), sr = sel.getBoundingClientRect(), off = parseFloat(a.outlineOffset) + parseFloat(a.outlineWidth);
-      return {sel: a.outlineStyle + " " + a.outlineWidth, wrap: b.outlineStyle, inside: sr.left - off >= pr.left && sr.right + off <= pr.right, clip: getComputedStyle(panel).overflow};
+      const ringBox = {l: sr.left - off, r: sr.right + off, t: sr.top - off, b: sr.bottom + off};
+      const within = r => ringBox.l >= r.left && ringBox.r <= r.right && ringBox.t >= r.top && ringBox.b <= r.bottom;
+      const clippers = [];
+      for (let el = sel.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+        const cs = getComputedStyle(el);
+        if (cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.clipPath !== "none") clippers.push({cls: el.className, ok: within(el.getBoundingClientRect())});
+      }
+      return {sel: a.outlineStyle + " " + a.outlineWidth, offset: a.outlineOffset, wrap: b.outlineStyle, inside: within(pr),
+        viewport: ringBox.l >= 0 && ringBox.r <= innerWidth, clippers};
     });
     await pg.keyboard.press("ArrowDown");
     const afterKey = await select.inputValue();
     const rows = await todo.getByRole("list", {name: "Mağaza durumu"}).locator("li").count();
-    log(reached && ring.sel.startsWith("solid") && ring.wrap === "none" && ring.inside && afterKey !== "all" && rows === 1,
-      tag + "#134 Tab odağında tek görünür halka; klavyeyle mağaza seçildi ve kart süzüldü " + JSON.stringify({reached, ring, afterKey, rows}));
+    log(reached && ring.sel === "solid 3px" && ring.offset === "3px" && ring.wrap === "none" && ring.inside && ring.viewport && ring.clippers.every(c => c.ok) && afterKey !== "all" && rows === 1,
+      tag + "#134 Tab odağında tek halka: 3 px kalınlık, 3 px boşluk, kırpılmadan; klavyeyle mağaza seçildi ve kart süzüldü " + JSON.stringify({reached, ring, afterKey, rows}));
     // Uzun mağaza adı: kart içinde sarılır, Yenile'ye taşmaz; Yenile'nin gerçek kutusu ≥ 44 × 44.
     await select.selectOption("all");
     const longRow = todo.getByRole("list", {name: "Mağaza durumu"}).locator("li", {hasText: "nalburiye-cok-uzun"});

@@ -2220,8 +2220,20 @@ async function run(label, options) {
       log(m.wrapBorder === "0px" && m.wrapPad === "0px" && m.selBorder === "1px solid" && m.arrowIn && m.arrowMid
         && m.refresh.every(([rw, rh]) => rw >= 44 && rh >= 44), tag + "#134 demo " + w + " tek çerçeve, ok hizası, Yenile ≥ 44 " + JSON.stringify(m));
       await select.focus();
-      const ring = await select.evaluate(el => getComputedStyle(el).outlineStyle + " " + getComputedStyle(el.parentElement).outlineStyle);
-      log(ring === "solid none", tag + "#134 demo " + w + " odak halkası yalnız seçicide " + ring);
+      const ring = await select.evaluate(sel => {
+        const a = getComputedStyle(sel), sr = sel.getBoundingClientRect(), off = parseFloat(a.outlineOffset) + parseFloat(a.outlineWidth);
+        const box = {l: sr.left - off, r: sr.right + off, t: sr.top - off, b: sr.bottom + off};
+        const within = r => box.l >= r.left && box.r <= r.right && box.t >= r.top && box.b <= r.bottom;
+        const clipped = [];
+        for (let el = sel.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+          const cs = getComputedStyle(el);
+          if ((cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.clipPath !== "none") && !within(el.getBoundingClientRect())) clipped.push(el.className);
+        }
+        return {sel: a.outlineStyle + " " + a.outlineWidth, offset: a.outlineOffset, wrap: getComputedStyle(sel.parentElement).outlineStyle,
+          card: within(sel.closest(".cockpit-area").getBoundingClientRect()), viewport: box.l >= 0 && box.r <= innerWidth, clipped};
+      });
+      log(ring.sel === "solid 3px" && ring.offset === "3px" && ring.wrap === "none" && ring.card && ring.viewport && ring.clipped.length === 0,
+        tag + "#134 demo " + w + " odak halkası yalnız seçicide: 3 px kalınlık, 3 px boşluk, kırpılmadan " + JSON.stringify(ring));
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       const cover = await page.evaluate(() => {
         const nav = document.querySelector(".phone-nav");

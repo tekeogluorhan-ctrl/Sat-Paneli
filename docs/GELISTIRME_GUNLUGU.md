@@ -1489,3 +1489,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Panel ekran testi (360/390/1280): tek çerçeve, ok/işaret hizası, Tab ile odak halkası, klavyeyle mağaza seçimi, uzun ad ↔ Yenile, Yenile ≥ 44 × 44, yatay taşma 0, alt menü son öğeyi örtmüyor. Örnek veriye uzun adlı bir Shopify mağazası eklendi.
   - Demo ekran testi (1280, 360, 390): aynı ölçüler, ağ isteği yok.
   - #132'nin "panel kaydı ile mağaza teyidi" denetimi, Genel Bakış'a dönüşte fatura kaydının yeniden okunmasını bekleyecek şekilde sağlamlaştırıldı (ilk çalıştırmada yarış nedeniyle bir kez düştü).
+
+## 2026-12-19 · #134 inceleme turu (PR #135, yorum 4988940131)
+
+- **4988940131:** Mağaza seçicisindeki yerel `outline-offset: 2px` kaldırıldı; seçici `app/globals.css`'teki ortak 3 px boşluğu (DESIGN.md `stroke.focus-offset`) ve 3 px halkayı kullanıyor.
+- **Ekran denetimleri (panel 360/390/1280, demo 1280/360/390):** Tab odağında halka `solid 3px`, boşluk `3px`, sarmalayıcıda halka yok. Halkanın dış kutusu kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde (kırpılmıyor).
+- **Eski kod deneyi:** `outline-offset: 2px` geri konunca boşluk denetimi düşer (`offset` "2px").
