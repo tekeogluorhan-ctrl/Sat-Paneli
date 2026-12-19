@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Miniflare } from "miniflare";
+import { register } from "tsx/esm/api";
 import { textInvoicePdf } from "./pdf-fixtures.mjs";
 
 const root=resolve("dist/server");
@@ -324,12 +325,42 @@ try{
   const legacySaleId=uuid();
   await db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
     .bind(LEG,legacySaleId,"h3","manual","İşletme stoğu","TRY",now-3_600_000,legLine(2)).run();
+  // İnceleme 7860681269: aynı SKU'ya bağlı mağaza ilanı (mağazanın kendi bildirdiği adet 9) ve Stok planı için tedarik süresi.
+  await db.batch([
+    db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?)").bind(LEG,"trendyol","9","opaque-fixture",
+      JSON.stringify({partial:false,orders:[],products:[{id:"leg-ilan",channel:"trendyol",account:"9",name:"Eski ilan",sku:"LEG-127",quantity:9,price:10,currency:"TRY"}]}),now,uuid()),
+    db.prepare("UPDATE direct_products SET lead_days=60 WHERE owner=? AND id=?").bind(LEG,legCard),
+  ]);
+  // Stok planı ve bağlı ilan panelde hesaplanır: aynı modüllerle (applySharedStock, salesLineReport, stockCoverage) API yanıtından.
+  register();
+  const ts=m=>import("../lib/commerce/"+m+".ts");
+  const [{applySharedStock},{salesLineReport},{stockCoverage}]=await Promise.all([ts("direct-sale"),ts("sales-lines"),ts("insights")]);
+  const views=async user=>{
+    const [d,c]=await Promise.all([call(user,"direct-sales"),call(user,"channels")]);
+    assert.deepEqual([d.status,c.status],[200,200]);
+    const panel=d.result.panel, listing=applySharedStock(c.result.channels,panel.storeStock).flatMap(x=>x.products).find(p=>p.id==="leg-ilan");
+    const rows=salesLineReport({shipments:panel.orders,products:[],entries:[],commission:()=>undefined}).rows;
+    const plan=stockCoverage({rows,cards:panel.products,stores:[],windows:[],now}).items.find(i=>i.id===legCard);
+    return {panel,card:panel.products.find(p=>p.id===legCard),listing,plan};
+  };
+  // RSC yükü kaçışlı JSON taşır; ters bölüler atılınca alanlar düz metin olarak aranır.
+  const flat=html=>html.replaceAll("\\","");
+  const legKey=JSON.stringify(["trendyol","9","leg-ilan"]);
   const r1Before=await ledgerOf(LEG);
-  r=await call(legReader,"direct-sales");
-  const stale=r.result.panel.products.find(p=>p.id===legCard);
+  const pre=await views(legReader);
+  const stale=pre.card;
   assert.deepEqual([stale.ledger,stale.unitCost,stale.stock.value],["pending",null,null],"R1: eski defter adedi doğrulanmayı bekliyor "+JSON.stringify(stale));
-  const r1Html=await page(legReader);
-  assert.ok(/ledger\\?":\\?"pending/.test(r1Html),"R1: ilk sayfa verisi aynı durumu taşır");
+  assert.deepEqual([stale.quantity,stale.shortage],[0,0],"R1: bekleyen kartın eski defter adedi (7) API yanıtında yok "+JSON.stringify(stale));
+  assert.deepEqual(pre.panel.storeStock[legKey],{quantity:null,linked:true,pending:true},"R1: bağlı ilana fiziki adet gönderilmez, bekleme durumu taşınır");
+  assert.deepEqual([pre.listing.quantity,pre.listing.reportedQuantity,pre.listing.physicalLinked,pre.listing.physicalPending],[null,9,true,true],
+    "R1: bağlı ilan bekliyor; mağazanın kendi adedi (9) ayrı korunur "+JSON.stringify(pre.listing));
+  assert.deepEqual([pre.plan.state,pre.plan.remaining,pre.plan.reorder,pre.plan.idleValue],["pending",null,null,null],
+    "R1: Stok planı doğrulanmamış adetten kalan gün, uyarı veya sipariş önerisi üretmez "+JSON.stringify(pre.plan));
+  const r1Html=flat(await page(legReader));
+  assert.ok(r1Html.includes('"ledger":"pending"'),"R1: ilk sayfa verisi aynı durumu taşır");
+  assert.ok(new RegExp('"id":"'+legCard+'","sku":"LEG-127"[^{}]*"quantity":0,"shortage":0').test(r1Html),"R1: ilk sayfada bekleyen kartın eski adedi yok");
+  assert.ok(r1Html.includes(flat(JSON.stringify({[legKey]:{quantity:null,linked:true,pending:true}})).slice(1,-1)),"R1: ilk sayfada bağlı ilan bekliyor");
+  assert.ok(r1Html.includes('"sku":"LEG-127","quantity":9'),"R1: ilk sayfada mağazanın kendi adedi ayrı");
   r=await call(legReader,"direct-sales?"+new URLSearchParams({simulate:legCard}));
   assert.deepEqual([r.status,/aktarılmadı/.test(r.result.error)],[409,true],"R1: düzeltme önizlemesi nedenini yazar");
   assert.deepEqual(await ledgerOf(LEG),r1Before,"R1: salt okunur liste, ilk sayfa ve önizleme D1'e yazmadı");
@@ -338,9 +369,17 @@ try{
   assert.deepEqual([synced.quantity,synced.ledger],[5,undefined],"R1: yetkili bakım eski satışı işler (7 − 2 = 5)");
   const r1After=await ledgerOf(LEG);
   assert.ok(r1After.movements===r1Before.movements+1&&(await one("SELECT units FROM stock_balances WHERE owner=? AND product_id=?",LEG,legCard)).units===5,"R1: tek satış hareketi, bakiye 5");
-  r=await call(legReader,"direct-sales");
-  assert.deepEqual([r.result.panel.products.find(p=>p.id===legCard).quantity,r.result.panel.products.find(p=>p.id===legCard).ledger],[5,undefined],"R1: bakım sonrası üye güncel adedi görür");
-  assert.deepEqual(await ledgerOf(LEG),r1After,"R1: üyenin sonraki okuması yazmaz");
+  const post=await views(legReader);
+  assert.deepEqual([post.card.quantity,post.card.ledger],[5,undefined],"R1: bakım sonrası üye güncel adedi görür");
+  assert.deepEqual(post.panel.storeStock[legKey],{quantity:5,linked:true},"R1: bakım sonrası bağlı ilan fiziki 5");
+  assert.deepEqual([post.listing.quantity,post.listing.reportedQuantity,post.listing.physicalPending],[5,9,undefined],"R1: ilan 5, mağaza bildirimi 9 ayrı");
+  // Satış hızı: 30 günde 3 + 2 = 5 adet (iade edilen satış hariç); hedef ⌈5 × (60 + 7) ÷ 30⌉ = 12 → öneri 12 − 5 = 7.
+  assert.deepEqual([post.plan.state,post.plan.quantity,post.plan.units,post.plan.remaining,post.plan.reorder?.quantity],["order",5,5,30,7],
+    "R1: bakım sonrası Stok planı 5 adetten hesaplanır "+JSON.stringify(post.plan));
+  const r1PostHtml=flat(await page(legReader));
+  assert.ok(new RegExp('"id":"'+legCard+'","sku":"LEG-127"[^{}]*"quantity":5,"shortage":0').test(r1PostHtml)&&!r1PostHtml.includes('"ledger":"pending"'),"R1: bakım sonrası ilk sayfa 5 adet");
+  assert.ok(r1PostHtml.includes(flat(JSON.stringify({[legKey]:{quantity:5,linked:true}})).slice(1,-1)),"R1: bakım sonrası ilk sayfada bağlı ilan 5");
+  assert.deepEqual(await ledgerOf(LEG),r1After,"R1: üyenin sonraki okumaları (API ve ilk sayfa) yazmaz");
 
   // R2) Defteri hiç açılmamış kart: salt okunur envanter ve satın alma önizlemesi güncel değeri yazmadan hesaplar.
   const own2=["eski-sahip-2","eski-sahip-2@example.test"], O2="eski-sahip-2", card2=uuid();

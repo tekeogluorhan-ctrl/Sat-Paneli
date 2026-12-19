@@ -13,7 +13,7 @@ import { SupplyDialog, type SaveSupply } from "./supply-dialog";
 
 export type CoverageSource = {status: "loading"} | {status: "error"; message: string} | {status: "unavailable"; message: string} |
   {status: "ready"; coverage: StockCoverage};
-const tone: Record<CoverageState, "warn" | "ok" | undefined> = {out: "warn", critical: "warn", low: "warn", order: "warn", idle: undefined, ok: "ok", unknown: undefined};
+const tone: Record<CoverageState, "warn" | "ok" | undefined> = {out: "warn", critical: "warn", low: "warn", order: "warn", idle: undefined, ok: "ok", unknown: undefined, pending: undefined};
 export type { CoverageFilter };
 
 export default function StockCoverageSection({source, filter: initial, onSupply}: {
@@ -61,7 +61,7 @@ export default function StockCoverageSection({source, filter: initial, onSupply}
           <th scope="col">Kaç gün yeter</th><th scope="col">Durum</th><th scope="col">Sipariş önerisi</th><th scope="col">Bağlı sermaye</th></tr></thead>
         <tbody>{items.map(i => <tr key={i.id} data-state={i.state}>
           <th scope="row">{i.name}<small className="mono">{i.sku}</small></th>
-          <td data-label="Stok">{countText(i.quantity)} adet</td>
+          <td data-label="Stok">{i.state === "pending" ? <>—<small>Doğrulanmayı bekliyor</small></> : countText(i.quantity) + " adet"}</td>
           <td data-label={"Satış (" + countText(c.days) + " gün)"}>{countText(i.units)} adet{i.unknown ? <small>{countText(i.unknown)} satırın net adedi bekleniyor</small> : null}</td>
           <td data-label="Hız">{daily(i.daily)}</td>
           <td data-label="Kaç gün yeter">{i.remaining === null ? "—" : countText(Math.floor(i.remaining)) + " gün"}</td>

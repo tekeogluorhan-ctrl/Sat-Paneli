@@ -31,7 +31,7 @@ type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:
   price:number; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null;
   units:number|null; stockValue:string|null; costState:StockBalance["costState"]|null; stockRevision:string|null; cutoverAt:number|null;
   valuedSince:number|null; legacyPending:0|1; packUnit:string|null; packContent:number|null};
-type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
+type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1; physicalId:string|null};
 type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
   reason:string|null; cancelledAt:number|null; restock:0|1|null};
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
@@ -63,7 +63,7 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
     `),
     statement(sql`
       WITH ${sharedStock(owner)}
-      SELECT channel,account,id,available AS quantity,physical_id IS NOT NULL AS linked FROM store_stock
+      SELECT channel,account,id,available AS quantity,physical_id IS NOT NULL AS linked,physical_id AS physicalId FROM store_stock
     `),
     statement(sql`
       SELECT d.id,d.source_channel AS sourceChannel,d.source_account AS sourceAccount,d.currency,d.sold_at AS at,d.lines,
@@ -108,15 +108,20 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       return {...p,ledger:"opening" as const,unitCost:average===null||average>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(average),
         stock:{...p.stock,value:open.costState==="known"?open.value:null,costState:open.costState,legacyOpening:false}};
     }
-    return preview.pending.has(p.id)?{...p,ledger:"pending" as const,unitCost:null,stock:{...p.stock,value:null}}:p;
+    // #127 inceleme 7860681269: bekleyen kartın eski defter adedi yanıta hiç girmez (0 + `pending`); tüketiciler durumu okur.
+    return preview.pending.has(p.id)?{...p,ledger:"pending" as const,quantity:0,shortage:0,unitCost:null,stock:{...p.stock,value:null}}:p;
   }):products;
+  // Bağlı mağaza ilanı aynı fiziki adedi taşır: kart beklerken fiziki adet gönderilmez. Mağazanın kendi bildirdiği adet
+  // istemcide `reportedQuantity` olarak ayrı kalır.
+  const pendingIds=preview?.pending??new Set<string>();
   return {
     stock:summary,
     products:shown.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
     orders:sales.map(directSaleOrder),
     deductions:Object.fromEntries(used),
     storeStock:Object.fromEntries(stores.map(store=>[
-      recordKey(store),{quantity:store.quantity,linked:!!store.linked},
+      recordKey(store),store.physicalId!==null&&pendingIds.has(store.physicalId)
+        ?{quantity:null,linked:true,pending:true}:{quantity:store.quantity,linked:!!store.linked},
     ])),
   };
 }

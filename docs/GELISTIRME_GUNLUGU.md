@@ -1354,3 +1354,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - **R1 (aktarılmamış eski satış):** salt okunur liste, ilk sayfa ve önizleme yazmıyor; yetkili bakım 7 − 2 = 5 ve tek satış hareketi yazıyor; üye sonra 5 görüyor.
   - **R2 (açılmamış defter):** envanter 7 adet / 4.200 TL, önizleme 7 → 9 yazmadan hesaplanıyor; sahibin bakımı aynı önizlemeyi ve 7 / 4.200 TL açılışı veriyor.
 - Eski kod deneyi: R1 eski kodda düşüyor (7 işaretsiz gösteriliyor). Yalnız satın alma düzeltmesi geri alınınca R2 düşüyor (boş önizleme).
+
+## 2026-12-19 · #127 dördüncü inceleme turu (PR #128, yorum 7860681269)
+
+- **[P1] Doğrulanmayı bekleyen stok:** Bekleyen kartın eski defter adedi artık API yanıtına ve ilk sayfaya girmiyor (`quantity: 0`, `shortage: 0`, `ledger: "pending"`).
+  - **Bağlı mağaza ilanı:** `storeStock` girdisi `{quantity: null, linked: true, pending: true}` oluyor. `applySharedStock` ilana `physicalPending` ekliyor. Mağazanın kendi bildirdiği adet `reportedQuantity` olarak ayrı kalıyor ve ekranda "Mağaza bildirimi" diye yazıyor.
+  - **Stok planı:** Kart "Doğrulanmayı bekliyor" durumunda. Kalan gün, Tükendi/Kritik/Az sayımı, atıl sermaye ve sipariş önerisi üretilmiyor; Stok sütununda sayı yok.
+  - **Diğer tüketiciler:** Envanter toplamı (bilinmiyor), stok farkı, Tedarik fiyatı stok değeri de bekleyen adedi kullanmıyor (ortak `stockPending`).
+- **R1 genişletildi (yerel D1):** Aynı SKU'ya bağlı ilan (mağaza 9 adet) ve 60 günlük tedarik süresi eklendi. Stok planı ve ilan API yanıtından panelin kendi modülleriyle hesaplanıyor.
+  - **Bakım öncesi:** GET ve ilk sayfada kart bekliyor ve eski 7 adet yok; ilan fiziki adetsiz, bekliyor, mağaza adedi 9. Stok planı durumu bekliyor, kalan gün ve öneri yok; D1 değişmiyor.
+  - **Bakım sonrası:** Kart ve ilan 5, mağaza adedi 9 ayrı. Stok planı 30 gün kalan, öneri ⌈5 × 67 ÷ 30⌉ − 5 = 7. İlk sayfa da 5 gösteriyor; üyenin okumaları yazmıyor.
+- **Eski kod deneyi:** Düzeltme geri alınınca R1 ilk yeni denetimde düşüyor (yanıtta 7). Yalnız Stok planı düzeltmesi geri alınınca Stok planı denetimi düşüyor.

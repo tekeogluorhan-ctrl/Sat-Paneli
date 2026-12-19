@@ -685,7 +685,9 @@ export function storeScenarioSummaries({cards, stores, catalog, physical, record
 // mağazanın mevcut fiyatıdır; satıcı kargosu, diğer gider ve komisyon aynı mağaza/para birimi/SKU kârlılık kaydından
 // (`measure`) gelir — yeniden alım senaryosuyla (#27) aynı kural. Eksik kayıtla kâr hesaplanmaz, gerekçe yazılır.
 // Hiçbir kayıt yazılmaz; kur dönüşümü yapılmaz.
-export type ReplacementCard = {id: string; sku: string; name: string; quantity: number; price: number | null; unitCost: number | null; replacementCost?: number | null};
+export type ReplacementCard = {id: string; sku: string; name: string; quantity: number; price: number | null; unitCost: number | null; replacementCost?: number | null;
+  /** #127: "pending" kartın adedi doğrulanmayı bekliyor; stok değeri hesaplanmaz. */
+  ledger?: "opening" | "pending"};
 export type ReplacementListing = {
   key: string; channel: SalesChannel; account?: string; currency: string; name: string;
   /** Mağazanın mevcut satış fiyatı (kuruş). */
@@ -712,7 +714,8 @@ export function replacementProfit({card, catalog, records}: {card: ReplacementCa
   const replacement = card.replacementCost ?? null, unitCost = card.unitCost;
   const diff = replacement !== null && unitCost !== null ? replacement - unitCost : null;
   const units = BigInt(Math.max(0, card.quantity));
-  const recordedValue = unitCost === null ? null : units * BigInt(unitCost), replacementValue = replacement === null ? null : units * BigInt(replacement);
+  const pending = card.ledger === "pending";
+  const recordedValue = pending || unitCost === null ? null : units * BigInt(unitCost), replacementValue = pending || replacement === null ? null : units * BigInt(replacement);
   const listingOf = (p: Pick<Product, "id" | "sku" | "name" | "channel" | "account" | "currency" | "price">): PriceListing =>
     ({id: recordKey(p), sku: p.sku, name: p.name, channel: p.channel, account: p.channel === "manual" ? undefined : p.account, currency: p.currency, price: priceMinor(p.price)});
   const linked = catalog.filter(p => p.channel !== "manual" && p.physicalLinked === true && p.sku === card.sku);

@@ -157,10 +157,10 @@ export function comparePeriods(rows: SalesLineRow[], a: Period, b: Period, curre
 // ── Stok yeterliliği ve atıl stok (#53) ────────────────────────────────────────────────────────────────────────
 
 /** "Sipariş zamanı" (#84): stoku 14 günden fazla yetse de tedarik süresine göre sipariş önerisi olan ürün; "Yeterli" denmez. */
-export const coverageStates = {out: "Tükendi", critical: "Kritik", low: "Az", order: "Sipariş zamanı", idle: "Atıl", ok: "Yeterli", unknown: "Veri yetersiz"} as const;
+export const coverageStates = {out: "Tükendi", critical: "Kritik", low: "Az", order: "Sipariş zamanı", idle: "Atıl", ok: "Yeterli", unknown: "Veri yetersiz", pending: "Doğrulanmayı bekliyor"} as const;
 export type CoverageState = keyof typeof coverageStates;
 /** Liste sırası (#86): acil iş önce — Sipariş zamanı, Tükendi, Kritik, Az, Yeterli, Veri yetersiz, Atıl; grupta kaç gün yeter artan. */
-const stateOrder: CoverageState[] = ["order", "out", "critical", "low", "ok", "unknown", "idle"];
+const stateOrder: CoverageState[] = ["order", "out", "critical", "low", "ok", "unknown", "pending", "idle"];
 /**
  * Stok yeterliliği süzgeçleri (#86): "Sipariş ver" önerisi olan ürünler (#71), "Azalıyor" Tükendi + Kritik + Az, "Atıl",
  * "Tümü". Sayısı 0 olan süzgeç gösterilmez (Tümü ve seçili süzgeç hariç).
@@ -190,7 +190,9 @@ export type CoverageCard = {id: string; sku: string; name: string; quantity: num
   /** Kartın revizyonu; tedarik penceresi açılış revizyonu olarak taşır (#86 inceleme). */
   revision?: string;
   /** Sipariş önerisi (#71): tedarik süresi (gün) ve güncel tedarik fiyatı (kuruş, KDV hariç TRY). */
-  leadDays?: number | null; replacementCost?: number | null};
+  leadDays?: number | null; replacementCost?: number | null;
+  /** #127: "pending" kartın adedi doğrulanmayı bekliyor; kalan gün, durum uyarısı ve sipariş önerisi üretilmez. */
+  ledger?: "opening" | "pending"};
 /** Sipariş önerisinin güvenlik payı (gün, #71). */
 export const reorderSafetyDays = 7;
 /**
@@ -275,8 +277,9 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30, par
     const s = sold.get(card.sku) ?? {units: 0, unknown: 0};
     const enough = span >= minCoverageDays;
     const daily = enough ? s.units / span : null;
-    const remaining = daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
-    const level: Exclude<CoverageState, "order"> = card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown || !verified ? "unknown" : "idle")
+    const pending = card.ledger === "pending";
+    const remaining = !pending && daily && daily > 0 ? Math.max(0, card.quantity) / daily : null;
+    const level: Exclude<CoverageState, "order"> = pending ? "pending" : card.quantity <= 0 ? "out" : !enough ? "unknown" : s.units <= 0 ? (s.unknown || !verified ? "unknown" : "idle")
       : remaining! <= 7 ? "critical" : remaining! <= 14 ? "low" : "ok";
     const exact = card.stock ? (card.stock.costState === "known" && card.stock.value !== null ? BigInt(card.stock.value) : null) : undefined;
     const idleValue = level !== "idle" ? null : exact !== undefined ? exact : card.unitCost !== null ? BigInt(card.quantity) * BigInt(card.unitCost) : null;
@@ -285,8 +288,8 @@ export function stockCoverage({rows, cards, stores, windows, now, days = 30, par
     let reorder: Reorder | null = null;
     const lead = card.leadDays ?? null, stock = Math.max(0, card.quantity);
     // Net adedi belirsiz satır varsa hız kesin değildir: kesin öneri verilmez, ayrıca sayılır (#71 inceleme 7579082038).
-    const known = enough && s.units > 0 && s.unknown === 0;
-    if (enough && s.units > 0 && s.unknown > 0) reorderSummary.unknownRate++;
+    const known = !pending && enough && s.units > 0 && s.unknown === 0;
+    if (!pending && enough && s.units > 0 && s.unknown > 0) reorderSummary.unknownRate++;
     if (known && lead === null) reorderSummary.missingLead++;
     if (known && lead !== null) {
       const target = Math.floor((s.units * (lead + reorderSafetyDays) + span - 1) / span), quantity = target - stock;

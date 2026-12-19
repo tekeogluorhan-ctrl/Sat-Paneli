@@ -171,6 +171,13 @@ test("#53 stok yeterliliği: bütün kanallardan net satış hızı, kalan gün,
   assert.equal(critical.items[0].state, "critical");
   assert.equal(Math.floor(critical.items[0].remaining!), 6);
   assert.equal(stockCoverage({rows, cards: [{...cards[0], quantity: 8}], stores, windows: [full("trendyol"), full("hepsiburada")], now}).items[0].state, "low");
+  // #127 (7860681269): aynı SKU iki kanalda satılmış (18 adet); defteri doğrulanmayı bekleyen kartta kalan gün, uyarı ve öneri yok.
+  const pending = stockCoverage({rows, cards: [{...cards[0], quantity: 0, leadDays: 30, ledger: "pending" as const}], stores, windows: [full("trendyol"), full("hepsiburada")], now});
+  assert.deepEqual([pending.items[0].state, pending.items[0].level, pending.items[0].units, pending.items[0].remaining, pending.items[0].reorder, pending.items[0].idleValue],
+    ["pending", "pending", 18, null, null, null]);
+  assert.deepEqual([pending.counts.out, pending.counts.critical, pending.counts.order, pending.counts.pending, pending.reorder.count], [0, 0, 0, 1, 0]);
+  const verified = stockCoverage({rows, cards: [{...cards[0], quantity: 4, leadDays: 30}], stores, windows: [full("trendyol"), full("hepsiburada")], now});
+  assert.deepEqual([verified.items[0].state, verified.items[0].reorder?.quantity], ["order", 19], "doğrulanmış adette öneri: ⌈18 × 37 ÷ 30⌉ − 4 = 23 − 4");
   // Hepsiburada geçmişi 5 gün önce başladıysa pencere 5 güne kırpılır → Veri yetersiz; boşluk yok.
   const short = stockCoverage({rows, cards, stores, windows: [full("trendyol"), {...full("hepsiburada"), from: Date.parse("2026-12-01T00:00:00+03:00")}], now});
   assert.equal(short.days, 5);

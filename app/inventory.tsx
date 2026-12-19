@@ -8,7 +8,7 @@ import {
   type InventoryRow, type InventoryStore, type PhysicalTotal, type StockFilter,
 } from "@/lib/commerce/inventory";
 import { directStock, packContentText } from "@/lib/commerce/direct-sale";
-import { amountText, countText, dateTime, salesNames, recordKey, storeKey, type Connected, type Product } from "@/lib/commerce/model";
+import { amountText, countText, dateTime, salesNames, recordKey, stockPending, storeKey, type Connected, type Product } from "@/lib/commerce/model";
 import { ChannelMark, ChannelName, Dialog, saveCsv } from "./panel-ui";
 import { Pagination, SearchBox } from "./list-controls";
 import { StockScenarioSection, StockScenarioSummary, type ScenarioDraft, type ScenarioDrafts, type ScenarioSource } from "./stock-scenario";
@@ -42,13 +42,13 @@ function InventoryScope({stores, selected, onSelect}:{
 }
 
 /** `unit`: kaydın satış birimi (#125, `entryUnit`); paketli karta bağlı kayıtta "PAK", aksi hâlde "adet". */
-/** #127: salt okunur okumada eski kayıtları deftere aktarılmamış fiziki kart (adet doğrulanmayı bekler). */
-const pendingLedger=(p:Product)=>(p as {ledger?:string}).ledger==="pending";
 
 function StockQuantity({product,unit}:{product:Product;unit:string}) {
   const state=stockState(product.quantity), content=packContentText(product);
   return <div className={"inventory-quantity inventory-"+state}>
-    {pendingLedger(product)?<><b>—</b><small>Doğrulanmayı bekliyor</small></>:<>
+    {/* #127: kart veya bağlı ilanın fiziki adedi doğrulanmayı bekliyor; mağazanın kendi adedi ayrı yazılır. */}
+    {stockPending(product)?<><b>—</b><small>Doğrulanmayı bekliyor</small>
+      {product.reportedQuantity!=null&&<small>Mağaza bildirimi {countText(product.reportedQuantity)} {unit}</small>}</>:<>
     <b>{product.quantity===null?"—":countText(product.quantity)}{unit!=="adet"&&product.quantity!==null?" "+unit:""}</b>
     <small>{product.physicalLinked===false?"Fiziki SKU eşleşmedi":state==="available"?(unit==="adet"?"adet":stockStateLabels.available):stockStateLabels[state]}</small>
     {content&&<small>{content}</small>}
@@ -71,11 +71,13 @@ function StoreQuantities({products,unitOf}:{products:Product[];unitOf:(product:P
     <span aria-hidden="true">—</span><span className="sr-only">Kayıt yok</span>
   </>;
   return products.map(product => {
-    const quantity = inventoryQuantity(product), unit = unitOf(product);
-    return <div key={recordKey(product)} className={"inventory-quantity inventory-"+stockState(quantity)}>
-      <b>{pendingLedger(product)?"—":quantity===null?"—":countText(quantity)}{!pendingLedger(product)&&unit!=="adet"&&quantity!==null?" "+unit:""}</b>
-      {pendingLedger(product)&&<small>Doğrulanmayı bekliyor</small>}
-      {quantity===null&&<small>Stok belirtilmedi</small>}
+    const quantity = inventoryQuantity(product), unit = unitOf(product), pending = stockPending(product);
+    return <div key={recordKey(product)} className={"inventory-quantity inventory-"+stockState(pending?null:quantity)}>
+      <b>{pending||quantity===null?"—":countText(quantity)}{!pending&&unit!=="adet"&&quantity!==null?" "+unit:""}</b>
+      {pending&&<small>Doğrulanmayı bekliyor</small>}
+      {/* #127: bekleyen ilanda mağazanın kendi bildirdiği adet fiziki adetten ayrı yazılır. */}
+      {pending&&product.channel!=="manual"&&product.reportedQuantity!=null&&<small>Mağaza bildirimi {countText(product.reportedQuantity)} {unit}</small>}
+      {!pending&&quantity===null&&<small>Stok belirtilmedi</small>}
       {product.channel==="manual"&&packContentText(product)&&<small>{packContentText(product)}</small>}
       {products.length>1&&<small>{product.barcode||product.name}</small>}
     </div>;

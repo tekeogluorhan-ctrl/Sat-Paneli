@@ -1,4 +1,4 @@
-import { countText, salesNames, recordKey, stockGroups, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
+import { countText, salesNames, recordKey, stockGroups, stockPending, storeKey, type SalesChannel, type Connected, type Product, type StockGroup } from "./model";
 import { stockUnit } from "./direct-sale";
 
 // Birleşik envanter süzgeçleri mağaza ilan adedine bakar (#84): fiziki stok durumlarıyla ("Tükendi", Stok yeterliliği)
@@ -30,7 +30,8 @@ export type InventoryStore = {key: string; channel: SalesChannel; account?: stri
 export type InventoryRow = Pick<StockGroup, "key" | "name" | "sku" | "entries" | "diff" | "ambiguous">;
 type StockTotal = {quantity: number; known: number; unknown: number};
 
-const stockQuantity = (product: Product) => product.quantity;
+/** #127: doğrulanmayı bekleyen fiziki adet bilinmiyor sayılır (toplamda "bilinmiyor", filtrede sayısız). */
+const stockQuantity = (product: Product) => stockPending(product) ? null : product.quantity;
 
 export function inventoryQuantity(product: Product) {
   return product.reportedQuantity === undefined ? product.quantity : product.reportedQuantity;
@@ -134,7 +135,7 @@ export function inventoryUnitTotals(rows: InventoryRow[], physical: Product[], q
     for (const product of row.entries) {
       const quantity = quantityOf(product);
       // #127: doğrulanmayı bekleyen fiziki kartın (eski defter) adedi toplama girmez.
-      if (quantity === null || (product as {ledger?: string}).ledger === "pending") continue;
+      if (quantity === null || stockPending(product)) continue;
       const unit = entryUnit(product, physical);
       const key = storeKey(product.channel, product.account), units = totals.get(key) ?? new Map<string, number>();
       units.set(unit, (units.get(unit) ?? 0) + quantity);
