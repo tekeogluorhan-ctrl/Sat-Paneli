@@ -12,7 +12,7 @@ import type { StockMovement } from "@/lib/commerce/stock-plan";
 import { stockReportEntries, type StockAllocation, type StockSummary } from "@/lib/commerce/stock-view";
 import type { ReportEntry } from "@/lib/commerce/management";
 import { Dialog } from "./panel-ui";
-import { ledgerNotOpen, ledgerPending } from "@/lib/commerce/ledger-scope";
+import { ledgerNotOpen, ledgerPending } from "@/lib/commerce/ledger-messages";
 import { usePacks, type PackState } from "./product-packs";
 
 /** "4.000,00", "4000,5", "4000" → kanonik kuruş metni; geçersiz veya negatifse null. BigInt ile; büyük değer güvenli. */
