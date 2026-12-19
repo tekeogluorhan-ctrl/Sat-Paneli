@@ -1478,3 +1478,14 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - ilk başarılı okuma → Siparişler → Genel Bakış'ta 503 → hata ve Yeniden dene, eski iş yok → başarılı yeniden deneme 4 iş;
   - Genel Bakış'tan ayrılmadan Gönderiliyor → Hata.
 - **Eski kod deneyi:** `app/dashboard.tsx` `dce35e1` hâline döndürülünce iki denetim ayrı ayrı düşüyor (eski iş sayıldı ve yeniden deneme yok; tek okuma).
+
+## 2026-12-19 · #134 Bugün yapılacaklar mağaza seçicisi (mobil düzen)
+
+- **Çift çerçeve:** `.today-store .select` sarmalayıcısının kenarlığı, dolgusu ve zemini kaldırıldı; çerçeve yalnız `<select>`'te (ortak `.select select` kuralı). Ok ve kanal işareti, seçicinin kendi sağ/sol dolgusunda hizalanıyor; odak halkası (`:focus-visible`, 3 px) yalnız seçicide ve `outline-offset: 2px` ile kartta kesilmiyor.
+- **Uzun mağaza adı:** `.today-health-name` `min-width: 0` ve `overflow-wrap: anywhere` ile sarılıyor; Yenile ayrı ızgara sütununda kalıyor, ada binmiyor.
+- **Yenile:** gerçek dokunma alanı en az 44 × 44 px (`min-height`/`min-width`); kart yüksekliği negatif kenar boşluğuyla korunuyor. Ölçüm 74 × 44.
+- **Ortak düzeltme:** yalnız `app/cockpit.css`; demo aynı dosyayı yüklediği için canlı ve demo aynı görünüyor.
+- **Testler:**
+  - Panel ekran testi (360/390/1280): tek çerçeve, ok/işaret hizası, Tab ile odak halkası, klavyeyle mağaza seçimi, uzun ad ↔ Yenile, Yenile ≥ 44 × 44, yatay taşma 0, alt menü son öğeyi örtmüyor. Örnek veriye uzun adlı bir Shopify mağazası eklendi.
+  - Demo ekran testi (1280, 360, 390): aynı ölçüler, ağ isteği yok.
+  - #132'nin "panel kaydı ile mağaza teyidi" denetimi, Genel Bakış'a dönüşte fatura kaydının yeniden okunmasını bekleyecek şekilde sağlamlaştırıldı (ilk çalıştırmada yarış nedeniyle bir kez düştü).
