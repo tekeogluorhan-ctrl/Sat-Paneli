@@ -55,3 +55,7 @@
   .cari-sums { justify-items: start; text-align: left; }
   .cari-invoices .num, .cari-payments .num { justify-items: start; text-align: left; }
 }
+.cari-panel > .section-heading { justify-content: flex-start; }
+.cari-panel .field input, .cari-panel .field select, .cari-panel .field textarea { min-height: 40px; padding: var(--space-2) var(--space-3);
+  border-radius: var(--rounded-md); border: 1px solid var(--line-input); background: var(--surface); color: var(--ink); width: 100%; font: inherit; font-size: 1rem; }
+.cari-panel .field input:disabled, .cari-panel .field select:disabled, .cari-panel .field textarea:disabled { background: var(--surface-sunken); color: var(--ink-2); }
