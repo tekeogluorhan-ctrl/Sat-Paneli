@@ -1403,3 +1403,19 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Panel ekran testi (1280 güncelleme, 360 taslak) ve demo ekran testi.
 - **Eski kod deneyi:** Koşullu kayıt eklemesi kaldırılınca eşzamanlı onay testi düşüyor (ikinci taslak açılıyor).
 - **Mobil:** SKU tablosu satırları tek sütun; uzun SKU kodu bölünüyor.
+
+## 2026-12-19 · #120 inceleme turu (PR #129, yorum 7864670778)
+
+- **[P1] Önizleme yalnız okur:** Shopify'a ve `listing_title_ops`'a yazmıyor; bekleyen taslağın durumunu bildiriyor. SKU yazımı ve işlem durumunun ilerlemesi yalnız açık onaylı devamda (`resume` veya aynı işlem numarasıyla `apply`).
+- **[P1] Son kontrol ve sıralama:**
+  - Hedef Shopify ürünü başına kilit (`0025`, kısmi tekil indeks).
+  - Kilitten sonra, mutasyondan hemen önce canlı yeniden önizleme (ürün, varyant, SKU, tek varyant, eski başlık); değiştiyse 409.
+  - Shopify koşullu güncelleme sunmadığı için panel dışı yarışın sınırı MIMARI'de yazılı.
+- **[P1] Belirsiz taslak:** Süre dolması veya boş okuma başarısızlık sayılmıyor. Yeni işlem numarası bekleyeni aşamıyor. Kapatma yalnız kullanıcının açık "oluşmadı" onayıyla (`release`); taslak o anda görünüyorsa kapatılmıyor. Pencerede "Taslağı tamamla / Yeniden doğrula" ve onay kutulu "Oluşmadı, işlemi kapat" var.
+- **[P2] Sayfalı SKU araması:** 50'lik sayfalar, en çok 10 sayfa. Sonraki sayfadaki tam eşleşme ve ikinci tam eşleşme bulunuyor. Tarama tamamlanamazsa taslak önerilmiyor.
+- **Regresyonlar (`tests/listing-api.mjs` B1–B4):**
+  - B1: önizleme öncesi/sonrası D1 satırı ve Shopify mutasyon sayısı aynı.
+  - B2: önizleme sonrası ve kilit sonrası değişen SKU, dışarıdan güncellenen başlık, ikinci varyant ve eşzamanlı onay.
+  - B3: geçici görünmezlik + süre dolmuş kayıt + yeni işlem numarası; ilk taslak yeniden bulunup tamamlanıyor; gerçekten oluşmamış istekte açık kapatma.
+  - B4: ikinci sayfadaki eşleşme, sonraki sayfadaki ikinci eşleşme, okunamayan sayfa, tarama sınırı.
+- **Eski kod deneyi:** `LISTING_ONLY=B1..B4` ile her blok `b9814ce` kodunda ayrı ayrı düşüyor (B1 yazma denetimi, B2 değişen SKU'da 200, B3 ikinci taslak, B4 ikinci sayfa).

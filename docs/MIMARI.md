@@ -675,15 +675,26 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Sınıflandırılmamış, incelemedeki veya SKU'suz kart önizlenmez.
 - **Önizleme:** hedef mağaza, Shopify ürün kimliği, fiziki SKU eşleşmesi (kart SKU = varyant SKU), mevcut ve yeni başlık. Önizleme Shopify'a yazmaz. Önizleme kimliği (`token`) mağaza + işlem + ürün/varyant kimliği + SKU + eski/yeni başlıkla bağlıdır.
 - **Onay (`POST /api/listing-titles`, `apply`):** sunucu önizlemeyi canlı Shopify verisinden yeniden üretir. Kimlik tutmazsa (başlık, ürün veya SKU eşleşmesi değişti) yazmaz, 409 ve güncel önizleme döner. Başlık aynıysa yazılmaz. Başarı yalnız Shopify'ın döndürdüğü başlık standart adla aynıysa gösterilir.
-- **Sağlayıcı sınırı (`lib/commerce/shopify-listing.ts`):** mevcut `shopifyGraphQL` istemcisi. Kullanılan çağrılar: `productVariants(query: sku)`, `product`, `productByIdentifier(handle)`, `productUpdate` (yalnız `id`, `title`), `productCreate` (yalnız `title`, `handle`, `status: DRAFT`), `productVariantsBulkUpdate` (yalnız tek varyantın SKU'su). Stok, fiyat, yayın kanalı ve mevcut ürünün durumu yazılmaz. `ACCESS_DENIED` → "Shopify ürün yazma izni (write_products) yok" (422).
+- **Sağlayıcı sınırı (`lib/commerce/shopify-listing.ts`):** mevcut `shopifyGraphQL` istemcisi. Kullanılan çağrılar: `productVariants(query: sku, after)` (sayfalı), `product`, `productByIdentifier(handle)`, `productUpdate` (yalnız `id`, `title`), `productCreate` (yalnız `title`, `handle`, `status: DRAFT`), `productVariantsBulkUpdate` (yalnız tek varyantın SKU'su). Stok, fiyat, yayın kanalı ve mevcut ürünün durumu yazılmaz. `ACCESS_DENIED` → "Shopify ürün yazma izni (write_products) yok" (422).
 - **Sahiplik ve yetki:** kart, sınıflandırma, mağaza kimlik bilgisi ve işlem kaydı her sorguda oturum sahibine (`owner`) bağlıdır; başka hesabın kartı veya mağazası 404. Önizleme ve onay Ürünler yazma yetkisi ister (`needs.listingTitles`); okuma Ürünler görüntüleme. Anahtar yalnız sunucuda çözülür, yanıta ve kayda girmez.
-- **Tekrar güvenliği (`listing_title_ops`, `drizzle/0024_listing_title_ops.sql`, yalnız yeni tablo):**
-  - Her onay istemcinin istek kimliğiyle (`requestId`) kaydedilir. Aynı kimlik tamamlandıysa önceki sonuç döner (`repeated`) ve Shopify'a tekrar yazılmaz.
-  - Taslak oluşturmada aynı mağaza + kart için çözülmemiş (`sending`, `uncertain`, `partial`) kayıt varken ikinci gönderim yapılmaz (kısmi tekil indeks).
-  - Kayıt koşullu eklenir: önizlemenin doğrulandığı andan sonra aynı kart için başlamış bir oluşturma varsa yazılmaz ve güncel önizleme döner. Böylece eşzamanlı iki onay iki ürün açamaz.
-  - Belirsiz yanıt (ağ, 5xx, okunamayan yanıt) başarı sayılmaz (`pending`). Taslak kararlı adresiyle (`handle = panel-<istek kimliği>`) Shopify'dan doğrulanır; bulunursa SKU tamamlanır ve işlem biter. Bulunmazsa kısa bekleme (60 sn) sonrası başarısız sayılır ve yeni önizleme açılabilir. İstek yeniden gönderilmez.
-  - Taslak açılıp SKU yazılamazsa kayıt `partial` kalır; aynı işlemin tekrarı yalnız SKU'yu tamamlar.
+- **Önizleme yalnız okur (#120 inceleme 7864670778):** Shopify'a ve `listing_title_ops`'a yazmaz. Bekleyen taslak oluşturma varsa yalnız durumu bildirir (`pendingCreate`: işlem numarası, kararlı adres, Shopify'da görünüp görünmediği).
+- **Başlık güncellemesinin sıralanması ve son kontrol:**
+  - Hedef Shopify ürünü başına kilit: `listing_title_ops_writing` kısmi tekil indeksi (`drizzle/0025_listing_title_write_lock.sql`), `kind='update' AND state='sending'`. Yazım sürerken aynı ürüne ikinci onay 409 alır.
+  - Çöken isteğin kilidi 2 dakika sonra belirsiz sayılır ve bırakılır.
+  - Kilit alındıktan sonra, mutasyondan hemen önce önizleme canlı veriden yeniden üretilir (ürün, varyant, SKU, tek varyant, eski başlık ve tam SKU taraması). Kimlik tutmazsa yazılmaz; 409 ve güncel önizleme döner.
+  - **Sınır:** Shopify `productUpdate` koşullu (karşılaştır-yaz) güncelleme sunmaz. Son okuma ile mutasyon arasındaki kısa pencerede panel dışından (Shopify yöneticisi, başka uygulama) yapılan değişiklik engellenemez; yanıttaki başlık yine doğrulanır.
+- **Tekrar güvenliği (`listing_title_ops`; `0024` tablo, `0025` kilit indeksi; ikisi de yalnız ekleme):**
+  - Her onay istemcinin işlem numarasıyla (`requestId`) kaydedilir. Aynı numara tamamlandıysa önceki sonuç döner (`repeated`), Shopify'a tekrar yazılmaz.
+  - Taslak oluşturmada aynı mağaza + kart için çözülmemiş (`sending`, `uncertain`, `partial`) kayıt varken yeni gönderim yapılmaz (kısmi tekil indeks).
+  - Yeni işlem numarası bekleyen işlemi aşamaz; yalnız okunur ve durum bildirilir.
+  - Kayıt koşullu eklenir: önizleme doğrulandıktan sonra aynı kart için başlamış bir oluşturma varsa yazılmaz. Eşzamanlı iki onay iki ürün açamaz.
+  - **Belirsiz yanıt** (ağ, 5xx, okunamayan yanıt) başarı sayılmaz.
+    - Süre dolması veya tek bir boş Shopify okuması başarısızlık sayılmaz; kayıt açık kalır.
+    - Taslak kararlı adresiyle (`handle = panel-<işlem numarası>`) aranır. Bulunursa yalnız açık onaylı devamda (`resume` veya aynı numarayla `apply`) SKU yazılır ve işlem tamamlanır.
+    - Bulunmazsa yalnız kullanıcı "Shopify'da oluşmadı" diye açıkça kapatabilir (`release`). Kapatma anında taslak görünüyorsa kapatılmaz.
+  - Taslak açılıp SKU yazılamazsa kayıt `partial` kalır; açık devam yalnız SKU'yu tamamlar.
   - Shopify arama dizini gecikse de yerelde tamamlanmış taslak eşleşmeye eklenir; ikinci taslak önerilmez.
   - Stok defteri, maliyet, fiyat ve kart tablolarına yazılmaz.
+- **SKU araması sayfalıdır:** `productVariants(first: 50, after)`, en çok 10 sayfa. Sonraki sayfalardaki tam eşleşmeler ve birden çok tam eşleşme (belirsiz, 409) bulunur. Tarama tamamlanamazsa (okunamayan sayfa veya sınır) "SKU yok" sayılmaz ve yeni taslak önerilmez (503).
 - **Demo (`lib/commerce/listing-title-memory.ts`):** aynı kural ve önizleme kimliği bellekteki örnek Shopify mağazasında çalışır. Örnekler: 5'li maket bıçağı tek varyantlı mevcut ürün (eski başlık), cıvata M10 iki varyantlı ürün (engel). Diğer SKU'lar taslak olur. Ağ isteği yoktur.
 - **Kapsam dışı:** Trendyol, Hepsiburada, n11; çok varyantlı Shopify ürünlerinde başlık; toplu yeniden adlandırma; stok/fiyat değişimi ve otomatik yayın.

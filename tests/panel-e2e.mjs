@@ -34,7 +34,8 @@ async function qaShopify(request) {
   if (query.startsWith("query Products")) return Response.json({data: {shop: {currencyCode: "TRY"}, productVariants: {nodes: [], pageInfo: {hasNextPage: false, endCursor: null}}}});
   const all = [...qaShop.products.values()];
   if (query.startsWith("query PanelListingBySku")) { const sku = JSON.parse(variables.q.slice(4));
-    return Response.json({data: {productVariants: {nodes: all.flatMap(p => p.variants.filter(v => v.sku === sku).map(v => ({...v, product: qaNode(p)})))}}}); }
+    return Response.json({data: {productVariants: {nodes: all.flatMap(p => p.variants.filter(v => v.sku === sku).map(v => ({...v, product: qaNode(p)}))),
+      pageInfo: {hasNextPage: false, endCursor: null}}}}); }
   if (query.startsWith("query PanelListingProduct")) { const p = qaShop.products.get(variables.id); return Response.json({data: {product: p ? qaNode(p) : null}}); }
   if (query.startsWith("query PanelListingHandle")) { const p = all.find(x => x.handle === variables.handle); return Response.json({data: {productByIdentifier: p ? qaNode(p) : null}}); }
   qaShop.mutations.push(query.split("(")[0]);
