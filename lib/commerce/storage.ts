@@ -33,7 +33,7 @@ export async function listingCredentials(owner:string, account:string) {
 }
 /** Oturum sahibinin bağlı Shopify mağazaları (yalnız mağaza adresi). */
 export async function listingStores(owner:string) {
-  return (await getDb().select({account:channels.label}).from(channels).where(owned(owner,"shopify")).all()).map(r=>({account:r.account}));
+  return (await getDb().select({account:channels.label}).from(channels).where(owned(owner,"shopify")).orderBy(channels.label).all()).map(r=>({account:r.account}));
 }
 /** Siparişi yalnızca oturumdaki kullanıcının bu kanal ve mağazasına ait son aktarımda arar. */
 export async function readStoreOrder(owner:string, channel:Channel, account:string, id:string) {

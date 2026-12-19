@@ -51,7 +51,8 @@ async function shopify(request){
   if(query.startsWith("mutation PanelListingDraft")){
     shop.mutations.push({op:"create",variables});
     // gate: Shopify ürünü oluşturmadan önce bekletilir (gönderimi süren işlem).
-    if(shop.gate){shop.inflight=true;await shop.gate;shop.inflight=false;}
+    // Yalnız ilk create bekletilir; o sırada gelen ikinci create beklemeden işlenir (ikinci ürün açıldıysa sayılır).
+    if(shop.gate&&!shop.inflight){shop.inflight=true;await shop.gate;shop.inflight=false;}
     if(shop.mode.deny)return denied();
     if(shop.mode.create==="reject")return Response.json({data:{productCreate:{product:null,userErrors:[{field:["title"],message:"Title is invalid"}]}}});
     const n=++shop.seq, p={id:"gid://shopify/Product/"+n,title:variables.product.title,status:variables.product.status,handle:variables.product.handle,
@@ -382,6 +383,7 @@ try{
   const t50=(await pv(k50)).result.preview.token, req50=uuid(), creates50=sendCount("create");
   let open; test.gate=new Promise(res=>{open=res;});
   const first50=apply(k50,t50,req50);
+  first50.catch(()=>{}); // Denetim düşerse bekleyen istek süreci düşürmesin.
   for(let i=0;i<500&&!test.inflight;i++)await new Promise(res=>setTimeout(res,10));
   assert.ok(test.inflight,"C1: ilk create Shopify'da bekliyor");
   r=await call(owner,"listing-titles",{action:"release",product:k50,account:"test-shop.myshopify.com",requestId:req50});
