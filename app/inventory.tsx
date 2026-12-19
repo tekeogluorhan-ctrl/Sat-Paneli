@@ -7,6 +7,7 @@ import {
   minorText, parseDiscountRate, physicalStatusLabels, physicalTotals, physicalUnlinked, physicalValue, entryUnit, stockFilterLabels, stockState, stockStateLabels, unitTotalText,
   type InventoryRow, type InventoryStore, type PhysicalTotal, type StockFilter,
 } from "@/lib/commerce/inventory";
+import { storeInventoryRows } from "@/lib/commerce/today";
 import { directStock, packContentText } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, salesNames, recordKey, stockPending, storeKey, type Connected, type Product } from "@/lib/commerce/model";
 import { ChannelMark, ChannelName, Dialog, saveCsv } from "./panel-ui";
@@ -247,11 +248,16 @@ function InventoryDetail({row,stores,unitOf,scenario,onClose,onAnalyze,onMarket}
   </Dialog>;
 }
 
-export function Inventory({connections, example, direct, demo, exampleNote, filter, setFilter, busy, onSync, onAnalyze, onMarket, scenario, now}:{
+export function Inventory({connections, example, direct, demo, exampleNote, filter, setFilter, busy, onSync, onAnalyze, onMarket, scenario, now, storeFocus, onClearStoreFocus}:{
   connections:Connected[];example:Product[];direct:Product[];demo:boolean;exampleNote?:string;filter:StockFilter;setFilter:(filter:StockFilter)=>void;
   busy:string|null;onSync:(connection:Connected)=>void;onAnalyze:(product:Product)=>void;onMarket?:(product:Product)=>void;
   /** Stok satış senaryosunun verisi (#38): panelde oturuma bağlı okuma uçlarından, demoda örnek kayıtlardan. */
   scenario?:ScenarioSource; now:number;
+  /**
+   * #132: Genel Bakış'tan gelen mağaza süzgeci (kanal + mağaza anahtarı). Tüm envanter görünümünde yalnız bu mağazanın kaydını
+   * içeren satırlar; stok farkı yalnız bu mağazanın kaydından doğuyorsa (Genel Bakış sayacıyla aynı `storeInventoryRows`).
+   */
+  storeFocus?:string; onClearStoreFocus?:()=>void;
 }) {
   const [drafts,setDrafts]=useState<ScenarioDrafts>({});
   const setDraft=useCallback((key:string,draft:ScenarioDraft)=>setDrafts(all=>({...all,[key]:draft})),[]);
@@ -266,7 +272,8 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
   const physical=stores.find(store=>store.channel==="manual")??{...directStock,key:storeKey(directStock.channel,directStock.account),products:[]};
   const columns=selected?[selected]:[physical,...stores.filter(store=>store.channel!=="manual")];
   const quantityOf=selected?undefined:inventoryQuantity;
-  const source=useMemo(()=>inventoryRows(stores,selected),[stores,selected]);
+  const focusScope=!selected&&storeFocus?stores.find(store=>store.key===storeFocus):undefined;
+  const source=useMemo(()=>focusScope?storeInventoryRows(stores,focusScope.key):inventoryRows(stores,selected),[stores,selected,focusScope]);
   const {rows,counts}=useMemo(()=>inventoryPivot(source,query,filter,quantityOf),[source,query,filter,quantityOf]);
   const totals=useMemo(()=>inventoryTotals(rows,quantityOf),[rows,quantityOf]);
   // #125: birim tüm fiziki kartlardan (görünümden bağımsız) çözülür; seçili mağazada da bağlı ilan kartın biriminde kalır.
@@ -324,6 +331,9 @@ export function Inventory({connections, example, direct, demo, exampleNote, filt
           </button>
         </div>
       </div>
+      {focusScope&&<p className="inventory-store-focus" role="status"><ChannelMark channel={focusScope.channel} small/>
+        <span>Yalnız <b>{salesNames[focusScope.channel]} · {focusScope.account}</b> kayıtları</span>
+        {onClearStoreFocus&&<button type="button" className="text-btn" onClick={onClearStoreFocus}>Tüm mağazalar</button>}</p>}
       <div className="inventory-controls">
         <div className="inventory-filter-options" role="group" aria-label="Stok durumuna göre filtrele">
           {stockFilters.filter(option=>option.value!=="diff"||!selected).map(({value,icon:Icon})=>

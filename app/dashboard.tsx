@@ -1,8 +1,8 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, PackagePlus, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search, ShieldCheck } from "lucide-react";
-import { type Connected, type Order, type Product, type SalesChannel, countOrders, names, dateTime, since, storeKey } from "@/lib/commerce/model";
-import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
+import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, storeKey } from "@/lib/commerce/model";
+import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { reloadPanelStock } from "@/lib/commerce/cancel-sync-flow";
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
@@ -37,6 +37,12 @@ import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "
 import ReplacementSection from "./replacement";
 import { cashForecast, cashLookback, presetPeriods, returnAnalysis, setupChecklist, stockCoverage, todoRules, type SetupStepId } from "@/lib/commerce/insights";
 import { SetupCard } from "./setup";
+import { StoreFilter, StoreStatus, WorkItems, type WorkSource, type WorkTarget } from "./today";
+import { scopeOf, storeHealth, storeScopes, todayWork } from "@/lib/commerce/today";
+import { useFulfillment } from "./fulfillment";
+import { orderProfitKey } from "@/lib/commerce/order-profit";
+import type { OrderOpenRequest } from "./records";
+import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
 import type { PayoutTerm } from "@/lib/commerce/payout";
 
@@ -124,8 +130,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==hash)window.location.hash=hash;window.scrollTo({top:0});}
     setPage(v);setProductTab(productTabFromHash("#"+hash));setDetail(null);
   }
-  function goOrders(f:OrderFilter="all",c?:SalesChannel){setFilter(f);setChannel(c||"all");go("siparisler");}
-  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setCoverageOpen({filter:undefined,nonce:0});}go(v);}}
+  // #132: Siparişler ekranının mağaza seçimi ve Genel Bakış'tan gelen kayıt açma isteği.
+  const [orderStore,setOrderStore]=useState("all"),[orderRequest,setOrderRequest]=useState<OrderOpenRequest|null>(null);
+  const [inventoryFocus,setInventoryFocus]=useState<string|undefined>(undefined);
+  function goOrders(f:OrderFilter="all",c?:SalesChannel,store="all"){setFilter(f);setChannel(c||"all");setOrderStore(store);setOrderRequest(null);go("siparisler");}
+  function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setInventoryFocus(undefined);setCoverageOpen({filter:undefined,nonce:0});}go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
@@ -220,12 +229,59 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   function openCoverage(filter?:CoverageFilter){
     setCoverageOpen({filter,nonce:Date.now()});go("urunler","stok-plani");
   }
-  // Stok farkı Ürünler ve stok ekranının “Stok farkı” filtresiyle aynı kapsamdan sayılır.
-  const stockDiff=useMemo(()=>stockDiffCount(stocked,demo?[...example.listings,...example.physical]:[],direct.products),[stocked,demo,example,direct.products]);
-  const openRows=rows.filter(o=>["new","preparing"].includes(o.status));
+  // #132: Bugün yapılacaklar mağaza kapsamı. Sayaçlar (hazırlanacak sipariş, fatura/takip eksiği, stok farkı) ve açılan
+  // listeler aynı `todayWork` kalemlerinden; stok farkı Ürünler ve stok “Stok farkı” süzgeciyle aynı kapsamdan sayılır.
+  const scopes=useMemo(()=>storeScopes(connected),[connected]);
+  const [todayStoreRaw,setTodayStore]=useState("all");
+  const todayStore=scopeOf(todayStoreRaw,scopes);
+  const canOrders=can("siparisler");
+  const todayRecords=useFulfillment(client.fulfillment,page==="ozet"&&!demo&&canOrders);
+  // #132 inceleme 4988734617: son okumanın hatası eski veriden önce değerlendirilir. Önceki başarılı okumanın kayıtları hata
+  // sonrası güncelmiş gibi sayılmaz; hata ve yeniden deneme görünür, sonraki başarılı okumada liste toparlanır.
+  const workSource:WorkSource|null=demo?null:!client.fulfillment?null:!canOrders?"denied":todayRecords?.failed?"error":todayRecords?.data?"ready":"loading";
+  const work=useMemo(()=>todayWork({orders:rows,data:workSource==="ready"?todayRecords?.data??null:null,store:todayStore,connections:stocked,
+    example:demo?[...example.listings,...example.physical]:[],direct:direct.products}),[rows,workSource,todayRecords?.data,todayStore,stocked,demo,example,direct.products]);
+  const syncAllowed=allows(access,"urunler")||allows(access,"kanallar");
+  // #132 inceleme 4988734620: stok eşitleme sonucu Genel Bakış açıkken yeniden okunur (salt okunur durum). Arka planda süren
+  // eşitleme (gönderiliyor, mağaza işliyor) varken kısa aralıkla, değilse Bağlantılar ekranındaki gibi 20 sn'de bir; böylece
+  // mağaza yenilemesinden sonra gelen nihai "Eşitlendi" veya "Hata" sonucu ekrandan ayrılmadan görünür.
+  const [syncRead,setSyncRead]=useState<{state:"loading"|"error"|"ready";status:StockSyncStatus|null}>({state:"loading",status:null});
+  const syncStatus=useMemo(()=>syncAllowed?syncRead:{state:"denied" as const,status:null},[syncAllowed,syncRead]);
+  const syncLive=page==="ozet"&&signedIn&&!demo&&connected.length>0&&syncAllowed;
+  useEffect(()=>{
+    if(!syncLive)return;
+    const controller=new AbortController();
+    let timer=0;
+    const busy=(st:StockSyncStatus|null)=>!!st&&(st.running||st.stores.some(x=>x.state==="sending"||x.state==="pending"));
+    async function update(){
+      let next:StockSyncStatus|null=null;
+      try{
+        const r=await client.stockSync.read(controller.signal);
+        if(controller.signal.aborted)return;
+        if(r.ok&&Array.isArray(r.body.stores)){next=r.body;setSyncRead({state:"ready",status:r.body});}
+        else setSyncRead(prev=>({state:"error",status:prev.status}));
+      }catch{if(controller.signal.aborted)return;setSyncRead(prev=>({state:"error",status:prev.status}));}
+      timer=window.setTimeout(()=>void update(),busy(next)?3_000:20_000);
+    }
+    void update();
+    return ()=>{controller.abort();window.clearTimeout(timer);};
+  },[syncLive,connected,client]);
+  const health=useMemo(()=>storeHealth(connected,syncStatus.status?.stores??null).filter(h=>todayStore==="all"||h.scope.key===todayStore),[connected,syncStatus,todayStore]);
+  const canRefresh=signedIn&&!demo&&allows(access,"kanallar","write");
+  const stockDiff=work.stockDiff;
+  function openWork(target:WorkTarget){
+    const item=target.item;
+    goOrders("all",undefined,storeKey(item.channel,item.account));
+    setOrderRequest({key:orderProfitKey(item.order),focus:target.kind==="invoice"?{section:"invoice"}:{section:"package",pkg:target.item.pkg},nonce:Date.now()});
+  }
   function openCockpit(target:CockpitTarget){
-    if(target.kind==="orders")goOrders("open");
-    else if(target.kind==="stock"){setStockFilter("diff");go("urunler");}
+    if(target.kind==="orders"){
+      // Tek kayıt varsa doğrudan o sipariş; değilse Siparişler seçili mağaza ve "Hazırlanacak" durumuyla.
+      const single=work.open.single;
+      goOrders("open",undefined,todayStore);
+      if(single)setOrderRequest({key:orderProfitKey(single.order),nonce:Date.now()});
+    }
+    else if(target.kind==="stock"){setStockFilter("diff");setInventoryFocus(todayStore==="all"?undefined:todayStore);go("urunler");}
     else if(target.kind==="coverage")openCoverage(target.filter);
     // Kural maddeleri (#72): Nakit ve İadeler (Yüksek iade) ortak seçimin varsayılan dönemiyle, kokpitin para birimiyle açılır.
     else if(target.kind==="cash"){setReportTarget(null);go("yonetim","nakit"+(target.currency!=="TRY"?"?para="+target.currency:""));}
@@ -400,11 +456,18 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
       {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
     {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={goOrders} onCurrency={currencies.length>1?setCode:undefined}
-      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={countOrders(openRows)} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
+      cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={work.open.count} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
+        storeNote={scopes.find(s=>s.key===todayStore)?.label}
+        scope={scopes.length?<div className="today-scope"><StoreFilter scopes={scopes} store={todayStore} onStore={setTodayStore}/>
+          <StoreStatus health={health} stock={syncStatus.state} busy={busy}
+            onRefresh={canRefresh?h=>void change({action:"sync",channel:h.scope.channel,label:h.scope.account,revision:h.revision}):undefined}/></div>:undefined}
+        work={workSource&&(workSource!=="ready"||work.invoices.length||work.tracking.items.length)?<WorkItems key="work" source={workSource} invoices={work.invoices}
+          tracking={work.tracking.items} trackingOrders={work.tracking.orders} onOpen={openWork} onRetry={todayRecords?.reload}/>:undefined}
         period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}
       setup={rulesNeeded?<SetupCard checklist={setup} onOpen={openSetup}/>:undefined}>
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
-    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
+    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo}
+      store={orderStore} setStore={setOrderStore} request={orderRequest} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
     {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>
@@ -417,7 +480,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="urun-yapisi"&&<ProductStructure onCardsChanged={refreshDirect}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="satis-fiyatlari"&&<SalePrices cards={direct.products} listings={stocked.flatMap(c=>c.products)} market={client.market} save={savePrice}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
-    {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
+    {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory storeFocus={inventoryFocus} onClearStoreFocus={()=>setInventoryFocus(undefined)} key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
       onMarket={p=>{setMarketRequest(p);go("piyasa");}} scenario={scenario} now={now}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
