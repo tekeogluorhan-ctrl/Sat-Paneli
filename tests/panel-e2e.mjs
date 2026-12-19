@@ -1872,6 +1872,74 @@ try {
       tag + "#134 yatay taşma yok, bütün Yenile düğmeleri ≥ 44 × 44" + (touch ? ", alt menü son içeriği örtmüyor" : "") + " " + JSON.stringify({overflow, allBtns, covered}));
     await ctx.close();
   }
+  // #137 Cari İşlemler (gerçek Worker + D1): Satın alma'da vade girişi; işlenmiş 12.000 TL fatura → kartla 5.000 Kısmi ödendi (7.000 açık),
+  // havale ile 7.000 Kapandı; salt okunur üye aynı ekranı görür, kayıt düğmesi yok. 360/390/1280.
+  for (const width of [360, 390, 1280]) {
+    const tag = `[${width}] `, owner = "qa-137-" + width, viewer = owner + "-uye", t0 = Date.now(), sup = crypto.randomUUID(), inv = crypto.randomUUID();
+    await db.prepare("INSERT INTO suppliers (owner,id,name,name_key,tax_no,created_at) VALUES (?,?,?,?,?,?)").bind(owner, sup, "Cari Tedarik", "cari tedarik", null, t0).run();
+    await db.prepare(`INSERT INTO purchase_invoices (owner,id,revision,status,source,supplier_id,invoice_no,invoice_key,invoice_date,currency,stock_total,review,created_at,updated_at,
+      posted_at,payable_total,due_basis,due_days,due_date) VALUES (?,?,?,'posted','offline',?,'F-137','F137','2026-12-19','TRY','1000000','[]',?,?,?,'1200000','days',30,'2027-01-18')`)
+      .bind(owner, inv, crypto.randomUUID(), sup, t0, t0, t0).run();
+    await db.prepare("INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(owner, crypto.randomUUID(), viewer + "@example.test", viewer, "active", JSON.stringify({cari: "view"}), crypto.randomUUID(), t0, owner, t0, owner, t0).run();
+    const pageFor = async user => {
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width < 700,
+        extraHTTPHeaders: {"oai-authenticated-user-email": user + "@example.test", "oai-authenticated-user-id": user}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage(), errs = [];
+      pg.on("pageerror", e => errs.push(String(e)));
+      return {ctx, pg, errs};
+    };
+    const {ctx, pg, errs} = await pageFor(owner);
+    // Satın alma: 19.12.2026 + 30 gün = 18.01.2027; tarih girilince gün.
+    await pg.goto(url.href + "#satin-alma");
+    const pp = pg.locator(".purchase-panel");
+    await pp.getByLabel(/^Fatura tarihi/).fill("2026-12-19");
+    await pp.getByRole("spinbutton", {name: "Vade günü"}).fill("30");
+    const d1 = await pp.getByLabel("Vade tarihi").inputValue();
+    await pp.getByLabel("Vade tarihi").fill("2027-01-18");
+    const d2 = await pp.getByRole("spinbutton", {name: "Vade günü"}).inputValue();
+    log(d1 === "2027-01-18" && d2 === "30", tag + "#137 Satın alma vadesi gün ↔ tarih " + JSON.stringify({d1, d2}));
+    await pg.goto(url.href + "#cari");
+    await pg.locator(".cari-row", {hasText: "Cari Tedarik"}).click();
+    const box = pg.locator(".cari-account"), row = box.locator(".cari-invoices li", {hasText: "F-137"});
+    await row.waitFor();
+    const unpaid = squash(await row.textContent());
+    await box.getByRole("button", {name: "Ödeme kaydet"}).click();
+    const form = box.locator(".cari-payment");
+    await form.getByRole("textbox", {name: "Tutar"}).fill("5.000,00");
+    await form.getByRole("combobox", {name: "Yöntem"}).selectOption("card");
+    await form.getByRole("textbox", {name: /F-137/}).fill("5.000,00");
+    await form.getByRole("button", {name: "Ödemeyi kaydet"}).click();
+    await row.getByText("Kısmi ödendi").waitFor();
+    const partial = squash(await row.textContent());
+    await form.getByRole("textbox", {name: "Tutar"}).fill("7.000,00");
+    await form.getByRole("combobox", {name: "Yöntem"}).selectOption("transfer");
+    await form.getByRole("button", {name: "Açığı kapat"}).click();
+    await form.getByRole("button", {name: "Ödemeyi kaydet"}).click();
+    await row.getByText("Kapandı").waitFor();
+    const rows = await db.prepare("SELECT method, amount FROM supplier_payments WHERE owner=? ORDER BY created_at").bind(owner).all();
+    log(/Ödenmedi/.test(unpaid) && /Vade 30 gün · 18\.01\.2027/.test(unpaid) && /Açık ₺7\.000,00/.test(partial) && /Açık ₺0,00/.test(squash(await row.textContent()))
+      && JSON.stringify(rows.results) === JSON.stringify([{method: "card", amount: "500000"}, {method: "transfer", amount: "700000"}]),
+      tag + "#137 12.000 TL: kart 5.000 → Kısmi ödendi (7.000 açık); havale 7.000 → Kapandı; D1 iki ödeme " + JSON.stringify(rows.results));
+    const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await pg.screenshot({path: path.join(shots, "cari-137-" + width + ".png"), fullPage: true});
+    log(overflow <= 0 && errs.length === 0, tag + "#137 yazma yetkili: taşma ve hata yok " + JSON.stringify({overflow, errs: errs.slice(0, 2)}));
+    await ctx.close();
+    // Salt okunur üye: aynı liste ve fatura durumu; kart alanları kapalı, ödeme ve ters kayıt düğmesi yok.
+    const ro = await pageFor(viewer);
+    await ro.pg.goto(url.href + "#cari");
+    await ro.pg.locator(".cari-row", {hasText: "Cari Tedarik"}).click();
+    const rbox = ro.pg.locator(".cari-account");
+    await rbox.locator(".cari-invoices li", {hasText: "F-137"}).getByText("Kapandı").waitFor();
+    const roState = {pay: await rbox.getByRole("button", {name: "Ödeme kaydet"}).count(), other: await rbox.getByRole("button", {name: /Ters kayıt|Kartı kaydet/}).count(),
+      disabled: await rbox.locator(".cari-card").evaluate(f => f.disabled), history: await rbox.locator(".cari-payments li").count(),
+      notice: await ro.pg.locator(".access-readonly").count(), overflow: await ro.pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      errs: ro.errs.slice(0, 2)};
+    log(roState.pay === 0 && roState.other === 0 && roState.disabled && roState.history === 2 && roState.notice === 1 && roState.overflow <= 0 && roState.errs.length === 0,
+      tag + "#137 salt okunur üye: aynı bakiye ve geçmiş, kayıt düğmesi yok " + JSON.stringify(roState));
+    await ro.ctx.close();
+  }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
 } finally {
