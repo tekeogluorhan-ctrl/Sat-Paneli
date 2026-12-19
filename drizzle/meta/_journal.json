@@ -169,6 +169,27 @@
       "when": 1797624372556,
       "tag": "0023_workspace_members",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797657701383,
+      "tag": "0024_listing_title_ops",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1797672793406,
+      "tag": "0025_listing_title_write_lock",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1797674009131,
+      "tag": "0026_listing_title_claim",
+      "breakpoints": true
     }
   ]
 }

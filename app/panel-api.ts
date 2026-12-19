@@ -28,6 +28,8 @@ export const panelApi: PanelClient = {
   expenses: body => call("/api/expenses", {body}),
   payoutTerms: body => call("/api/payout-terms", {body}),
   orderDetail: (order, signal) => call("/api/orders?" + new URLSearchParams({channel: order.channel, account: order.account ?? "", id: order.id}), {signal}),
+  listingTitles: {live: true, read: product => call("/api/listing-titles?" + new URLSearchParams({product})),
+    act: command => call("/api/listing-titles", {body: command})},
   structure: {persistent: true, read: () => call("/api/product-structure"), save: command => call("/api/product-structure", {body: command}),
     pick: (query, signal) => call("/api/product-structure?" + new URLSearchParams({pick: JSON.stringify(query)}), {signal})},
   fulfillment: {

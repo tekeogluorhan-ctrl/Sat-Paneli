@@ -663,4 +663,57 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Miktar ve paket içeriği:** paketli kartta (ör. PAK) alınan miktar satış biriminde girilir ("Alınan miktar (PAK)", Stok ekle'de "Gelen miktar (PAK)"); paket içeriği ayrı, salt okunur gösterilir (toplam ADT karşılığı bilgi amaçlı). Defter satış biriminde tutulur: 5'li kartta 20 PAK alım deftere 20 PAK girer. Belge birimi (`docUnit`) olduğu gibi saklanır; varsayımsal dönüşüm yapılmaz. Birim alış = toplam ÷ alınan miktar (TL/PAK).
 - **Stok yazımı:** değişmedi. Satın alma onayı `postPurchase` / `commitStock` (önizleme revizyonu, tek D1 batch, çift onay ve tekrar güvenliği, önceki elle girişe bağlı satır yeni hareket yazmaz); Stok ekle `addDirectStock` (bakiye revizyonu, `requestId` ile tekrar güvenliği).
 - **Kabul örneği:** 10 PAK / 1.200 TL + 20 PAK / 3.000 TL → 30 PAK, 4.200 TL, 140 TL/PAK ağırlıklı ortalama; alış 150 TL/PAK (yerel D1'de iki yoldan, ekranda 1280 ve 360 px).
-- **Kapsam dışı:** kesirli KG/LT/MT, otomatik paket açma, kanal yazımı (#120).
+- **Kapsam dışı:** kesirli KG/LT/MT, otomatik paket açma. Kanal başlık yazımı #120'de (aşağıda).
+
+## Standart ürün adının Shopify ilanına aktarılması (#120)
+
+- **Giriş noktası:** Ürün Yapısı Bakımı → model → SKU kombinasyonları tablosu → satırdaki **Shopify başlığı** (`app/listing-title.tsx`). Pencere kartı, SKU'yu ve standart adı (#118 `standardName`) gösterir; hedef Shopify mağazası seçilir, önce **Önizle**, sonra açık onay.
+- **Kural (`lib/commerce/listing-title.ts`, sunucu ve demo ortak):** kartın SKU'su ile Shopify varyant SKU'su birebir aynı olmalıdır (Shopify'ın gevşek SKU araması tam eşleşmeye süzülür).
+  - Eşleşme yok → yeni ürün **taslak** (DRAFT) açılır, başlığı standart addır.
+  - Tek eşleşme ve ürün tek varyantlı → yalnız ürün başlığı güncellenir.
+  - Ürün çok varyantlıysa uygulanmaz (Shopify'da başlık ürün düzeyindedir, 422). Aynı SKU birden çok varyantta varsa belirsizdir (409).
+  - Sınıflandırılmamış, incelemedeki veya SKU'suz kart önizlenmez.
+- **Önizleme:** hedef mağaza, Shopify ürün kimliği, fiziki SKU eşleşmesi (kart SKU = varyant SKU), mevcut ve yeni başlık. Önizleme Shopify'a yazmaz. Önizleme kimliği (`token`) mağaza + işlem + ürün/varyant kimliği + SKU + eski/yeni başlıkla bağlıdır.
+- **Onay (`POST /api/listing-titles`, `apply`):** sunucu önizlemeyi canlı Shopify verisinden yeniden üretir. Kimlik tutmazsa (başlık, ürün veya SKU eşleşmesi değişti) yazmaz, 409 ve güncel önizleme döner. Başlık aynıysa yazılmaz. Başarı yalnız Shopify'ın döndürdüğü başlık standart adla aynıysa gösterilir.
+- **Sağlayıcı sınırı (`lib/commerce/shopify-listing.ts`):** mevcut `shopifyGraphQL` istemcisi. Kullanılan çağrılar: `productVariants(query: sku, after)` (sayfalı), `product`, `productByIdentifier(handle)`, `productUpdate` (yalnız `id`, `title`), `productCreate` (yalnız `title`, `handle`, `status: DRAFT`), `productVariantsBulkUpdate` (yalnız tek varyantın SKU'su). Stok, fiyat, yayın kanalı ve mevcut ürünün durumu yazılmaz. `ACCESS_DENIED` → "Shopify ürün yazma izni (write_products) yok" (422).
+- **Sahiplik ve yetki:** kart, sınıflandırma, mağaza kimlik bilgisi ve işlem kaydı her sorguda oturum sahibine (`owner`) bağlıdır; başka hesabın kartı veya mağazası 404. Önizleme ve onay Ürünler yazma yetkisi ister (`needs.listingTitles`); okuma Ürünler görüntüleme. Anahtar yalnız sunucuda çözülür, yanıta ve kayda girmez.
+- **Önizleme yalnız okur (#120 inceleme 7864670778):** Shopify'a ve `listing_title_ops`'a yazmaz. Bekleyen taslak oluşturma varsa yalnız durumu bildirir (`pendingCreate`: işlem numarası, kararlı adres, Shopify'da görünüp görünmediği).
+- **Başlık güncellemesinin sıralanması ve son kontrol:**
+  - Hedef Shopify ürünü başına kilit: `listing_title_ops_writing` kısmi tekil indeksi (`drizzle/0025_listing_title_write_lock.sql`), `kind='update' AND state='sending'`. Yazım sürerken aynı ürüne ikinci onay 409 alır.
+  - Çöken isteğin kilidi 2 dakika sonra belirsiz sayılır ve bırakılır.
+  - Kilit alındıktan sonra, mutasyondan hemen önce önizleme canlı veriden yeniden üretilir (ürün, varyant, SKU, tek varyant, eski başlık ve tam SKU taraması). Kimlik tutmazsa yazılmaz; 409 ve güncel önizleme döner.
+  - **Sınır:** Shopify `productUpdate` koşullu (karşılaştır-yaz) güncelleme sunmaz. Son okuma ile mutasyon arasındaki kısa pencerede panel dışından (Shopify yöneticisi, başka uygulama) yapılan değişiklik engellenemez; yanıttaki başlık yine doğrulanır.
+- **Tekrar güvenliği (`listing_title_ops`; `0024` tablo, `0025` kilit indeksi; ikisi de yalnız ekleme):**
+  - Her onay istemcinin işlem numarasıyla (`requestId`) kaydedilir. Aynı numara tamamlandıysa önceki sonuç döner (`repeated`), Shopify'a tekrar yazılmaz.
+  - Taslak oluşturmada aynı mağaza + kart için çözülmemiş (`sending`, `uncertain`, `partial`) kayıt varken yeni gönderim yapılmaz (kısmi tekil indeks).
+  - Yeni işlem numarası bekleyen işlemi aşamaz; yalnız okunur ve durum bildirilir.
+  - Kayıt koşullu eklenir: önizleme doğrulandıktan sonra aynı kart için başlamış bir oluşturma varsa yazılmaz. Eşzamanlı iki onay iki ürün açamaz.
+  - **Belirsiz yanıt** (ağ, 5xx, okunamayan yanıt) başarı sayılmaz.
+    - Süre dolması veya tek bir boş Shopify okuması başarısızlık sayılmaz; kayıt açık kalır.
+    - Taslak kararlı adresiyle (`handle = panel-<işlem numarası>`) aranır. Bulunursa yalnız açık onaylı devamda (`resume` veya aynı numarayla `apply`) SKU yazılır ve işlem tamamlanır.
+    - Bulunmazsa yalnız kullanıcı "Shopify'da oluşmadı" diye açıkça kapatabilir (`release`). Kapatma anında taslak görünüyorsa kapatılmaz.
+  - Taslak açılıp SKU yazılamazsa kayıt `partial` kalır; açık devam yalnız SKU'yu tamamlar.
+  - Shopify arama dizini gecikse de yerelde tamamlanmış taslak eşleşmeye eklenir; ikinci taslak önerilmez.
+  - Stok defteri, maliyet, fiyat ve kart tablolarına yazılmaz.
+- **Taslak işleminin sahipliği (#120 inceleme 7864932475, `drizzle/0026_listing_title_claim.sql`: `claim`, `missing_since` sütunları, yalnız ekleme):**
+  - Gönderim, tamamlama ve kapatma önce koşullu geçişle işlemin sahipliğini alır (`state='sending'`, `claim`). Sonraki her durum yazımı aynı sahiplik koşuluyla yapılır; sahipliği kaybeden istek ilerletemez (409).
+  - Gönderimi veya tamamlaması süren işlem kapatılamaz ve ona devam edilemez. Eşzamanlı kapatma, devam ya da yeni onay ikinci create göndermez.
+  - Çökmüş isteğin sahipliği 5 dakika sonra devralınabilir. Shopify isteği 18 sn'de zaman aşımına uğradığı için süren bir gönderim bu sürede bitmiş olur.
+- **Mutasyon sınırında sahiplik (#120 inceleme 7865312292):** Her Shopify mutasyonundan (taslak oluşturma, SKU, başlık) hemen önce sahiplik veya başlık kilidi koşullu yenilenir (`claim` + `sending`, ya da güncelleme kaydı hâlâ `sending`). Yenileme tutmazsa mutasyon başlamaz (409). Yenilenen kayıt devir süresi (5 dk, başlık kilidinde 2 dk) dolmadan devralınamaz; bu süre Shopify isteğinin 18 sn'lik zaman aşımından çok uzundur. Böylece devredilmiş eski istek Shopify'a yazamaz.
+- **Son kontrolde kart yeniden okunur:** Yazım sırası alındıktan sonra panel kartının güncel SKU'su, sınıflandırması ve standart adı D1'den yeniden okunur; önizleme bununla yeniden üretilir. Değiştiyse yazılmaz, 409 ve güncel önizleme döner. Tamamlamada kartın SKU'su, SKU mutasyonundan hemen önce yeniden okunur.
+- **Mutasyondan hemen önce kart yeniden doğrulanır (#120 inceleme 7865498041):** Son Shopify SKU taraması sürerken panel kartı değişebilir. Sahiplik/kilit yenilendikten sonra, mutasyondan hemen önce kart D1'den yeniden okunur ve önizlemenin kurulduğu bağlamla (SKU, sınıflandırma, standart ad) karşılaştırılır. Değiştiyse eski SKU'nun tarama sonucu kullanılmaz: Shopify'a yazılmaz, 409 döner ve yeniden önizleme istenir. Tarama yeni SKU ile yeniden yapılır.
+- **Kapatmada geçici Shopify hatası:** Okuma hata verirse kayıt önceki açık durumuna döner ve sahiplik bırakılır; `missing_since` korunur. Sağlayıcı toparlanınca hemen yeniden doğrulanabilir.
+- **Tamamlamada yeniden doğrulama:** SKU yazmadan önce kontrol edilenler:
+  - ürün kimliği (kayıtlıysa);
+  - ürünün hâlâ DRAFT olması;
+  - tek varyant ve varyant kimliği (kayıtlıysa);
+  - varyant SKU'sunun boş veya aynı olması;
+  - işlemdeki SKU'nun panel kartının güncel SKU'suyla aynı olması.
+
+  Biri tutmazsa SKU yazılmaz. İşlem `partial` ve açık kalır (yeni taslak açılmaz); ilk görülen ürün/varyant kimliği kaydedilir. Shopify'da düzeltilip yeniden doğrulanır.
+- **Kayıtlı ürünü olan işlemin kapatılması:** Shopify ürün kimliği kaydedilmiş işlem tek boş okumayla oluşmamış sayılmaz. İlk boş okuma `missing_since` yazar; kapatma en az 1 dakika sonraki ikinci boş okumada mümkündür. Ürün görünürse sayaç sıfırlanır.
+- **Taslak gönderiminden hemen önce son tarama:** Yerel sıra (koşullu kayıt + kısmi tekil indeks) alındıktan sonra tam SKU araması tekrarlanır. Eşleşme oluştuysa 409 ve güncel önizleme döner, tarama tamamlanamadıysa hata verilir. İki durumda da create gönderilmez ve kayıt kapanır.
+- **Mağaza değişimi (arayüz):** Önceki mağazanın önizlemesi, bekleyen işlemi, onay kutusu, bildirimi, hatası ve işlem numarası sıfırlanır. Mağaza listesi adrese göre sıralıdır.
+- **SKU araması sayfalıdır:** `productVariants(first: 50, after)`, en çok 10 sayfa. Sonraki sayfalardaki tam eşleşmeler ve birden çok tam eşleşme (belirsiz, 409) bulunur. Tarama tamamlanamazsa (okunamayan sayfa veya sınır) "SKU yok" sayılmaz ve yeni taslak önerilmez (503).
+- **Demo (`lib/commerce/listing-title-memory.ts`):** aynı kural ve önizleme kimliği bellekteki örnek Shopify mağazasında çalışır. Örnekler: 5'li maket bıçağı tek varyantlı mevcut ürün (eski başlık), cıvata M10 iki varyantlı ürün (engel). Diğer SKU'lar taslak olur. Ağ isteği yoktur.
+- **Kapsam dışı:** Trendyol, Hepsiburada, n11; çok varyantlı Shopify ürünlerinde başlık; toplu yeniden adlandırma; stok/fiyat değişimi ve otomatik yayın.

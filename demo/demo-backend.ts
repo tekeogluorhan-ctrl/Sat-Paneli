@@ -27,6 +27,8 @@ import { orderRef } from "@/lib/commerce/fulfillment";
 import { createMemoryFulfillment } from "@/lib/commerce/fulfillment-memory";
 import { createMemoryPurchases } from "@/lib/commerce/purchase-memory";
 import { createMemoryStructure } from "@/lib/commerce/product-structure-memory";
+import { createMemoryListing, sampleShopProducts } from "@/lib/commerce/listing-title-memory";
+import { cardContext } from "@/lib/commerce/listing-title";
 import { sampleStructure } from "@/lib/commerce/product-samples-nalburiye";
 import { averageCost, moneyText, parseMoney } from "@/lib/commerce/stock-ledger";
 import { newBalance, poolOf, StockPlan, type StockBalance, type StockMovement } from "@/lib/commerce/stock-plan";
@@ -510,7 +512,12 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       ledger.balances.set(card.id, newBalance(card.id, clock(), newId()));
     },
     renameCard: (id, name, variant) => { const p = s.physical.find(x => x.id === id); if (p) Object.assign(p, {name, variant, revision: newId()}); }});
+  // Shopify ilan başlığı (#120): örnek Shopify mağazası bellekte; aynı önizleme ve onay kuralı, ağ isteği yok.
+  const listing = createMemoryListing({newId, seed: sampleShopProducts,
+    stores: () => s.stores.filter(c => c.channel === "shopify").map(c => c.label),
+    card: async id => { const r = await structure.read(); return r.body.structure ? cardContext(r.body.structure, id) : null; }});
   const client: PanelClient = {
+    listingTitles: {live: false, read: listing.read, act: listing.act},
     fulfillment,
     purchases,
     structure: {persistent: false, read: structure.read, save: structure.save, pick: structure.pick},

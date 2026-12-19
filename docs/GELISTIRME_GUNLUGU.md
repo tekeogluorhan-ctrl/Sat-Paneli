@@ -1385,3 +1385,71 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Ayrık okuma ve kancayla C1 düşüyor (işaretsiz 5).
   - Kontroldeki ayrık okumayla C2 düşüyor.
   - Eski aramayla P2 düşüyor (5 adet).
+
+## 2026-12-19 · #120 Standart ürün adının Shopify ilanlarına aktarılması (PR #129)
+
+- **Akış:** Ürün Yapısı Bakımı → SKU satırı → **Shopify başlığı**. Önizleme hedef mağazayı, Shopify ürün kimliğini, fiziki SKU eşleşmesini ve eski/yeni başlığı gösteriyor. Açık onaydan sonra:
+  - Tek varyantlı mevcut üründe yalnız başlık güncelleniyor.
+  - Mağazada SKU yoksa ürün standart adla taslak (DRAFT) açılıyor.
+  - Stok, fiyat ve yayın durumu değişmiyor.
+- **Güvenlik:**
+  - Onay anında önizleme canlı veriden yeniden üretiliyor; değiştiyse yazılmıyor (409 + yeni önizleme).
+  - Çok varyant (422), izin eksikliği (write_products) ve sağlayıcı hatası açıkça gösteriliyor; başarı yalnız Shopify'dan geri okunan başlık doğruysa.
+  - Tekrar ve belirsiz yanıt: `listing_title_ops` (0024, yalnız yeni tablo). Aynı istek kimliği önceki sonucu döndürüyor. Belirsiz taslak, kararlı adresle (handle) doğrulanıyor ve yeniden gönderilmiyor. Eşzamanlı iki onay tek taslak açıyor.
+- **Demo:** örnek Shopify mağazasında aynı kural; ağ isteği yok.
+- **Testler:**
+  - Birim: `tests/listing-title.test.ts`.
+  - API: `tests/listing-api.mjs` (yerel D1 + sahte Shopify): doğru mağaza/ürün ve birebir SKU, başka hesap, salt okunur üye, onay öncesi yazmama, yalnız başlık, tekrar, eski önizleme (başlık ve eşleşme), çok varyant, izin, sağlayıcı hatası, belirsiz yanıt sonrası tek ürün, dizin gecikmesi, kesin ret, eşzamanlı onay.
+  - Panel ekran testi (1280 güncelleme, 360 taslak) ve demo ekran testi.
+- **Eski kod deneyi:** Koşullu kayıt eklemesi kaldırılınca eşzamanlı onay testi düşüyor (ikinci taslak açılıyor).
+- **Mobil:** SKU tablosu satırları tek sütun; uzun SKU kodu bölünüyor.
+
+## 2026-12-19 · #120 inceleme turu (PR #129, yorum 7864670778)
+
+- **[P1] Önizleme yalnız okur:** Shopify'a ve `listing_title_ops`'a yazmıyor; bekleyen taslağın durumunu bildiriyor. SKU yazımı ve işlem durumunun ilerlemesi yalnız açık onaylı devamda (`resume` veya aynı işlem numarasıyla `apply`).
+- **[P1] Son kontrol ve sıralama:**
+  - Hedef Shopify ürünü başına kilit (`0025`, kısmi tekil indeks).
+  - Kilitten sonra, mutasyondan hemen önce canlı yeniden önizleme (ürün, varyant, SKU, tek varyant, eski başlık); değiştiyse 409.
+  - Shopify koşullu güncelleme sunmadığı için panel dışı yarışın sınırı MIMARI'de yazılı.
+- **[P1] Belirsiz taslak:** Süre dolması veya boş okuma başarısızlık sayılmıyor. Yeni işlem numarası bekleyeni aşamıyor. Kapatma yalnız kullanıcının açık "oluşmadı" onayıyla (`release`); taslak o anda görünüyorsa kapatılmıyor. Pencerede "Taslağı tamamla / Yeniden doğrula" ve onay kutulu "Oluşmadı, işlemi kapat" var.
+- **[P2] Sayfalı SKU araması:** 50'lik sayfalar, en çok 10 sayfa. Sonraki sayfadaki tam eşleşme ve ikinci tam eşleşme bulunuyor. Tarama tamamlanamazsa taslak önerilmiyor.
+- **Regresyonlar (`tests/listing-api.mjs` B1–B4):**
+  - B1: önizleme öncesi/sonrası D1 satırı ve Shopify mutasyon sayısı aynı.
+  - B2: önizleme sonrası ve kilit sonrası değişen SKU, dışarıdan güncellenen başlık, ikinci varyant ve eşzamanlı onay.
+  - B3: geçici görünmezlik + süre dolmuş kayıt + yeni işlem numarası; ilk taslak yeniden bulunup tamamlanıyor; gerçekten oluşmamış istekte açık kapatma.
+  - B4: ikinci sayfadaki eşleşme, sonraki sayfadaki ikinci eşleşme, okunamayan sayfa, tarama sınırı.
+- **Eski kod deneyi:** `LISTING_ONLY=B1..B4` ile her blok `b9814ce` kodunda ayrı ayrı düşüyor (B1 yazma denetimi, B2 değişen SKU'da 200, B3 ikinci taslak, B4 ikinci sayfa).
+
+## 2026-12-19 · #120 ikinci inceleme turu (PR #129, yorum 7864932475)
+
+- **[P1] Gönderimi süren taslak:** Taslak işlemine sahiplik eklendi (`claim`, `0026`). Gönderim, tamamlama ve kapatma koşullu geçişle sahipliği alıyor; her durum yazımı sahiplik koşullu. Süren işlem kapatılamıyor, devam edilemiyor; yeni onay ikinci create göndermiyor. Kayıtlı ürün kimliği olan işlem ancak 1 dakika arayla ikinci boş okumada kapatılabiliyor.
+- **[P1] Tamamlamada yeniden doğrulama:** Ürün/varyant kimliği, DRAFT durumu, varyant SKU'su (boş veya aynı) ve kartın güncel SKU'su kontrol ediliyor. Tutmazsa SKU yazılmıyor, işlem açık kalıyor, yeni taslak açılmıyor.
+- **[P1] Gönderim öncesi son tarama:** Yerel sıradan sonra, `productCreate`'ten hemen önce tam SKU araması yapılıyor. Eşleşme oluştuysa 409 + güncel önizleme, tarama tamamlanamadıysa hata; ikisinde create yok.
+- **[P2] Mağaza değişimi:** Bekleyen işlem, onay kutusu, bildirim, hata ve işlem numarası sıfırlanıyor; mağaza listesi sıralı.
+- **Regresyonlar:**
+  - `tests/listing-api.mjs` C1 (create Shopify'da bekletilirken kapatma/devam/yeni onay), C2 (ACTIVE, farklı SKU, değişen varyant, değişen kart SKU'su), C3 (`listing_apply` ve `listing_locked` sırasında eşleşme, son taramanın düşmesi). B1–B4 korunuyor.
+  - Panel ekran testi: A'da bekleyen taslak → B'ye geçiş → sıfırlama ve B'de yeni önizleme.
+- **Eski kod deneyi:** `LISTING_ONLY=C1..C3` ile her blok `24fdc7a` kodunda düşüyor. Mağaza sıfırlaması geri alınınca A→B ekran denetimi düşüyor.
+
+## 2026-12-19 · #120 üçüncü inceleme turu (PR #129, yorum 7865312292)
+
+- **[P1] Devredilen istek yazamaz:** Taslak oluşturma ve SKU yazımından hemen önce sahiplik (`claim` + `sending`) koşullu yenileniyor; başlık güncellemesinden önce kilit kaydı. Tutmazsa Shopify mutasyonu başlamıyor (409). Yenilenen kayıt devir süresi dolmadan devralınamıyor (Shopify isteği 18 sn).
+- **[P1] Son kontrolde kart:** Yazım sırası alındıktan sonra kartın SKU'su, sınıflandırması ve standart adı D1'den yeniden okunuyor. Değiştiyse 409 + güncel önizleme. Tamamlamada kart SKU'su SKU mutasyonundan hemen önce okunuyor.
+- **[P2] Kapatmada geçici hata:** Shopify okuması hata verirse kayıt önceki açık durumuna dönüyor, `missing_since` korunuyor; hemen yeniden doğrulanabiliyor.
+- **Regresyonlar (`tests/listing-api.mjs`):**
+  - D1: `listing_send` ve `listing_title_send` beklerken devir; eski istekten sıfır Shopify yazımı.
+  - D2: kilit sonrası kart SKU'su ve standart ad değişikliği (oluşturma ve güncelleme).
+  - D3: kapatmada 502 sonrası açık durum ve korunmuş `missing_since`, ardından hemen tamamlama ve kapatma.
+  
+  B1–B4 ve C1–C3 korunuyor. Migration yok.
+- **Eski kod deneyi:** `LISTING_ONLY=D1..D3` ile her blok `23a7611` kodunda düşüyor.
+
+## 2026-12-19 · #120 dördüncü inceleme turu (PR #129, yorum 7865498041)
+
+- **[P1] Tarama sürerken kart değişimi:** Son Shopify SKU taraması bittikten ve sahiplik/kilit yenilendikten sonra, `productCreate` / `productUpdate`'ten hemen önce panel kartı D1'den yeniden okunuyor. SKU, sınıflandırma veya standart ad önizlemeden farklıysa Shopify'a yazılmıyor; 409 + "yeniden önizleyin". Eski SKU'nun tarama sonucu yeni SKU için kullanılmıyor.
+- **Regresyonlar (`tests/listing-api.mjs`):**
+  - E1: kilitten sonraki son `PanelListingBySku` bekletilirken kart SKU'su değişti → create 0, Shopify'da SKU'suz veya yeni ürün yok; yeni önizleme yeni SKU ile.
+  - E2: aynı bekleme sırasında model adı (standart ad) değişti → başlık mutasyonu 0, başlık aynı.
+  
+  B1–B4, C1–C3 ve D1–D3 korunuyor. Migration yok.
+- **Eski kod deneyi:** `LISTING_ONLY=E1` ve `E2` `5c4da29` kodunda ayrı ayrı düşüyor.

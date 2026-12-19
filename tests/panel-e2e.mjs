@@ -22,6 +22,34 @@ const outbound = [];
 // #114: PDF okuma için sahte model yanıtı (gerçek anahtar ve ağ yok); çağrılar ayrıca sayılır.
 const readerCalls = [];
 let readerReply = null;
+// #120: sahte Shopify mağazası (gerçek istek yok). 5'li maket bıçağı tek varyantlı mevcut ürün; diğer SKU'lar yok (taslak).
+const qaShop = {products: new Map([["gid://shopify/Product/7001", {id: "gid://shopify/Product/7001", title: "Maket bıçağı 18mm 5 li", status: "ACTIVE", handle: "maket-18",
+  variants: [{id: "gid://shopify/ProductVariant/7101", sku: "0105-0001-18-PAK5"}]}]]), mutations: [], seq: 7200};
+const qaNode = p => ({id: p.id, title: p.title, status: p.status, variantsCount: {count: p.variants.length}, variants: {nodes: p.variants}});
+// #120 inceleme 7864932475: ikinci sahte mağaza (B) boş; A'dan B'ye geçiş testi için.
+const qaShopB = {products: new Map(), mutations: [], seq: 7300};
+async function qaShopify(request, shop = qaShop) {
+  const u = new URL(request.url);
+  if (u.pathname === "/admin/oauth/access_token") return Response.json({access_token: "qa-token"});
+  const {query, variables} = await request.json();
+  if (query.startsWith("query Orders")) return Response.json({data: {orders: {nodes: [], pageInfo: {hasNextPage: false, endCursor: null}}}});
+  if (query.startsWith("query Products")) return Response.json({data: {shop: {currencyCode: "TRY"}, productVariants: {nodes: [], pageInfo: {hasNextPage: false, endCursor: null}}}});
+  const all = [...shop.products.values()];
+  if (query.startsWith("query PanelListingBySku")) { const sku = JSON.parse(variables.q.slice(4));
+    return Response.json({data: {productVariants: {nodes: all.flatMap(p => p.variants.filter(v => v.sku === sku).map(v => ({...v, product: qaNode(p)}))),
+      pageInfo: {hasNextPage: false, endCursor: null}}}}); }
+  if (query.startsWith("query PanelListingProduct")) { const p = shop.products.get(variables.id); return Response.json({data: {product: p ? qaNode(p) : null}}); }
+  if (query.startsWith("query PanelListingHandle")) { const p = all.find(x => x.handle === variables.handle); return Response.json({data: {productByIdentifier: p ? qaNode(p) : null}}); }
+  shop.mutations.push(query.split("(")[0]);
+  if (query.startsWith("mutation PanelListingTitle")) { const p = shop.products.get(variables.product.id); p.title = variables.product.title;
+    return Response.json({data: {productUpdate: {product: qaNode(p), userErrors: []}}}); }
+  if (query.startsWith("mutation PanelListingDraft")) { const n = ++shop.seq, p = {id: "gid://shopify/Product/" + n, title: variables.product.title, status: variables.product.status,
+    handle: variables.product.handle, variants: [{id: "gid://shopify/ProductVariant/" + n, sku: ""}]}; shop.products.set(p.id, p);
+    return Response.json({data: {productCreate: {product: qaNode(p), userErrors: []}}}); }
+  if (query.startsWith("mutation PanelListingSku")) { const p = shop.products.get(variables.productId); p.variants[0].sku = variables.variants[0].inventoryItem.sku;
+    return Response.json({data: {productVariantsBulkUpdate: {productVariants: p.variants, userErrors: []}}}); }
+  return new Response("unexpected", {status: 502});
+}
 const mf = new Miniflare({
   modules: ["index.js", ...modules].map(file => ({type: "ESModule", path: path.join(server, file)})),
   modulesRoot: server, compatibilityDate: "2026-05-15", compatibilityFlags: ["nodejs_compat"],
@@ -30,6 +58,8 @@ const mf = new Miniflare({
     ANTHROPIC_API_KEY: "test-reader-key"},
   outboundService: async request => {
     const u = new URL(request.url);
+    if (u.hostname === "qa-shop.myshopify.com") return qaShopify(request);
+    if (u.hostname === "qa-shop-b.myshopify.com") return qaShopify(request, qaShopB);
     if (u.hostname === "api.anthropic.com" && u.pathname === "/v1/messages" && readerReply) {
       const body = await request.json();
       readerCalls.push(body.model);
@@ -596,6 +626,109 @@ try {
       // Önizleme değişti senaryosundaki tek 409 beklenen yanıttır (tarayıcı ağ hatası olarak yazar); başka hata olmamalı.
       const unexpected = errs.filter(e => !(width === 1280 && /status of 409/.test(e)));
       log(unexpected.length === 0 && errs.length - unexpected.length === (width === 1280 ? 1 : 0), tag + "#118 konsol ve sayfa hatası yok (beklenen 409 dışında) " + JSON.stringify(unexpected.slice(0, 3)));
+      await ctx.close();
+    }
+    // #120 Shopify ilan başlığı: Ürün Yapısı SKU satırından önizleme (mağaza, Shopify ürün kimliği, SKU eşleşmesi, eski/yeni başlık),
+    // onay öncesi yazmama, onay sonrası Shopify'dan geri okunan başlık. 1280: mevcut 5'li ürünün başlığı; 360 (dokunma): 10'lu taslak.
+    {
+      const headers = {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"};
+      if (width === 1280) {
+        const r = await fetch(url.href + "api/channels", {method: "POST", headers: {...headers, Origin: url.origin, "Content-Type": "application/json"},
+          body: JSON.stringify({action: "connect", channel: "shopify", values: {account: "qa-shop.myshopify.com", key: "qa-key", secret: "qa-secret"}})});
+        log(r.status === 200, tag + "#120 sahte Shopify mağazası bağlandı " + r.status);
+      }
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width === 360, extraHTTPHeaders: headers});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage();
+      const errs = [];
+      pg.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
+      pg.on("pageerror", e => errs.push(String(e)));
+      const press = loc => width === 360 ? loc.tap() : loc.click();
+      await pg.goto(url.href + "#urunler/urun-yapisi");
+      const panel = pg.locator(".structure-panel");
+      await panel.getByRole("heading", {name: "Ürün Yapısı Bakımı"}).waitFor();
+      await panel.getByRole("textbox", {name: "Kategori ara"}).fill("maket");
+      await press(panel.locator(".structure-tree").getByRole("button", {name: /010501\s*Maket Bıçağı ve Yedek Uç/}));
+      await panel.getByRole("heading", {name: /Maket Bıçağı ve Yedek Uç/}).waitFor();
+      const sku = width === 1280 ? "0105-0001-18-PAK5" : "0105-0001-18-PAK10";
+      const title = width === 1280 ? "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)" : "Metal Gövdeli Maket Bıçağı 18 mm (10'lu Paket)";
+      const row = panel.locator(".structure-skus tbody tr").filter({hasText: sku}).first();
+      await row.waitFor();
+      await press(row.getByRole("button", {name: /Shopify başlığı/}));
+      const dialog = pg.getByRole("dialog", {name: "Shopify ilan başlığı"});
+      await dialog.getByRole("button", {name: "Önizle"}).waitFor();
+      // B mağazası bağlıyken (360 turu) hedef açıkça A seçilir.
+      await dialog.getByLabel("Hedef Shopify mağazası").selectOption("qa-shop.myshopify.com");
+      await press(dialog.getByRole("button", {name: "Önizle"}));
+      const preview = dialog.getByRole("region", {name: "Önizleme"});
+      await preview.waitFor();
+      const text = squash(await preview.innerText());
+      const before = qaShop.mutations.length;
+      if (width === 1280) {
+        log(/Hedef mağaza (S )?qa-shop\.myshopify\.com/.test(text) && /Shopify ürün kimliği gid:\/\/shopify\/Product\/7001/.test(text)
+          && /Kart 0105-0001-18-PAK5 = Shopify varyantı 0105-0001-18-PAK5/.test(text) && /Mevcut başlık Maket bıçağı 18mm 5 li/.test(text)
+          && text.includes("Yeni başlık " + title), tag + "#120 önizleme: mağaza, ürün kimliği, SKU eşleşmesi, eski/yeni başlık " + text.slice(0, 260));
+        log(qaShop.products.get("gid://shopify/Product/7001").title === "Maket bıçağı 18mm 5 li" && before === 0, tag + "#120 onay öncesi Shopify'a yazılmadı");
+        await pg.screenshot({path: path.join(shots, "listing-title-" + width + ".png"), fullPage: true});
+        await press(dialog.getByRole("button", {name: "Başlığı güncelle"}));
+      } else {
+        log(/Yeni taslak ürün oluşturulur/.test(text) && text.includes("Yeni başlık " + title) && /taslak \(DRAFT\)/.test(text),
+          tag + "#120 yeni ürün önizlemesi: taslak ve standart ad " + text.slice(0, 220));
+        log(qaShop.mutations.length === before, tag + "#120 onay öncesi Shopify'a yazılmadı");
+        await pg.screenshot({path: path.join(shots, "listing-title-" + width + ".png"), fullPage: true});
+        await press(dialog.getByRole("button", {name: "Taslak ürün oluştur"}));
+      }
+      const result = dialog.getByRole("list", {name: "Shopify sonucu"}).or(dialog.locator("dl[aria-label='Shopify sonucu']"));
+      await result.first().waitFor();
+      const done = squash(await result.first().innerText());
+      const stored = [...qaShop.products.values()].filter(p => p.variants.some(v => v.sku === sku));
+      log(done.includes("Shopify'daki başlık " + title) && stored.length === 1 && stored[0].title === title
+        && (width === 1280 ? stored[0].status === "ACTIVE" : stored[0].status === "DRAFT" && /Taslak \(yayımlanmadı\)/.test(done)),
+        tag + "#120 onay sonrası doğru başlık (Shopify'dan geri okundu) " + done.slice(0, 200));
+      const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      log(overflow <= 0 && errs.length === 0, tag + "#120 taşma ve konsol hatası yok " + overflow + " " + JSON.stringify(errs.slice(0, 3)));
+      // #120 inceleme 7864932475: A mağazasında bekleyen taslak görünürken B'ye geçilince A'nın bekleyen işlemi, onay kutusu ve
+      // bildirimi kalkar; B'de yeni önizleme yapılır (eski işlem numarası B'ye gönderilmez).
+      if (width === 1280) {
+        const rb = await fetch(url.href + "api/channels", {method: "POST", headers: {...headers, Origin: url.origin, "Content-Type": "application/json"},
+          body: JSON.stringify({action: "connect", channel: "shopify", values: {account: "qa-shop-b.myshopify.com", key: "qa-key", secret: "qa-secret"}})});
+        log(rb.status === 200, tag + "#120 ikinci sahte Shopify mağazası (B) bağlandı " + rb.status);
+        const cardId = (await db.prepare("SELECT id FROM direct_products WHERE owner='qa-owner' AND sku='0105-0001-18-PAK5'").first()).id;
+        const reqA = crypto.randomUUID(), now = Date.now();
+        await db.prepare("INSERT INTO listing_title_ops (owner,request_id,kind,channel,account,product_id,sku,handle,new_title,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind("qa-owner", reqA, "create", "shopify", "qa-shop.myshopify.com", cardId, "0105-0001-18-PAK5", "panel-e2e-bekleyen", title, "uncertain", now, now).run();
+        const shopRequests = [];
+        pg.on("request", rq => { if (rq.url().includes("/api/listing-titles") && rq.method() === "POST") shopRequests.push(rq.postDataJSON()); });
+        await dialog.getByRole("button", {name: "Kapat"}).first().click();
+        await press(row.getByRole("button", {name: /Shopify başlığı/}));
+        const select = dialog.getByLabel("Hedef Shopify mağazası");
+        await select.waitFor();
+        await select.selectOption("qa-shop.myshopify.com");
+        await press(dialog.getByRole("button", {name: "Önizle"}));
+        const pendingBox = dialog.getByRole("region", {name: "Bekleyen taslak"});
+        await pendingBox.waitFor();
+        const box = pendingBox.getByRole("checkbox");
+        await box.check();
+        await press(pendingBox.getByRole("button", {name: "Yeniden doğrula"}));
+        await dialog.locator(".notice").first().waitFor();
+        await box.check();
+        const notices = await dialog.locator(".notice").count(), boxText = squash(await pendingBox.innerText()), checked = await box.isChecked();
+        log(/panel-e2e-bekleyen/.test(boxText) && notices > 0 && checked, tag + "#120 A mağazasında bekleyen taslak, onay kutusu ve bildirim görünüyor " + JSON.stringify({notices, checked, boxText: boxText.slice(0, 160)}));
+        await select.selectOption("qa-shop-b.myshopify.com");
+        log(await dialog.getByRole("region", {name: "Bekleyen taslak"}).count() === 0 && await dialog.getByRole("checkbox").count() === 0
+          && await dialog.locator(".notice.warning, .notice.success").count() === 0 && await dialog.locator("p.notice.info").filter({hasText: /taslak/}).count() === 0
+          && await dialog.getByRole("button", {name: "Önizle"}).isEnabled(), tag + "#120 B'ye geçince A'nın bekleyen işlemi, onay kutusu ve bildirimi sıfırlandı");
+        await press(dialog.getByRole("button", {name: "Önizle"}));
+        const bPreview = dialog.getByRole("region", {name: "Önizleme"});
+        await bPreview.waitFor();
+        const bText = squash(await bPreview.innerText());
+        const last = shopRequests.at(-1);
+        log(/qa-shop-b\.myshopify\.com/.test(bText) && /Yeni taslak ürün oluşturulur/.test(bText) && last?.action === "preview" && last?.account === "qa-shop-b.myshopify.com"
+          && !shopRequests.some(x => x.account === "qa-shop-b.myshopify.com" && x.requestId === reqA) && qaShopB.mutations.length === 0,
+          tag + "#120 B'de yeni önizleme (A'nın işlem numarası gönderilmedi, B'ye yazılmadı) " + bText.slice(0, 120));
+        await pg.screenshot({path: path.join(shots, "listing-title-store-switch.png"), fullPage: true});
+        await db.prepare("DELETE FROM listing_title_ops WHERE owner='qa-owner' AND request_id=?").bind(reqA).run();
+      }
       await ctx.close();
     }
     // #119 Ortak ürün seçici: Fiziki envanter → Stok ekle (masaüstü klavye / mobil dokunma), yazdıkça öneri, üst seçim değişince

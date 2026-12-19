@@ -712,3 +712,43 @@ export const workspaceMemberEvents = sqliteTable("workspace_member_events", {
   primaryKey({columns:[t.owner,t.id]}),
   index("workspace_member_events_member").on(t.owner,t.memberId,t.at),
 ]);
+
+/**
+ * Shopify ilan başlığı işlemleri (#120): istek kimliği başına bir kayıt. Tekrar güvenliği: aynı istek kimliği önceki sonucu
+ * döner; yeni taslak oluşturmada (`kind = create`) aynı mağaza + kart için çözülmemiş (`sending`, `uncertain`, `partial`)
+ * kayıt varken ikinci gönderim yapılmaz (`listing_title_ops_open` kısmi tekil indeks). Belirsiz yanıt, taslağın kararlı
+ * adresi (`handle`) ile Shopify'dan doğrulanır. Stok defteri, maliyet ve fiyat tablolarına yazılmaz.
+ */
+export const listingTitleOps = sqliteTable("listing_title_ops", {
+  owner:text("owner").notNull(),
+  requestId:text("request_id").notNull(),
+  kind:text("kind",{enum:["update","create"]}).notNull(),
+  channel:text("channel",{enum:["shopify"]}).notNull(),
+  account:text("account").notNull(),
+  productId:text("product_id").notNull(),
+  sku:text("sku").notNull(),
+  handle:text("handle"),
+  oldTitle:text("old_title"),
+  newTitle:text("new_title").notNull(),
+  shopifyProductId:text("shopify_product_id"),
+  shopifyVariantId:text("shopify_variant_id"),
+  state:text("state",{enum:["sending","uncertain","partial","done","failed"]}).notNull(),
+  message:text("message"),
+  createdAt:integer("created_at").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+  /**
+   * #120 inceleme 7864932475: taslak işleminin o an sahibi olan isteğin kimliği. Gönderim, tamamlama ve kapatma önce bu alanı
+   * koşullu geçişle alır; sonraki her durum değişikliği aynı sahiplik koşuluyla yazılır (sahipliği kaybeden istek ilerletemez).
+   */
+  claim:text("claim"),
+  /** Kayıtlı Shopify ürünü ilk kez bulunamadığı an; kapatma için ikinci bir boş okuma ve bekleme gerekir. */
+  missingSince:integer("missing_since"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.requestId]}),
+  uniqueIndex("listing_title_ops_open").on(t.owner,t.channel,t.account,t.productId)
+    .where(sql`${t.kind}='create' AND ${t.state} IN ('sending','uncertain','partial')`),
+  index("listing_title_ops_product").on(t.owner,t.productId,t.updatedAt),
+  // #120 inceleme 7864670778: aynı Shopify ürününe yazılan başlık güncellemeleri sıralanır (yazım sürerken ikinci yazım yok).
+  uniqueIndex("listing_title_ops_writing").on(t.owner,t.channel,t.account,t.shopifyProductId)
+    .where(sql`${t.kind}='update' AND ${t.state}='sending'`),
+]);

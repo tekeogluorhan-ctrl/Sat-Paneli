@@ -22,7 +22,7 @@ export type Resolved =
  * kayıt bu kök tablolardan birinde başlar (mağaza, kart, satış, stok/eşitleme, rapor, gider, vade, komisyon, piyasa, satın alma,
  * ürün yapısı, üyelik). Yeni hesap kapsamlı kök tablo eklenirse buraya da eklenmeli (`tests/members-api.mjs` denetler).
  */
-export const ownedTables = ["channels", "product_analyses", "management_entries", "commission_rules", "commission_categories", "commission_facts",
+export const ownedTables = ["channels", "listing_title_ops", "product_analyses", "management_entries", "commission_rules", "commission_categories", "commission_facts",
   "direct_products", "direct_sales", "stock_balances", "stock_movements", "stock_sync_runs", "order_history", "business_expenses", "payout_terms",
   "market_checks", "price_tolerances", "order_invoices", "order_packages", "suppliers", "purchase_invoices", "product_nodes", "product_units",
   "product_templates", "product_structure_state", "workspace_members"] as const;
