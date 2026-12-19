@@ -28,8 +28,7 @@ test("#120 önizleme kimliği mağaza, ürün, SKU ve eski/yeni başlığa bağl
   const base = listingPreview("a.myshopify.com", card, [match(single)]);
   const again = listingPreview("a.myshopify.com", card, [match(single)]);
   assert.equal(base.token, again.token, "kararlı");
-  const {token: _t, ...rest} = base;
-  assert.equal(previewToken(rest), base.token);
+  assert.equal(previewToken(Object.fromEntries(Object.entries(base).filter(([k]) => k !== "token")) as Parameters<typeof previewToken>[0]), base.token);
   for (const changed of [
     listingPreview("b.myshopify.com", card, [match(single)]),
     listingPreview("a.myshopify.com", card, [match({...single, title: "Elle değişti"})]),

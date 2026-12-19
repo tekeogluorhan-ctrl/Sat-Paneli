@@ -1385,3 +1385,21 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Ayrık okuma ve kancayla C1 düşüyor (işaretsiz 5).
   - Kontroldeki ayrık okumayla C2 düşüyor.
   - Eski aramayla P2 düşüyor (5 adet).
+
+## 2026-12-19 · #120 Standart ürün adının Shopify ilanlarına aktarılması (PR #129)
+
+- **Akış:** Ürün Yapısı Bakımı → SKU satırı → **Shopify başlığı**. Önizleme hedef mağazayı, Shopify ürün kimliğini, fiziki SKU eşleşmesini ve eski/yeni başlığı gösteriyor. Açık onaydan sonra:
+  - Tek varyantlı mevcut üründe yalnız başlık güncelleniyor.
+  - Mağazada SKU yoksa ürün standart adla taslak (DRAFT) açılıyor.
+  - Stok, fiyat ve yayın durumu değişmiyor.
+- **Güvenlik:**
+  - Onay anında önizleme canlı veriden yeniden üretiliyor; değiştiyse yazılmıyor (409 + yeni önizleme).
+  - Çok varyant (422), izin eksikliği (write_products) ve sağlayıcı hatası açıkça gösteriliyor; başarı yalnız Shopify'dan geri okunan başlık doğruysa.
+  - Tekrar ve belirsiz yanıt: `listing_title_ops` (0024, yalnız yeni tablo). Aynı istek kimliği önceki sonucu döndürüyor. Belirsiz taslak, kararlı adresle (handle) doğrulanıyor ve yeniden gönderilmiyor. Eşzamanlı iki onay tek taslak açıyor.
+- **Demo:** örnek Shopify mağazasında aynı kural; ağ isteği yok.
+- **Testler:**
+  - Birim: `tests/listing-title.test.ts`.
+  - API: `tests/listing-api.mjs` (yerel D1 + sahte Shopify): doğru mağaza/ürün ve birebir SKU, başka hesap, salt okunur üye, onay öncesi yazmama, yalnız başlık, tekrar, eski önizleme (başlık ve eşleşme), çok varyant, izin, sağlayıcı hatası, belirsiz yanıt sonrası tek ürün, dizin gecikmesi, kesin ret, eşzamanlı onay.
+  - Panel ekran testi (1280 güncelleme, 360 taslak) ve demo ekran testi.
+- **Eski kod deneyi:** Koşullu kayıt eklemesi kaldırılınca eşzamanlı onay testi düşüyor (ikinci taslak açılıyor).
+- **Mobil:** SKU tablosu satırları tek sütun; uzun SKU kodu bölünüyor.
