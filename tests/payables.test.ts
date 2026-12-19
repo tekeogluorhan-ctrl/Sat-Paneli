@@ -7,7 +7,6 @@ import {
   type PayableSource, type PaymentRecord, type SupplierCard,
 } from "../lib/commerce/payables";
 import { istanbulDate } from "../lib/commerce/management";
-// @ts-expect-error -- test yardımcı modülü (JS); tür bildirimi yok.
 import { textInvoicePdf } from "./pdf-fixtures.mjs";
 
 test("vade: 19.12.2026 + 30 gün = 18.01.2027; 18.01.2027 → 30 gün; 0 gün aynı gün; boş vade girilmedi", () => {
