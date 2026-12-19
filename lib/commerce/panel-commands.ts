@@ -228,4 +228,6 @@ export const listingCommand = z.discriminatedUnion("action", [
   z.object({action: z.literal("preview"), product: listingId, account: z.string().trim().min(3).max(200)}).strict(),
   z.object({action: z.literal("apply"), product: listingId, account: z.string().trim().min(3).max(200), token: z.string().min(1).max(40),
     requestId: z.string().uuid()}).strict(),
+  z.object({action: z.literal("resume"), product: listingId, account: z.string().trim().min(3).max(200), requestId: z.string().uuid()}).strict(),
+  z.object({action: z.literal("release"), product: listingId, account: z.string().trim().min(3).max(200), requestId: z.string().uuid()}).strict(),
 ]);

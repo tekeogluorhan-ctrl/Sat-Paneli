@@ -29,13 +29,20 @@ export type ListingResult = {kind: "update" | "create"; account: string; product
 export type ListingStore = {account: string};
 export type ListingCommand =
   | {action: "preview"; product: string; account: string}
-  | {action: "apply"; product: string; account: string; token: string; requestId: string};
+  | {action: "apply"; product: string; account: string; token: string; requestId: string}
+  /** Bekleyen (belirsiz) taslak oluşturmayı aynı işlem numarasıyla açıkça doğrulayıp tamamlar; Shopify'a yeni ürün göndermez. */
+  | {action: "resume"; product: string; account: string; requestId: string}
+  /** Bekleyen işlemin Shopify'da oluşmadığını kullanıcı açıkça onaylar; taslak o anda bulunursa kapatılmaz. */
+  | {action: "release"; product: string; account: string; requestId: string};
+/** Bekleyen taslak oluşturma: işlem numarası, kararlı adres, Shopify'da şu an görünüp görünmediği ve başlangıç zamanı. */
+export type PendingCreate = {requestId: string; handle: string; found: boolean; productId: string | null; createdAt: number};
 /**
  * Yanıt: `preview` önizleme; `result` uygulama sonucu (Shopify'dan geri okunan başlık); `stale` onay anında hedef veya başlık
  * değişti (yeni önizleme `preview`'da); `repeated` aynı istek kimliğinin önceki sonucu; `pending` belirsiz yanıt doğrulanıyor.
  */
 export type ListingReply = {stores?: ListingStore[]; card?: {id: string; sku: string; name: string; standardName: string | null; problem: string | null};
-  preview?: ListingPreview; result?: ListingResult; stale?: boolean; repeated?: boolean; pending?: boolean; error?: string};
+  preview?: ListingPreview; result?: ListingResult; stale?: boolean; repeated?: boolean; pending?: boolean; pendingCreate?: PendingCreate;
+  released?: boolean; error?: string};
 
 export class ListingError extends Error {
   constructor(message: string, public status = 422) { super(message); }
@@ -54,6 +61,12 @@ export const listingMessages = {
   pending: "Shopify'a gönderilen taslak oluşturma isteğinin sonucu henüz doğrulanamadı. İkinci ürün açmamak için yeniden gönderilmedi; biraz sonra tekrar deneyin.",
   failed: "Shopify işlemi tamamlamadı; başlık değişmedi. Sorunu giderip yeniden önizleyin.",
   readBack: "Shopify yanıtındaki başlık beklenen standart adla aynı değil; işlem başarılı sayılmadı.",
+  searchIncomplete: "Shopify'da bu SKU araması tamamlanamadı (çok sayıda benzer sonuç veya okunamayan yanıt). SKU'nun mağazada olmadığı doğrulanamadığı için yeni taslak önerilmez.",
+  busy: "Bu Shopify ürününe başka bir başlık güncellemesi yazılıyor. Bitince güncel önizlemeyle yeniden deneyin.",
+  pendingFound: "Önceki taslak Shopify'da bulundu ama SKU'su henüz yazılmadı. Tamamlamak için bekleyen işlemi açıkça onaylayın; yeni taslak açılmaz.",
+  pendingMissing: "Önceki taslak oluşturma isteğinin sonucu belirsiz ve taslak Shopify'da henüz görünmüyor. Yeni taslak açılmaz; Shopify'da kontrol edip bekleyen işlemi doğrulayın.",
+  released: "Bekleyen işlem onayınızla kapatıldı. Yeni önizleme açabilirsiniz.",
+  releaseFound: "Taslak Shopify'da bulundu; işlem kapatılmadı. Bekleyen işlemi tamamlayın.",
 } as const;
 
 /** Kısa, kararlı karma (cyrb53): önizleme kimliği gizli değildir, yalnız eşitlik denetimi içindir. */

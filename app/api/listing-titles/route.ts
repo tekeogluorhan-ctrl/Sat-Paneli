@@ -1,7 +1,7 @@
 import { authorize, forbidden } from "@/app/access";
 import { needs, permits } from "@/lib/commerce/access";
 import { ListingError, type ListingCommand } from "@/lib/commerce/listing-title";
-import { applyListing, previewListing, readListing } from "@/lib/commerce/listing-title-store";
+import { applyListing, previewListing, readListing, settleListing } from "@/lib/commerce/listing-title-store";
 import { listingCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
 
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
   if (!permits(auth.access, command.action === "preview" ? needs.listingTitles.preview : needs.listingTitles.apply)) return forbidden();
   try {
     if (command.action === "preview") return json(await previewListing(auth.access.owner, command));
-    const r = await applyListing(auth.access.owner, command);
+    const r = command.action === "apply" ? await applyListing(auth.access.owner, command) : await settleListing(auth.access.owner, command);
     return json(r.body, r.status);
   } catch (e) { return failure(e); }
 }

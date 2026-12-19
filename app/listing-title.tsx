@@ -4,7 +4,7 @@
 // üretir; değiştiyse yazmaz, yeni önizleme gelir. Belirsiz yanıtta aynı işlem numarasıyla yalnız doğrulama yapılır.
 import { useEffect, useState } from "react";
 import { Info, RefreshCw, ShoppingBag } from "lucide-react";
-import type { ListingPreview, ListingReply, ListingResult } from "@/lib/commerce/listing-title";
+import type { ListingPreview, ListingReply, ListingResult, PendingCreate } from "@/lib/commerce/listing-title";
 import { ChannelMark, Dialog } from "./panel-ui";
 import { usePanelClient, type ListingClient } from "./panel-client";
 
@@ -32,6 +32,11 @@ function ListingTitleDialog({client, product, close}: {client: ListingClient; pr
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [result, setResult] = useState<ListingResult | null>(null);
   const [retry, setRetry] = useState(false);
+  // #120 inceleme 7864670778: belirsiz taslak oluşturma; yalnız açık onayla tamamlanır veya "oluşmadı" diye kapatılır.
+  const [pending, setPending] = useState<PendingCreate | null>(null);
+  const [notCreated, setNotCreated] = useState(false);
+  const hold = (r: ListingReply) => { setPending(r.pendingCreate ?? null); setNotCreated(false); setPreview(null); setRetry(false);
+    setOutcome({tone: "info", text: r.error ?? ""}); };
 
   useEffect(() => {
     let live = true;
@@ -46,11 +51,11 @@ function ListingTitleDialog({client, product, close}: {client: ListingClient; pr
 
   const fresh = (p: ListingPreview) => { setPreview(p); setRequestId(uuid()); setRetry(false); };
   async function runPreview() {
-    setBusy(true); setError(""); setOutcome(null); setResult(null); setPreview(null);
+    setBusy(true); setError(""); setOutcome(null); setResult(null); setPreview(null); setPending(null);
     try {
       const r = await client.act({action: "preview", product, account});
       if (r.body.preview) fresh(r.body.preview);
-      else if (r.body.pending) setOutcome({tone: "info", text: r.body.error ?? ""});
+      else if (r.body.pending) hold(r.body);
       else setError(r.body.error ?? "Önizleme hazırlanamadı.");
     } catch { setError("Shopify'a ulaşılamadı; önizleme hazırlanamadı."); }
     finally { setBusy(false); }
@@ -67,6 +72,8 @@ function ListingTitleDialog({client, product, close}: {client: ListingClient; pr
       } else if (r.body.stale && r.body.preview) {
         fresh(r.body.preview);
         setOutcome({tone: "warning", text: r.body.error ?? "Önizleme değişti."});
+      } else if (r.body.pending && r.body.pendingCreate) {
+        hold(r.body);
       } else if (r.body.pending) {
         setRetry(true);
         setOutcome({tone: "info", text: r.body.error ?? ""});
@@ -80,6 +87,23 @@ function ListingTitleDialog({client, product, close}: {client: ListingClient; pr
       if (preview.kind === "create") { setRetry(true); setError("Shopify yanıtı alınamadı. Aynı işlemi tekrar deneyin; sonuç doğrulanmadan ikinci kez gönderilmez."); }
       else { setPreview(null); setError("Shopify yanıtı alınamadı; başlığın güncellenip güncellenmediğini görmek için yeniden önizleyin."); }
     } finally { setBusy(false); }
+  }
+
+  async function settle(action: "resume" | "release") {
+    if (!pending) return;
+    setBusy(true); setError(""); setOutcome(null);
+    try {
+      const r = await client.act({action, product, account, requestId: pending.requestId});
+      if (r.body.result) {
+        setResult(r.body.result); setPending(null);
+        setOutcome({tone: "success", text: "Bekleyen taslak doğrulandı ve SKU'su yazıldı; yeni ürün açılmadı."});
+      } else if (r.body.released) {
+        setPending(null);
+        setOutcome({tone: "info", text: "Bekleyen işlem onayınızla kapatıldı. Yeni önizleme açabilirsiniz."});
+      } else if (r.body.pendingCreate) hold(r.body);
+      else setError(r.body.error ?? "Bekleyen işlem doğrulanamadı.");
+    } catch { setError("Shopify'a ulaşılamadı; bekleyen işlem değişmedi."); }
+    finally { setBusy(false); }
   }
 
   const card = info?.card, stores = info?.stores ?? [];
@@ -96,11 +120,26 @@ function ListingTitleDialog({client, product, close}: {client: ListingClient; pr
           </select></label>
         <p className="dialog-help">Standart ad: <b>{card.standardName}</b></p>
         {!client.live && <p className="notice info"><Info size={16} aria-hidden="true"/>{"Örnek mağaza: Shopify'a istek gönderilmez, işlem bu tarayıcıda örneklenir."}</p>}
-        {!preview && !result && <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close} disabled={busy}>Vazgeç</button>
+        {!preview && !result && !pending && <div className="dialog-actions"><button className="btn subtle" type="button" onClick={close} disabled={busy}>Vazgeç</button>
           <button className="btn primary" type="button" onClick={() => void runPreview()} disabled={busy || !account}>Önizle</button></div>}
       </>}
       {outcome && <p className={"notice " + outcome.tone} role={outcome.tone === "success" ? "status" : "alert"}>{outcome.text}</p>}
       {error && <p className="notice warning" role="alert">{error}</p>}
+      {pending && <section className="listing-pending" aria-label="Bekleyen taslak">
+        <dl className="listing-values">
+          <div><dt>Bekleyen taslağın adresi</dt><dd className="mono">{pending.handle}</dd></div>
+          <div><dt>{"Shopify'da"}</dt><dd>{pending.found ? <>Bulundu <span className="mono">{pending.productId}</span></> : "Henüz görünmüyor"}</dd></div>
+        </dl>
+        <p className="dialog-help">Yeni taslak gönderilmez. {pending.found ? "Onaylarsanız bu taslağın tek varyantına SKU yazılır."
+          : "Shopify yönetiminde bu adresli ürünü arayın. Varsa doğrulayıp tamamlayın; gerçekten yoksa işlemi kapatın."}</p>
+        {!pending.found && <label className="check"><input type="checkbox" checked={notCreated} disabled={busy} onChange={e => setNotCreated(e.target.checked)}/>
+          {" Shopify'da bu adresli ürünün olmadığını kontrol ettim"}</label>}
+        <div className="dialog-actions">
+          {!pending.found && <button className="btn subtle" type="button" onClick={() => void settle("release")} disabled={busy || !notCreated}>Oluşmadı, işlemi kapat</button>}
+          <button className="btn primary" type="button" onClick={() => void settle("resume")} disabled={busy}>
+            <RefreshCw size={15} aria-hidden="true"/> {pending.found ? "Taslağı tamamla" : "Yeniden doğrula"}</button>
+        </div>
+      </section>}
       {preview && <PreviewView p={preview}/>}
       {preview && <div className="dialog-actions">
         <button className="btn subtle" type="button" onClick={close} disabled={busy}>Vazgeç</button>

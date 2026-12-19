@@ -741,4 +741,7 @@ export const listingTitleOps = sqliteTable("listing_title_ops", {
   uniqueIndex("listing_title_ops_open").on(t.owner,t.channel,t.account,t.productId)
     .where(sql`${t.kind}='create' AND ${t.state} IN ('sending','uncertain','partial')`),
   index("listing_title_ops_product").on(t.owner,t.productId,t.updatedAt),
+  // #120 inceleme 7864670778: aynı Shopify ürününe yazılan başlık güncellemeleri sıralanır (yazım sürerken ikinci yazım yok).
+  uniqueIndex("listing_title_ops_writing").on(t.owner,t.channel,t.account,t.shopifyProductId)
+    .where(sql`${t.kind}='update' AND ${t.state}='sending'`),
 ]);

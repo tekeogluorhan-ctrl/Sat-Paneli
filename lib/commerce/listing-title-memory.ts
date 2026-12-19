@@ -41,6 +41,8 @@ export function createMemoryListing(d: {stores: () => string[]; card: (id: strin
     act: (command: ListingCommand) => run(async () => {
       const card = await target(command.product, command.account);
       if (command.action === "preview") return ok({preview: listingPreview(command.account, card, matches(command.account, card.sku))});
+      // Demoda Shopify yanıtı hep kesindir; bekleyen (belirsiz) taslak oluşmaz.
+      if (command.action === "resume" || command.action === "release") throw new ListingError("Bekleyen taslak işlemi bulunamadı.", 404);
       const prior = ops.get(command.requestId);
       if (prior) {
         if (prior.cardId !== card.id || prior.account !== command.account) throw new ListingError("Bu işlem numarası başka bir ürün için kullanıldı.", 409);

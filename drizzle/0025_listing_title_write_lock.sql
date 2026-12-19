@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `listing_title_ops_writing` ON `listing_title_ops` (`owner`,`channel`,`account`,`shopify_product_id`) WHERE "listing_title_ops"."kind"='update' AND "listing_title_ops"."state"='sending';
