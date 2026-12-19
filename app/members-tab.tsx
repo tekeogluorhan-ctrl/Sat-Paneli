@@ -12,7 +12,8 @@ const actionLabels: Record<MemberEvent["action"], string> = {invite: "Üye eklen
   enable: "Erişim yeniden açıldı", activate: "Üye ilk girişle bağlandı"};
 const when = (t: number) => dateTime(t, {day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"});
 
-export default function MembersTab({client}: {client: MembersClient}) {
+export default function MembersTab({client, cloudflareAccess}: {client: MembersClient; cloudflareAccess: boolean}) {
+  const entrySettings = cloudflareAccess ? "Cloudflare Access ayarlarından" : "Sites paylaşım ayarlarından";
   const [members, setMembers] = useState<Member[] | null>(null), [events, setEvents] = useState<MemberEvent[]>([]);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(""), [email, setEmail] = useState("");
   const apply = useCallback((body: {members?: Member[]; events?: MemberEvent[]}) => {
@@ -40,7 +41,7 @@ export default function MembersTab({client}: {client: MembersClient}) {
     event.preventDefault();
     void act("invite", {action: "invite", email, permissions: noPermissions()}, r => {
       if (!r.repeated) setEmail("");
-      return r.repeated ? "Bu e-posta zaten ekli; ikinci üyelik açılmadı." : "Üye eklendi. Yetkileri belirleyin ve kişiye Sites paylaşımından erişim verin.";
+      return r.repeated ? "Bu e-posta zaten ekli; ikinci üyelik açılmadı." : "Üye eklendi. Yetkileri belirleyin ve kişiye " + entrySettings + " erişim verin.";
     });
   }
   return <section className="panel members-panel" aria-labelledby="members-title">
@@ -48,7 +49,7 @@ export default function MembersTab({client}: {client: MembersClient}) {
       <h2 id="members-title">Kullanıcılar ve Yetkiler</h2></div></div>
     <p className="members-help"><Info size={16} aria-hidden="true"/><span>Üyeler sizin çalışma alanınızdaki kayıtlarla çalışır. Yeni üye yetkisiz başlar;
       üyelik, bu e-postayla doğrulanmış ilk girişte o hesaba bağlanır. Panel e-posta göndermez: kişinin siteye girebilmesi için
-      Sites paylaşım ayarlarından aynı adrese erişim verin. Kullanıcı yönetimi, mağaza bağlama ve otomasyonlar yalnız sizdedir.</span></p>
+      {entrySettings} aynı adrese erişim verin. Kullanıcı yönetimi, mağaza bağlama ve otomasyonlar yalnız sizdedir.</span></p>
     <form className="members-invite" onSubmit={invite} aria-label="Üye ekle">
       <label className="field">E-posta adresi<input type="email" value={email} onChange={e => setEmail(e.target.value)} required maxLength={254}
         autoComplete="off" placeholder="ad@ornek.com"/></label>

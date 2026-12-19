@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { cloudflareAccessIdentity } from "@/lib/cloudflare-access";
 
 export type ChatGPTUser = {
   userId: string;
@@ -19,9 +20,15 @@ const SIGN_IN_PATH = "/signin-with-chatgpt";
 const SIGN_OUT_PATH = "/signout-with-chatgpt";
 const CALLBACK_PATH = "/callback";
 
+export const usesCloudflareAccess = () => env.PANEL_AUTH_PROVIDER === "cloudflare-access";
+
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   const requestHeaders = await headers();
-  const email = requestHeaders.get(USER_EMAIL_HEADER)?.trim();
+  const cloudflare = usesCloudflareAccess();
+  const verified = cloudflare ? await cloudflareAccessIdentity(
+    requestHeaders.get("cf-access-jwt-assertion"), env.CF_ACCESS_TEAM_URL, env.CF_ACCESS_AUDIENCE
+  ) : null;
+  const email = cloudflare ? verified?.email : requestHeaders.get(USER_EMAIL_HEADER)?.trim();
   if (!email) return null;
 
   // Use one account ID for the configured owner across Sites identity header variants.
@@ -29,10 +36,10 @@ export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
   const ownerAccountId = env.PANEL_OWNER_ACCOUNT_ID?.trim();
   const userId = ownerAccountId && email.toLowerCase() === ownerEmail
     ? ownerAccountId
-    : requestHeaders.get(USER_ID_HEADER);
+    : cloudflare ? verified?.userId : requestHeaders.get(USER_ID_HEADER);
   if (!userId) return null;
 
-  const encodedFullName = requestHeaders.get(USER_FULL_NAME_HEADER);
+  const encodedFullName = cloudflare ? null : requestHeaders.get(USER_FULL_NAME_HEADER);
   const fullName =
     encodedFullName &&
     requestHeaders.get(USER_FULL_NAME_ENCODING_HEADER) === PERCENT_ENCODED_UTF8
@@ -58,11 +65,13 @@ export async function requireChatGPTUser(
 
 export function chatGPTSignInPath(returnTo: string): string {
   const safeReturnTo = safeRelativeReturnPath(returnTo);
+  if (usesCloudflareAccess()) return safeReturnTo;
   return `${SIGN_IN_PATH}?return_to=${encodeURIComponent(safeReturnTo)}`;
 }
 
 export function chatGPTSignOutPath(returnTo = "/"): string {
   const safeReturnTo = safeRelativeReturnPath(returnTo);
+  if (usesCloudflareAccess()) return "/cdn-cgi/access/logout";
   return `${SIGN_OUT_PATH}?return_to=${encodeURIComponent(safeReturnTo)}`;
 }
 

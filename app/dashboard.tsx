@@ -71,11 +71,12 @@ export const navFor=(access:AccessView,client:PanelClient)=>nav.filter(n=>opens(
  * bildirimi, eski demo bağlantıları (`#genel`) ve örnek mağaza seçimi farklıdır; ekranlar ve hesaplar üretimle aynıdır.
  */
 export type Sandbox = {badge:string;notice:string;aliases:Record<string,View>};
-export default function Dashboard({client,connect,initial,initialError,initialDirect,initialDirectError,directSignInUrl,marketSignInUrl,channelSignInUrl,profitSignInUrl,signedIn,initialTime,sandbox,access=ownerAccess}:{
+export default function Dashboard({client,connect,initial,initialError,initialDirect,initialDirectError,directSignInUrl,marketSignInUrl,channelSignInUrl,profitSignInUrl,signedIn,initialTime,sandbox,access=ownerAccess,cloudflareAccess=false}:{
   client:PanelClient;connect:ConnectOptions;initial:Connected[];initialError:string;initialDirect:DirectPanel;initialDirectError:string;
   directSignInUrl:string;marketSignInUrl:string;channelSignInUrl:string;profitSignInUrl:string;signedIn:boolean;initialTime:number;sandbox?:Sandbox;
   /** #127: sunucunun çözdüğü erişim (rol ve sekme yetkileri). Verilmezse sahip (statik demo). */
   access?:AccessView;
+  cloudflareAccess?:boolean;
 }) {
   const visibleNav=useMemo(()=>navFor(access,client),[access,client]);
   const can=(v:View)=>visibleNav.some(n=>n.id===v);
@@ -430,7 +431,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="yonetim"&&!loadFailed&&<ManagementTab key={reportTarget?"kokpit-"+reportTarget.nonce:"menu"} connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
       readiness={reportState} refresh={refreshReport}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
-    {page==="kullanicilar"&&client.members&&access.role==="owner"&&<MembersTab client={client.members}/>}
+    {page==="kullanicilar"&&client.members&&access.role==="owner"&&<MembersTab client={client.members} cloudflareAccess={cloudflareAccess}/>}
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} signInUrl={channelSignInUrl} options={connect} formError={problem} clearError={()=>setProblem("")} reloadStock={async()=>{await reloadStock();}}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{shownDetail&&<OrderDetail o={shownDetail} remote={!demo&&!!client.orderDetail} close={()=>setDetail(null)} example={demo} siblings={rows}

@@ -1,6 +1,6 @@
 import Panel from "./panel";
 import { disabledMessage, ledgerRead, resolveAccess } from "./access";
-import { chatGPTSignOutPath } from "./chatgpt-auth";
+import { chatGPTSignOutPath, usesCloudflareAccess } from "./chatgpt-auth";
 import { listChannels } from "@/lib/commerce/storage";
 import { readDirectPanel } from "@/lib/commerce/direct-store";
 import { emptyDirectPanel } from "@/lib/commerce/direct-sale";
@@ -13,7 +13,11 @@ export const dynamic = "force-dynamic";
  * verisini alır; kapalı sekmenin verisi sayfaya gömülmez. Erişimi kapatılmış üyeye veri gönderilmez.
  */
 export default async function Home() {
+  const cloudflareAccess=usesCloudflareAccess();
   const auth=await resolveAccess();
+  if(cloudflareAccess&&auth.kind==="anon")return <div className="access-empty"><main id="main" tabIndex={-1}><div className="access-message"><div><h1>{siteName}</h1>
+    <p role="alert">Cloudflare Access oturumu doğrulanamadı. E-posta koduyla yeniden giriş yapın.</p>
+    <a className="text-btn" href={chatGPTSignOutPath()}>Yeniden giriş yap</a></div></div></main></div>;
   if(auth.kind==="disabled")return <div className="access-empty"><main id="main" tabIndex={-1}><div className="access-message"><div><h1>{siteName}</h1>
     <p role="alert">{disabledMessage}</p><a className="text-btn" href={chatGPTSignOutPath("/")}>Oturumu kapat</a></div></div></main></div>;
   const access=auth.kind==="ok"?auth.access:null;
@@ -25,6 +29,7 @@ export default async function Home() {
     initialError={channels?.status==="rejected"?"Kayıtlı mağazalar yüklenemedi. Paneli yenileyip tekrar deneyin.":""}
     initialDirect={direct?.status==="fulfilled"?direct.value:emptyDirectPanel}
     initialDirectError={direct?.status==="rejected"?"Doğrudan satış kayıtları yüklenemedi.":""}
-    directSignInUrl={signInUrl("dogrudan-satis")} marketSignInUrl={signInUrl("piyasa")}
+    cloudflareAccess={cloudflareAccess}
+    directSignInUrl={cloudflareAccess?"/?view=dogrudan-satis":signInUrl("dogrudan-satis")} marketSignInUrl={cloudflareAccess?"/?view=piyasa":signInUrl("piyasa")}
     signedIn={!!access} initialTime={Date.now()} access={access?accessView(access):ownerView()}/>;
 }

@@ -9,5 +9,6 @@ import { credentialForm } from "./channel-providers";
 type Props = Omit<ComponentProps<typeof Dashboard>, "client" | "connect" | "sandbox" | "channelSignInUrl" | "profitSignInUrl">;
 export default function Panel(props: Props) {
   return <Dashboard {...props} client={panelApi} connect={credentialForm}
-    channelSignInUrl="/signin-with-chatgpt?return_to=%2F%23kanallar" profitSignInUrl="/signin-with-chatgpt?return_to=%2F%23karlilik"/>;
+    channelSignInUrl={props.cloudflareAccess?"/?view=kanallar":"/signin-with-chatgpt?return_to=%2F%23kanallar"}
+    profitSignInUrl={props.cloudflareAccess?"/?view=karlilik":"/signin-with-chatgpt?return_to=%2F%23karlilik"}/>;
 }

@@ -1385,3 +1385,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Ayrık okuma ve kancayla C1 düşüyor (işaretsiz 5).
   - Kontroldeki ayrık okumayla C2 düşüyor.
   - Eski aramayla P2 düşüyor (5 adet).
+
+## 2026-12-19 · #130 Cloudflare Workers yayın hazırlığı
+
+- Cloudflare Access kipinde doğrulanmış uygulama oturumu e-posta ve kullanıcı kimliği sağlar. Sahip e-postası çalışma alanının sabit anahtarına bağlanır. Üye yetkileri mevcut panel kurallarından çözülür.
+- Bağımsız Worker oluşturulurken yerel yayın yapılandırması gerçek D1 ve özel R2 bağlarını alır. Mevcut Sites ve statik demo için kimlik ve yayın yolu korunur.
+- İlk Cloudflare doğrulaması ayrı verilerle yapılır. Canlı D1 ve R2 taşınmadan önce kaynak dışa aktarımı ve hedefte kayıt mutabakatı gerekir.
