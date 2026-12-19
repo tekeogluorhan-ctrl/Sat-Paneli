@@ -2199,6 +2199,55 @@ async function run(label, options) {
     log(req132.length === 0 && await overflow() <= 0 && errors.length === 0, tag + "#132 demo ağ isteği, taşma ve hata yok " + JSON.stringify({req: req132.slice(0, 2), errors: errors.slice(0, 2)}));
   }
 
+  // #134 Bugün yapılacaklar mağaza seçicisi (demo, canlıyla aynı CSS): tek çerçeve, ok hizası, Yenile ≥ 44 × 44,
+  // yatay taşma yok ve mobilde alt menü son öğeyi örtmüyor. Mobil koşuda 390 px de ölçülür.
+  {
+    const widths = mobile ? [360, 390] : [1280];
+    for (const w of widths) {
+      if (mobile) await page.setViewportSize({width: w, height: 780});
+      await open("ozet");
+      const todo = page.locator(".cockpit-todo");
+      const select = todo.locator(".today-store select");
+      await select.waitFor();
+      await select.selectOption(await select.locator("option").first().getAttribute("value"));
+      const m = await todo.evaluate(card => {
+        const wrap = card.querySelector(".today-store .select"), sel = wrap.querySelector("select"), arrow = wrap.querySelector(":scope > svg");
+        const ws = getComputedStyle(wrap), ss = getComputedStyle(sel), sr = sel.getBoundingClientRect(), ar = arrow.getBoundingClientRect();
+        const refresh = [...card.querySelectorAll(".today-refresh")].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+        return {wrapBorder: ws.borderTopWidth, wrapPad: ws.paddingLeft, selBorder: ss.borderTopWidth + " " + ss.borderTopStyle,
+          arrowIn: ar.right <= sr.right && ar.left >= sr.right - parseFloat(ss.paddingRight), arrowMid: Math.abs((ar.top + ar.bottom) / 2 - (sr.top + sr.bottom) / 2) <= 1, refresh};
+      });
+      log(m.wrapBorder === "0px" && m.wrapPad === "0px" && m.selBorder === "1px solid" && m.arrowIn && m.arrowMid
+        && m.refresh.every(([rw, rh]) => rw >= 44 && rh >= 44), tag + "#134 demo " + w + " tek çerçeve, ok hizası, Yenile ≥ 44 " + JSON.stringify(m));
+      await select.focus();
+      const ring = await select.evaluate(sel => {
+        const a = getComputedStyle(sel), sr = sel.getBoundingClientRect(), off = parseFloat(a.outlineOffset) + parseFloat(a.outlineWidth);
+        const box = {l: sr.left - off, r: sr.right + off, t: sr.top - off, b: sr.bottom + off};
+        const within = r => box.l >= r.left && box.r <= r.right && box.t >= r.top && box.b <= r.bottom;
+        const clipped = [];
+        for (let el = sel.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+          const cs = getComputedStyle(el);
+          if ((cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.clipPath !== "none") && !within(el.getBoundingClientRect())) clipped.push(el.className);
+        }
+        return {sel: a.outlineStyle + " " + a.outlineWidth, offset: a.outlineOffset, wrap: getComputedStyle(sel.parentElement).outlineStyle,
+          card: within(sel.closest(".cockpit-area").getBoundingClientRect()), viewport: box.l >= 0 && box.r <= innerWidth, clipped};
+      });
+      log(ring.sel === "solid 3px" && ring.offset === "3px" && ring.wrap === "none" && ring.card && ring.viewport && ring.clipped.length === 0,
+        tag + "#134 demo " + w + " odak halkası yalnız seçicide: 3 px kalınlık, 3 px boşluk, kırpılmadan " + JSON.stringify(ring));
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const cover = await page.evaluate(() => {
+        const nav = document.querySelector(".phone-nav");
+        if (!nav || getComputedStyle(nav).display === "none") return {ok: true};
+        const leaves = [...document.querySelectorAll("main *")].filter(e => e.children.length === 0 && e.getBoundingClientRect().height > 0);
+        const last = Math.max(...leaves.map(e => e.getBoundingClientRect().bottom)), top = nav.getBoundingClientRect().top;
+        return {ok: last <= top, last: Math.round(last), top: Math.round(top)};
+      });
+      log(await overflow() <= 0 && cover.ok, tag + "#134 demo " + w + " yatay taşma yok, alt menü son öğeyi örtmüyor " + JSON.stringify(cover));
+      await page.screenshot({path: path.join(shotDir, label + "-magaza-secici-" + w + ".png")});
+    }
+    if (mobile) await page.setViewportSize({width: 360, height: 780});
+  }
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });

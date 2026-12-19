@@ -75,17 +75,24 @@
 
 /* #132 Bugün yapılacaklar: mağaza seçimi, mağaza durumu ve fatura/takip iş listesi (DESIGN.md tokenları). */
 .today-scope {display:grid;gap:var(--space-2);min-width:0}
-.today-store .select {width:100%;min-height:40px;border:1px solid var(--line-input);border-radius:var(--rounded-md);padding:0 var(--space-3);background:var(--surface)}
-.today-store .select select {width:100%;min-width:0;font-size:.875rem}
+/* #134: kenarlık tek katmanda — yalnız <select> (ortak `.select select`). Kapsayıcı kenarlık, dolgu ve zemin çizmez; ok
+   (`.select>svg`, sağdan 10 px) ve kanal simgesi (`.select-with-channel`) select'in kendi iç boşluğuna hizalanır. Odak halkası
+   ortak `:focus-visible` kuralıyla yalnız select'te; kapsayıcı kırpmaz. */
+.today-store .select {display:flex;width:100%;min-width:0}
+.today-store .select select {width:100%;min-width:0;font-size:.875rem;text-overflow:ellipsis}
 .today-health {display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
 .today-health li {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-1) var(--space-3);align-items:center;padding:var(--space-2) var(--space-3);
   border:1px solid var(--line);border-radius:var(--rounded-md);background:var(--surface-sunken);font-size:.8125rem;color:var(--ink-2);min-width:0}
-.today-health-name {display:flex;align-items:center;gap:var(--space-2);min-width:0;overflow-wrap:anywhere}
+.today-health-name {display:flex;align-items:flex-start;gap:var(--space-2);min-width:0;overflow-wrap:anywhere}
+.today-health-name b {min-width:0}
+.today-health-name .channel-mark {flex:none}
 .today-health-name b {font-size:.875rem;font-weight:650;color:var(--ink)}
 .today-health-sync,.today-health-stock {grid-column:1;min-width:0;overflow-wrap:anywhere}
 .today-health-error {grid-column:1 / -1;display:flex;align-items:flex-start;gap:var(--space-1);color:var(--danger);overflow-wrap:anywhere}
 .today-health-error svg {flex:none;margin-top:2px}
-.today-refresh {grid-column:2;grid-row:1;display:inline-flex;align-items:center;gap:var(--space-1);min-height:36px}
+/* #134: Yenile'nin gerçek dokunma alanı ≥ 44 × 44 CSS px (DESIGN.md); uzun mağaza adı kendi sütununda sarılır, düğmeye taşmaz. */
+.today-refresh {grid-column:2;grid-row:1;align-self:start;display:inline-flex;align-items:center;justify-content:center;gap:var(--space-1);
+  min-height:44px;min-width:44px;padding:0 var(--space-2);margin:calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) 0 0}
 .today-work-list {display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
 .today-work-row {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-3);width:100%;min-height:52px;text-align:left;
   padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--rounded-md);background:var(--surface);color:var(--ink)}

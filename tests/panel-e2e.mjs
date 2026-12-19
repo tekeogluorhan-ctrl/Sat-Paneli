@@ -1602,6 +1602,8 @@ try {
       ["trendyol", "1001", ten, null, [tyOrder("TY-10001", "10001", "new"), tyOrder("TY-PKG-2A", "20002", "shipped", {trackingNumber: "TR123"}), tyOrder("TY-PKG-2B", "20002", "shipped")]],
       ["shopify", "qa-today.myshopify.com", ten + 900_000, null, [{...tyOrder("gid://shopify/Order/10001", "10001", "new"), channel: "shopify"}]],
       ["trendyol", "2002", ten, "Mağaza erişimi reddetti. Hesap bilgilerini kontrol edin.", [tyOrder("TY-30003", "30003", "preparing")]],
+      // #134: satıra saran uzun mağaza adı (siparişsiz; #132 sayaçlarını değiştirmez).
+      ["shopify", "nalburiye-cok-uzun-magaza-adi-ornek-hirdavat-ve-yapi-malzemeleri.myshopify.com", ten, null, []],
     ];
     for (const [channel, label, syncedAt, error, orders] of stores)
       await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision,error) VALUES (?,?,?,?,?,?,?,?)")
@@ -1667,7 +1669,10 @@ try {
         await invoice.getByRole("button", {name: "Numarayı kaydet"}).click();
         await invoice.getByText("Fatura numarası kaydedildi.").waitFor();
         await tap(detail.getByRole("button", {name: "Kapat"}).first());
+        // Genel Bakış'a dönüşte fatura ve kargo kayıtları yeniden okunur; liste bu okumadan sonra açılır.
+        const reread = pg.waitForResponse(r => r.url().includes("/api/fulfillment") && r.request().method() === "GET");
         await pg.goto(url.href + "#ozet");
+        await reread;
         await select.selectOption(keyOf("trendyol", "1001"));
         await tap(item("Fatura eksiği"));
         const row = pg.getByRole("dialog", {name: "Fatura eksiği"}).locator(".today-work-row").filter({hasText: "10001"});
@@ -1782,6 +1787,90 @@ try {
         "[1280] #132 stok eşitleme rozeti Genel Bakış'tan ayrılmadan gecikmeli nihai sonuca güncellendi (Gönderiliyor → Hata) " + JSON.stringify({reads}));
       await sctx.close();
     }
+  }
+  // #134 Bugün yapılacaklar mağaza seçicisi ve mağaza kartları: tek kenarlık, hizalı ok/metin/kanal simgesi, tek odak halkası,
+  // klavye ve dokunmayla seçim, uzun ad Yenile'ye taşmaz, Yenile ≥ 44 × 44, 360/390 px'te yatay taşma yok ve alt menü son içeriği örtmez.
+  const keyOf = (channel, label) => JSON.stringify([channel, label]);
+  for (const width of [360, 390, 1280]) {
+    const tag = `[${width}] `, touch = width < 700;
+    const ctx = await browser.newContext({viewport: {width, height: 800}, hasTouch: touch,
+      extraHTTPHeaders: {"oai-authenticated-user-email": "qa-today@example.test", "oai-authenticated-user-id": "qa-today"}});
+    await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const pg = await ctx.newPage();
+    const errs = [];
+    pg.on("pageerror", e => errs.push(String(e)));
+    await pg.goto(url.href + "#ozet");
+    const todo = pg.locator(".cockpit-todo"), select = todo.locator(".today-store select");
+    await select.waitFor();
+    const geometry = () => pg.evaluate(() => {
+      const wrap = document.querySelector(".today-store .select"), sel = wrap.querySelector("select"), arrow = wrap.querySelector(":scope > svg"),
+        mark = wrap.querySelector(":scope > .channel-mark"), cs = getComputedStyle(sel), ws = getComputedStyle(wrap);
+      const r = e => e && e.getBoundingClientRect().toJSON();
+      return {wrapBorder: ws.borderTopWidth + " " + ws.borderTopStyle, wrapPad: ws.paddingLeft, selBorder: cs.borderTopWidth + " " + cs.borderTopStyle,
+        sel: r(sel), arrow: r(arrow), mark: r(mark), padL: parseFloat(cs.paddingLeft), padR: parseFloat(cs.paddingRight)};
+    });
+    const aligned = g => g.wrapBorder.startsWith("0px") && g.wrapPad === "0px" && g.selBorder === "1px solid"
+      && g.arrow.left >= g.sel.right - g.padR && g.arrow.right <= g.sel.right && Math.abs((g.arrow.top + g.arrow.bottom) / 2 - (g.sel.top + g.sel.bottom) / 2) <= 2
+      && (!g.mark || (g.mark.left >= g.sel.left && g.mark.right <= g.sel.left + g.padL && g.mark.top >= g.sel.top && g.mark.bottom <= g.sel.bottom));
+    const gAll = await geometry();
+    await select.selectOption(keyOf("trendyol", "1001"));
+    const gOne = await geometry();
+    log(aligned(gAll) && aligned(gOne) && !gAll.mark && !!gOne.mark, tag + "#134 seçici tek kenarlık; ok ve kanal simgesi select içinde, metinle çakışmıyor " + JSON.stringify({all: gAll.wrapBorder + "/" + gAll.selBorder, one: !!gOne.mark}));
+    // Klavye: Tab ile seçiciye gelinir; tek görünür odak halkası (select'te; kapsayıcıda yok), ok tuşuyla mağaza değişir.
+    await select.selectOption("all");
+    await pg.locator("body").click({position: {x: 1, y: 1}}).catch(() => {});
+    await pg.evaluate(() => document.activeElement && document.activeElement.blur());
+    let reached = false;
+    for (let i = 0; i < 80 && !reached; i++) { await pg.keyboard.press("Tab"); reached = await select.evaluate(e => document.activeElement === e); }
+    const ring = await pg.evaluate(() => {
+      const sel = document.querySelector(".today-store select"), wrap = sel.parentElement, a = getComputedStyle(sel), b = getComputedStyle(wrap);
+      // Halkanın dış kutusu (öğe + boşluk + kalınlık) kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde kalmalı.
+      const panel = sel.closest(".cockpit-area"), pr = panel.getBoundingClientRect(), sr = sel.getBoundingClientRect(), off = parseFloat(a.outlineOffset) + parseFloat(a.outlineWidth);
+      const ringBox = {l: sr.left - off, r: sr.right + off, t: sr.top - off, b: sr.bottom + off};
+      const within = r => ringBox.l >= r.left && ringBox.r <= r.right && ringBox.t >= r.top && ringBox.b <= r.bottom;
+      const clippers = [];
+      for (let el = sel.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+        const cs = getComputedStyle(el);
+        if (cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.clipPath !== "none") clippers.push({cls: el.className, ok: within(el.getBoundingClientRect())});
+      }
+      return {sel: a.outlineStyle + " " + a.outlineWidth, offset: a.outlineOffset, wrap: b.outlineStyle, inside: within(pr),
+        viewport: ringBox.l >= 0 && ringBox.r <= innerWidth, clippers};
+    });
+    await pg.keyboard.press("ArrowDown");
+    const afterKey = await select.inputValue();
+    const rows = await todo.getByRole("list", {name: "Mağaza durumu"}).locator("li").count();
+    log(reached && ring.sel === "solid 3px" && ring.offset === "3px" && ring.wrap === "none" && ring.inside && ring.viewport && ring.clippers.every(c => c.ok) && afterKey !== "all" && rows === 1,
+      tag + "#134 Tab odağında tek halka: 3 px kalınlık, 3 px boşluk, kırpılmadan; klavyeyle mağaza seçildi ve kart süzüldü " + JSON.stringify({reached, ring, afterKey, rows}));
+    // Uzun mağaza adı: kart içinde sarılır, Yenile'ye taşmaz; Yenile'nin gerçek kutusu ≥ 44 × 44.
+    await select.selectOption("all");
+    const longRow = todo.getByRole("list", {name: "Mağaza durumu"}).locator("li", {hasText: "nalburiye-cok-uzun"});
+    const box = await longRow.evaluate(li => {
+      const name = li.querySelector(".today-health-name").getBoundingClientRect(), btn = li.querySelector(".today-refresh").getBoundingClientRect(), card = li.getBoundingClientRect();
+      const text = li.querySelector(".today-health-name b").getBoundingClientRect();
+      return {nameRight: name.right, textRight: text.right, btnLeft: btn.left, btnW: btn.width, btnH: btn.height, cardL: card.left, cardR: card.right, textL: text.left, lines: Math.round(text.height / 18)};
+    });
+    log(box.textRight <= box.btnLeft && box.nameRight <= box.btnLeft + 0.5 && box.textL >= box.cardL && box.textRight <= box.cardR && box.btnW >= 44 && box.btnH >= 44,
+      tag + "#134 uzun mağaza adı Yenile'ye ve kart dışına taşmıyor; Yenile ≥ 44 × 44 " + JSON.stringify(box));
+    const allBtns = await todo.locator(".today-refresh").evaluateAll(bs => bs.map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
+    const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    let covered = null;
+    if (touch) {
+      await pg.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await pg.waitForTimeout(200);
+      covered = await pg.evaluate(() => {
+        const nav = document.querySelector(".phone-nav").getBoundingClientRect();
+        const items = [...document.querySelectorAll("main *")].filter(e => e.children.length === 0 && e.getBoundingClientRect().height > 0);
+        const last = items.reduce((m, e) => e.getBoundingClientRect().bottom > m.getBoundingClientRect().bottom ? e : m);
+        return {lastBottom: Math.round(last.getBoundingClientRect().bottom), navTop: Math.round(nav.top), text: (last.textContent || "").trim().slice(0, 40)};
+      });
+    }
+    await pg.screenshot({path: path.join(shots, "magaza-secici-" + width + ".png"), fullPage: false});
+    await pg.evaluate(() => window.scrollTo(0, 0));
+    await todo.scrollIntoViewIfNeeded();
+    await pg.screenshot({path: path.join(shots, "magaza-kartlari-" + width + ".png")});
+    log(overflow <= 0 && allBtns.every(([w, h]) => w >= 44 && h >= 44) && (!covered || covered.lastBottom <= covered.navTop) && errs.length === 0,
+      tag + "#134 yatay taşma yok, bütün Yenile düğmeleri ≥ 44 × 44" + (touch ? ", alt menü son içeriği örtmüyor" : "") + " " + JSON.stringify({overflow, allBtns, covered}));
+    await ctx.close();
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
