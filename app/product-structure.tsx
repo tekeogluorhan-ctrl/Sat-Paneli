@@ -13,6 +13,7 @@ import { classifyTemplate, classifyTemplateName, readClassifyFile } from "@/lib/
 import type { SheetRow } from "@/lib/commerce/product-structure";
 import { Dialog } from "./panel-ui";
 import { usePanelClient, type StructureClient } from "./panel-client";
+import { ListingTitleButton } from "./listing-title";
 import { productTabHash } from "./product-tabs";
 
 type Pending = {title: string; command: Record<string, unknown>; effects: Effects & {token: string}; done?: (v: StructureView) => void; changed?: boolean};
@@ -435,6 +436,8 @@ function ModelForm({data, node, model, preview, busy, close}: {data: StructureVi
 
 function Skus({data, model, preview, busy}: {data: StructureView; model: PModel; preview: PreviewFn; busy: boolean}) {
   const skus = data.skus.filter(k => k.modelId === model.id);
+  // #120: Shopify başlığı yalnız istemci verildiyse (üretim veya demo) ve kullanıcının Ürünler yazma yetkisi varsa (sunucu denetler).
+  const listing = !!usePanelClient().listingTitles;
   const axes = axesOf(data as Structure, model.nodeId, false);
   const units = data.units.filter(u => u.active);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -457,14 +460,15 @@ function Skus({data, model, preview, busy}: {data: StructureView; model: PModel;
   };
   return <div className="structure-skus">
     {skus.length ? <div className="table-wrap"><table className="structure-table">
-      <thead><tr><th>SKU</th><th>Kart adı</th><th>Standart ad</th><th>Birim</th><th className="num">İçerik</th><th>Durum</th></tr></thead>
+      <thead><tr><th>SKU</th><th>Kart adı</th><th>Standart ad</th><th>Birim</th><th className="num">İçerik</th><th>Durum</th>{listing && <th>Shopify</th>}</tr></thead>
       <tbody>{skus.map(k => {
         const card = data.cards.find(c => c.id === k.productId);
         const issue = k.status === "review" || data.problems[k.productId];
         return <tr key={k.productId}><td>{card?.sku ?? "—"}</td><td>{card?.name ?? "—"}</td><td>{data.names[k.productId]}</td><td>{k.unit}</td>
           <td className="num">{k.content || "—"}</td>
           <td>{issue ? <span className="status-tag warning" title={data.problems[k.productId]}>İnceleme: {data.problems[k.productId] ?? "tanım değişti"}</span>
-            : <span className="status-tag success">Tamam</span>}</td></tr>;
+            : <span className="status-tag success">Tamam</span>}</td>
+          {listing && <td>{card && <ListingTitleButton product={card.id} label={data.names[k.productId] ?? card.name}/>}</td>}</tr>;
       })}</tbody></table></div> : <p className="structure-note">Bu modelde SKU yok.</p>}
     {model.active && <form className="structure-form" onSubmit={submit} aria-label={model.name + " için SKU kombinasyonu"}>
       <h5>SKU kombinasyonu ekle</h5>

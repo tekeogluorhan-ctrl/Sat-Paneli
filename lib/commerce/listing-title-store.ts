@@ -1,9 +1,9 @@
 import { getD1 } from "@/db";
 import {
-  draftHandle, ListingError, listingMessages, listingPreview,
-  type ListingCard, type ListingCommand, type ListingMatch, type ListingPreview, type ListingProduct, type ListingReply, type ListingResult,
+  cardContext, draftHandle, ListingError, listingMessages, listingPreview,
+  type CardContext, type ListingCard, type ListingCommand, type ListingMatch, type ListingPreview, type ListingProduct, type ListingReply, type ListingResult,
 } from "./listing-title";
-import { skuProblem, standardName } from "./product-structure";
+import { view } from "./product-structure";
 import { readStructure } from "./product-structure-store";
 import { PanelError } from "./provider-http";
 import { ShopifyRejected, shopifyListing, type ShopifyListing } from "./shopify-listing";
@@ -30,14 +30,10 @@ const opColumns = `request_id AS requestId, kind, account, product_id AS product
   shopify_product_id AS shopifyProductId, shopify_variant_id AS shopifyVariantId, state, message, created_at AS createdAt, updated_at AS updatedAt`;
 
 /** Kart, SKU ve standart ad (yalnız sahibin yapısından; sınıflandırma incelemedeyse ad kesin değildir). */
-export async function listingCard(owner: string, productId: string): Promise<{card: ListingCard | null; name: string; sku: string; problem: string | null}> {
-  const s = await readStructure(owner);
-  const card = s.cards.find(c => c.id === productId);
-  if (!card) throw new ListingError("Fiziki kart bulunamadı.", 404);
-  const k = s.skus.find(x => x.productId === productId);
-  const problem = !card.sku.trim() ? listingMessages.noSku : !k ? listingMessages.notClassified
-    : k.status === "review" || skuProblem(s, k) ? listingMessages.review : null;
-  return {card: problem ? null : {id: card.id, sku: card.sku, standardName: standardName(s, k!)}, name: card.name, sku: card.sku, problem};
+export async function listingCard(owner: string, productId: string): Promise<CardContext> {
+  const c = cardContext(view(await readStructure(owner)), productId);
+  if (!c) throw new ListingError("Fiziki kart bulunamadı.", 404);
+  return c;
 }
 
 async function readOp(owner: string, requestId: string) {

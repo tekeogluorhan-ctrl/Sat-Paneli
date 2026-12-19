@@ -97,3 +97,18 @@ export function listingPreview(account: string, card: ListingCard, matches: List
 
 /** Yeni taslağın kararlı Shopify adresi (handle): istek kimliğinden; belirsiz yanıttan sonra ürün bu adresle doğrulanır. */
 export const draftHandle = (requestId: string) => "panel-" + requestId.replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 32);
+
+/**
+ * Kartın başlık bağlamı (sunucu ve demo ortak): SKU, sınıflandırma ve standart ad. Sınıflandırılmamış, incelemede veya SKU'suz
+ * kartta `card` yoktur ve `problem` nedeni yazar. Girdi `view(structure)` çıktısıdır (yalnız oturum sahibinin yapısı).
+ */
+export type CardContext = {card: ListingCard | null; name: string; sku: string; problem: string | null};
+export function cardContext(v: {cards: {id: string; sku: string; name: string}[]; skus: {productId: string; status: string}[];
+  names: Record<string, string>; problems: Record<string, string>}, productId: string): CardContext | null {
+  const card = v.cards.find(c => c.id === productId);
+  if (!card) return null;
+  const k = v.skus.find(x => x.productId === productId);
+  const problem = !card.sku.trim() ? listingMessages.noSku : !k ? listingMessages.notClassified
+    : k.status === "review" || v.problems[productId] ? listingMessages.review : null;
+  return {card: problem ? null : {id: card.id, sku: card.sku, standardName: v.names[productId]}, name: card.name, sku: card.sku, problem};
+}

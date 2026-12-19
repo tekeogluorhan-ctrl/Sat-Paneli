@@ -19,6 +19,7 @@ import type { DispatchJob, FulfillmentCommand, FulfillmentData, FulfillmentTarge
 import type { OrderProfitReport } from "@/lib/commerce/order-profit";
 import type { StructureReply } from "@/lib/commerce/product-structure-memory";
 import type { PickQuery, PickReply } from "@/lib/commerce/product-picker";
+import type { ListingCommand, ListingReply } from "@/lib/commerce/listing-title";
 import type { HistoryRow, Purchase, PurchaseCheck, PurchaseSummary, ReadReply, SearchItem, Supplier } from "@/lib/commerce/purchase";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
@@ -89,6 +90,15 @@ export type PurchaseClient = {
 };
 
 /** Ürün yapısı (#118). `save` gövdesi `structureCommand`; `preview: true` yazmaz, etkileri döndürür. */
+/**
+ * Shopify ilan başlığı (#120). Üretim: `/api/listing-titles` (canlı Shopify okuması ve yazması sunucuda). Statik demo: bellek
+ * içi örnek Shopify mağazası; ağ isteği yoktur. `live`: gerçek mağazaya yazılıp yazılmadığı (ekran metni için).
+ */
+export type ListingClient = {
+  live: boolean;
+  read: (product: string) => Promise<Reply<ListingReply>>;
+  act: (command: ListingCommand) => Promise<Reply<ListingReply>>;
+};
 export type StructureClient = {
   persistent: boolean;
   read: () => Promise<Reply<StructureReply>>;
@@ -124,6 +134,8 @@ export type PanelClient = {
   purchases?: PurchaseClient;
   /** Ürün yapısı bakımı (#118). */
   structure?: StructureClient;
+  /** Shopify ilan başlığı (#120). */
+  listingTitles?: ListingClient;
   /** Kullanıcılar ve yetkiler (#127). Statik demo vermez. */
   members?: MembersClient;
   market: MarketClient;
