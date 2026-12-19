@@ -1495,3 +1495,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **4988940131:** Mağaza seçicisindeki yerel `outline-offset: 2px` kaldırıldı; seçici `app/globals.css`'teki ortak 3 px boşluğu (DESIGN.md `stroke.focus-offset`) ve 3 px halkayı kullanıyor.
 - **Ekran denetimleri (panel 360/390/1280, demo 1280/360/390):** Tab odağında halka `solid 3px`, boşluk `3px`, sarmalayıcıda halka yok. Halkanın dış kutusu kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde (kırpılmıyor).
 - **Eski kod deneyi:** `outline-offset: 2px` geri konunca boşluk denetimi düşer (`offset` "2px").
+
+## 2026-12-20 · #140 Siparişler'e yıl ve özel tarih aralığı (PR #144)
+
+- **Dönem:** Siparişler'in kendi dönemi var: Son 7/14 gün (panelin mağaza kayıtları), **Yıl seç** (1 Ocak–31 Aralık) ve **Özel tarih aralığı** (iki uç dahil, en çok 400 gün). Türkiye saatiyle `[başlangıç, bitiş+1 gün)`. Satış özetinin dönemi bağımsız; yalnız Genel Bakış'tan kayıt/iş açarken özetin son günleri taşınır ki istenen kayıt listede olsun.
+- **Kaynak:** Yıl ve özel aralık mevcut kalıcı geçmiş ucundan (`/api/management?view=history`, yetki aynı) + panelin doğrudan satışları; yanıt mağaza aktarım revizyonlarıyla eşleşmezse kullanılmaz (`useOrderHistory`). Liste, kanal/mağaza/durum sayaçları ve CSV aynı `orderRows` kümesinden türer; kanal, mağaza, durum, metin ve para birimi filtreleri birlikte çalışır.
+- **Kapsam uyarısı:** `periodCoverage` ile hiç arşivlenmemiş dönem, kısmen arşivlenmiş dönem (mağaza başına eksik gün), aktarım sınırı ve 5.000 paketlik okuma sınırı ayrı yazılır; tam kapsam kısa bilgi satırıyla, boş dönem mevcut boş liste durumuyla. Ters/eksik/uzun aralık uyarılır, kayıt gösterilmez.
+- **Testler:** `tests/order-period.test.ts` (2026 yılı, 1–31 Mart, iki sınır, 29 Şubat, ters aralık, iki mağazada aynı numara, kapsam, demo geçmiş ucu); panel ekran testi 360/390/1280 (Mart + Trendyol, liste = sayaç = CSV, ters aralık, yıl, hiç arşivlenmemiş dönem, Dönemi temizle ≥ 44 px).
