@@ -177,6 +177,17 @@ async function completeCreate(owner: string, op: Op, claim: string, api: Shopify
   await moveOp(owner, op.requestId, claim, "done", {message: null});
   return {state: "done", result: resultOf(op, product)};
 }
+/**
+ * #120 inceleme 7865498041: son Shopify SKU taraması sürerken panel kartı değişebilir. Mutasyondan hemen önce kart D1'den
+ * yeniden okunur ve önizlemenin kurulduğu bağlamla (SKU, sınıflandırma, standart ad) karşılaştırılır. Değiştiyse eski SKU'nun
+ * tarama sonucu yeni SKU için kullanılmaz: Shopify'a yazılmaz, yeni önizleme istenir.
+ */
+const cardMoved = "Shopify taraması sürerken panel kartının SKU'su, sınıflandırması veya standart adı değişti; Shopify'a yazılmadı. Yeniden önizleyin.";
+async function cardStill(owner: string, p: Pick<ListingPreview, "cardId" | "sku" | "newTitle">) {
+  const now = await listingCard(owner, p.cardId);
+  return !!now.card && now.card.sku === p.sku && now.card.standardName === p.newTitle;
+}
+
 const blockedError = (message: string) => new ListingError(message + " Shopify'da düzeltip (taslak, tek varyant, SKU boş veya aynı) yeniden doğrulayın; yeni taslak açılmaz.", 409);
 
 /** Açık onaylı devam: sahipliği alır, tamamlamayı dener; süren işlem varsa beklenir (yeni gönderim yok). */
@@ -351,6 +362,10 @@ async function applyUpdate(owner: string, requestId: string, p: Extract<ListingP
   const lease = await getD1().prepare(`UPDATE listing_title_ops SET updated_at=? WHERE owner=? AND request_id=? AND kind='update' AND state='sending'`)
     .bind(Date.now(), owner, requestId).run();
   if ((lease.meta?.changes ?? 0) === 0) throw new ListingError("Bu başlık güncellemesinin kilidi zaman aşımıyla başka bir isteğe geçti; Shopify'a yazılmadı. Yeniden önizleyin.", 409);
+  if (!await cardStill(owner, p)) {
+    await setOp(owner, requestId, "failed", {message: cardMoved});
+    return {status: 409, body: {stale: true, error: cardMoved} as ListingReply};
+  }
   let product: ListingProduct;
   try { product = await shop.setTitle(p.productId, p.newTitle); }
   catch (e) {
@@ -394,6 +409,10 @@ async function applyCreate(owner: string, requestId: string, p: Extract<ListingP
   await testPause("listing_send");
   // Sahiplik mutasyondan hemen önce koşullu yenilenir; devredildiyse create gönderilmez.
   await renewClaim(owner, requestId, claim);
+  if (!await cardStill(owner, p)) {
+    await moveOp(owner, requestId, claim, "failed", {message: cardMoved});
+    return {status: 409, body: {stale: true, error: cardMoved} as ListingReply};
+  }
   let product: ListingProduct;
   try { product = await shop.createDraft(p.newTitle, handle); }
   catch (e) {

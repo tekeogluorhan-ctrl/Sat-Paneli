@@ -31,6 +31,8 @@ async function shopify(request){
   const visible=p=>p&&!shop.hidden.has(p.id)?p:null;
   if(query.startsWith("query PanelListingBySku")){
     shop.reads++;
+    // scanGate: sıradaki SKU taraması bekletilir (son tarama sürerken panel kartı değiştirilir).
+    if(shop.scanGate){const gate=shop.scanGate;shop.scanGate=null;shop.scanHeld=true;await gate;shop.scanHeld=false;}
     const sku=JSON.parse(variables.q.slice(4)), start=variables.cursor?Number(variables.cursor):0;
     if(shop.mode.searchFail&&start>0)return new Response("search failed",{status:500});
     if(shop.mode.searchDown)return new Response("search down",{status:500});
@@ -129,9 +131,9 @@ try{
   await ok({action:"add-sku",productId:bolt,combo:{modelId:civataModel,values:{[thread.id]:m10,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""});
   // İnceleme 7864670778 regresyonları için ayrı kartlar (30/35/40/45 mm, ADT).
   const k30=uuid(), k35=uuid(), k40=uuid(), k45=uuid(), k50=uuid(), k55=uuid(), k60=uuid(), k65=uuid(), k70=uuid(),
-    k75=uuid(), k80=uuid(), k85=uuid(), k90=uuid(), k95=uuid();
+    k75=uuid(), k80=uuid(), k85=uuid(), k90=uuid(), k95=uuid(), k100=uuid();
   for(const [id,w] of [[k30,"30"],[k35,"35"],[k40,"40"],[k45,"45"],[k50,"50"],[k55,"55"],[k60,"60"],[k65,"65"],[k70,"70"],
-    [k75,"75"],[k80,"80"],[k85,"85"],[k90,"90"],[k95,"95"]])
+    [k75,"75"],[k80,"80"],[k85,"85"],[k90,"90"],[k95,"95"],[k100,"100"]])
     await ok({action:"add-sku",productId:id,combo:{modelId:maketModel,values:{[width.id]:w},unit:"ADT",content:null},sku:null,barcode:""});
   assert.equal((await call(owner,"direct-sales",{action:"add-product",id:loose,sku:"ELLE-1",name:"Sınıflandırılmamış",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
   const stockBefore={moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
@@ -540,6 +542,44 @@ try{
   assert.deepEqual([r.status,r.result.released],[200,true],"D3: sağlayıcı toparlanınca kapatma hemen yeniden denendi "+JSON.stringify(r.result));
   }
 
+  // ══ İnceleme 7865498041 regresyonları: son Shopify SKU taraması sürerken panel kartı değişir ══════════════════════
+  // Kilitten sonra son tarama (`PanelListingBySku`) bekletilir; kart D1'de değiştirilir, tarama sonra tamamlanır.
+  const duringScan=async (request,change)=>{
+    let open; const gate=new Promise(res=>{open=res;});
+    const pending=paused("listing_locked",request,async()=>{test.scanGate=gate;});
+    for(let i=0;i<500&&!test.scanHeld;i++)await new Promise(res=>setTimeout(res,10));
+    assert.ok(test.scanHeld,"son Shopify taraması bekletildi");
+    try{await change();}finally{open();}
+    return pending;
+  };
+  const skuless=()=>[...test.products.values()].filter(p=>p.variants.some(v=>!v.sku)).length;
+
+  if(want("E1")){
+  // E1) Taslak: son tarama sürerken panel SKU'su değişir → productCreate yok, Shopify'da SKU'suz ürün kalmaz.
+  const t100=(await pv(k100)).result.preview.token, creates=sendCount("create"), skulessBefore=skuless(), sizeBefore=test.products.size;
+  const r100=await duringScan(()=>apply(k100,t100),async()=>{
+    await db.prepare("UPDATE direct_products SET sku='0105-0001-100-YENI' WHERE owner=? AND id=?").bind(owner,k100).run();
+  });
+  assert.deepEqual([r100.status,r100.result.stale,"result" in r100.result,sendCount("create")-creates],
+    [409,true,false,0],"E1: tarama sürerken SKU değişti → create yok "+JSON.stringify(r100.result).slice(0,200));
+  assert.deepEqual([skuless(),test.products.size],[skulessBefore,sizeBefore],"E1: Shopify'da SKU'suz (veya yeni) ürün kalmadı");
+  const after=await pv(k100);
+  assert.deepEqual([after.result.preview?.kind,after.result.preview?.sku],["create","0105-0001-100-YENI"],"E1: yeni önizleme yeni SKU ile yeniden taranır");
+  await db.prepare("UPDATE direct_products SET sku='0105-0001-100' WHERE owner=? AND id=?").bind(owner,k100).run();
+  }
+
+  if(want("E2")){
+  // E2) Başlık: son tarama sürerken standart ad (model adı) değişir → productUpdate yok, Shopify başlığı aynı.
+  const P1=test.products.get("gid://shopify/Product/1");
+  P1.variants=[{id:"gid://shopify/ProductVariant/11",sku:"0105-0001-18-PAK5"}]; P1.title="Eski başlık E2";
+  const tE=(await pv(five)).result.preview.token, titles=sendCount("title");
+  const rename=name=>db.prepare("UPDATE product_models SET name=? WHERE owner=? AND id=?").bind(name,owner,maketModel).run();
+  const rE=await duringScan(()=>apply(five,tE),async()=>{await rename("Çelik Maket Bıçağı");});
+  await rename("Metal Gövdeli Maket Bıçağı");
+  assert.deepEqual([rE.status,rE.result.stale,"result" in rE.result,sendCount("title")-titles,P1.title],[409,true,false,0,"Eski başlık E2"],
+    "E2: tarama sürerken standart ad değişti → başlık yazılmadı "+JSON.stringify(rE.result).slice(0,200));
+  }
+
   // ── Stok, kart ve maliyet değişmedi; işlem kayıtları sahibe bağlı ─────────────────────────────────────────────
   assert.deepEqual({moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
     cards:JSON.stringify((await db.prepare("SELECT id,sku,name,sale_minor,cost_minor FROM direct_products WHERE owner=? ORDER BY id").bind(owner).all()).results)},stockBefore,"stok defteri, kart, fiyat ve maliyet değişmedi");
@@ -551,7 +591,8 @@ try{
     "eski önizleme (başlık ve eşleşme), çok varyant, izin eksikliği, sağlayıcı hatası, taslak + belirsiz yanıt sonrası tek ürün, dizin gecikmesi, kesin ret, eşzamanlı onay; "+
     "B1 salt okunur önizleme, B2 son kontrol ve sıralama, B3 belirsiz taslak süre/boş okuma/yeni kimlik, B4 sayfalı SKU araması; "+
     "C1 gönderimi süren taslak kapatılamaz, C2 tamamlamada yeniden doğrulama, C3 gönderim öncesi son SKU taraması; "+
-    "D1 devredilen istek yazamaz, D2 son kontrolde kart yeniden okunur, D3 kapatmada geçici Shopify hatası");
+    "D1 devredilen istek yazamaz, D2 son kontrolde kart yeniden okunur, D3 kapatmada geçici Shopify hatası; "+
+    "E1/E2 son tarama sürerken kart değişir");
 } finally {
   await mf.dispose();
 }
