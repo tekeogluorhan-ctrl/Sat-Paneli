@@ -1660,7 +1660,22 @@ try {
       await tap(inv.locator(".today-work-row").filter({hasText: "10001"}));
       await detail.locator('[data-fulfillment="invoice"][data-focus-target]').waitFor({timeout: 10_000});
       log(await detail.getByRole("heading", {name: /Sipariş detayı · 10001/}).count() === 1, tag + "#132 fatura işi siparişin Fatura alanını açar");
-      await tap(detail.getByRole("button", {name: "Kapat"}).first());
+      if (width === 1280) {
+        // Panelde kaydetmek mağazada doğrulamak değildir: numara kaydedilir, PDF eksik kalır; iş "Panelde kaydedildi" aşamasıyla sürer.
+        const invoice = detail.locator('[data-fulfillment="invoice"]');
+        await invoice.getByLabel("Fatura numarası").fill("QA2026000000001");
+        await invoice.getByRole("button", {name: "Numarayı kaydet"}).click();
+        await invoice.getByText("Fatura numarası kaydedildi.").waitFor();
+        await tap(detail.getByRole("button", {name: "Kapat"}).first());
+        await pg.goto(url.href + "#ozet");
+        await select.selectOption(keyOf("trendyol", "1001"));
+        await tap(item("Fatura eksiği"));
+        const row = pg.getByRole("dialog", {name: "Fatura eksiği"}).locator(".today-work-row").filter({hasText: "10001"});
+        const rowText = (await row.innerText()).replace(/\s+/g, " ");
+        log(/Fatura PDF eksik/.test(rowText) && /Panelde kaydedildi/.test(rowText) && !/Mağazada doğrulandı/.test(rowText) && await value("Fatura eksiği") === "2",
+          tag + "#132 panel kaydı ile mağaza teyidi ayrı; eksik iş tamamlandı gösterilmez " + rowText);
+        await tap(pg.getByRole("dialog", {name: "Fatura eksiği"}).getByRole("button", {name: "Kapat"}));
+      } else await tap(detail.getByRole("button", {name: "Kapat"}).first());
       // Mağaza durumu: hatalı mağazada son başarılı aktarım 10.00 ve hata; diğer mağaza kendi saatiyle.
       await pg.goto(url.href + "#ozet");
       await select.selectOption("all");
@@ -1689,6 +1704,32 @@ try {
       log(overflow <= 0 && unexpected.length === 0, tag + "#132 yatay taşma ve beklenmeyen konsol hatası yok " + overflow + " " + JSON.stringify(unexpected.slice(0, 3)));
       await ctx.close();
     }
+    // Yetki ve okunamayan veri (1280): yalnız Genel bakış görüntüleme yetkili üye fatura/takip işi ve Yenile görmez, stok
+    // eşitleme için yetki notu; sahipte fatura ve kargo kaydı okunamazsa iş sayılmaz ve hata yazılır.
+    const now132 = Date.now();
+    await db.prepare("INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(T, crypto.randomUUID(), "qa-today-uye@example.test", "qa-today-uye", "active", JSON.stringify({ozet: "view"}), crypto.randomUUID(), now132, T, now132, T, now132).run();
+    const mctx = await browser.newContext({viewport: {width: 1280, height: 900}, extraHTTPHeaders: {"oai-authenticated-user-email": "qa-today-uye@example.test", "oai-authenticated-user-id": "qa-today-uye"}});
+    await mctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const mp = await mctx.newPage();
+    const fulfillmentCalls = [];
+    mp.on("request", r => { if (r.url().includes("/api/fulfillment")) fulfillmentCalls.push(r.url()); });
+    await mp.goto(url.href + "#ozet");
+    const mtodo = mp.locator(".cockpit-todo");
+    await mtodo.getByText("Fatura ve takip işleri Siparişler görüntüleme yetkisiyle görünür.").waitFor();
+    log(await mtodo.getByRole("button", {name: /yenile/i}).count() === 0 && /Görüntüleme yetkisi yok/.test(await mtodo.getByRole("list", {name: "Mağaza durumu"}).innerText())
+      && fulfillmentCalls.length === 0, "[1280] #132 yetkisi sınırlı üye: fatura/takip işi, Yenile ve stok eşitleme ayrıntısı yok; fatura kaydı istenmedi");
+    await mctx.close();
+    const octx = await browser.newContext({viewport: {width: 1280, height: 900}, extraHTTPHeaders: {"oai-authenticated-user-email": "qa-today@example.test", "oai-authenticated-user-id": T}});
+    await octx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const op = await octx.newPage();
+    await op.route("**/api/fulfillment**", route => route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "geçici"})}));
+    await op.goto(url.href + "#ozet");
+    const otodo = op.locator(".cockpit-todo");
+    await otodo.getByText(/Fatura ve kargo kayıtları okunamadı; bu işler sayılmadı/).waitFor();
+    log(await otodo.locator(".cockpit-item").filter({hasText: "Fatura eksiği"}).count() === 0 && await otodo.getByRole("button", {name: "Yeniden dene"}).count() === 1,
+      "[1280] #132 fatura ve kargo kaydı okunamadı: iş sayılmadı, hata ve yeniden deneme gösterildi");
+    await octx.close();
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
