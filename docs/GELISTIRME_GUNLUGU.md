@@ -1430,3 +1430,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - `tests/listing-api.mjs` C1 (create Shopify'da bekletilirken kapatma/devam/yeni onay), C2 (ACTIVE, farklı SKU, değişen varyant, değişen kart SKU'su), C3 (`listing_apply` ve `listing_locked` sırasında eşleşme, son taramanın düşmesi). B1–B4 korunuyor.
   - Panel ekran testi: A'da bekleyen taslak → B'ye geçiş → sıfırlama ve B'de yeni önizleme.
 - **Eski kod deneyi:** `LISTING_ONLY=C1..C3` ile her blok `24fdc7a` kodunda düşüyor. Mağaza sıfırlaması geri alınınca A→B ekran denetimi düşüyor.
+
+## 2026-12-19 · #120 üçüncü inceleme turu (PR #129, yorum 7865312292)
+
+- **[P1] Devredilen istek yazamaz:** Taslak oluşturma ve SKU yazımından hemen önce sahiplik (`claim` + `sending`) koşullu yenileniyor; başlık güncellemesinden önce kilit kaydı. Tutmazsa Shopify mutasyonu başlamıyor (409). Yenilenen kayıt devir süresi dolmadan devralınamıyor (Shopify isteği 18 sn).
+- **[P1] Son kontrolde kart:** Yazım sırası alındıktan sonra kartın SKU'su, sınıflandırması ve standart adı D1'den yeniden okunuyor. Değiştiyse 409 + güncel önizleme. Tamamlamada kart SKU'su SKU mutasyonundan hemen önce okunuyor.
+- **[P2] Kapatmada geçici hata:** Shopify okuması hata verirse kayıt önceki açık durumuna dönüyor, `missing_since` korunuyor; hemen yeniden doğrulanabiliyor.
+- **Regresyonlar (`tests/listing-api.mjs`):**
+  - D1: `listing_send` ve `listing_title_send` beklerken devir; eski istekten sıfır Shopify yazımı.
+  - D2: kilit sonrası kart SKU'su ve standart ad değişikliği (oluşturma ve güncelleme).
+  - D3: kapatmada 502 sonrası açık durum ve korunmuş `missing_since`, ardından hemen tamamlama ve kapatma.
+  
+  B1–B4 ve C1–C3 korunuyor. Migration yok.
+- **Eski kod deneyi:** `LISTING_ONLY=D1..D3` ile her blok `23a7611` kodunda düşüyor.

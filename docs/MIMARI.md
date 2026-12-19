@@ -699,6 +699,9 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Gönderim, tamamlama ve kapatma önce koşullu geçişle işlemin sahipliğini alır (`state='sending'`, `claim`). Sonraki her durum yazımı aynı sahiplik koşuluyla yapılır; sahipliği kaybeden istek ilerletemez (409).
   - Gönderimi veya tamamlaması süren işlem kapatılamaz ve ona devam edilemez. Eşzamanlı kapatma, devam ya da yeni onay ikinci create göndermez.
   - Çökmüş isteğin sahipliği 5 dakika sonra devralınabilir. Shopify isteği 18 sn'de zaman aşımına uğradığı için süren bir gönderim bu sürede bitmiş olur.
+- **Mutasyon sınırında sahiplik (#120 inceleme 7865312292):** Her Shopify mutasyonundan (taslak oluşturma, SKU, başlık) hemen önce sahiplik veya başlık kilidi koşullu yenilenir (`claim` + `sending`, ya da güncelleme kaydı hâlâ `sending`). Yenileme tutmazsa mutasyon başlamaz (409). Yenilenen kayıt devir süresi (5 dk, başlık kilidinde 2 dk) dolmadan devralınamaz; bu süre Shopify isteğinin 18 sn'lik zaman aşımından çok uzundur. Böylece devredilmiş eski istek Shopify'a yazamaz.
+- **Son kontrolde kart yeniden okunur:** Yazım sırası alındıktan sonra panel kartının güncel SKU'su, sınıflandırması ve standart adı D1'den yeniden okunur; önizleme bununla yeniden üretilir. Değiştiyse yazılmaz, 409 ve güncel önizleme döner. Tamamlamada kartın SKU'su, SKU mutasyonundan hemen önce yeniden okunur.
+- **Kapatmada geçici Shopify hatası:** Okuma hata verirse kayıt önceki açık durumuna döner ve sahiplik bırakılır; `missing_since` korunur. Sağlayıcı toparlanınca hemen yeniden doğrulanabilir.
 - **Tamamlamada yeniden doğrulama:** SKU yazmadan önce kontrol edilenler:
   - ürün kimliği (kayıtlıysa);
   - ürünün hâlâ DRAFT olması;
