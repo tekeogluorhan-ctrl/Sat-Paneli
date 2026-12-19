@@ -1986,6 +1986,8 @@ async function run(label, options) {
     await page.screenshot({path: path.join(shotDir, label + "-137-cari.png"), fullPage: true});
     // Varsayılan vade sonraki faturaya önerilir.
     await open("satin-alma");
+    await page.getByRole("tab", {name: "Yeni satın alma"}).click();
+    await page.locator("#purchase-supplier option", {hasText: "Örnek Tedarik"}).waitFor({state: "attached"});
     await page.locator("#purchase-supplier").selectOption({label: "Örnek Tedarik"});
     log(await page.getByRole("spinbutton", {name: "Vade günü"}).inputValue() === "45", tag + "#137 yeni faturada satıcının varsayılan vadesi (45 gün) önerilir");
     const net137 = requests.slice(before137).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
