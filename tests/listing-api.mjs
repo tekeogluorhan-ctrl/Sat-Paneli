@@ -33,6 +33,7 @@ async function shopify(request){
     shop.reads++;
     const sku=JSON.parse(variables.q.slice(4)), start=variables.cursor?Number(variables.cursor):0;
     if(shop.mode.searchFail&&start>0)return new Response("search failed",{status:500});
+    if(shop.mode.searchDown)return new Response("search down",{status:500});
     const all=[...shop.products.values()].filter(p=>!shop.searchLag.has(p.id)&&visible(p)).flatMap(p=>p.variants.filter(v=>v.sku.startsWith(sku)).map(v=>({...v,product:node(p)})));
     const nodes=all.slice(start,start+shop.pageSize), more=start+shop.pageSize<all.length;
     return Response.json({data:{productVariants:{nodes,pageInfo:{hasNextPage:more,endCursor:more?String(start+shop.pageSize):null}}}});
@@ -49,6 +50,8 @@ async function shopify(request){
   }
   if(query.startsWith("mutation PanelListingDraft")){
     shop.mutations.push({op:"create",variables});
+    // gate: Shopify ürünü oluşturmadan önce bekletilir (gönderimi süren işlem).
+    if(shop.gate){shop.inflight=true;await shop.gate;shop.inflight=false;}
     if(shop.mode.deny)return denied();
     if(shop.mode.create==="reject")return Response.json({data:{productCreate:{product:null,userErrors:[{field:["title"],message:"Title is invalid"}]}}});
     const n=++shop.seq, p={id:"gid://shopify/Product/"+n,title:variables.product.title,status:variables.product.status,handle:variables.product.handle,
@@ -122,8 +125,8 @@ try{
   await ok({action:"add-sku",productId:single18,combo:{modelId:maketModel,values:{[width.id]:"18"},unit:"ADT",content:null},sku:null,barcode:""});
   await ok({action:"add-sku",productId:bolt,combo:{modelId:civataModel,values:{[thread.id]:m10,[length.id]:"30"},unit:"PAK",content:10},sku:null,barcode:""});
   // İnceleme 7864670778 regresyonları için ayrı kartlar (30/35/40/45 mm, ADT).
-  const k30=uuid(), k35=uuid(), k40=uuid(), k45=uuid();
-  for(const [id,w] of [[k30,"30"],[k35,"35"],[k40,"40"],[k45,"45"]])
+  const k30=uuid(), k35=uuid(), k40=uuid(), k45=uuid(), k50=uuid(), k55=uuid(), k60=uuid(), k65=uuid(), k70=uuid();
+  for(const [id,w] of [[k30,"30"],[k35,"35"],[k40,"40"],[k45,"45"],[k50,"50"],[k55,"55"],[k60,"60"],[k65,"65"],[k70,"70"]])
     await ok({action:"add-sku",productId:id,combo:{modelId:maketModel,values:{[width.id]:w},unit:"ADT",content:null},sku:null,barcode:""});
   assert.equal((await call(owner,"direct-sales",{action:"add-product",id:loose,sku:"ELLE-1",name:"Sınıflandırılmamış",barcode:"",quantity:0,price:0,totalCost:null})).status,200);
   const stockBefore={moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
@@ -372,6 +375,83 @@ try{
   test.pageSize=50;
   }
 
+  // ══ İnceleme 7864932475 regresyonları (üç bulgu ayrı) ═══════════════════════════════════════════════════════
+  if(want("C1")){
+  // C1) Gönderimi süren taslak: Shopify ürünü henüz oluşturmadan beklerken kapatma, aynı numarayla devam ve yeni onay ikinci
+  // create göndermez; ilk gönderim bitince tek ürün.
+  const t50=(await pv(k50)).result.preview.token, req50=uuid(), creates50=sendCount("create");
+  let open; test.gate=new Promise(res=>{open=res;});
+  const first50=apply(k50,t50,req50);
+  for(let i=0;i<500&&!test.inflight;i++)await new Promise(res=>setTimeout(res,10));
+  assert.ok(test.inflight,"C1: ilk create Shopify'da bekliyor");
+  r=await call(owner,"listing-titles",{action:"release",product:k50,account:"test-shop.myshopify.com",requestId:req50});
+  assert.deepEqual([r.status,"released" in r.result,JSON.parse(await opRow(req50)).state],[409,false,"sending"],"C1: gönderimi süren işlem kapatılamaz "+JSON.stringify(r.result));
+  r=await call(owner,"listing-titles",{action:"resume",product:k50,account:"test-shop.myshopify.com",requestId:req50});
+  assert.deepEqual([r.status,r.result.pending],[409,true],"C1: süren işleme devam ikinci istek açmaz");
+  r=await apply(k50,t50);
+  assert.deepEqual([r.status,r.result.pending,sendCount("create")-creates50],[409,true,1],"C1: yeni onay ikinci create göndermez");
+  r=await apply(k50,t50,req50);
+  assert.deepEqual([r.status,sendCount("create")-creates50],[409,1],"C1: aynı numarayla tekrar da göndermez");
+  test.gate=null; open();
+  r=await first50;
+  assert.deepEqual([r.status,withSku("0105-0001-50").length,sendCount("create")-creates50],[200,1,1],"C1: ilk gönderim bitti; tek ürün "+JSON.stringify(r.result));
+  r=await call(owner,"listing-titles",{action:"release",product:k50,account:"test-shop.myshopify.com",requestId:req50});
+  assert.equal(r.status,200,"C1: tamamlanmış işlem kapatılmaz, önceki sonuç döner");
+  assert.deepEqual([r.result.repeated,JSON.parse(await opRow(req50)).state],[true,"done"]);
+  }
+
+  if(want("C2")){
+  // C2) Taslak tamamlanırken yeniden doğrulama: ürün artık DRAFT değil, varyanta başka SKU atanmış, varyant değişmiş veya
+  // panel kartının SKU'su değişmişse SKU yazılmaz, işlem açık kalır ve yeni taslak açılmaz.
+  const t55=(await pv(k55)).result.preview.token, req55=uuid(), creates55=sendCount("create");
+  test.mode.create="lost"; const before55=test.products.size;
+  r=await apply(k55,t55,req55);
+  test.mode.create=undefined;
+  const draft55=[...test.products.values()].slice(before55)[0];
+  const resume55=()=>call(owner,"listing-titles",{action:"resume",product:k55,account:"test-shop.myshopify.com",requestId:req55});
+  const skus=()=>sendCount("sku");
+  let skus55=skus();
+  draft55.status="ACTIVE";
+  r=await resume55();
+  assert.deepEqual([r.status,/artık taslak değil/.test(r.result.error??""),skus()-skus55,draft55.variants[0].sku],[409,true,0,""],"C2: ACTIVE ürüne SKU yazılmaz "+r.result.error);
+  assert.deepEqual([JSON.parse(await opRow(req55)).state,(await apply(k55,t55)).result.pending,sendCount("create")-creates55],["partial",true,1],"C2: engellenen işlem açık; yeni taslak yok");
+  draft55.status="DRAFT"; draft55.variants[0].sku="ELLE-ATANDI";
+  r=await resume55();
+  assert.deepEqual([r.status,/başka bir SKU/.test(r.result.error??""),skus()-skus55,draft55.variants[0].sku],[409,true,0,"ELLE-ATANDI"],"C2: Shopify'da atanmış farklı SKU ezilmez "+r.result.error);
+  draft55.variants[0].sku="";
+  const variant55=draft55.variants[0].id;
+  draft55.variants=[{id:"gid://shopify/ProductVariant/degisti",sku:""}];
+  r=await resume55();
+  assert.deepEqual([r.status,/varyantı kayıtlı taslakla aynı değil/.test(r.result.error??""),skus()-skus55],[409,true,0],"C2: değişen varyanta yazılmaz "+r.result.error);
+  draft55.variants=[{id:variant55,sku:""}];
+  await db.prepare("UPDATE direct_products SET sku='0105-0001-55-YENI' WHERE owner=? AND id=?").bind(owner,k55).run();
+  r=await resume55();
+  assert.deepEqual([r.status,/kartının SKU'su değişti/.test(r.result.error??""),skus()-skus55,draft55.variants[0].sku],[409,true,0,""],"C2: panel kartının SKU'su değişince yazılmaz "+r.result.error);
+  await db.prepare("UPDATE direct_products SET sku='0105-0001-55' WHERE owner=? AND id=?").bind(owner,k55).run();
+  r=await resume55();
+  assert.deepEqual([r.status,draft55.variants[0].sku,skus()-skus55,sendCount("create")-creates55],[200,"0105-0001-55",1,1],"C2: koşullar düzelince tek SKU yazımı, tek ürün");
+  }
+
+  if(want("C3")){
+  // C3) Taslak gönderiminden hemen önce tam SKU araması: yerel sıra alındıktan sonra eşleşme oluştuysa 409 + güncel önizleme;
+  // arama tamamlanamadıysa hata; ikisinde de create yok.
+  for(const point of ["listing_apply","listing_locked"]){
+    const k=point==="listing_apply"?k60:k70, sku=point==="listing_apply"?"0105-0001-60":"0105-0001-70";
+    const t=(await pv(k)).result.preview.token, creates=sendCount("create");
+    const res=await paused(point,()=>apply(k,t),async()=>{
+      test.products.set("gid://shopify/Product/c3-"+point,{id:"gid://shopify/Product/c3-"+point,title:"Elle açılan "+sku,status:"ACTIVE",handle:"c3-"+point,
+        variants:[{id:"gid://shopify/ProductVariant/c3-"+point,sku}]});
+    });
+    assert.deepEqual([res.status,res.result.stale,res.result.preview?.kind,res.result.preview?.productId,sendCount("create")-creates],
+      [409,true,"update","gid://shopify/Product/c3-"+point,0],"C3: "+point+" sırasında eşleşme oluştu → create yok "+JSON.stringify(res.result).slice(0,160));
+  }
+  const t65=(await pv(k65)).result.preview.token, creates65=sendCount("create");
+  const res65=await paused("listing_locked",()=>apply(k65,t65),async()=>{test.mode.searchDown=true;});
+  test.mode.searchDown=false;
+  assert.deepEqual([res65.status>=500,"result" in res65.result,sendCount("create")-creates65],[true,false,0],"C3: son tarama tamamlanamadı → create yok "+JSON.stringify(res65.result));
+  assert.equal((await pv(k65)).result.preview?.kind,"create","C3: kayıt kapandı; yeni önizleme açılabilir");
+  }
+
   // ── Stok, kart ve maliyet değişmedi; işlem kayıtları sahibe bağlı ─────────────────────────────────────────────
   assert.deepEqual({moves:await count("stock_movements",owner),balances:JSON.stringify((await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all()).results),
     cards:JSON.stringify((await db.prepare("SELECT id,sku,name,sale_minor,cost_minor FROM direct_products WHERE owner=? ORDER BY id").bind(owner).all()).results)},stockBefore,"stok defteri, kart, fiyat ve maliyet değişmedi");
@@ -381,7 +461,8 @@ try{
 
   console.log("PASS Shopify ilan başlığı: doğru mağaza/ürün ve birebir SKU, başka hesap, salt okunur üye, onay öncesi yazmama, yalnız başlık, tekrar, "+
     "eski önizleme (başlık ve eşleşme), çok varyant, izin eksikliği, sağlayıcı hatası, taslak + belirsiz yanıt sonrası tek ürün, dizin gecikmesi, kesin ret, eşzamanlı onay; "+
-    "B1 salt okunur önizleme, B2 son kontrol ve sıralama, B3 belirsiz taslak süre/boş okuma/yeni kimlik, B4 sayfalı SKU araması");
+    "B1 salt okunur önizleme, B2 son kontrol ve sıralama, B3 belirsiz taslak süre/boş okuma/yeni kimlik, B4 sayfalı SKU araması; "+
+    "C1 gönderimi süren taslak kapatılamaz, C2 tamamlamada yeniden doğrulama, C3 gönderim öncesi son SKU taraması");
 } finally {
   await mf.dispose();
 }

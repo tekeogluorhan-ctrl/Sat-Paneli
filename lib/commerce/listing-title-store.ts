@@ -145,7 +145,9 @@ async function completeCreate(owner: string, op: Op, claim: string, api: Shopify
     : null;
   if (problem) {
     // Engellenen işlem açık kalır (`partial`): aynı kart için yeni taslak açılmaz; Shopify'da düzeltilip yeniden doğrulanır.
-    await moveOp(owner, op.requestId, claim, "partial", {message: problem, shopifyProductId: product.id});
+    // İlk görülen ürün/varyant kimliği kaydedilir; sonraki doğrulamada değişirse yine yazılmaz.
+    await moveOp(owner, op.requestId, claim, "partial", {message: problem, shopifyProductId: op.shopifyProductId ?? product.id,
+      shopifyVariantId: op.shopifyVariantId ?? variant?.id ?? null});
     return {state: "blocked", message: problem};
   }
   await moveOp(owner, op.requestId, claim, "sending", {shopifyProductId: product.id, shopifyVariantId: variant.id});
