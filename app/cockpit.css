@@ -72,3 +72,27 @@
 [data-state="missing"] .setup-item-status {color:#79551e}
 [data-state="waiting"] .setup-item-status, [data-state="unknown"] .setup-item-status {color:var(--muted);font-weight:600}
 @media(max-width:640px) {.setup {padding:13px}}
+
+/* #132 Bugün yapılacaklar: mağaza seçimi, mağaza durumu ve fatura/takip iş listesi (DESIGN.md tokenları). */
+.today-scope {display:grid;gap:var(--space-2);min-width:0}
+.today-store .select {width:100%;min-height:40px;border:1px solid var(--line-input);border-radius:var(--rounded-md);padding:0 var(--space-3);background:var(--surface)}
+.today-store .select select {width:100%;min-width:0;font-size:.875rem}
+.today-health {display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
+.today-health li {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-1) var(--space-3);align-items:center;padding:var(--space-2) var(--space-3);
+  border:1px solid var(--line);border-radius:var(--rounded-md);background:var(--surface-sunken);font-size:.8125rem;color:var(--ink-2);min-width:0}
+.today-health-name {display:flex;align-items:center;gap:var(--space-2);min-width:0;overflow-wrap:anywhere}
+.today-health-name b {font-size:.875rem;font-weight:650;color:var(--ink)}
+.today-health-sync,.today-health-stock {grid-column:1;min-width:0;overflow-wrap:anywhere}
+.today-health-error {grid-column:1 / -1;display:flex;align-items:flex-start;gap:var(--space-1);color:var(--danger);overflow-wrap:anywhere}
+.today-health-error svg {flex:none;margin-top:2px}
+.today-refresh {grid-column:2;grid-row:1;display:inline-flex;align-items:center;gap:var(--space-1);min-height:36px}
+.today-work-list {display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}
+.today-work-row {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-3);width:100%;min-height:52px;text-align:left;
+  padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--rounded-md);background:var(--surface);color:var(--ink)}
+.today-work-row:hover {border-color:var(--primary-line);background:var(--surface-sunken)}
+.today-work-text {display:grid;gap:2px;min-width:0}
+.today-work-text small {color:var(--muted);font-size:.8125rem;overflow-wrap:anywhere}
+.today-stages {display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.inventory-store-focus {display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0 0 var(--space-3);font-size:.875rem;color:var(--ink-2)}
+/* Açılan iş alanı (Fatura veya paket) vurgulanır. */
+.order-detail-dialog [data-focus-target] {outline:2px solid var(--focus);outline-offset:3px;border-radius:var(--rounded-md)}

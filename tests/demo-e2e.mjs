@@ -2160,6 +2160,45 @@ async function run(label, options) {
     log(await overflow() <= 0 && errors.length === 0, tag + "#120 demo taşma ve hata yok " + await overflow() + " " + JSON.stringify(errors.slice(0, 3)));
   }
 
+  // #132 Bugün yapılacaklar (demo): mağaza seçimi, bekleyen fatura/takip işi doğru siparişi ve paketi açar; ağ isteği yok.
+  {
+    await open("ozet");
+    const before132 = requests.length;
+    const todo = page.locator(".cockpit-todo");
+    const select = todo.locator(".today-store select");
+    await select.waitFor();
+    const options = await select.locator("option").allInnerTexts();
+    const ty = await select.locator("option").filter({hasText: "Trendyol"}).first().getAttribute("value");
+    await select.selectOption(ty);
+    const health = todo.getByRole("list", {name: "Mağaza durumu"});
+    const healthRows = await health.locator("li").allInnerTexts();
+    log(options[0] === "Tüm mağazalar" && options.some(o => /^Trendyol · /.test(o)) && options.some(o => /^Shopify · /.test(o)) && healthRows.length === 1
+      && /Son başarılı aktarım/.test(healthRows[0]), tag + "#132 demo mağaza seçimi ve mağaza durumu " + JSON.stringify({options, health: healthRows.map(squash)}));
+    const item = label => todo.locator(".cockpit-item").filter({hasText: label});
+    const detail = page.locator(".order-detail-dialog");
+    const openWork = async (label, dialogName) => {
+      await item(label).first().click();
+      const list = page.getByRole("dialog", {name: dialogName});
+      if (await list.isVisible().catch(() => false) || await list.waitFor({timeout: 1500}).then(() => true, () => false)) await list.locator(".today-work-row").first().click();
+    };
+    if (await item("Takip eksiği").count()) {
+      await openWork("Takip eksiği", "Takip eksiği");
+      await detail.locator("li[data-package][data-focus-target]").waitFor({timeout: 10_000});
+      log(await detail.locator("li[data-package][data-focus-target]").count() === 1, tag + "#132 demo takip işi ilgili paketi açar");
+      await detail.getByRole("button", {name: "Kapat"}).first().click();
+      await open("ozet");
+      await select.selectOption(ty);
+    }
+    await openWork("Fatura eksiği", "Fatura eksiği");
+    await detail.locator('[data-fulfillment="invoice"][data-focus-target]').waitFor({timeout: 10_000});
+    const storeChip = squash(await page.getByRole("group", {name: "Mağaza", exact: true}).locator("[aria-pressed=true]").textContent().catch(() => ""));
+    log(/Trendyol/.test(storeChip), tag + "#132 demo fatura işi Siparişler'i seçili mağazayla ve Fatura alanını açar " + storeChip);
+    await page.screenshot({path: path.join(shotDir, label + "-bugun-fatura.png"), fullPage: true});
+    await detail.getByRole("button", {name: "Kapat"}).first().click();
+    const req132 = requests.slice(before132).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
+    log(req132.length === 0 && await overflow() <= 0 && errors.length === 0, tag + "#132 demo ağ isteği, taşma ve hata yok " + JSON.stringify({req: req132.slice(0, 2), errors: errors.slice(0, 2)}));
+  }
+
   // Ağ ve CSP
   const csp = [...await page.evaluate(() => window.__csp), ...consoleCsp];
   const bad = requests.filter(r => { const u = new URL(r.url); return u.origin !== origin || r.method !== "GET" || !served.has(u.pathname); });

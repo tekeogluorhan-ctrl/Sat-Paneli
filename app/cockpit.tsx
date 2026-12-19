@@ -53,20 +53,27 @@ function RuleItem({rule, onOpen}: {rule: TodoRule; onOpen: (target: CockpitTarge
   }
 }
 
-export function Cockpit({finance, onRetry, currency, period, openOrders, stockDiff, lowStock, rules, onOpen, demo = false}: {
+export function Cockpit({finance, onRetry, currency, period, openOrders, stockDiff, lowStock, rules, onOpen, demo = false, scope, work, storeNote}: {
   finance: CockpitFinance; onRetry?: () => void; currency: string; period: string; openOrders: number; stockDiff: number;
   /** Stok yeterliliği (#53): Tükendi + Kritik fiziki ürün sayısı; null okunuyor, undefined gösterilmez. */
   lowStock?: number | null;
   /** Bugün yapılacaklar kuralları (#72): öncelik sırasıyla en çok üç madde; undefined gösterilmez. */
   rules?: TodoRule[];
   onOpen: (target: CockpitTarget) => void; demo?: boolean;
+  /** #132: mağaza seçimi ve mağaza durumu (Bugün yapılacaklar başında). */
+  scope?: ReactNode;
+  /** #132: fatura ve takip eksiği maddeleri (okunuyor/okunamadı durumları dahil); yoksa undefined. */
+  work?: ReactNode;
+  /** #132: seçili mağaza notu (madde açıklamalarına eklenir), ör. "Trendyol · Mağaza A". */
+  storeNote?: string;
 }) {
   const s = finance.status === "ready" ? finance.summary : null;
   const lines = (focus: SalesLineFocus) => () => onOpen({kind: "lines", focus});
   const profit = s?.profit;
   const todo = [
-    openOrders > 0 && <Item key="orders" icon={PackageOpen} label="Hazırlanacak sipariş" note="Yeni ve hazırlanan · tekil sipariş" value={countText(openOrders)} onClick={() => onOpen({kind: "orders"})}/>,
-    stockDiff > 0 && <Item key="stock" icon={GitCompareArrows} label="Stok farkı" note="Fark görülen ürün kodu" value={countText(stockDiff)} onClick={() => onOpen({kind: "stock"})}/>,
+    openOrders > 0 && <Item key="orders" icon={PackageOpen} label="Hazırlanacak sipariş" note={"Yeni ve hazırlanan · tekil sipariş" + (storeNote ? " · " + storeNote : "")} value={countText(openOrders)} onClick={() => onOpen({kind: "orders"})}/>,
+    work,
+    stockDiff > 0 && <Item key="stock" icon={GitCompareArrows} label="Stok farkı" note={"Fark görülen ürün kodu" + (storeNote ? " · " + storeNote : "")} value={countText(stockDiff)} onClick={() => onOpen({kind: "stock"})}/>,
     lowStock !== undefined && lowStock !== 0 && <Item key="low" icon={Gauge} label="Tükenmek üzere" note="Tükendi veya 7 gün içinde bitecek fiziki ürün" value={lowStock === null ? "…" : countText(lowStock)}
       onClick={() => onOpen({kind: "coverage", filter: "declining"})}/>,
     s ? s.loss.rows > 0 && <Item key="loss" icon={TrendingDown} label="Zarar eden satış satırı" onClick={lines("loss")} value={countText(s.loss.rows)}
@@ -90,6 +97,7 @@ export function Cockpit({finance, onRetry, currency, period, openOrders, stockDi
     <article className="panel cockpit-area cockpit-todo" aria-labelledby="cockpit-todo-title">
       <div className="cockpit-head"><span className="cockpit-icon" aria-hidden="true"><ClipboardCheck size={18}/></span>
         <div><h2 id="cockpit-todo-title">Bugün yapılacaklar</h2><p>Bekleyen işler ve dikkat isteyen kayıtlar</p></div></div>
+      {scope}
       {/* #85: sayısı 0 olan madde gizli; okunuyor ("…") ve okunamayan madde gizlenmez. Hepsi 0 ise boş durum. */}
       {todo.length ? <ul className="cockpit-list">{todo}</ul>
         : <p className="cockpit-empty" data-cockpit="todo-empty"><CircleCheck size={17} aria-hidden="true"/>Bugün acil iş yok</p>}

@@ -49,12 +49,25 @@ function OrderFilterChoices<T extends string>({title,choices,selected,onChange}:
     </div>
   </div>;
 }
-export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true,cancelSale,afterSync,storeStock}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean;
+/**
+ * #132: Genel Bakış'tan belirli bir kaydı açma isteği. `key`: `orderProfitKey` (liste satırı; paket düzeyindeki kanallarda
+ * ilgili paket satırı), `focus`: ayrıntıda açılacak alan (Fatura veya Paketler ve kargodaki paket). `nonce` her istekte değişir.
+ */
+export type OrderOpenRequest = {key:string;focus?:DetailFocus;nonce:number};
+export type DetailFocus = {section:"invoice"}|{section:"package";pkg:string};
+export function Orders({orders,filter,setFilter,channel,setChannel,demo,connections,remote=true,cancelSale,afterSync,storeStock,store:storeProp,setStore:setStoreProp,request}:{connections:Connected[];orders:Order[];filter:OrderFilter;setFilter:(v:OrderFilter)=>void;channel:SalesChannel|"all";setChannel:(v:SalesChannel|"all")=>void;demo:boolean;remote?:boolean;
+  /** #132: mağaza seçimi dışarıdan (Genel Bakış'taki mağaza seçimiyle aynı anahtar); verilmezse ekranın kendi seçimi. */
+  store?:string;setStore?:(v:string)=>void;request?:OrderOpenRequest|null;
   /** Doğrudan satış iptali (#106); örnek hesapta verilmez. `afterSync`: iptal sonrası stoğu yeniden okur; fiziki stok ve mağaza verisi birlikte uygulandıysa true. */
   cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;afterSync?:()=>Promise<boolean>;storeStock?:DirectPanel["storeStock"]}) {
   const client=usePanelClient();
-  const [q,setQ]=useState(""), [page,setPage]=useState(1),[store,setStore]=useState("all");
+  const [q,setQ]=useState(""), [page,setPage]=useState(1),[ownStore,setOwnStore]=useState("all");
+  const store=storeProp??ownStore, setStore=setStoreProp??setOwnStore;
   const [detailKey,setDetailKey]=useState<string|null>(null);
+  const [focus,setFocus]=useState<DetailFocus|undefined>(undefined);
+  // #132: Genel Bakış'tan gelen açma isteği (her nonce bir kez).
+  const [handled,setHandled]=useState<number|null>(null);
+  if(request&&request.nonce!==handled){setHandled(request.nonce);setDetailKey(request.key);setFocus(request.focus);}
   const [profitFeed,setProfitFeed]=useState<{connections:Connected[];data:OrderProfitReport|null}|null>(null);
   const [attempt,setAttempt]=useState(0);
   // Fatura ve kargo kayıtları (#104): örnek hesapta tutulmaz.
@@ -139,12 +152,12 @@ export function Orders({orders,filter,setFilter,channel,setChannel,demo,connecti
       <button className="text-btn" type="button" onClick={records.reload}>Tekrar dene</button></div>}
     {rows.length?<OrderTable rows={rows.slice((current-1)*12,current*12)} netProfit={netProfit}
       marks={records?.data?o=>records.data&&<FulfillmentMarks row={o} rows={siblings(o)} data={records.data}/>:undefined}
-      onDetail={order=>setDetailKey(orderProfitKey(order))}/>:<Empty onClear={clear}/>}
+      onDetail={order=>{setFocus(undefined);setDetailKey(orderProfitKey(order));}}/>:<Empty onClear={clear}/>}
     <Pagination total={rows.length} page={current} setPage={setPage}/>
     <p className="table-note">Net kâr paket bazında, KDV hariç satıştan ürün maliyeti, satıcı kargosu ve komisyon düşülerek hesaplanır.
       İade giderleri Yönetim Raporu’ndaki doğrulanmış kargo tutarından alınır. Ayrı paketler ayrı satırda görünür.</p>
     {/* Aynı siparişin panelde bulunan paketleri; kapsam kanal yanıtıyla karşılaştırılarak ayrıntıda seçilir. */}
-    {detail&&<OrderDetail o={detail} remote={!demo&&remote} close={()=>setDetailKey(null)} example={demo} records={records} cancelSale={demo?undefined:cancelSale}
+    {detail&&<OrderDetail o={detail} focus={focus} remote={!demo&&remote} close={()=>{setDetailKey(null);setFocus(undefined);}} example={demo} records={records} cancelSale={demo?undefined:cancelSale}
       connections={connections} afterSync={afterSync} storeStock={storeStock}
       parts={(detail.channel==="manual"?[detail]:orders.filter(o=>o.channel===detail.channel&&o.account===detail.account&&o.number===detail.number))
         .map(o=>({order:o,profit:netProfit(o),charges:sellerCharges(o)}))}/>}
@@ -163,10 +176,13 @@ export async function loadOrderDetail(client:PanelClient,o:Order,signal:AbortSig
  * Sipariş detayı. `records`: liste ekranının fatura/kargo kayıtları; verilmezse (Son siparişler) pencere kendisi okur.
  * `example`: örnek hesap; fatura ve kargo kaydı tutulmaz.
  */
-export function OrderDetail({remote=true,example=false,records,siblings,cancelSale,connections,storeStock,afterSync,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
+export function OrderDetail({remote=true,example=false,records,siblings,cancelSale,connections,storeStock,afterSync,focus,...props}:{o:Order;close:()=>void;net?:OrderProfit;charges?:OrderCharges;parts?:OrderPartInfo[];
   remote?:boolean;example?:boolean;records?:FulfillmentStore|null;siblings?:Order[];cancelSale?:(command:CancelSaleCommand)=>Promise<unknown>;
-  connections?:Connected[];storeStock?:DirectPanel["storeStock"];afterSync?:()=>Promise<boolean>}) {
+  connections?:Connected[];storeStock?:DirectPanel["storeStock"];afterSync?:()=>Promise<boolean>;
+  /** #132: açılınca kaydırılıp vurgulanacak alan (Fatura veya Paketler ve kargodaki paket). */
+  focus?:DetailFocus}) {
   const client=usePanelClient();
+  useDetailFocus(focus,props.o);
   const own=useFulfillment(client.fulfillment,!example&&records===undefined);
   const store=records===undefined?own:records;
   const rows=orderSiblings(props.o,siblings??props.parts?.map(p=>p.order)??[props.o]);
@@ -185,4 +201,29 @@ export function OrderDetail({remote=true,example=false,records,siblings,cancelSa
       onSynced={afterSync} close={props.close}/>}
   </>;
   return <OrderDetailView {...props} fulfillment={slots} cancel={cancel} load={remote&&client.orderDetail?(o,signal)=>loadOrderDetail(client,o,signal):undefined}/>;
+}
+
+/**
+ * #132: ayrıntı açılınca istenen alanı (Fatura bölümü veya Paketler ve kargodaki paket) görünür yapar, odaklar ve vurgular.
+ * Fatura ve kargo kayıtları ayrı okunduğu için alan birkaç saniye içinde belirir; o zamana kadar beklenir. Paket kanal paket
+ * kimliğiyle (`data-package`) bulunur; sipariş numarası yeniden aranmaz.
+ */
+function useDetailFocus(focus:DetailFocus|undefined,order:Order) {
+  const key=focus?(focus.section==="invoice"?"invoice":"package:"+focus.pkg)+"|"+recordKey(order):"";
+  useEffect(()=>{
+    if(!focus)return;
+    const selector=focus.section==="invoice"?'[data-fulfillment="invoice"]':'li[data-package="'+CSS.escape(focus.pkg)+'"]';
+    let tries=0;const timer=window.setInterval(()=>{
+      const node=document.querySelector<HTMLElement>(".order-detail-dialog "+selector);
+      if(node){
+        window.clearInterval(timer);
+        document.querySelectorAll("[data-focus-target]").forEach(n=>n.removeAttribute("data-focus-target"));
+        node.setAttribute("data-focus-target","");
+        if(!node.hasAttribute("tabindex"))node.setAttribute("tabindex","-1");
+        node.scrollIntoView({block:"center"});node.focus({preventScroll:true});
+      } else if(++tries>100)window.clearInterval(timer);
+    },50);
+    return ()=>window.clearInterval(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnız istek kimliği değişince
+  },[key]);
 }

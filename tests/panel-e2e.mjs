@@ -1590,6 +1590,106 @@ try {
     log(unexpected.length === 0 && overflow <= 0 && opOverflow <= 0, tag + "#127 sahip Yönetim raporunu açar; taşma ve sayfa hatası yok " + JSON.stringify(unexpected.slice(0, 3)) + " 403: " + JSON.stringify([...new Set(denied)]));
     await ownerCtx.close(); await memberCtx.close();
   }
+  // #132 Genel Bakış → Bugün yapılacaklar: mağaza seçimi, bekleyen iş, doğru sipariş/paket, mağaza durumu ve geciken yanıt.
+  // Ayrı çalışma alanı (qa-today): Trendyol 1001 (10001 yeni; 20002 iki paket, biri takipsiz), Shopify (aynı 10001 numarası),
+  // Trendyol 2002 (son başarılı aktarım 10.00, son yenileme hatalı). Fatura kaydı yok: fatura eksiği iş olarak görünür.
+  {
+    const T = "qa-today", at = now - 3_600_000;
+    const tyOrder = (id, number, status, extra = {}) => ({id, number, channel: "trendyol", at, status, amount: 1500, currency: "TRY", raw: status, title: "Kupa", sku: "EV-1",
+      lines: [{id: id + "-l", name: "Kupa", sku: "EV-1", currency: "TRY", ordered: 1, units: 1, sales: 1500, shippedValue: 1500}], ...extra});
+    const ten = Date.parse(new Date(now).toISOString().slice(0, 10) + "T07:00:00Z");
+    const stores = [
+      ["trendyol", "1001", ten, null, [tyOrder("TY-10001", "10001", "new"), tyOrder("TY-PKG-2A", "20002", "shipped", {trackingNumber: "TR123"}), tyOrder("TY-PKG-2B", "20002", "shipped")]],
+      ["shopify", "qa-today.myshopify.com", ten + 900_000, null, [{...tyOrder("gid://shopify/Order/10001", "10001", "new"), channel: "shopify"}]],
+      ["trendyol", "2002", ten, "Mağaza erişimi reddetti. Hesap bilgilerini kontrol edin.", [tyOrder("TY-30003", "30003", "preparing")]],
+    ];
+    for (const [channel, label, syncedAt, error, orders] of stores)
+      await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision,error) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(T, channel, label, "opaque-fixture", JSON.stringify({orders, products: [], partial: false}), syncedAt, crypto.randomUUID(), error).run();
+    const keyOf = (channel, label) => JSON.stringify([channel, label]);
+    for (const width of [1280, 360]) {
+      const tag = `[${width}] `, touch = width === 360;
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: touch,
+        extraHTTPHeaders: {"oai-authenticated-user-email": "qa-today@example.test", "oai-authenticated-user-id": T}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage();
+      const errs = [];
+      pg.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
+      pg.on("pageerror", e => errs.push(String(e)));
+      const tap = loc => touch ? loc.tap() : loc.click();
+      const todo = pg.locator(".cockpit-todo");
+      const select = todo.locator(".today-store select");
+      const item = label => todo.locator(".cockpit-item").filter({hasText: label});
+      const value = async label => (await item(label).locator(".cockpit-item-value").innerText()).trim();
+      await pg.goto(url.href + "#ozet");
+      await todo.getByRole("heading", {name: "Bugün yapılacaklar"}).waitFor();
+      await item("Fatura eksiği").waitFor();
+      const allOpen = await value("Hazırlanacak sipariş"), allInvoice = await value("Fatura eksiği");
+      await select.selectOption(keyOf("trendyol", "1001"));
+      const tyOpen = await value("Hazırlanacak sipariş"), tyInvoice = await value("Fatura eksiği"), tyTrack = await value("Takip eksiği");
+      log(allOpen === "3" && allInvoice === "4" && tyOpen === "1" && tyInvoice === "2" && tyTrack === "2"
+        && /Shopify · qa-today\.myshopify\.com/.test(await select.innerText()) && /Trendyol · 1001/.test(await select.innerText()),
+        tag + "#132 Tüm mağazalar ve tek mağaza: aynı 10001 iki ayrı iş; sayaçlar mağazaya göre " + JSON.stringify({allOpen, allInvoice, tyOpen, tyInvoice, tyTrack}));
+      // Tek hazırlanacak sipariş: doğrudan o kayıt açılır (Trendyol 10001, Shopify'ınki değil).
+      await tap(item("Hazırlanacak sipariş"));
+      const detail = pg.locator(".order-detail-dialog");
+      await detail.getByRole("heading", {name: /Sipariş detayı · 10001/}).waitFor();
+      const orderStore = await pg.getByRole("group", {name: "Mağaza", exact: true}).locator("[aria-pressed=true]").innerText().catch(() => "");
+      log(/Trendyol · 1001/.test(orderStore) && await pg.getByRole("group", {name: "Sipariş durumu"}).locator("[aria-pressed=true]").innerText().then(t => /Hazırlanacak/.test(t)),
+        tag + "#132 hazırlanacak sipariş Siparişler'i doğru mağaza ve durumla, tek kaydı doğrudan açar " + JSON.stringify(orderStore));
+      await tap(detail.getByRole("button", {name: "Kapat"}).first());
+      // Takip eksiği: liste paket başına; 20002'nin 2. paketi seçilince doğru paket açılır ve vurgulanır.
+      await pg.goto(url.href + "#ozet");
+      await item("Takip eksiği").waitFor();
+      await tap(item("Takip eksiği"));
+      const list = pg.getByRole("dialog", {name: "Takip eksiği"});
+      const rows = list.locator(".today-work-row");
+      await rows.first().waitFor();
+      const texts = await rows.allInnerTexts();
+      await tap(rows.filter({hasText: "20002"}));
+      const pkg = detail.locator('li[data-package="TY-PKG-2B"][data-focus-target]');
+      await pkg.waitFor({timeout: 10_000});
+      log(texts.length === 2 && texts.some(t => /20002/.test(t) && /Paket 2 \/ 2/.test(t)) && await detail.getByRole("heading", {name: /Sipariş detayı · 20002/}).count() === 1,
+        tag + "#132 takip işi siparişin Paketler ve kargo alanında 2. paketi açar (numara yeniden aranmaz) " + JSON.stringify(texts.map(t => t.replace(/\s+/g, " "))));
+      await pg.screenshot({path: path.join(shots, "today-paket-" + width + ".png")});
+      await tap(detail.getByRole("button", {name: "Kapat"}).first());
+      // Fatura eksiği: 10001 (Trendyol) seçilince Fatura alanı açılır.
+      await pg.goto(url.href + "#ozet");
+      await tap(item("Fatura eksiği"));
+      const inv = pg.getByRole("dialog", {name: "Fatura eksiği"});
+      await tap(inv.locator(".today-work-row").filter({hasText: "10001"}));
+      await detail.locator('[data-fulfillment="invoice"][data-focus-target]').waitFor({timeout: 10_000});
+      log(await detail.getByRole("heading", {name: /Sipariş detayı · 10001/}).count() === 1, tag + "#132 fatura işi siparişin Fatura alanını açar");
+      await tap(detail.getByRole("button", {name: "Kapat"}).first());
+      // Mağaza durumu: hatalı mağazada son başarılı aktarım 10.00 ve hata; diğer mağaza kendi saatiyle.
+      await pg.goto(url.href + "#ozet");
+      await select.selectOption("all");
+      const health = todo.getByRole("list", {name: "Mağaza durumu"});
+      const failing = health.locator("li", {hasText: "Trendyol · 2002"}), shop = health.locator("li", {hasText: "Shopify · qa-today.myshopify.com"});
+      const failingText = (await failing.innerText()).replace(/\s+/g, " "), shopText = (await shop.innerText()).replace(/\s+/g, " ");
+      const hhmm = t => new Intl.DateTimeFormat("tr-TR", {timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit"}).format(t);
+      log(failingText.includes(hhmm(ten)) && /Son yenileme başarısız: Mağaza erişimi reddetti/.test(failingText) && shopText.includes(hhmm(ten + 900_000)) && !/başarısız/.test(shopText),
+        tag + "#132 hata mağaza bazında; diğer mağazanın güncel kaydı ayrı " + JSON.stringify({failingText: failingText.slice(0, 140), shopText: shopText.slice(0, 100)}));
+      await pg.screenshot({path: path.join(shots, "today-durum-" + width + ".png"), fullPage: true});
+      // Geciken yanıt: 1001'in Yenile isteği beklerken Shopify seçilir; yanıt gelince seçim değişmez.
+      await select.selectOption(keyOf("trendyol", "1001"));
+      let release; const gate = new Promise(r => { release = r; });
+      await pg.route("**/api/channels", async route => { if (route.request().method() === "POST") await gate; await route.continue(); });
+      await tap(health.locator("li", {hasText: "Trendyol · 1001"}).getByRole("button", {name: /yenile/i}));
+      await select.selectOption(keyOf("shopify", "qa-today.myshopify.com"));
+      release();
+      await pg.waitForResponse(r => r.url().includes("/api/channels") && r.request().method() === "POST");
+      await pg.waitForTimeout(300);
+      log(await select.inputValue() === keyOf("shopify", "qa-today.myshopify.com") && await health.locator("li").count() === 1
+        && /Shopify/.test(await health.locator("li").innerText()), tag + "#132 geciken yenileme yanıtı seçili mağazayı değiştirmez");
+      await pg.unroute("**/api/channels");
+      const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      // Yenile (şifresi çözülemeyen sentetik mağaza) beklenen 503 hatası tarayıcıda ağ hatası olarak yazılır.
+      const unexpected = errs.filter(e => !/status of 503/.test(e));
+      log(overflow <= 0 && unexpected.length === 0, tag + "#132 yatay taşma ve beklenmeyen konsol hatası yok " + overflow + " " + JSON.stringify(unexpected.slice(0, 3)));
+      await ctx.close();
+    }
+  }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
 } finally {
