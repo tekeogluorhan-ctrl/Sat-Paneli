@@ -113,8 +113,13 @@ export async function ensureBalances(owner: string) {
  */
 export type LedgerPreview = {opening: Map<string, {units: number; value: string | null; costState: StockBalance["costState"]}>; pending: Set<string>};
 const lineProduct = sql`COALESCE(json_extract(line.value,'$.physicalProductId'), CASE WHEN sale.source_channel='manual' THEN json_extract(line.value,'$.productId') END)`;
-export async function ledgerPreview(owner: string): Promise<LedgerPreview> {
-  const [openRes, pendingRes] = await getD1().batch([
+/**
+ * #127 inceleme 7860849337: önizleme iki sorgu ifadesidir; okuyan taraf bunları adet/bakiye sorgularıyla aynı D1 batch'ine
+ * koyar. Batch tek işlem olarak çalışır: adet ve bekleme durumu aynı veritabanı görünümünden gelir, arada tamamlanan bakım
+ * "eski adet + temiz durum" birleşimi üretemez.
+ */
+export function ledgerPreviewStatements(owner: string): [Statement, Statement] {
+  return [
     statement(sql`
       WITH direct_usage AS (
         SELECT ${lineProduct} AS product_id, SUM(json_extract(line.value,'$.units')) AS units
@@ -141,10 +146,16 @@ export async function ledgerPreview(owner: string): Promise<LedgerPreview> {
             json_each(sale.lines) AS line WHERE c.owner=b.owner AND c.rowid>b.cancel_mark AND ${lineProduct}=b.product_id
           AND NOT EXISTS (SELECT 1 FROM stock_movements AS m WHERE m.owner=b.owner AND m.product_id=b.product_id
             AND m.source_type='cancel' AND m.source_ref=c.sale_id)))`),
-  ]);
+  ];
+}
+export function parseLedgerPreview(openRes: D1Result, pendingRes: D1Result): LedgerPreview {
   return {opening: new Map((openRes.results as {id: string; units: number; value: string | null; costState: StockBalance["costState"]}[])
     .map(r => [r.id, {units: r.units, value: r.value, costState: r.costState}])),
     pending: new Set((pendingRes.results as {id: string}[]).map(r => r.id))};
+}
+export async function ledgerPreview(owner: string): Promise<LedgerPreview> {
+  const [openRes, pendingRes] = await getD1().batch(ledgerPreviewStatements(owner));
+  return parseLedgerPreview(openRes, pendingRes);
 }
 
 type BalanceRow = {productId: string; units: number; value: string | null; costState: StockBalance["costState"]; revision: string;
@@ -507,6 +518,30 @@ async function reconcileOnce(owner: string): Promise<boolean> {
 async function readBalancesRaw(owner: string): Promise<Map<string, StockBalance>> {
   const {results} = await statement(balanceQuery(owner)).all<BalanceRow>();
   return new Map(results.map(r => [r.productId, {...r, lastCostAt: r.lastCostAt ?? 0}]));
+}
+
+/**
+ * Bakiyeler ve (salt okunur okumada) defter önizlemesi aynı D1 batch'inden (#127 inceleme 7860849337). Bakım izinliyse önce
+ * bakım çalışır ve önizleme yoktur.
+ */
+export async function readBalancesPreview(owner: string): Promise<{balances: Map<string, StockBalance>; preview: LedgerPreview | null}> {
+  if (ledgerMaintenanceAllowed()) return {balances: await readBalances(owner), preview: null};
+  const [rows, openRes, pendingRes] = await getD1().batch([statement(balanceQuery(owner)), ...ledgerPreviewStatements(owner)]);
+  await testPause("ledger_read");
+  return {balances: new Map((rows.results as BalanceRow[]).map(r => [r.productId, {...r, lastCostAt: r.lastCostAt ?? 0}])),
+    preview: parseLedgerPreview(openRes, pendingRes)};
+}
+
+/** Tek kartın bakiyesi, hareketleri ve (salt okunur okumada) defter önizlemesi aynı D1 batch'inden (#127 inceleme 7860849337). */
+export async function readProductLedger(owner: string, id: string): Promise<{balance: StockBalance | undefined; movements: StockMovement[]; preview: LedgerPreview | null}> {
+  const readOnly = !ledgerMaintenanceAllowed();
+  if (!readOnly) await ensureBalances(owner);
+  const [rows, moves, ...previewRes] = await getD1().batch([statement(sql`${balanceQuery(owner)} AND b.product_id=${id}`),
+    statement(sql`SELECT ${movementColumns} FROM stock_movements WHERE owner=${owner} AND product_id=${id}`),
+    ...(readOnly ? ledgerPreviewStatements(owner) : [])]);
+  const row = (rows.results as BalanceRow[])[0];
+  return {balance: row ? {...row, lastCostAt: row.lastCostAt ?? 0} : undefined, movements: (moves.results as MovementRow[]).map(parseMovement),
+    preview: readOnly ? parseLedgerPreview(previewRes[0], previewRes[1]) : null};
 }
 
 /** Tahsis özeti ve bütün bakiyeler aynı D1 batch'inden (tek görünüm); açık adet ile beklenen revizyon birbirine bağlıdır. */

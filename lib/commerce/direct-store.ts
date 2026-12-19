@@ -14,7 +14,7 @@ import { importMessages, type ImportResult, type ImportRow } from "./stock-impor
 import { averageCost, moneyText, parseMoney } from "./stock-ledger";
 import { newBalance, poolOf, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
 import {
-  allocationOpenCondition, commitStock, ensureBalances, ledgerPreview, readBalances, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
+  allocationOpenCondition, commitStock, ensureBalances, ledgerPreviewStatements, parseLedgerPreview, readBalances, readProductLedger, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
   StockReplay, testPause,
 } from "./stock-store";
 import { allocationShare, simulateMovements } from "./stock-view";
@@ -40,7 +40,10 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   const d1=getD1();
   await ensureBalances(owner);
   const statement=(query:SQL)=>{const {sql:text,params}=dialect.sqlToQuery(query);return d1.prepare(text).bind(...params);};
-  const [productResult,storeResult,saleResult]=await d1.batch([
+  // #127 inceleme 7860849337: salt okunur okumada defter önizlemesi de aynı batch'te (aynı işlem/görünüm) okunur; kart ve bağlı
+  // ilan adedi ile bekleme durumu birbirinden farklı anlara ait olamaz.
+  const readOnly=!ledgerMaintenanceAllowed();
+  const [productResult,storeResult,saleResult,openResult,pendingResult]=await d1.batch([
     statement(sql`
       WITH ${physicalStock(owner)}
       SELECT s.id,s.sku,s.name,s.barcode,s.revision,s.counted_at AS countedAt,MAX(0,s.balance) AS quantity,MAX(0,-s.balance) AS shortage,
@@ -72,7 +75,9 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       LEFT JOIN direct_sale_cancellations AS c ON c.owner=d.owner AND c.sale_id=d.id
       WHERE d.owner=${owner} ORDER BY d.sold_at DESC, d.id DESC
     `),
+    ...(readOnly?ledgerPreviewStatements(owner):[]),
   ]);
+  await testPause("ledger_read");
   const productRows=productResult.results as ProductRow[], storeRows=storeResult.results as StoreRow[];
   const saleRows=saleResult.results as SaleRow[];
   const products=productRows.map(({tolerance,legacyPending,units,stockValue,costState,stockRevision,cutoverAt,valuedSince,packUnit,packContent,...row})=>{
@@ -100,7 +105,7 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   const summary=await readStockSummary(owner,new Map(products.map(p=>[p.id,p.sku])));
   // #127 inceleme 7860387049: bakım yapılmayan (salt okunur) okumada defter durumu yazmadan çözülür. Açılmamış kart açılış
   // formülüyle güncel adet/değer alır; eski kayıtları aktarılmamış kartın eski defter değerleri gösterilmez (doğrulanmayı bekler).
-  const preview=ledgerMaintenanceAllowed()?null:await ledgerPreview(owner);
+  const preview=readOnly?parseLedgerPreview(openResult,pendingResult):null;
   const shown=preview?products.map(p=>{
     const open=preview.opening.get(p.id);
     if(open){
@@ -596,14 +601,11 @@ export async function returnStock(owner:string,allocation:string,requestId:strin
  */
 export async function stockSimulation(owner:string,id:string,openingValue:string|null) {
   // #127: salt okunur okumada defteri açılmamış veya eski kayıtları aktarılmamış kartın önizlemesi yazmadan hesaplanamaz.
-  if(!ledgerMaintenanceAllowed()){
-    const preview=await ledgerPreview(owner);
-    if(preview.opening.has(id))throw new PanelError(ledgerNotOpen,409);
-    if(preview.pending.has(id))throw new PanelError(ledgerPending,409);
-  }
-  const balances=await readBalances(owner,[id]),b=balances.get(id);
+  // İnceleme 7860849337: bakiye, hareketler ve bekleme durumu aynı D1 batch'inden okunur.
+  const {balance:b,movements,preview}=await readProductLedger(owner,id);
+  if(preview?.opening.has(id))throw new PanelError(ledgerNotOpen,409);
+  if(preview?.pending.has(id))throw new PanelError(ledgerPending,409);
   if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
-  const movements=await readMovementsBy(owner,sql`product_id=${id}`);
   return {balance:b,movements,...simulateMovements(movements,openingValue===null?null:parseMoney(openingValue))};
 }
 export async function resolveStock(owner:string,id:string,revision:string,openingValue:string|null,note:string) {

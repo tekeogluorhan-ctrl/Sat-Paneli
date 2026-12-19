@@ -23,8 +23,8 @@ import {
 import { readSchema, suggestionFromRead, type ReadSuggestion } from "./purchase-read";
 import { parseMoney } from "./stock-ledger";
 import { newBalance, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
-import { commitStock, guardedBatch, ledgerPreview, readBalances, statement, StockReplay, testPause, type Statement } from "./stock-store";
-import { ledgerMaintenanceAllowed, ledgerPending } from "./ledger-scope";
+import { commitStock, ensureBalances, guardedBatch, ledgerPreviewStatements, parseLedgerPreview, readBalances, readBalancesPreview, statement, StockReplay, testPause, type Statement } from "./stock-store";
+import { ledgerPending } from "./ledger-scope";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const changedMessage = "Bu fatura başka bir oturumda değişti. Güncel taslağı açıp yeniden kaydedin.";
@@ -170,16 +170,25 @@ export async function searchProducts(owner: string, raw: string, offset = 0): Pr
   });
   const start = Math.max(0, Math.min(offset, 10_000));
   const prefix = likeText(q) + "%", barcodePrefix = likeText(text) + "%";
+  // #127 inceleme 7860849337: bakım izinli okumada defter önce güncellenir (salt okunurda yazılmaz). Adet ve defter durumu aynı
+  // D1 batch'inden (aynı görünüm) okunur: açılmamış kart açılış formülünün adedini, eski kayıtları aktarılmamış kart adet yerine
+  // "doğrulanmayı bekliyor" durumunu taşır.
+  await ensureBalances(owner);
   // #119: sınıflandırılmışsa satış birimi ve paket içeriği (aynı sahip); sınıflandırılmamış kart yine bulunur.
-  const {results} = await statement(sql`SELECT p.id, p.name, p.sku, p.barcode, p.variant, COALESCE(b.units,0) AS units,
+  const [found, openRes, pendingRes] = await getD1().batch([statement(sql`SELECT p.id, p.name, p.sku, p.barcode, p.variant, COALESCE(b.units,0) AS units,
       (${sku}=${q} OR (p.barcode<>'' AND p.barcode=${text})) AS exact, ps.unit AS unit, COALESCE(ps.content,0) AS content
     FROM direct_products AS p LEFT JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id
       LEFT JOIN product_skus AS ps ON ps.owner=p.owner AND ps.product_id=p.id
     WHERE p.owner=${owner} AND ${sql.join(conditions, sql` AND `)}
     ORDER BY CASE WHEN ${sku}=${q} OR (p.barcode<>'' AND p.barcode=${text}) THEN 0
       WHEN ${sku} LIKE ${prefix} ESCAPE '\\' OR (p.barcode<>'' AND p.barcode LIKE ${barcodePrefix} ESCAPE '\\') THEN 1 ELSE 2 END,
-      ${name}, p.variant, p.sku LIMIT ${searchPage + 1} OFFSET ${start}`).all<Omit<SearchItem, "exact"> & {exact: number}>();
-  return {items: results.slice(0, searchPage).map(r => ({...r, exact: !!r.exact, unit: r.unit ?? null, content: r.content ?? 0})), next: results.length > searchPage ? start + searchPage : null};
+      ${name}, p.variant, p.sku LIMIT ${searchPage + 1} OFFSET ${start}`), ...ledgerPreviewStatements(owner)]);
+  const results = found.results as (Omit<SearchItem, "exact"> & {exact: number})[], preview = parseLedgerPreview(openRes, pendingRes);
+  return {items: results.slice(0, searchPage).map(r => {
+    const open = preview.opening.get(r.id), pending = preview.pending.has(r.id);
+    return {...r, exact: !!r.exact, unit: r.unit ?? null, content: r.content ?? 0, units: pending ? 0 : open ? open.units : r.units,
+      ...(pending ? {ledger: "pending" as const} : open ? {ledger: "opening" as const} : {})};
+  }), next: results.length > searchPage ? start + searchPage : null};
 }
 
 // ── Taslak ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -453,10 +462,10 @@ const manualReceipts = (owner: string, invoiceId: string, since: number) => stat
 export async function checkPurchase(owner: string, id: string): Promise<PurchaseCheck> {
   const purchase = await readPurchase(owner, id);
   if (!purchase) throw new PanelError("Fatura bulunamadı.", 404);
-  const balances = await readBalances(owner);
   // #127 inceleme 7860387049: salt okunur kontrolde defteri açılmamış kart açılış formülünün güncel değeriyle önizlenir (yazmaz);
   // eski kayıtları aktarılmamış kartın etkisi hesaplanmaz ve sorun olarak açıkça yazılır (sessizce çıkarılmaz).
-  const preview = ledgerMaintenanceAllowed() ? null : await ledgerPreview(owner);
+  // İnceleme 7860849337: bakiye ve bekleme durumu aynı D1 batch'inden (aynı görünüm) okunur.
+  const {balances, preview} = await readBalancesPreview(owner);
   if (preview) for (const [pid, o] of preview.opening) balances.set(pid, {...newBalance(pid, Date.now(), ""), units: o.units, value: o.value, costState: o.costState});
   // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden okunur (yayın bulgusu, DEMO-115-001).
   const own = purchase.status === "posted" ? await postedMovements(owner, purchase.lines) : [];

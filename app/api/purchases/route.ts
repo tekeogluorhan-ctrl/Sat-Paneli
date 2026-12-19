@@ -35,7 +35,7 @@ export async function GET(request: Request) {
     if (search !== null) {
       const offset = Number(p.get("offset") ?? 0);
       if (search.length > 100 || !Number.isSafeInteger(offset) || offset < 0) return json({error: "Arama geçersiz."}, 400);
-      return json(await searchProducts(owner, search, offset));
+      return json(await ledgerRead(auth.access, () => searchProducts(owner, search, offset)));
     }
     const id = p.get("id"), check = p.get("check");
     if (id !== null) {

@@ -1365,3 +1365,23 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - **Bakım öncesi:** GET ve ilk sayfada kart bekliyor ve eski 7 adet yok; ilan fiziki adetsiz, bekliyor, mağaza adedi 9. Stok planı durumu bekliyor, kalan gün ve öneri yok; D1 değişmiyor.
   - **Bakım sonrası:** Kart ve ilan 5, mağaza adedi 9 ayrı. Stok planı 30 gün kalan, öneri ⌈5 × 67 ÷ 30⌉ − 5 = 7. İlk sayfa da 5 gösteriyor; üyenin okumaları yazmıyor.
 - **Eski kod deneyi:** Düzeltme geri alınınca R1 ilk yeni denetimde düşüyor (yanıtta 7). Yalnız Stok planı düzeltmesi geri alınınca Stok planı denetimi düşüyor.
+
+## 2026-12-19 · #127 beşinci inceleme turu (PR #128, yorum 7860849337)
+
+- **[P1] Tek görünüm:** Salt okunur okumada adet/bakiye sorguları ve defter önizlemesi artık aynı D1 batch'inde (tek işlem) çalışıyor. Önizleme batch'e eklenebilen iki ifade oldu (`ledgerPreviewStatements` + `parseLedgerPreview`). Böylece araya giren bakım "eski adet + temiz durum" birleşimi üretemiyor.
+  - **Panel okuması (`readDirectPanel`):** kart, bağlı ilan, satışlar ve bekleme durumu tek batch'te.
+  - **Satın alma kontrolü:** bakiye ve önizleme tek batch'te (`readBalancesPreview`).
+  - **Kronolojik düzeltme önizlemesi:** bakiye, hareketler ve önizleme tek batch'te (`readProductLedger`).
+- **[P2] Ortak ürün seçici araması:** Adet ve defter durumu aynı batch'ten okunuyor.
+  - Açılmamış kart açılış formülünün adedini taşıyor (`ledger: "opening"`).
+  - Eski kayıtları aktarılmamış kartta adet yok (`units: 0`, `ledger: "pending"`); ekranda "Stok doğrulanmayı bekliyor" yazıyor ve paket birimi korunuyor.
+  - Arama `ledgerRead` kapsamında: salt okunur üyenin araması yazmıyor; bakım izinli kullanıcıda önce defter güncelleniyor.
+  - SKU/barkod sıralaması, tam eşleşme ve paket birimi değişmedi.
+- **Yerel D1 regresyonları (`members-api`, `ledger_read` test kancası):**
+  - **C1 (envanter):** Salt okunur panel okuması kancada beklerken yetkili bakım 5 → 4 yazıyor. Yanıtta kart ve bağlı ilan bekliyor; eski 5 işaretsiz dönmüyor. Yalnız yetkili bakım tek hareket yazıyor; sonraki okuma ve arama 4.
+  - **C2 (satın alma):** Salt okunur kontrol kancada beklerken sahibin bakımı 7 → 6 yazıyor. Önizleme etkiyi hesaplamıyor ve nedeni yazıyor; 7 → 9 işaretsiz dönmüyor. Sonraki kontrol 6 → 8, arama 6.
+  - **P2 (arama):** Bekleyen kartta eski 5 yok. Açılmamış kart 7 (opening), bakım sonrası 5/4/6. Üyenin aramaları D1'e yazmıyor.
+- **Eski kod deneyi:**
+  - Ayrık okuma ve kancayla C1 düşüyor (işaretsiz 5).
+  - Kontroldeki ayrık okumayla C2 düşüyor.
+  - Eski aramayla P2 düşüyor (5 adet).

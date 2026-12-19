@@ -67,9 +67,13 @@ export type Supplier = {id: string; name: string; taxNo: string | null};
  * Arama sonucu. `units`: kartın defterdeki bakiyesi (kartın satış biriminde). `unit`/`content` (#119 inceleme): ürün yapısında
  * sınıflandırılmışsa satış birimi ve paket içeriği (ADT, paketsizse 0); sınıflandırılmamış kartta null/0 (birim "adet").
  */
-export type SearchItem = {id: string; name: string; sku: string; barcode: string; variant: string; units: number; exact: boolean; unit?: string | null; content?: number};
+export type SearchItem = {id: string; name: string; sku: string; barcode: string; variant: string; units: number; exact: boolean; unit?: string | null; content?: number;
+  /** #127: "pending" kartın defter adedi doğrulanmayı bekliyor (`units` adet olarak gösterilmez); "opening" açılış formülüyle güncel adet. */
+  ledger?: "opening" | "pending"};
 /** "30 PAK · 5 ADT/PAK", "12 ADT", sınıflandırılmamış kartta "30 adet". */
-export function stockText(item: Pick<SearchItem, "units" | "unit" | "content">, count: (n: number) => string): string {
+export function stockText(item: Pick<SearchItem, "units" | "unit" | "content" | "ledger">, count: (n: number) => string): string {
+  // #127: bekleyen kartta adet yazılmaz; paket birimi ve içeriği korunur.
+  if (item.ledger === "pending") return "Stok doğrulanmayı bekliyor" + (item.unit ? " · " + item.unit + (item.content ? " · " + item.content + " ADT/" + item.unit : "") : "");
   if (!item.unit) return count(item.units) + " adet";
   return count(item.units) + " " + item.unit + (item.content ? " · " + item.content + " ADT/" + item.unit : "");
 }
