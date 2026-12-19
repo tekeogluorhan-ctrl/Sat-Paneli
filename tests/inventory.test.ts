@@ -370,3 +370,23 @@ test("#125: paketli fiziki kart satış biriminde (30 PAK), paket içeriği ayr�
   }
   assert.equal(unitTotalText(undefined),"0 adet");
 });
+
+test("#127 7860681269: pending physical card and its linked listing carry no physical quantity; store's own quantity stays separate",()=>{
+  const first=item("1001",{quantity:9}),second=item("1002",{quantity:3});
+  const card={...first,...directStock,id:"kart",quantity:0,ledger:"pending"} as Product;
+  const stocked=applySharedStock([connection("1001",[first]),connection("1002",[second])],{
+    [recordKey(first)]:{quantity:null,linked:true,pending:true},
+    [recordKey(second)]:{quantity:null,linked:true,pending:true},
+  });
+  const listing=stocked[0].products[0];
+  assert.deepEqual([listing.quantity,listing.reportedQuantity,listing.physicalLinked,listing.physicalPending],[null,9,true,true]);
+  assert.equal(stocked[1].products[0].reportedQuantity,3,"aynı SKU'nun farklı mağaza adedi ayrı korunur");
+  const rows=inventoryRows(inventoryStores(stocked,[],[card]));
+  assert.equal(rows[0].diff,false,"doğrulanmamış adetle stok farkı üretilmez");
+  assert.equal(inventoryPivot(rows,"","diff").counts.diff,0);
+  const totals=inventoryTotals(rows);
+  assert.deepEqual(totals.get(storeKey("manual",directAccount)),{quantity:0,known:0,unknown:1},"bekleyen kart toplamda bilinmiyor");
+  assert.deepEqual(totals.get(storeKey("trendyol","1001")),{quantity:0,known:0,unknown:1});
+  // Mağaza görünümü mağazanın kendi bildirdiği adedi gösterir.
+  assert.deepEqual(inventoryTotals(rows,inventoryQuantity).get(storeKey("trendyol","1001")),{quantity:9,known:1,unknown:0});
+});

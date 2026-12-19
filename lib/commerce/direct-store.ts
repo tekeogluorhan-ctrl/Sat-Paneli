@@ -14,10 +14,11 @@ import { importMessages, type ImportResult, type ImportRow } from "./stock-impor
 import { averageCost, moneyText, parseMoney } from "./stock-ledger";
 import { newBalance, poolOf, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
 import {
-  allocationOpenCondition, commitStock, ensureBalances, readBalances, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
+  allocationOpenCondition, commitStock, ensureBalances, ledgerPreviewStatements, parseLedgerPreview, readBalances, readProductLedger, readMovementsBy, readStockSummary, readStockView, statement as nativeStatement,
   StockReplay, testPause,
 } from "./stock-store";
 import { allocationShare, simulateMovements } from "./stock-view";
+import { ledgerMaintenanceAllowed, ledgerNotOpen, ledgerPending } from "./ledger-scope";
 
 /**
  * Doğrudan satış paneli. Fiziki stok, mağaza stoğu ve satış/iptal satırları tek D1 batch'inde okunur (#106 inceleme
@@ -30,7 +31,7 @@ type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:
   price:number; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null;
   units:number|null; stockValue:string|null; costState:StockBalance["costState"]|null; stockRevision:string|null; cutoverAt:number|null;
   valuedSince:number|null; legacyPending:0|1; packUnit:string|null; packContent:number|null};
-type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1};
+type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1; physicalId:string|null};
 type SaleRow = {id:string; sourceChannel:DirectSaleRecord["sourceChannel"]; sourceAccount:string; currency:string; at:number; lines:string;
   reason:string|null; cancelledAt:number|null; restock:0|1|null};
 export async function readDirectPanel(owner:string):Promise<DirectPanel> {
@@ -39,7 +40,10 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
   const d1=getD1();
   await ensureBalances(owner);
   const statement=(query:SQL)=>{const {sql:text,params}=dialect.sqlToQuery(query);return d1.prepare(text).bind(...params);};
-  const [productResult,storeResult,saleResult]=await d1.batch([
+  // #127 inceleme 7860849337: salt okunur okumada defter önizlemesi de aynı batch'te (aynı işlem/görünüm) okunur; kart ve bağlı
+  // ilan adedi ile bekleme durumu birbirinden farklı anlara ait olamaz.
+  const readOnly=!ledgerMaintenanceAllowed();
+  const [productResult,storeResult,saleResult,openResult,pendingResult]=await d1.batch([
     statement(sql`
       WITH ${physicalStock(owner)}
       SELECT s.id,s.sku,s.name,s.barcode,s.revision,s.counted_at AS countedAt,MAX(0,s.balance) AS quantity,MAX(0,-s.balance) AS shortage,
@@ -62,7 +66,7 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
     `),
     statement(sql`
       WITH ${sharedStock(owner)}
-      SELECT channel,account,id,available AS quantity,physical_id IS NOT NULL AS linked FROM store_stock
+      SELECT channel,account,id,available AS quantity,physical_id IS NOT NULL AS linked,physical_id AS physicalId FROM store_stock
     `),
     statement(sql`
       SELECT d.id,d.source_channel AS sourceChannel,d.source_account AS sourceAccount,d.currency,d.sold_at AS at,d.lines,
@@ -71,7 +75,9 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       LEFT JOIN direct_sale_cancellations AS c ON c.owner=d.owner AND c.sale_id=d.id
       WHERE d.owner=${owner} ORDER BY d.sold_at DESC, d.id DESC
     `),
+    ...(readOnly?ledgerPreviewStatements(owner):[]),
   ]);
+  await testPause("ledger_read");
   const productRows=productResult.results as ProductRow[], storeRows=storeResult.results as StoreRow[];
   const saleRows=saleResult.results as SaleRow[];
   const products=productRows.map(({tolerance,legacyPending,units,stockValue,costState,stockRevision,cutoverAt,valuedSince,packUnit,packContent,...row})=>{
@@ -97,13 +103,30 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
     }
   }
   const summary=await readStockSummary(owner,new Map(products.map(p=>[p.id,p.sku])));
+  // #127 inceleme 7860387049: bakım yapılmayan (salt okunur) okumada defter durumu yazmadan çözülür. Açılmamış kart açılış
+  // formülüyle güncel adet/değer alır; eski kayıtları aktarılmamış kartın eski defter değerleri gösterilmez (doğrulanmayı bekler).
+  const preview=readOnly?parseLedgerPreview(openResult,pendingResult):null;
+  const shown=preview?products.map(p=>{
+    const open=preview.opening.get(p.id);
+    if(open){
+      const pool=poolOf({units:open.units,value:open.value,costState:open.costState}),average=open.units>0?averageCost(pool):null;
+      return {...p,ledger:"opening" as const,unitCost:average===null||average>BigInt(Number.MAX_SAFE_INTEGER)?null:Number(average),
+        stock:{...p.stock,value:open.costState==="known"?open.value:null,costState:open.costState,legacyOpening:false}};
+    }
+    // #127 inceleme 7860681269: bekleyen kartın eski defter adedi yanıta hiç girmez (0 + `pending`); tüketiciler durumu okur.
+    return preview.pending.has(p.id)?{...p,ledger:"pending" as const,quantity:0,shortage:0,unitCost:null,stock:{...p.stock,value:null}}:p;
+  }):products;
+  // Bağlı mağaza ilanı aynı fiziki adedi taşır: kart beklerken fiziki adet gönderilmez. Mağazanın kendi bildirdiği adet
+  // istemcide `reportedQuantity` olarak ayrı kalır.
+  const pendingIds=preview?.pending??new Set<string>();
   return {
     stock:summary,
-    products:products.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
+    products:shown.map(product=>({...product,channel:"manual",account:directAccount,currency:"TRY"})),
     orders:sales.map(directSaleOrder),
     deductions:Object.fromEntries(used),
     storeStock:Object.fromEntries(stores.map(store=>[
-      recordKey(store),{quantity:store.quantity,linked:!!store.linked},
+      recordKey(store),store.physicalId!==null&&pendingIds.has(store.physicalId)
+        ?{quantity:null,linked:true,pending:true}:{quantity:store.quantity,linked:!!store.linked},
     ])),
   };
 }
@@ -577,9 +600,12 @@ export async function returnStock(owner:string,allocation:string,requestId:strin
  * `openingValue` (belgeli açılış değeri) açılış anına yazılır. Bütün bekleyenler çözülemiyorsa yazılmaz (422).
  */
 export async function stockSimulation(owner:string,id:string,openingValue:string|null) {
-  const balances=await readBalances(owner,[id]),b=balances.get(id);
+  // #127: salt okunur okumada defteri açılmamış veya eski kayıtları aktarılmamış kartın önizlemesi yazmadan hesaplanamaz.
+  // İnceleme 7860849337: bakiye, hareketler ve bekleme durumu aynı D1 batch'inden okunur.
+  const {balance:b,movements,preview}=await readProductLedger(owner,id);
+  if(preview?.opening.has(id))throw new PanelError(ledgerNotOpen,409);
+  if(preview?.pending.has(id))throw new PanelError(ledgerPending,409);
   if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
-  const movements=await readMovementsBy(owner,sql`product_id=${id}`);
   return {balance:b,movements,...simulateMovements(movements,openingValue===null?null:parseMoney(openingValue))};
 }
 export async function resolveStock(owner:string,id:string,revision:string,openingValue:string|null,note:string) {

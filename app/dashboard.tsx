@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, ShoppingBag, Boxes, PackagePlus, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search } from "lucide-react";
+import { LayoutGrid, ShoppingBag, Boxes, PackagePlus, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search, ShieldCheck } from "lucide-react";
 import { type Connected, type Order, type Product, type SalesChannel, countOrders, names, dateTime, since, storeKey } from "@/lib/commerce/model";
 import { stockDiffCount, type StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
@@ -30,6 +30,8 @@ import MarketAnalysis from "./market-analysis";
 import SalePrices, { type SavePrice } from "./sale-prices";
 import type { ImportStock } from "./stock-import";
 import { PanelClientProvider, type PanelClient } from "./panel-client";
+import MembersTab from "./members-tab";
+import { allows, ownerView, type AccessView } from "@/lib/commerce/access";
 import { useHistory } from "./management/history-data";
 import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
 import ReplacementSection from "./replacement";
@@ -41,12 +43,12 @@ import type { PayoutTerm } from "@/lib/commerce/payout";
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
   {id:"dogrudan-satis",label:"Doğrudan satış",icon:Banknote}, {id:"satin-alma",label:"Satın alma",icon:PackagePlus},
-  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Fiyat ve maliyet planı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable},
+  {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Fiyat ve maliyet planı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable}, {id:"kullanicilar",label:"Kullanıcılar ve Yetkiler",icon:ShieldCheck},
 ] as const;
 // Telefon alt menüsü (#89): 640 px altında yan menü yerine sabit alt çubuk. Aynı `nav` listesinden üretilir: dört ana sekme kısa adla,
 // kalanlar "Diğer" menüsünde. Masaüstü düzeni değişmez.
 const phoneMain: Partial<Record<View,string>> = {ozet:"Özet",siparisler:"Siparişler",urunler:"Ürünler",yonetim:"Rapor"};
-const phoneTabs=nav.filter(n=>n.id in phoneMain), phoneMore=nav.filter(n=>!(n.id in phoneMain));
+// #127: menü, telefon menüsü ve doğrudan sekme bağlantıları erişimdeki görünür bölümlerle sınırlıdır (`navFor`).
 const headings: Record<View,[string,string]> = {
   ozet:["Satış özeti","Satış performansınızı ve işlem bekleyen siparişleri takip edin."],
   siparisler:["Siparişler","Tüm satış kanallarındaki siparişleri ve paket durumlarını inceleyin."],
@@ -58,17 +60,28 @@ const headings: Record<View,[string,string]> = {
   yonetim:["Yönetim raporu","En çok satan ürünleri, sipariş kârlılığını ve son katalog durumunu inceleyin."],
   komisyonlar:["Komisyon oranları","Mağaza ve kategori bazında komisyon kurallarını yönet."],
   kanallar:["Mağaza bağlantıları","Pazaryerinizi ve e-ticaret mağazanızı panele bağlayın."],
+  kullanicilar:["Kullanıcılar ve Yetkiler","Ekip üyelerini e-postayla ekleyin; her bölüm için erişim, görüntüleme veya yazma yetkisi verin."],
 };
+/** Bölüm bu erişimde açık mı: Kullanıcılar ve Yetkiler yalnız sahibe (ve üye istemcisi olan üretim paneline). */
+const opens=(access:AccessView,client:PanelClient,v:View)=>v==="kullanicilar"?access.role==="owner"&&!!client.members:allows(access,v);
+const ownerAccess=ownerView();
+export const navFor=(access:AccessView,client:PanelClient)=>nav.filter(n=>opens(access,client,n.id));
 /**
  * Statik demo (#48): aynı panel, bellekteki örnek çalışma alanı istemcisiyle. Yalnızca demo işareti, ortak geçicilik
  * bildirimi, eski demo bağlantıları (`#genel`) ve örnek mağaza seçimi farklıdır; ekranlar ve hesaplar üretimle aynıdır.
  */
 export type Sandbox = {badge:string;notice:string;aliases:Record<string,View>};
-export default function Dashboard({client,connect,initial,initialError,initialDirect,initialDirectError,directSignInUrl,marketSignInUrl,channelSignInUrl,profitSignInUrl,signedIn,initialTime,sandbox}:{
+export default function Dashboard({client,connect,initial,initialError,initialDirect,initialDirectError,directSignInUrl,marketSignInUrl,channelSignInUrl,profitSignInUrl,signedIn,initialTime,sandbox,access=ownerAccess}:{
   client:PanelClient;connect:ConnectOptions;initial:Connected[];initialError:string;initialDirect:DirectPanel;initialDirectError:string;
   directSignInUrl:string;marketSignInUrl:string;channelSignInUrl:string;profitSignInUrl:string;signedIn:boolean;initialTime:number;sandbox?:Sandbox;
+  /** #127: sunucunun çözdüğü erişim (rol ve sekme yetkileri). Verilmezse sahip (statik demo). */
+  access?:AccessView;
 }) {
-  const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>("ozet"),[now,setNow]=useState(initialTime);
+  const visibleNav=useMemo(()=>navFor(access,client),[access,client]);
+  const can=(v:View)=>visibleNav.some(n=>n.id===v);
+  const firstView:View=visibleNav[0]?.id??"ozet";
+  const phoneTabs=visibleNav.filter(n=>n.id in phoneMain), phoneMore=visibleNav.filter(n=>!(n.id in phoneMain));
+  const [connected,setConnected]=useState(initial),[page,setPage]=useState<View>(firstView),[now,setNow]=useState(initialTime);
   const [productTab,setProductTab]=useState<ProductTab>("envanter");
   const [moreOpen,setMoreOpen]=useState(false);const moreButton=useRef<HTMLButtonElement>(null);
   // "Diğer" menüsü dışarı dokunulunca kapanır (#89).
@@ -90,17 +103,23 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const [marketRequest,setMarketRequest]=useState<Product|null>(null);
   const clearMarketRequest=useCallback(()=>setMarketRequest(null),[]);
   // Örnekler yalnızca kayıtları okunmuş ve gerçek kaydı olmayan hesapta; ilk bağlantı veya fiziki ürün kaydıyla anında kalkar.
-  const demo=demoMode({channelsError:initialProblem,directError:directProblem,connected,direct});
+  // #127: üye sahibin çalışma alanını görür; süzülmüş boş alanlar örnek veriyle doldurulmaz.
+  const demo=access.role==="owner"&&demoMode({channelsError:initialProblem,directError:directProblem,connected,direct});
   useEffect(()=>{
     const read=()=>{
       const {hash,search}=window.location;
       const alias=sandbox?.aliases[hash.slice(1)];
-      setPage((alias??viewFromLocation(hash,search,nav.map(n=>n.id))??"ozet") as View);setProductTab(productTabFromHash(hash));setDetail(null);
+      const asked=(alias??viewFromLocation(hash,search,nav.map(n=>n.id))) as View|null;
+      // #127: doğrudan sekme bağlantısı da yetkiye bağlı; kapalı bölüm açılmaz, ilk açık bölüm gösterilir.
+      if(asked&&!can(asked))setProblem("Bu bölüme erişim yetkiniz yok.");
+      setPage(asked&&can(asked)?asked:firstView);setProductTab(productTabFromHash(hash));setDetail(null);
     };
     read(); window.addEventListener("hashchange",read); return()=>window.removeEventListener("hashchange",read);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- erişim oturum boyunca değişmez
   },[sandbox]);
   /** `sub`: bölümün alt yolu (ör. Yönetim raporu görünümü `satirlar` → `#yonetim/satirlar`, #68). */
   function go(v:View,sub?:string) {
+    if(!can(v)){setProblem("Bu bölüme erişim yetkiniz yok.");return;}
     const hash=sub?v+"/"+sub:v;
     if (typeof window!=="undefined") {if(window.location.hash.slice(1)!==hash)window.location.hash=hash;window.scrollTo({top:0});}
     setPage(v);setProductTab(productTabFromHash("#"+hash));setDetail(null);
@@ -349,8 +368,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const loadFailed=!!initialProblem;
   const freshness=connected.length?Math.min(...connected.map(r=>r.syncedAt)):0;
   const hasError=connected.some(r=>r.error);
-  return <PanelClientProvider value={client}><StockLinksContext.Provider value={stockLinks}><div className={sandbox?"shell demo-shell":"shell"}><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href="#ozet" onClick={()=>navGo("ozet")} aria-label={siteName+" ana sayfa"}><Brand/></a>
-    <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{nav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
+  // #127: hiçbir bölüme yetkisi olmayan üye: menü ve veri yok, yalnız bilgi.
+  if(!visibleNav.length)return <div className="access-empty"><main id="main" tabIndex={-1}><div className="access-message"><div><h1>{siteName}</h1>
+    <p>Çalışma alanı sahibi size henüz bir bölüm açmadı. Yetki verildiğinde sayfayı yenileyin.</p></div></div></main></div>;
+  return <PanelClientProvider value={client}><StockLinksContext.Provider value={stockLinks}><div className={sandbox?"shell demo-shell":"shell"}><a className="skip" href="#main" onClick={e=>{e.preventDefault();document.getElementById("main")?.focus();}}>İçeriğe geç</a><aside className="sidebar"><a className="brand-link" href={"#"+firstView} onClick={()=>navGo(firstView)} aria-label={siteName+" ana sayfa"}><Brand/></a>
+    <div className="nav-title">ÇALIŞMA ALANI</div><nav aria-label="Ana menü">{visibleNav.map(n=><a key={n.id} className={page===n.id?"nav-link active":"nav-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>navGo(n.id)}><n.icon size={19}/><span>{n.label}</span></a>)}</nav>
     <div className="side-bottom"><div className="side-store"><span className="side-icon"><Store size={19}/></span><div><strong>{page==="karlilik"?"Çalışma alanım":demo||sandbox?"Örnek mağaza":"Mağazalarım"}</strong><small>{page==="karlilik"?"Ürün analizleri":demo||sandbox?"Demo çalışma alanı":connected.length?connected.length+" bağlı mağaza":"İşletme stoğu"}</small></div></div></div></aside>
     <nav className="phone-nav" aria-label="Telefon menüsü" onKeyDown={e=>{if(e.key==="Escape"&&moreOpen){setMoreOpen(false);moreButton.current?.focus();}}}>
       {phoneTabs.map(n=><a key={n.id} className={page===n.id?"phone-link active":"phone-link"} aria-current={page===n.id?"page":undefined} href={"#"+n.id} onClick={()=>{setMoreOpen(false);navGo(n.id);}}><n.icon size={20} aria-hidden="true"/><span>{phoneMain[n.id]}</span></a>)}
@@ -361,14 +383,17 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       {sandbox?<div className="mode demo demo-badge" role="note"><FlaskConical size={15}/> {sandbox.badge}</div>:<div className={"mode "+(page==="karlilik"?"analysis-mode":demo&&page!=="dogrudan-satis"?"demo":"live")}>{page==="karlilik"?<Calculator size={15}/>:demo&&page!=="dogrudan-satis"?<FlaskConical size={15}/>:<Store size={15}/>} {page==="karlilik"?"Ürün analizi":page==="dogrudan-satis"?"İşletme kayıtları":demo?"Örnek veriler":loadFailed?"Veri bekleniyor":"Mağaza verileri"}</div>}</header>
     <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
       <h1>{headings[page][0]}</h1><p>{headings[page][1]}</p></div>
-      {(page==="siparisler"||page==="urunler")?<button className="btn primary main-cta" onClick={()=>go("dogrudan-satis")}><Plus size={17}/> Doğrudan satış</button>:
-        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&page!=="piyasa"&&page!=="satin-alma"&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
+      {(page==="siparisler"||page==="urunler")?can("dogrudan-satis")&&<button className="btn primary main-cta" onClick={()=>go("dogrudan-satis")}><Plus size={17}/> Doğrudan satış</button>:
+        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&page!=="piyasa"&&page!=="satin-alma"&&page!=="kullanicilar"&&can("kanallar")&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
+    {/* #127: salt okunur bölümde kayıt, yükleme ve iptal sunucuda reddedilir; kullanıcı baştan bilgilendirilir. */}
+    {access.role==="member"&&page!=="kullanicilar"&&!allows(access,page,"write")&&<p className="notice access-readonly" role="note"><Info size={17}/>
+      Bu bölümde yalnız görüntüleme yetkiniz var. Kayıt, yükleme ve iptal işlemleri yapılamaz.</p>}
     {sandbox&&<p className="notice demo-notice" role="note"><FlaskConical size={17}/>{sandbox.notice}</p>}
     {initialProblem&&<div className="notice warning" role="alert"><CircleAlert size={18}/>{initialProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button></div>}
     {directProblem&&page!=="kanallar"&&page!=="komisyonlar"&&page!=="piyasa"&&<div className="notice warning" role="alert">
       <CircleAlert size={18}/>{directProblem}<button className="text-btn" onClick={()=>window.location.reload()}>Yenile</button>
     </div>}
-    {(!loadFailed&&hasError&&page!=="kanallar"&&page!=="piyasa")&&<div className="notice warning"><CircleAlert size={18}/>En az bir mağaza yenilenemedi. Son başarılı aktarım gösteriliyor.<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button></div>}
+    {(!loadFailed&&hasError&&page!=="kanallar"&&page!=="piyasa")&&<div className="notice warning"><CircleAlert size={18}/>En az bir mağaza yenilenemedi. Son başarılı aktarım gösteriliyor.{can("kanallar")&&<button className="text-btn" onClick={()=>go("kanallar")}>Bağlantıları gör</button>}</div>}
     {data.partial&&!loadFailed&&page!=="karlilik"&&page!=="piyasa"&&<div className="notice warning"><Info size={17}/>Aktarım sınırına ulaşıldı. Tablolar ve toplamlar yalnızca getirilen kayıtları kapsıyor.</div>}
     {problem&&<div className="notice warning" role="status"><CircleAlert size={17}/>{problem}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setProblem("")}><X size={16}/></button></div>}
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
@@ -405,6 +430,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="yonetim"&&!loadFailed&&<ManagementTab key={reportTarget?"kokpit-"+reportTarget.nonce:"menu"} connections={stocked} direct={direct} now={now} demo={demo} signedIn={signedIn} report={report} target={reportTarget}
       readiness={reportState} refresh={refreshReport}/>}
     {page==="komisyonlar"&&!loadFailed&&<CommissionsTab connections={connected} now={now} signedIn={signedIn}/>}
+    {page==="kullanicilar"&&client.members&&access.role==="owner"&&<MembersTab client={client.members}/>}
     {page==="kanallar"&&<Channels connected={connected} busy={busy} act={change} signedIn={signedIn} signInUrl={channelSignInUrl} options={connect} formError={problem} clearError={()=>setProblem("")} reloadStock={async()=>{await reloadStock();}}/>}
     {page==="ozet"&&!loadFailed&&<p className="footnote"><Info size={14}/>Sipariş tutarı iptal, iade ve onay bekleyen kayıtları hariç tutar. Tutarlar seçili para birimindedir.</p>}
     </main></div>{shownDetail&&<OrderDetail o={shownDetail} remote={!demo&&!!client.orderDetail} close={()=>setDetail(null)} example={demo} siblings={rows}

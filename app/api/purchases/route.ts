@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { authorize, forbidden, ledgerRead } from "@/app/access";
+import { needs, permits } from "@/lib/commerce/access";
 import { purchaseCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
 import { purchasePlatforms, type PurchasePlatform } from "@/lib/commerce/purchase";
@@ -22,15 +23,19 @@ const date = (v: string | null) => v && datePattern.test(v) ? v : undefined;
  * alış geçmişi; aksi halde fatura listesi (`status`, `supplier`, `platform`, `from`, `to`, `q`) ve satıcılar.
  */
 export async function GET(request: Request) {
-  const user = await getChatGPTUser();
-  if (!user) return json({error: "Satın almaları görmek için oturum açın."}, 401);
-  const p = new URL(request.url).searchParams, owner = user.userId;
+  const auth=await authorize();
+  if(auth.kind==="anon")return json({error: "Satın almaları görmek için oturum açın."}, 401);
+  if(auth.kind==="denied")return auth.response;
+  const p = new URL(request.url).searchParams, owner = auth.access.owner;
+  // #127: ürün araması ve alış geçmişi Ürünler'den de açılır; fatura listesi, fatura ve kontrol yalnız Satın alma.
+  if (!permits(auth.access, p.get("search") !== null ? needs.purchases.search : p.get("history") !== null && p.get("id") === null && p.get("check") === null
+    ? needs.purchases.history : needs.purchases.read)) return forbidden();
   try {
     const search = p.get("search");
     if (search !== null) {
       const offset = Number(p.get("offset") ?? 0);
       if (search.length > 100 || !Number.isSafeInteger(offset) || offset < 0) return json({error: "Arama geçersiz."}, 400);
-      return json(await searchProducts(owner, search, offset));
+      return json(await ledgerRead(auth.access, () => searchProducts(owner, search, offset)));
     }
     const id = p.get("id"), check = p.get("check");
     if (id !== null) {
@@ -40,7 +45,7 @@ export async function GET(request: Request) {
     }
     if (check !== null) {
       if (!isUuid(check)) return json({error: "Fatura seçimi geçersiz."}, 400);
-      return json({check: await checkPurchase(owner, check)});
+      return json({check: await ledgerRead(auth.access, () => checkPurchase(owner, check))});
     }
     const q = p.get("q")?.slice(0, 100) || undefined, from = date(p.get("from")), to = date(p.get("to"));
     const supplier = p.get("supplier"), supplierId = isUuid(supplier) ? supplier : undefined;
@@ -59,8 +64,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const user = await getChatGPTUser();
-  if (!user) return json({error: "Satın alma kaydetmek için oturum açın."}, 401);
+  const auth=await authorize(needs.purchases.save);
+  if(auth.kind==="anon")return json({error: "Satın alma kaydetmek için oturum açın."}, 401);
+  if(auth.kind==="denied")return auth.response;
   if (request.headers.get("origin") !== new URL(request.url).origin) return json({error: "İstek kaynağı doğrulanamadı."}, 403);
   if (!request.headers.get("content-type")?.startsWith("application/json")) return json({error: "İstek biçimi geçersiz."}, 415);
   const limit = 400_000;
@@ -71,7 +77,7 @@ export async function POST(request: Request) {
     if (raw.length > limit) return json({error: "Fatura formu çok büyük."}, 413);
     input = purchaseCommand.parse(JSON.parse(raw));
   } catch { return json({error: "Fatura bilgileri geçersiz. Tarih, tutar, adet ve kodları kontrol edin."}, 400); }
-  const owner = user.userId;
+  const owner = auth.access.owner;
   try {
     if (input.action === "save-supplier") return json({supplier: await saveSupplier(owner, input.id, input.name, input.taxNo), suppliers: await readSuppliers(owner)});
     if (input.action === "delete-draft") { await deleteDraft(owner, input.id, input.revision); return json({deleted: input.id}); }

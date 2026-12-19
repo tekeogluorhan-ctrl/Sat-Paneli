@@ -7,6 +7,7 @@
  * ek koşulları, örn. mağaza aktarım revizyonu) tutmuyorsa CHECK ihlali bütün batch'i geri alır; sıfır satır güncelleyen bir
  * ifade sessizce geçmez. D1 batch'i tek işlem olduğundan koşul batch boyunca geçerlidir. Son ifade koruma satırını siler.
  */
+import { ledgerMaintenanceAllowed } from "./ledger-scope";
 import { env } from "cloudflare:workers";
 import { sql, type SQL } from "drizzle-orm";
 import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
@@ -93,11 +94,68 @@ const legacyOpeningMovements = (owner: string) => sql`
  * mutabık; kart başına tek bakiye ve tek açılış. Tekrar çalıştırılabilir.
  */
 export async function ensureBalances(owner: string) {
+  // #127: salt okunur üyenin okumasında bakım yazmaz (bkz. ledger-scope).
+  if (!ledgerMaintenanceAllowed()) return;
   const d1 = getD1();
   const missing = await statement(sql`SELECT 1 AS m FROM direct_products AS p WHERE p.owner=${owner}
     AND NOT EXISTS (SELECT 1 FROM stock_balances AS b WHERE b.owner=p.owner AND b.product_id=p.id) LIMIT 1`).first();
   if (missing) await d1.batch([statement(legacyOpeningShop(owner)), statement(legacyOpening(owner)), statement(legacyOpeningMovements(owner))]);
   await reconcileLegacy(owner);
+}
+
+/**
+ * #127 inceleme 7860387049: salt okunur okumada stok defteri durumu (D1'e yazmaz).
+ * - `opening`: bakiyesi henüz açılmamış kartların, bakım açılışıyla (`legacyOpening`) aynı formülle hesaplanan güncel adet,
+ *   değer ve maliyet durumu. Okuma bunu gösterir; satın alma önizlemesi bununla hesaplanır.
+ * - `pending`: bakiyesi açılmış ama eski sürüm yazımı (alım/sayım farkı, satış, iptal, pazaryeri düşümü) henüz deftere
+ *   aktarılmamış kartlar (`reconcileOnce` ile aynı koşullar). Bunların defter adedi eskidir; yazmadan doğru hesaplanamaz,
+ *   bu yüzden okuma "doğrulanmayı bekliyor" durumunu gösterir.
+ */
+export type LedgerPreview = {opening: Map<string, {units: number; value: string | null; costState: StockBalance["costState"]}>; pending: Set<string>};
+const lineProduct = sql`COALESCE(json_extract(line.value,'$.physicalProductId'), CASE WHEN sale.source_channel='manual' THEN json_extract(line.value,'$.productId') END)`;
+/**
+ * #127 inceleme 7860849337: önizleme iki sorgu ifadesidir; okuyan taraf bunları adet/bakiye sorgularıyla aynı D1 batch'ine
+ * koyar. Batch tek işlem olarak çalışır: adet ve bekleme durumu aynı veritabanı görünümünden gelir, arada tamamlanan bakım
+ * "eski adet + temiz durum" birleşimi üretemez.
+ */
+export function ledgerPreviewStatements(owner: string): [Statement, Statement] {
+  return [
+    statement(sql`
+      WITH direct_usage AS (
+        SELECT ${lineProduct} AS product_id, SUM(json_extract(line.value,'$.units')) AS units
+        FROM direct_sales AS sale, json_each(sale.lines) AS line
+        WHERE sale.owner=${owner} AND NOT EXISTS (SELECT 1 FROM direct_sale_cancellations AS c
+          WHERE c.owner=sale.owner AND c.sale_id=sale.id AND c.restock=1)
+        GROUP BY 1
+      ), shop_usage AS (SELECT product_id, SUM(units) AS units FROM shop_stock_sales WHERE owner=${owner} GROUP BY 1),
+      legacy AS (
+        SELECT p.id, p.cost_minor, p.received_units-COALESCE(d.units,0)-COALESCE(s.units,0) AS units
+        FROM direct_products AS p LEFT JOIN direct_usage AS d ON d.product_id=p.id LEFT JOIN shop_usage AS s ON s.product_id=p.id
+        WHERE p.owner=${owner} AND NOT EXISTS (SELECT 1 FROM stock_balances AS b WHERE b.owner=p.owner AND b.product_id=p.id)
+      )
+      SELECT id, units, CASE WHEN units=0 THEN '0' WHEN units>0 AND cost_minor IS NOT NULL THEN CAST(units*cost_minor AS TEXT) END AS value,
+        CASE WHEN units=0 OR (units>0 AND cost_minor IS NOT NULL) THEN 'known' ELSE 'unknown' END AS costState FROM legacy`),
+    statement(sql`
+      SELECT b.product_id AS id FROM stock_balances AS b JOIN direct_products AS p ON p.owner=b.owner AND p.id=b.product_id
+      WHERE b.owner=${owner} AND (p.received_units<>b.received_mark
+        OR EXISTS (SELECT 1 FROM shop_stock_sales AS s WHERE s.owner=b.owner AND s.product_id=b.product_id AND s.units>COALESCE(s.ledger_units,0))
+        OR EXISTS (SELECT 1 FROM direct_sales AS sale, json_each(sale.lines) AS line WHERE sale.owner=b.owner AND sale.rowid>b.direct_mark
+          AND ${lineProduct}=b.product_id AND NOT EXISTS (SELECT 1 FROM stock_movements AS m WHERE m.owner=b.owner AND m.product_id=b.product_id
+            AND m.kind='sale' AND m.source_type='direct-sale' AND m.source_ref=sale.id))
+        OR EXISTS (SELECT 1 FROM direct_sale_cancellations AS c JOIN direct_sales AS sale ON sale.owner=c.owner AND sale.id=c.sale_id,
+            json_each(sale.lines) AS line WHERE c.owner=b.owner AND c.rowid>b.cancel_mark AND ${lineProduct}=b.product_id
+          AND NOT EXISTS (SELECT 1 FROM stock_movements AS m WHERE m.owner=b.owner AND m.product_id=b.product_id
+            AND m.source_type='cancel' AND m.source_ref=c.sale_id)))`),
+  ];
+}
+export function parseLedgerPreview(openRes: D1Result, pendingRes: D1Result): LedgerPreview {
+  return {opening: new Map((openRes.results as {id: string; units: number; value: string | null; costState: StockBalance["costState"]}[])
+    .map(r => [r.id, {units: r.units, value: r.value, costState: r.costState}])),
+    pending: new Set((pendingRes.results as {id: string}[]).map(r => r.id))};
+}
+export async function ledgerPreview(owner: string): Promise<LedgerPreview> {
+  const [openRes, pendingRes] = await getD1().batch(ledgerPreviewStatements(owner));
+  return parseLedgerPreview(openRes, pendingRes);
 }
 
 type BalanceRow = {productId: string; units: number; value: string | null; costState: StockBalance["costState"]; revision: string;
@@ -460,6 +518,30 @@ async function reconcileOnce(owner: string): Promise<boolean> {
 async function readBalancesRaw(owner: string): Promise<Map<string, StockBalance>> {
   const {results} = await statement(balanceQuery(owner)).all<BalanceRow>();
   return new Map(results.map(r => [r.productId, {...r, lastCostAt: r.lastCostAt ?? 0}]));
+}
+
+/**
+ * Bakiyeler ve (salt okunur okumada) defter önizlemesi aynı D1 batch'inden (#127 inceleme 7860849337). Bakım izinliyse önce
+ * bakım çalışır ve önizleme yoktur.
+ */
+export async function readBalancesPreview(owner: string): Promise<{balances: Map<string, StockBalance>; preview: LedgerPreview | null}> {
+  if (ledgerMaintenanceAllowed()) return {balances: await readBalances(owner), preview: null};
+  const [rows, openRes, pendingRes] = await getD1().batch([statement(balanceQuery(owner)), ...ledgerPreviewStatements(owner)]);
+  await testPause("ledger_read");
+  return {balances: new Map((rows.results as BalanceRow[]).map(r => [r.productId, {...r, lastCostAt: r.lastCostAt ?? 0}])),
+    preview: parseLedgerPreview(openRes, pendingRes)};
+}
+
+/** Tek kartın bakiyesi, hareketleri ve (salt okunur okumada) defter önizlemesi aynı D1 batch'inden (#127 inceleme 7860849337). */
+export async function readProductLedger(owner: string, id: string): Promise<{balance: StockBalance | undefined; movements: StockMovement[]; preview: LedgerPreview | null}> {
+  const readOnly = !ledgerMaintenanceAllowed();
+  if (!readOnly) await ensureBalances(owner);
+  const [rows, moves, ...previewRes] = await getD1().batch([statement(sql`${balanceQuery(owner)} AND b.product_id=${id}`),
+    statement(sql`SELECT ${movementColumns} FROM stock_movements WHERE owner=${owner} AND product_id=${id}`),
+    ...(readOnly ? ledgerPreviewStatements(owner) : [])]);
+  const row = (rows.results as BalanceRow[])[0];
+  return {balance: row ? {...row, lastCostAt: row.lastCostAt ?? 0} : undefined, movements: (moves.results as MovementRow[]).map(parseMovement),
+    preview: readOnly ? parseLedgerPreview(previewRes[0], previewRes[1]) : null};
 }
 
 /** Tahsis özeti ve bütün bakiyeler aynı D1 batch'inden (tek görünüm); açık adet ile beklenen revizyon birbirine bağlıdır. */

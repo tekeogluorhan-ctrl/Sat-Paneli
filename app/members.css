@@ -1,0 +1,40 @@
+/* #127 Kullanıcılar ve Yetkiler: DESIGN.md değerleri (renk/boşluk/köşe tokenları). Telefonda tek sütun. */
+.members-panel { padding: 0 0 var(--space-4); }
+.members-panel > .section-heading { padding: var(--space-4) var(--space-5); }
+.members-help { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0 var(--space-5) var(--space-3); color: var(--muted); font-size: .8125rem; line-height: 1.35; }
+.members-help svg { flex: none; margin-top: 2px; }
+.members-invite { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin: 0 var(--space-5) var(--space-3); }
+.members-invite .field { flex: 1 1 260px; margin: 0; }
+.members-invite .btn { min-height: 40px; }
+.members-panel > .notice { margin: 0 var(--space-5) var(--space-3); }
+.members-empty { margin: 0 var(--space-5); color: var(--muted); }
+.members-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.members-row { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--line); }
+.members-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.members-email { overflow-wrap: anywhere; }
+.members-row-head small { color: var(--muted); font-size: .8125rem; width: 100%; }
+.members-status-active { background: var(--success-bg); color: var(--success); }
+.members-status-invited { background: var(--warning-bg); color: var(--warning); }
+.members-status-disabled { background: var(--danger-bg); color: var(--danger); }
+.members-permissions > summary, .members-log > summary { cursor: pointer; font-weight: 600; color: var(--primary); font-size: .875rem; min-height: 32px; display: flex; align-items: center; }
+.members-permissions table { width: 100%; max-width: 520px; border-collapse: collapse; margin-top: var(--space-2); }
+.members-permissions th { text-align: left; font-weight: 500; font-size: .875rem; padding: var(--space-1) var(--space-2) var(--space-1) 0; }
+.members-permissions td { padding: var(--space-1) 0; width: 160px; }
+.members-permissions select { width: 100%; min-height: 36px; border: 1px solid var(--line-input); border-radius: var(--rounded-sm); background: var(--surface); padding: 0 var(--space-2); font: inherit; }
+.members-row-actions { display: flex; justify-content: flex-end; }
+.members-log { margin: var(--space-3) var(--space-5) 0; }
+.members-log ol { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); font-size: .8125rem; }
+.members-log li { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--ink-2); }
+.members-log li span { color: var(--muted); }
+.access-readonly { background: var(--info-bg); color: var(--info); }
+.access-empty { min-height: 100vh; background: var(--canvas); padding: var(--space-8) var(--space-4); }
+.access-empty main { max-width: 640px; margin: 0 auto; padding: 0; }
+.access-empty h1 { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .members-panel > .section-heading, .members-row { padding-left: var(--space-4); padding-right: var(--space-4); }
+  .members-help, .members-invite, .members-panel > .notice, .members-empty, .members-log { margin-left: var(--space-4); margin-right: var(--space-4); }
+  .members-invite .btn { width: 100%; justify-content: center; }
+  .members-permissions td { width: 46%; }
+}
+.access-message h1 { font-size: 1.25rem; font-weight: 680; margin: 0 0 var(--space-2); }
+.access-message p { margin: 0 0 var(--space-3); color: var(--ink-2); }

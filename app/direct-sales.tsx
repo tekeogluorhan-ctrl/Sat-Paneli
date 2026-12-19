@@ -245,7 +245,7 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
           {product.unitCost?" ("+(product.replacementCost>product.unitCost?"+":"")+percent(100*(product.replacementCost-product.unitCost)/product.unitCost)+")":""}
           {product.replacementAt?" · "+dateTime(product.replacementAt,{day:"numeric",month:"short",year:"numeric"}):""}</small>}
       </div>
-      <div className="direct-stock-actions"><b>{countText(product.quantity)} {stockUnit(product)}</b>
+      <div className="direct-stock-actions"><b>{product.ledger==="pending"?"Doğrulanmayı bekliyor":countText(product.quantity)+" "+stockUnit(product)}</b>
         {packContentText(product)&&<small>{packContentText(product)}</small>}
         <button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
           onClick={()=>setStockDialog({product,kind:"receipt"})}>Stok ekle</button>

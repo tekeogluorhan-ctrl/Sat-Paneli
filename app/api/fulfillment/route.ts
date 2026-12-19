@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { authorize } from "@/app/access";
+import { needs } from "@/lib/commerce/access";
 import { readFulfillment, removePackage, requestDispatch, saveInvoiceNumber, savePackage } from "@/lib/commerce/fulfillment-store";
 import { fulfillmentCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
@@ -11,15 +12,17 @@ const json = (body: unknown, status = 200) => Response.json(body, {status, heade
 }});
 
 export async function GET() {
-  const user = await getChatGPTUser();
-  if (!user) return json({error: "Fatura ve kargo kayıtları için oturum açın."}, 401);
-  try { return json(await readFulfillment(user.userId)); }
+  const auth=await authorize(needs.fulfillment.read);
+  if(auth.kind==="anon")return json({error: "Fatura ve kargo kayıtları için oturum açın."}, 401);
+  if(auth.kind==="denied")return auth.response;
+  try { return json(await readFulfillment(auth.access.owner)); }
   catch { return json({error: "Fatura ve kargo kayıtları yüklenemedi."}, 503); }
 }
 
 export async function POST(request: Request) {
-  const user = await getChatGPTUser();
-  if (!user) return json({error: "Fatura ve kargo kaydetmek için oturum açın."}, 401);
+  const auth=await authorize(needs.fulfillment.save);
+  if(auth.kind==="anon")return json({error: "Fatura ve kargo kaydetmek için oturum açın."}, 401);
+  if(auth.kind==="denied")return auth.response;
   if (request.headers.get("origin") !== new URL(request.url).origin) return json({error: "İstek kaynağı doğrulanamadı."}, 403);
   if (!request.headers.get("content-type")?.startsWith("application/json")) return json({error: "İstek biçimi geçersiz."}, 415);
   if (Number(request.headers.get("content-length")) > 8_000) return json({error: "İstek çok büyük."}, 413);
@@ -29,7 +32,7 @@ export async function POST(request: Request) {
     if (raw.length > 8_000) return json({error: "İstek çok büyük."}, 413);
     input = fulfillmentCommand.parse(JSON.parse(raw));
   } catch { return json({error: "Fatura veya kargo bilgisi geçersiz."}, 400); }
-  const owner = user.userId;
+  const owner = auth.access.owner;
   try {
     let extra: Record<string, unknown> = {};
     if (input.action === "set-invoice-number") await saveInvoiceNumber(owner, input);

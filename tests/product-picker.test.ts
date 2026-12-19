@@ -121,4 +121,8 @@ test("inceleme: eksen önerisi yalnız önceki eksenlerle daralır; isteğe bağ
   assert.equal(stockText({units: 30, unit: "PAK", content: 5}, String), "30 PAK · 5 ADT/PAK");
   assert.equal(stockText({units: 12, unit: "ADT", content: 0}, String), "12 ADT");
   assert.equal(stockText({units: 30, unit: null, content: 0}, String), "30 adet");
+  // #127: defteri doğrulanmayı bekleyen kartta adet yazılmaz; paket birimi korunur.
+  assert.equal(stockText({units: 0, unit: "PAK", content: 5, ledger: "pending"}, String), "Stok doğrulanmayı bekliyor · PAK · 5 ADT/PAK");
+  assert.equal(stockText({units: 0, unit: null, content: 0, ledger: "pending"}, String), "Stok doğrulanmayı bekliyor");
+  assert.equal(stockText({units: 7, unit: null, content: 0, ledger: "opening"}, String), "7 adet");
 });

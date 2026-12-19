@@ -207,3 +207,13 @@ test("inceleme 2: aynı satıcı bağlantısı farklı Google ürün kimlikleriy
   const noLink = market("Arçelik TKM 3341", [1, 2, 3].map(i => ({...row(i, "Mağaza A", 950), product_id: "g" + i})));
   assert.equal(marketRange(noLink).count, 3);
 });
+
+test("#127: maliyet kaydı yetkisi olmayan üyede öneri birim kâr hesaplamaz, piyasa karşılaştırması aynı kalır; yetkili öneri değişmez", () => {
+  const result = devices(950, 960, 990);
+  const authorized = priceAdvice({listing, record, result, target: 15000});
+  const restricted = priceAdvice({listing, record: null, result, target: 15000});
+  assert.deepEqual([authorized.action, authorized.suggested, authorized.suggestedProfit], ["lower", 95000, 15500], "yetkili: mevcut öneri");
+  assert.deepEqual([restricted.market.min, restricted.market.median, restricted.market.count, restricted.diffMin, restricted.current],
+    [authorized.market.min, authorized.market.median, authorized.market.count, authorized.diffMin, authorized.current], "piyasa karşılaştırması aynı");
+  assert.deepEqual([restricted.currentProfit, restricted.suggestedProfit], [null, null], "maliyetsiz: birim kâr yok");
+});

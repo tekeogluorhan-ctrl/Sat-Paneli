@@ -3,6 +3,7 @@
 // - Üretim: `app/panel-api.ts` (oturuma bağlı `/api/*` uçları). Yalnızca `app/panel.tsx` içe aktarır.
 // - Statik demo: `demo/demo-backend.ts` (tarayıcı belleğindeki örnek çalışma alanı; ağ isteği yok).
 // Yanıtlar üretimdeki JSON gövdeleriyle aynı biçimdedir; `ok`/`status` HTTP durumunu taşır.
+import type { Member, MemberCommand, MemberEvent } from "@/lib/commerce/access";
 import { createContext, useContext } from "react";
 import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
 import type { DirectCommand, DirectPanel } from "@/lib/commerce/direct-sale";
@@ -96,6 +97,9 @@ export type StructureClient = {
   pick: (query: PickQuery, signal?: AbortSignal) => Promise<Reply<PickReply>>;
 };
 
+/** Kullanıcılar ve yetkiler (#127): yalnız üretimde ve sahibe; sunucu her komutta sahipliği denetler. */
+export type MembersReply = {members?: Member[]; events?: MemberEvent[]; member?: Member; repeated?: boolean; error?: string};
+export type MembersClient = {list: () => Promise<Reply<MembersReply>>; act: (command: MemberCommand) => Promise<Reply<MembersReply>>};
 export type PanelClient = {
   channels: {list: () => Promise<Reply<ChannelReply>>; act: (command: ChannelCommand) => Promise<Reply<ChannelReply>>};
   direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>;
@@ -120,6 +124,8 @@ export type PanelClient = {
   purchases?: PurchaseClient;
   /** Ürün yapısı bakımı (#118). */
   structure?: StructureClient;
+  /** Kullanıcılar ve yetkiler (#127). Statik demo vermez. */
+  members?: MembersClient;
   market: MarketClient;
   scenario: (signal: AbortSignal) => Promise<ScenarioData>;
   /**

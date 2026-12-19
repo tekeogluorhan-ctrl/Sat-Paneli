@@ -30,6 +30,11 @@ export type DirectProduct = Product & {
    * Envanter okumasıyla aynı sorguda gelir: miktar ve birimi birbirinden ayrı yüklenmez, satır başına istek yoktur.
    */
   pack?:StockPack|null;
+  /**
+   * #127: salt okunur okumada stok defteri durumu. `opening`: defter bakiyesi henüz açılmadı; adet ve değer açılış formülüyle
+   * yazmadan hesaplandı. `pending`: eski sürüm kayıtları deftere aktarılmadı; adet ve değer doğrulanmayı bekliyor (gösterilmez).
+   */
+  ledger?:"opening"|"pending";
 };
 /** Kartın satış birimi (ör. PAK) ve birim içeriği (paketsiz birimde 0). Stok miktarı her zaman bu birimdedir. */
 export type StockPack = {unit:string; content:number};
@@ -92,7 +97,8 @@ export type DirectCommand =
    */
   | {action:"cancel-sale"; id:string; reason:string; restock:boolean};
 
-export type StoreStock = {quantity:number|null; linked:boolean};
+/** `pending` (#127): bağlı fiziki kart doğrulanmayı bekliyor; fiziki adet (`quantity`) bilinmiyor, null. */
+export type StoreStock = {quantity:number|null; linked:boolean; pending?:boolean};
 export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>;
   /** Stok defteri (#112): satış tahsisleri, dönüş/kayıp, stok kaybı toplamı ve kesim anları. */
   stock?:StockSummary};
@@ -105,7 +111,8 @@ export function applySharedStock(connections:Connected[], stock:DirectPanel["sto
     ...connection,
     products:connection.products.map(product=>{
       const item=stock[recordKey(product)];
-      return {...product,reportedQuantity:product.quantity,quantity:item?.quantity??null,physicalLinked:item?.linked??false};
+      return {...product,reportedQuantity:product.quantity,quantity:item?.quantity??null,physicalLinked:item?.linked??false,
+        ...(item?.pending?{physicalPending:true}:{})};
     }),
   }));
 }

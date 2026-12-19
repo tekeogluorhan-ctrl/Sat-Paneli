@@ -11,7 +11,9 @@ import { getDb } from "@/db";
 import { channels, directProducts, managementEntries as table } from "@/db/schema";
 import { readStockSummary } from "@/lib/commerce/stock-store";
 import { stockReportEntries } from "@/lib/commerce/stock-view";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { authorize, forbidden } from "@/app/access";
+import { demandOrders, fullHistory } from "@/lib/commerce/access-filter";
+import { needs, permits } from "@/lib/commerce/access";
 import { importTrendFreight, PanelError } from "@/lib/commerce/providers";
 import { unseal } from "@/lib/commerce/vault";
 import { type Snapshot, startOfDay } from "@/lib/commerce/model";
@@ -24,10 +26,14 @@ const respond=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Ca
 const command=managementCommand;
 const {owner:_,...publicColumns}=getTableColumns(table);
 export async function GET(request:Request){
-  const user=await getChatGPTUser();
-  if(!user)return respond({error:"Rapor kayıtları için oturum açın."},401);
+  const auth=await authorize();
+  if(auth.kind==="anon")return respond({error:"Rapor kayıtları için oturum açın."},401);
+  if(auth.kind==="denied")return auth.response;
   try{
-    const owner=user.userId;
+    const owner=auth.access.owner;
+    // #127: kokpit, sipariş geçmişi ve rapor girdileri ayrı sekme gerekleriyle.
+    const view=new URL(request.url).searchParams.get("view");
+    if(!permits(auth.access,view==="cockpit"?needs.management.cockpit:view==="history"?needs.management.history:needs.management.read))return forbidden();
     const entries=()=>getDb().select(publicColumns).from(table).where(eq(table.owner,owner));
     // Genel Bakış kokpiti (#46): rapor girdileri ve komisyonlar salt okunur; komisyon kuralı sabitlenmez, mağazaya istek gitmez.
     if(new URL(request.url).searchParams.get("view")==="cockpit"){
@@ -42,6 +48,10 @@ export async function GET(request:Request){
       if(!range)return respond({error:"Tarih aralığı geçersiz (en çok "+historyMaxDays+" gün)."},400);
       const db=getDb(),stores=await listChannels(owner);
       const history=await readHistory(db,owner,stores,range.start,range.end);
+      // #127 inceleme 7852694611: Yönetim/Genel bakış yetkisi olmayan üye (stok planı, siparişler) yalnız talep girdisini alır:
+      // rapor girdileri, komisyon sonuçları ve tutarlar gövdeye girmez; komisyon hesaplanmaz.
+      if(!fullHistory(auth.access))
+        return respond({orders:demandOrders(history.orders),windows:history.windows,partial:history.partial,entries:[],commissions:[],revisions:storeRevisions(stores)});
       const scoped=stores.map(store=>({...store,orders:history.orders.filter(o=>o.channel===store.channel&&o.account===store.label)}));
       const [saved,commissions]=await Promise.all([entries(),readCommissionReport(owner,scoped,{pin:false})]);
       return respond({orders:history.orders,windows:history.windows,partial:history.partial,entries:saved,commissions,revisions:storeRevisions(stores)});
@@ -58,8 +68,9 @@ function historyRange(start:string|null,end:string|null){
   return {start:from,end:until};
 }
 export async function POST(request:Request){
-  const user=await getChatGPTUser();
-  if(!user)return respond({error:"Rapor kayıtları için oturum açın."},401);
+  const auth=await authorize();
+  if(auth.kind==="anon")return respond({error:"Rapor kayıtları için oturum açın."},401);
+  if(auth.kind==="denied")return auth.response;
   if(request.headers.get("origin")!==new URL(request.url).origin)return respond({error:"İstek kaynağı doğrulanamadı."},403);
   if(!request.headers.get("content-type")?.startsWith("application/json"))return respond({error:"İstek biçimi geçersiz."},415);
   if(Number(request.headers.get("content-length"))>8192)return respond({error:"Form çok büyük."},413);
@@ -70,7 +81,9 @@ export async function POST(request:Request){
     input=command.parse(JSON.parse(raw));
   }catch{return respond({error:"Tutar veya rapor alanları geçersiz."},400);}
   try{
-    const db=getDb(),owner=user.userId;
+    if(!permits(auth.access,input.action==="order-profits"?needs.management.orderProfits:input.action==="invoice"?needs.management.invoice:needs.management.save))
+      return forbidden();
+    const db=getDb(),owner=auth.access.owner;
     if(input.action==="order-profits"){
       const stores=await listChannels(owner);
       const shipments=stores.flatMap(store=>store.orders.map(order=>({...order,account:store.label})));
@@ -78,7 +91,8 @@ export async function POST(request:Request){
       if(!shipments.length)return respond({profits:{},revisions,charges:{}});
       const [saved,commissions,cards]=await Promise.all([
         db.select(publicColumns).from(table).where(eq(table.owner,owner)),
-        readCommissionReport(owner,stores),
+        // #127: komisyon kuralını sabitleme (commission_facts yazımı) Komisyonlar yazma yetkisi ister; görüntülemede yazmasız hesap.
+        readCommissionReport(owner,stores,{pin:permits(auth.access,needs.commissions.save)}),
         db.select({id:directProducts.id,sku:directProducts.sku}).from(directProducts).where(eq(directProducts.owner,owner)),
       ]);
       // #112: Siparişler ve Yönetim Raporu aynı stok tahsisini kullanır (kesin satır maliyeti; eski/manuel maliyete düşülmez).

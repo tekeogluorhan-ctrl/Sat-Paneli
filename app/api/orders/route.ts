@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { authorize } from "@/app/access";
+import { needs } from "@/lib/commerce/access";
 import { channelIds } from "@/lib/commerce/model";
 import { loadOrderDetail, PanelError } from "@/lib/commerce/providers";
 import { readStoreOrder } from "@/lib/commerce/storage";
@@ -13,13 +14,14 @@ const query = z.object({channel:z.enum(channelIds), account:z.string().min(1).ma
 
 /** Salt okunur sipariş detayı: GET /api/orders?channel=&account=&id= */
 export async function GET(request: Request) {
-  const user = await getChatGPTUser();
-  if (!user) return json({error:"Sipariş ayrıntısı için oturum açın."}, 401);
+  const auth=await authorize(needs.orders.read);
+  if(auth.kind==="anon")return json({error:"Sipariş ayrıntısı için oturum açın."}, 401);
+  if(auth.kind==="denied")return auth.response;
   const input = query.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!input.success) return json({error:"Sipariş seçimi geçersiz."}, 400);
   try {
     const {channel, account, id} = input.data;
-    const {order, credentials} = await readStoreOrder(user.userId, channel, account, id);
+    const {order, credentials} = await readStoreOrder(auth.access.owner, channel, account, id);
     const detail = await loadOrderDetail(channel, credentials, order);
     return json({detail});
   } catch (e) {

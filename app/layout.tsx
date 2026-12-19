@@ -7,6 +7,7 @@ import "./purchases.css";
 import "./product-structure.css";
 import "./product-picker.css";
 import "./order-detail.css";
+import "./members.css";
 import "./market-analysis.css";
 import "./profit/profit.css";
 import "./management/management.css";

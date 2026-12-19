@@ -1301,3 +1301,87 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - Birim testi: bağlı ve eşleşmemiş ilan, Tüm envanter → tek mağaza geçişi.
   - Panel ekran testi: 4125 mağazasında bağlı ve eşleşmeyen ilan; hücre, dip toplam, tek mağaza ve detay; boş başlangıç miktarıyla kart; boş sayım engeli.
   - Demo: boş başlangıç miktarı.
+
+## 2026-12-18 · #127 Kullanıcılar ve Yetkiler (PR #128)
+
+- Migration 0023 eklemeli: `workspace_members` ve `workspace_member_events`.
+  - `workspace_members`: sahip + normalize e-posta tekil, bağlı Sites kimliği tekil, durum, sekme yetkileri, revizyon.
+  - `workspace_member_events`: kim, ne zaman, işlem, önce/sonra.
+  - Mevcut hesap kapsamlı satırlar ve anahtarlar değişmedi.
+- Her istekte erişim çözümü (`app/access.ts`):
+  - Sahip kendi kimliğiyle çalışır. Etkin üye sahibin çalışma alanına bağlanır. Kapatılmış üye 403 alır.
+  - Bekleyen davet, aynı e-postayla doğrulanmış ilk girişte tekil bağlanır; koşullu güncelleme ve eşzamanlı girişte tek olay.
+  - Kendi kaydı olan hesap davetle bağlanmaz: hesap kapsamlı bütün kök tablolar denetlenir; güvenlik incelemesi sonrası genişletildi ve test, şemadaki tabloları kapsadığını doğrular.
+- Merkezi izin tablosu (`needs`) bütün API ve dosya uçlarında komut düzeyinde uygulanıyor:
+  - Satış, iptal/dönüş, stok, fiyat, satın alma, PDF yükleme/okuma, fatura/kargo, ürün yapısı uygulama, rapor kayıtları, komisyon, gider, vade ve kârlılık komutları ilgili yazma yetkisini ister.
+  - Önizleme ve rapor okumaları görüntüleme sayılır. Bağlama/ayırma, üye yönetimi, MCP ve zamanlanmış işler sahibindir.
+  - Mağaza ve envanter okumaları yalnız açık sekmelerin alanlarını döndürür.
+- İlk sayfa yanıtı, masaüstü ve telefon menüsü ile doğrudan `#bölüm` bağlantısı aynı kuralla süzülüyor.
+  - Salt okunur bölümde bilgi notu görünür. Yetkisi olmayan veya erişimi kapalı üyeye veri gönderilmez.
+- Kullanıcılar ve Yetkiler ekranı (yalnız sahip): e-postayla üye ekleme, sekme başına Erişim yok / Görüntüle / Yaz, erişimi kapatma/yeniden açma, değişiklik kaydı.
+  - Panel e-posta göndermez; Sites paylaşımı ayrı verilir.
+- Testler:
+  - `tests/members-api.mjs`: yerel D1/API izin matrisi.
+  - Panel ekran testi #127 (1280/360): sahip arayüzden davet ve yetki, üye menüsü ve doğrudan bağlantı, salt okunur notu, stok girişinin sahibin alanına yazılması, kapatma sonrası açık oturumun reddi.
+
+## 2026-12-18 · #127 inceleme turu (PR #128, yorum 7852694611)
+
+- **[P1] Komisyon:** Komisyonlar görüntüleme raporu ve Siparişler'in sipariş kârı artık yazmasız hesaplanıyor (`pin:false`). Yeni kuralı `commission_facts`'e sabitleme yalnız Komisyonlar yazma yetkisiyle yapılıyor; sahipte mevcut davranış korunuyor.
+- **[P1] Sipariş geçmişi:** Yalnız Ürünler/Siparişler yetkili üye geçmişi talep girdisi olarak alıyor (`demandOrders`): sipariş kimliği, tarih, durum, satır SKU ve adedi. Yönetim girdileri, komisyon sonuçları, tutar, fatura, takip ve kategori gövdeye girmiyor. Tam geçmiş Yönetim veya Genel bakış yetkisi ister. Stok planı aynı satış adedini hesaplıyor (birim testi).
+- **[P1] Kart maliyetleri:** Maliyet gösteren sekmesi (Genel bakış, Ürünler, Satın alma, Fiyat ve maliyet planı, Yönetim) olmayan üyeye kartlar açıkça seçilmiş maliyetsiz alanlarla gidiyor (`publicCard`). Alış maliyeti, stok değeri, tedarik fiyatı/süresi ve tolerans çıkarılıyor. Bu, API gövdesinde ve ilk sayfa verisinde doğrulandı.
+- **[P2] İlk girişten önce kapatılan davet:** Bu davet "erişimi kapalı" çözülüyor; kişisel alan açılmıyor, D1'e kayıt yazılamıyor. Yeniden açılınca davet bekleyen duruma dönüyor ve sonraki ilk girişte bağlanıyor. Kendi kaydı olan bağımsız sahip, başkasının kapalı davetinden etkilenmiyor.
+- Eski kodla yeni API regresyonu ilk adımda (salt okunur rapor `commission_facts`'e yazdı) düşüyor.
+
+## 2026-12-18 · #127 ikinci inceleme turu (PR #128, yorum 7853058366)
+
+- **[P1] Kârlılık kayıtları:** `/api/profits` Piyasa Analizi için açık kalıyor. Ham kayıtlar (alış, kargo, ek gider, komisyon) yalnız Fiyat ve maliyet planı veya Ürünler yetkisiyle dönüyor.
+  - Yalnız Piyasa yetkili üyeye `{records: [], restricted: true}` gidiyor; kayıtlar D1'den okunmuyor.
+  - Öneri kartı nedeni yazıyor; birim kâr ve önerilen fiyat hesaplanmıyor, piyasa karşılaştırması aynı kalıyor.
+  - Yetkili kullanıcının fiyat önerisi değişmedi (birim testi).
+- **[P1] Stok defteri bakımı:** Eksik bakiye açılışı ve eski kayıt aktarımı (`ensureBalances`) istek kapsamlı bir bayrakla (`ledger-scope`, AsyncLocalStorage) yalnız sahibin, Ürünler'de yazma yetkili üyenin ve yazma komutlarının isteğinde çalışıyor.
+  - Salt okunur üyenin ilk sayfa, envanter, hareket/önizleme ve satın alma kontrolü okumaları D1'e bakiye veya hareket yazmıyor; kart eski hesapla (`physicalStock`) gösteriliyor.
+  - Yerel D1'de eski kart + eski satış, iade ve mağaza düşümüyle doğrulandı: okur sonrası satırlar aynı; yetkili bakım 7 adet / 4.200 TL açılış yazıyor; tekrar okuma ikinci açılış yazmıyor.
+- Eski kod deneyi: düzeltmeler geri alınınca kârlılık regresyonu, yalnız bakım düzeltmesi geri alınınca defter regresyonu düşüyor.
+- Saat notu (2026-12-18, 21:00–22:10 UTC): `tests/panel-api.mjs` (önce "bugün" geçmişi, sonra satır 1091 sayım maliyet durumu) ve demo ekran testinin iki komisyon denetimi saate bağlı olarak düştü. Aynı anda `main` (`2acd0c2`) ve önceki head (`ece2798`) de aynı noktalarda düştüğü için #127 kaynaklı değil. Ayrı bir issue'da ele alınmalı.
+
+## 2026-12-19 · #127 üçüncü inceleme turu (PR #128, yorum 7860387049)
+
+- Salt okunur okumada stok defteri durumu yazmadan çözülüyor (`ledgerPreview`).
+  - **Defteri açılmamış kart:** Açılış SQL'iyle aynı formülle güncel adet, değer ve maliyet durumu gösteriliyor (`ledger: "opening"`). Satın alma önizlemesi bu değerle hesaplanıyor (7 → 9); kart artık sessizce çıkarılmıyor.
+  - **Defteri açılmış ama eski sürüm kaydı aktarılmamış kart:** `reconcileOnce` ile aynı koşullar (alım/sayım farkı, satış, iptal, pazaryeri). Adet ve değer gösterilmiyor; ekranda "Doğrulanmayı bekliyor" ve nedeni yazıyor (`ledger: "pending"`). Satın alma kontrolü bu kartın etkisini hesaplamıyor, nedenini sorun olarak yazıyor. Kronolojik düzeltme önizlemesi iki durumda da 409 ve açıklama döndürüyor.
+- Stok defteri bakımı, stok defterine zaten yazabilen yetkilerin (Ürünler, Doğrudan satış, Satın alma, Siparişler yazma) ve sahibin okumasında eskisi gibi çalışıyor.
+- İki ayrı yerel D1 regresyonu:
+  - **R1 (aktarılmamış eski satış):** salt okunur liste, ilk sayfa ve önizleme yazmıyor; yetkili bakım 7 − 2 = 5 ve tek satış hareketi yazıyor; üye sonra 5 görüyor.
+  - **R2 (açılmamış defter):** envanter 7 adet / 4.200 TL, önizleme 7 → 9 yazmadan hesaplanıyor; sahibin bakımı aynı önizlemeyi ve 7 / 4.200 TL açılışı veriyor.
+- Eski kod deneyi: R1 eski kodda düşüyor (7 işaretsiz gösteriliyor). Yalnız satın alma düzeltmesi geri alınınca R2 düşüyor (boş önizleme).
+
+## 2026-12-19 · #127 dördüncü inceleme turu (PR #128, yorum 7860681269)
+
+- **[P1] Doğrulanmayı bekleyen stok:** Bekleyen kartın eski defter adedi artık API yanıtına ve ilk sayfaya girmiyor (`quantity: 0`, `shortage: 0`, `ledger: "pending"`).
+  - **Bağlı mağaza ilanı:** `storeStock` girdisi `{quantity: null, linked: true, pending: true}` oluyor. `applySharedStock` ilana `physicalPending` ekliyor. Mağazanın kendi bildirdiği adet `reportedQuantity` olarak ayrı kalıyor ve ekranda "Mağaza bildirimi" diye yazıyor.
+  - **Stok planı:** Kart "Doğrulanmayı bekliyor" durumunda. Kalan gün, Tükendi/Kritik/Az sayımı, atıl sermaye ve sipariş önerisi üretilmiyor; Stok sütununda sayı yok.
+  - **Diğer tüketiciler:** Envanter toplamı (bilinmiyor), stok farkı, Tedarik fiyatı stok değeri de bekleyen adedi kullanmıyor (ortak `stockPending`).
+- **R1 genişletildi (yerel D1):** Aynı SKU'ya bağlı ilan (mağaza 9 adet) ve 60 günlük tedarik süresi eklendi. Stok planı ve ilan API yanıtından panelin kendi modülleriyle hesaplanıyor.
+  - **Bakım öncesi:** GET ve ilk sayfada kart bekliyor ve eski 7 adet yok; ilan fiziki adetsiz, bekliyor, mağaza adedi 9. Stok planı durumu bekliyor, kalan gün ve öneri yok; D1 değişmiyor.
+  - **Bakım sonrası:** Kart ve ilan 5, mağaza adedi 9 ayrı. Stok planı 30 gün kalan, öneri ⌈5 × 67 ÷ 30⌉ − 5 = 7. İlk sayfa da 5 gösteriyor; üyenin okumaları yazmıyor.
+- **Eski kod deneyi:** Düzeltme geri alınınca R1 ilk yeni denetimde düşüyor (yanıtta 7). Yalnız Stok planı düzeltmesi geri alınınca Stok planı denetimi düşüyor.
+
+## 2026-12-19 · #127 beşinci inceleme turu (PR #128, yorum 7860849337)
+
+- **[P1] Tek görünüm:** Salt okunur okumada adet/bakiye sorguları ve defter önizlemesi artık aynı D1 batch'inde (tek işlem) çalışıyor. Önizleme batch'e eklenebilen iki ifade oldu (`ledgerPreviewStatements` + `parseLedgerPreview`). Böylece araya giren bakım "eski adet + temiz durum" birleşimi üretemiyor.
+  - **Panel okuması (`readDirectPanel`):** kart, bağlı ilan, satışlar ve bekleme durumu tek batch'te.
+  - **Satın alma kontrolü:** bakiye ve önizleme tek batch'te (`readBalancesPreview`).
+  - **Kronolojik düzeltme önizlemesi:** bakiye, hareketler ve önizleme tek batch'te (`readProductLedger`).
+- **[P2] Ortak ürün seçici araması:** Adet ve defter durumu aynı batch'ten okunuyor.
+  - Açılmamış kart açılış formülünün adedini taşıyor (`ledger: "opening"`).
+  - Eski kayıtları aktarılmamış kartta adet yok (`units: 0`, `ledger: "pending"`); ekranda "Stok doğrulanmayı bekliyor" yazıyor ve paket birimi korunuyor.
+  - Arama `ledgerRead` kapsamında: salt okunur üyenin araması yazmıyor; bakım izinli kullanıcıda önce defter güncelleniyor.
+  - SKU/barkod sıralaması, tam eşleşme ve paket birimi değişmedi.
+- **Yerel D1 regresyonları (`members-api`, `ledger_read` test kancası):**
+  - **C1 (envanter):** Salt okunur panel okuması kancada beklerken yetkili bakım 5 → 4 yazıyor. Yanıtta kart ve bağlı ilan bekliyor; eski 5 işaretsiz dönmüyor. Yalnız yetkili bakım tek hareket yazıyor; sonraki okuma ve arama 4.
+  - **C2 (satın alma):** Salt okunur kontrol kancada beklerken sahibin bakımı 7 → 6 yazıyor. Önizleme etkiyi hesaplamıyor ve nedeni yazıyor; 7 → 9 işaretsiz dönmüyor. Sonraki kontrol 6 → 8, arama 6.
+  - **P2 (arama):** Bekleyen kartta eski 5 yok. Açılmamış kart 7 (opening), bakım sonrası 5/4/6. Üyenin aramaları D1'e yazmıyor.
+- **Eski kod deneyi:**
+  - Ayrık okuma ve kancayla C1 düşüyor (işaretsiz 5).
+  - Kontroldeki ayrık okumayla C2 düşüyor.
+  - Eski aramayla P2 düşüyor (5 adet).

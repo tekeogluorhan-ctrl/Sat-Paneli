@@ -669,3 +669,46 @@ export const productStructureState = sqliteTable("product_structure_state", {
   owner:text("owner").primaryKey(),
   revision:text("revision").notNull(),
 });
+
+/**
+ * Ekip üyeliği (#127). `owner`: verinin ait olduğu çalışma alanı sahibinin kimliği (mevcut hesap kapsamlı satırların `owner`
+ * değeri; anahtarlar değişmez). `email` küçük harfe indirilmiş ve kırpılmış adres; aynı çalışma alanında tektir. `userId`:
+ * davet, bu adresle doğrulanmış ilk girişte bu Sites kimliğine bağlanır; bir kimlik en çok bir üyeliğe bağlanır (tekil indeks).
+ * `status`: invited (bağlanmadı) / active / disabled (erişimi kapalı; sonraki her istek reddedilir). `permissions`: sekme →
+ * none/view/write (JSON). Yetki değişiklikleri `revision` ile koşullanır; eski revizyonla yazma 409 döner.
+ */
+export const workspaceMembers = sqliteTable("workspace_members", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  email:text("email").notNull(),
+  userId:text("user_id"),
+  status:text("status",{enum:["invited","active","disabled"]}).notNull(),
+  permissions:text("permissions").notNull().default("{}"),
+  revision:text("revision").notNull(),
+  createdAt:integer("created_at").notNull(),
+  createdBy:text("created_by").notNull(),
+  updatedAt:integer("updated_at").notNull(),
+  updatedBy:text("updated_by").notNull(),
+  activatedAt:integer("activated_at"),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("workspace_members_email").on(t.owner,t.email),
+  uniqueIndex("workspace_members_user").on(t.userId),
+  index("workspace_members_invite").on(t.email,t.status),
+]);
+
+/** Üyelik ve yetki değişikliği kaydı (#127): kim (`actor`, `actorEmail`), ne zaman, hangi işlem; önceki ve sonraki durum JSON. */
+export const workspaceMemberEvents = sqliteTable("workspace_member_events", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  memberId:text("member_id").notNull(),
+  actor:text("actor").notNull(),
+  actorEmail:text("actor_email").notNull(),
+  at:integer("at").notNull(),
+  action:text("action",{enum:["invite","permissions","disable","enable","activate"]}).notNull(),
+  before:text("before"),
+  after:text("after").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  index("workspace_member_events_member").on(t.owner,t.memberId,t.at),
+]);

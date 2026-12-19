@@ -43,7 +43,11 @@ export type Product = {
   id: string; channel: SalesChannel; account?: string; name: string; sku: string; barcode?: string; quantity: number | null;
   price: number | null; currency: string; category?:ProductCategory;
   reportedQuantity?:number|null; physicalLinked?:boolean;
+  /** #127: bağlı fiziki kart doğrulanmayı bekliyor; `quantity` fiziki adet olarak kullanılmaz (`reportedQuantity` mağazanın kendi adedi). */
+  physicalPending?:boolean;
 };
+/** #127: fiziki adedi doğrulanmayı bekleyen kayıt (eski kayıtları deftere aktarılmamış kart veya ona bağlı ilan). */
+export const stockPending = (p: Product) => p.physicalPending === true || (p as {ledger?: string}).ledger === "pending";
 export type Snapshot = { orders: Order[]; products: Product[]; partial: boolean; reportPartial?: boolean; stockOrdersPartial?:boolean };
 export type Connected = Snapshot & {
   channel: Channel; label: string; syncedAt: number; revision: string; error: string | null;
@@ -79,10 +83,10 @@ export function stockGroups(products: Product[]): StockGroup[] {
   return [...groups].map(([key, entries]) => {
     const distinct = new Set(entries.map(p => storeKey(p.channel, p.account)));
     const ambiguous = distinct.size < entries.length;
-    const quantities = entries.map(p => p.quantity);
+    const quantities = entries.map(p => stockPending(p) ? null : p.quantity);
     const shared = entries.some(p=>p.channel==="manual") && entries.some(p=>p.physicalLinked);
     const diff = !ambiguous && (shared
-      ? entries.some(p=>p.physicalLinked && p.reportedQuantity != null && p.reportedQuantity!==p.quantity)
+      ? entries.some(p=>p.physicalLinked && !stockPending(p) && p.reportedQuantity != null && p.reportedQuantity!==p.quantity)
       : distinct.size > 1 && quantities.every(q => q !== null) && new Set(quantities).size > 1);
     return { key, sku: entries[0].sku, name: entries[0].name, entries, diff, ambiguous,
       low: quantities.some(q => q !== null && q <= 5) };
