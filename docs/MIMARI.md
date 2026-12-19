@@ -717,3 +717,31 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **SKU araması sayfalıdır:** `productVariants(first: 50, after)`, en çok 10 sayfa. Sonraki sayfalardaki tam eşleşmeler ve birden çok tam eşleşme (belirsiz, 409) bulunur. Tarama tamamlanamazsa (okunamayan sayfa veya sınır) "SKU yok" sayılmaz ve yeni taslak önerilmez (503).
 - **Demo (`lib/commerce/listing-title-memory.ts`):** aynı kural ve önizleme kimliği bellekteki örnek Shopify mağazasında çalışır. Örnekler: 5'li maket bıçağı tek varyantlı mevcut ürün (eski başlık), cıvata M10 iki varyantlı ürün (engel). Diğer SKU'lar taslak olur. Ağ isteği yoktur.
 - **Kapsam dışı:** Trendyol, Hepsiburada, n11; çok varyantlı Shopify ürünlerinde başlık; toplu yeniden adlandırma; stok/fiyat değişimi ve otomatik yayın.
+
+## Genel Bakış'ta mağaza ve bekleyen işler (#132)
+
+- **Bugün yapılacaklar:** **Tüm mağazalar** veya bağlı mağaza seçimi ("Trendyol · Mağaza A"; aynı platformdaki mağazalar ayrı). Seçim hazırlanacak sipariş, fatura eksiği, takip eksiği ve stok farkı maddelerine uygulanır (`app/today.tsx`, `lib/commerce/today.ts`). Üretim paneli ve statik demo aynı bileşeni ve hesabı kullanır.
+- **Kimlikler:** mağaza = kanal + bağlı mağaza (`storeKey`); sipariş = fulfillment hedefi (`fulfillmentTarget`); paket = kanal paket kimliği veya panel `pn:` kimliği. Görünen sipariş numarası tek başına eşleştirme anahtarı değildir (Trendyol ve Shopify'daki aynı `10001` iki ayrı iştir).
+- **Kurallar (yeni eşik yok):**
+  - Hazırlanacak sipariş: `new` / `preparing`, tekil sipariş.
+  - Fatura eksiği: `invoiceState`, sipariş düzeyinde.
+  - Takip eksiği: `orderPackages` paket durumu, paket düzeyinde; özet sayaç tekil sipariş, liste paket başına.
+  - Fatura ve takip işi yalnız tutara dahil siparişlerde (iptal, iade, bekleyen ödeme dışı) ve Siparişler ekranının satırlarında (aynı dönem ve para birimi). Sayaç ve açılan liste aynı kalemlerden üretilir.
+- **Stok farkı:** Tüm envanter görünümündeki fark satırlarından seçili mağazanın kaydını içerenler (`storeInventoryRows`). Fark o mağazanın kaydından doğmalıdır (bağlı ilanda mağaza bildirimi ≠ fiziki adet; doğrulanmayı bekleyen stok sayılmaz). Ürünler ve stok ekranı aynı yardımcıyla süzülür ("Yalnız Trendyol · Mağaza A kayıtları").
+- **Gezinme:**
+  - Hazırlanacak sipariş → Siparişler, seçili mağaza ve "Hazırlanacak" durumu; tek kayıt varsa doğrudan o kaydın ayrıntısı.
+  - Fatura eksiği → ayrıntıda **Fatura** alanı. Takip eksiği → **Paketler ve kargo**'daki ilgili paket (`data-package`), kaydırılır ve vurgulanır.
+  - Birden çok kayıtta aynı kalemlerden oluşan liste açılır; tek kayıtta doğrudan açılır.
+  - Stok farkı → Ürünler ve stok, mağaza süzgeci ve **Stok farkı**.
+  - Açma isteği `OrderOpenRequest` (liste satırı anahtarı `orderProfitKey`, alan, nonce) ile Siparişler ekranına verilir.
+- **Mağaza durumu:** her mağaza için son başarılı sipariş aktarımı (`syncedAt`), varsa son yenileme hatası ve stok eşitleme sonucu (`stockSync.read`: Eşitlendi / Gönderiliyor / Mağaza işliyor / Bekliyor / Hata). Hatalı mağazada son bilinen kayıt ve zaman görünür, diğer mağazalar etkilenmez. **Yenile** mevcut mağaza eylemine gider (Bağlantılar yazma yetkisi).
+- **Aşama:**
+  - Panelde kayıt (numara, PDF, kargo firması) **Panelde kaydedildi**.
+  - Kuyruktaki gönderim talebi **Gönderim talebi kaydedildi**.
+  - Kanalın doğrulanmış verisi **Mağazada doğrulandı**.
+  - Eksik iş tamamlandı olarak gösterilmez.
+- **Durumlar ve yetki:**
+  - Fatura ve kargo kayıtları okunuyor / okunamadı (iş sayılmaz, yeniden dene) / yetki yok (Siparişler görüntüleme gerekir; kayıt istenmez) ayrı yazılır. Sıfır işte "Bugün acil iş yok".
+  - Seçim yalnız istemci durumudur; Yenile veya okuma yanıtı seçimi değiştirmez.
+  - Ekran ve açma işlemleri mevcut sekme izinlerine bağlıdır.
+- **Şema:** değişiklik yok.

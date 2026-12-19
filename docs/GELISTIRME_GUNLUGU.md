@@ -1453,3 +1453,19 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   
   B1–B4, C1–C3 ve D1–D3 korunuyor. Migration yok.
 - **Eski kod deneyi:** `LISTING_ONLY=E1` ve `E2` `5c4da29` kodunda ayrı ayrı düşüyor.
+
+## 2026-12-19 · #132 Genel Bakış'ta mağaza ve bekleyen işlem görünümü (PR #133)
+
+- **Mağaza seçimi:** Bugün yapılacaklar'a Tüm mağazalar / bağlı mağaza seçimi eklendi (kanal + mağaza adı). Hazırlanacak sipariş, fatura eksiği, takip eksiği (paket düzeyinde) ve stok farkı seçili mağazaya göre sayılıyor; sayaç ve açılan liste aynı kalemlerden geliyor (`lib/commerce/today.ts`).
+- **Gezinme:**
+  - Sipariş işi Siparişler'i doğru mağaza ve "Hazırlanacak" durumuyla açıyor, tek kayıtta doğrudan ayrıntıyı.
+  - Fatura işi ayrıntının Fatura alanını, takip işi Paketler ve kargodaki doğru paketi (kaydırılır, vurgulanır) açıyor.
+  - Stok farkı, Ürünler ve stok'u mağaza süzgeci ve Stok farkı ile açıyor.
+- **Mağaza durumu:** son başarılı aktarım, son hata, stok eşitleme sonucu; yetkili kullanıcıya Yenile.
+- **Aşamalar:** Panelde kaydedildi / Gönderim talebi kaydedildi / Mağazada doğrulandı.
+- **Durumlar:** yetki, okunamayan kayıt ve geciken yanıt durumları ayrı.
+- **Testler:**
+  - Birim: `tests/today.test.ts` (aynı 10001 iki mağazada, iki paketli sipariş, aşamalar, mağaza durumu, stok farkı kapsamı).
+  - Panel ekran testi (1280/360): mağaza seçimi ve sayaçlar, tek kaydın açılması, 2. paketin açılması, Fatura alanı, panel kaydı ↔ mağaza teyidi, hatalı mağaza, geciken Yenile yanıtı, yetkisi sınırlı üye, okunamayan fatura kaydı.
+  - Demo ekran testi (1280/360): aynı akış, ağ isteği yok.
+- **Not:** Panel ekran testinin ilk çalıştırmasında #127'nin 360 px üyelik denetimi bir kez düştü; sonraki iki çalıştırmada geçti (bu dalın değiştirmediği akış).
