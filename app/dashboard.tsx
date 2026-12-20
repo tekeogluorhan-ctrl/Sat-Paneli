@@ -172,12 +172,16 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   // CSV aynı `orderRows` kümesinden türer.
   const orderRange=useMemo(()=>resolveOrderPeriod(orderPeriod,now),[orderPeriod,now]);
   const orderHistory=useOrderHistory(client,page==="siparisler"&&!demo?orderRange.history:null,stocked);
-  const orderRows=useMemo(()=>{
+  // #144 inceleme 4990985300: yıl/özel aralıkta para birimi seçenekleri dönem kaynağından da gelir; yalnız arşivde kalan para birimi
+  // (ör. güncel veride TRY, Mart arşivinde USD) seçilebilir ve liste/sayaç/CSV aynı kümeyi kullanır.
+  const orderSource=useMemo(()=>!orderRange.period?[]:(!orderRange.history||demo)?data.orders
+    :orderHistory.status==="ready"?[...orderHistory.orders,...direct.orders]:[],[orderRange,demo,data.orders,orderHistory,direct.orders]);
+  const orderCurrencies=useMemo(()=>{
     const p=orderRange.period;
-    if(!p)return [];
-    if(!orderRange.history||demo)return periodOrders(data.orders,p,code);
-    return orderHistory.status==="ready"?periodOrders([...orderHistory.orders,...direct.orders],p,code):[];
-  },[orderRange,demo,data.orders,code,orderHistory,direct.orders]);
+    return [...new Set([...currencies,...orderSource.filter(o=>p&&o.at>=p.start&&o.at<p.end).map(o=>o.currency)])].sort();
+  },[currencies,orderSource,orderRange]);
+  const orderCode=orderCurrencies.includes(chosenCode)?chosenCode:orderCurrencies.includes(code)?code:(orderCurrencies[0]||"TRY");
+  const orderRows=useMemo(()=>orderRange.period?periodOrders(orderSource,orderRange.period,orderCode):[],[orderRange,orderSource,orderCode]);
   const orderCoverage=orderRange.history&&orderRange.period&&orderHistory.status==="ready"
     ?{...periodCoverage(orderRange.period,stocked.map(c=>({channel:c.channel,label:c.label})),orderHistory.windows,now),limit:orderHistory.partial}:null;
   // Genel Bakış kokpiti (#46). Finansal alanlar Yönetim Raporu ile aynı rapor verisini ve Satış Satırları hesabını kullanır.
@@ -474,8 +478,9 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
     {dated&&!loadFailed&&<div className="period-line"><div className="period-controls">{page==="siparisler"?<OrderPeriodControls value={orderPeriod} onChange={setOrderPeriod} years={orderYears(now,data.orders.reduce<number|null>((m,o)=>m===null||o.at<m?o.at:m,null))} today={istanbulDate(now)}/>
         :<div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>}
-      {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{page==="siparisler"&&orderPeriod.kind!=="days"?orderRange.label:freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
-    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={goOrders} onCurrency={currencies.length>1?setCode:undefined}
+      {page==="siparisler"?orderCurrencies.length>1&&<Select value={orderCode} label="Para birimi" onChange={setCode}>{orderCurrencies.map(c=><option key={c}>{c}</option>)}</Select>
+        :currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{page==="siparisler"&&orderPeriod.kind!=="days"?orderRange.label:freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
+    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={(f,c)=>goOrders(f,c,"all",true)} onCurrency={currencies.length>1?setCode:undefined}
       cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={work.open.count} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
         storeNote={scopes.find(s=>s.key===todayStore)?.label}
         scope={scopes.length?<div className="today-scope"><StoreFilter scopes={scopes} store={todayStore} onStore={setTodayStore}/>

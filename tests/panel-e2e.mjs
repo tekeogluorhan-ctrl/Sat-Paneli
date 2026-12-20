@@ -1876,13 +1876,16 @@ try {
   // aynı numara, ters aralık, yıl 2026, hiç arşivlenmemiş ve kısmi dönem; liste, sayaç ve CSV aynı kayıtlar. 360/390/1280.
   for (const width of [360, 390, 1280]) {
     const tag = `[${width}] `, user = "qa-140-" + width, t0 = Date.now(), ts = iso => Date.parse(iso + "+03:00");
+    // Güncel mağaza kaydı yalnız TRY: son 14 günde iki sipariş (Genel Bakış bağlantısı için); arşivde Mart'ta ayrıca USD sipariş.
+    const recent = (id, number, daysAgo) => ({id, number, channel: "trendyol", at: t0 - daysAgo * 86_400_000, status: "delivered", amount: 100, currency: "TRY",
+      raw: "Delivered", title: "Kupa " + number, sku: "SKU-140", lines: [{id: id + "-l", name: "Kupa", sku: "SKU-140", currency: "TRY", ordered: 1, units: 1, sales: 100, shippedValue: 100}]});
     for (const label of ["A140", "B140"]) await db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?)")
-      .bind(user, "trendyol", label, "opaque-fixture", JSON.stringify({orders: [], products: [], partial: false}), t0, crypto.randomUUID()).run();
+      .bind(user, "trendyol", label, "opaque-fixture", JSON.stringify({orders: label === "A140" ? [recent("pkg-r10", "REC-10", 10), recent("pkg-r1", "REC-1", 1)] : [], products: [], partial: false}), t0, crypto.randomUUID()).run();
     const hist = [["A140", "pkg-dec", "DEC-31", "2025-12-31T23:59:00"], ["A140", "pkg-jan", "JAN-01", "2026-01-01T00:00:00"], ["A140", "pkg-feb", "FEB-28", "2026-02-28T23:59:00"],
       ["A140", "pkg-m1", "SAME-140", "2026-03-01T00:00:00"], ["B140", "pkg-m2", "SAME-140", "2026-03-15T12:00:00"], ["A140", "pkg-m3", "MAR-31", "2026-03-31T23:59:00"],
-      ["A140", "pkg-apr", "APR-01", "2026-04-01T00:00:00"]];
-    for (const [account, id, number, iso] of hist) await db.prepare("INSERT INTO order_history (owner,channel,account,order_id,currency,ordered_at,status,payload,seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
-      .bind(user, "trendyol", account, id, "TRY", ts(iso), "delivered", JSON.stringify({id, number, channel: "trendyol", at: ts(iso), status: "delivered", amount: 100, currency: "TRY",
+      ["A140", "pkg-apr", "APR-01", "2026-04-01T00:00:00"], ["A140", "pkg-usd", "USD-MAR", "2026-03-20T10:00:00", "USD"]];
+    for (const [account, id, number, iso, currency = "TRY"] of hist) await db.prepare("INSERT INTO order_history (owner,channel,account,order_id,currency,ordered_at,status,payload,seen_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .bind(user, "trendyol", account, id, currency, ts(iso), "delivered", JSON.stringify({id, number, channel: "trendyol", at: ts(iso), status: "delivered", amount: 100, currency,
         raw: "Delivered", title: "Kupa " + number, sku: "SKU-140", lines: [{id: id + "-l", name: "Kupa", sku: "SKU-140", currency: "TRY", ordered: 1, units: 1, sales: 100, shippedValue: 100}]}), t0).run();
     for (const [account, from] of [["A140", "2025-12-01T00:00:00"], ["B140", "2026-03-10T00:00:00"]]) await db.prepare("INSERT INTO order_history_windows (owner,channel,account,synced_at,window_start,partial) VALUES (?,?,?,?,?,?)")
       .bind(user, "trendyol", account, ts("2026-04-05T00:00:00"), ts(from), 0).run();
@@ -1905,7 +1908,7 @@ try {
     const counter = squash(await pg.locator(".order-filters [role=status]").textContent());
     const [download] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", {name: "CSV indir"}).click()]);
     const csv = (await readFile(await download.path(), "utf8")).replace(/^\uFEFF/, "").trim().split(/\r?\n/).slice(1);
-    const numbers = rows => rows.map(r => (r.match(/(SAME-140|MAR-31|FEB-28|APR-01|JAN-01|DEC-31)/) ?? [""])[0]).sort();
+    const numbers = rows => rows.map(r => (r.match(/(SAME-140|MAR-31|FEB-28|APR-01|JAN-01|DEC-31|USD-MAR|REC-10|REC-1)/) ?? [""])[0]).sort();
     log(JSON.stringify(numbers(march)) === JSON.stringify(["MAR-31", "SAME-140", "SAME-140"]) && counter === "3 kayıt" && csv.length === 3
       && JSON.stringify(numbers(csv)) === JSON.stringify(numbers(march)) && csv.some(l => l.includes("A140") && l.includes("SAME-140")) && csv.some(l => l.includes("B140") && l.includes("SAME-140"))
       && /B140 \(9 gün eksik\)/.test(squash(await notice.textContent())),
@@ -1917,12 +1920,59 @@ try {
     await group.getByLabel("Yıl").selectOption("2026");
     await pg.locator('[data-period-state="partial"]').waitFor();
     const year = numbers(await rowsNow());
-    log(JSON.stringify(year) === JSON.stringify(["APR-01", "FEB-28", "JAN-01", "MAR-31", "SAME-140", "SAME-140"]), tag + "#140 yıl 2026: 1 Ocak dahil, 31.12.2025 hariç " + JSON.stringify(year));
+    log(["APR-01", "FEB-28", "JAN-01", "MAR-31", "SAME-140"].every(n => year.includes(n)) && year.filter(n => n === "SAME-140").length === 2 && !year.includes("DEC-31") && !year.includes("USD-MAR"),
+      tag + "#140 yıl 2026: 1 Ocak dahil, 31.12.2025 hariç; TRY kapsamı " + JSON.stringify(year));
     await group.getByRole("button", {name: "Özel tarih aralığı"}).click();
     await startIn.fill("2024-01-01");
     await endIn.fill("2024-01-31");
     await pg.locator('[data-period-state="none"]').waitFor();
     log(/hiç arşivlenmemiş/.test(squash(await notice.textContent())) && (await rowsNow()).length === 0, tag + "#140 hiç arşivlenmemiş dönem ayrı uyarılır");
+    // #144 inceleme 4990985300: yalnız arşivde bulunan para birimi (USD) seçilebilir; liste, sayaç ve CSV aynı kapsam.
+    await startIn.fill("2026-03-01");
+    await endIn.fill("2026-03-31");
+    await pg.locator('[data-period-state="partial"]').waitFor();
+    const currency = pg.getByRole("combobox", {name: "Para birimi"});
+    const options = await currency.locator("option").allTextContents();
+    await currency.selectOption("USD");
+    await pg.waitForFunction(() => /USD-MAR/.test(document.querySelector("tr.order-row")?.textContent ?? ""));
+    const usdRows = numbers(await rowsNow()), usdCounter = squash(await pg.locator(".order-filters [role=status]").textContent());
+    const [usdDownload] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", {name: "CSV indir"}).click()]);
+    const usdCsv = (await readFile(await usdDownload.path(), "utf8")).replace(/^\uFEFF/, "").trim().split(/\r?\n/).slice(1);
+    log(JSON.stringify(options) === JSON.stringify(["TRY", "USD"]) && JSON.stringify(usdRows) === JSON.stringify(["USD-MAR"]) && usdCounter === "1 kayıt"
+      && usdCsv.length === 1 && /USD-MAR/.test(usdCsv[0]) && /USD/.test(usdCsv[0]),
+      tag + "#144 yalnız arşivdeki USD seçilebilir; liste = sayaç = CSV " + JSON.stringify({options, usdRows, usdCounter, usdCsv: usdCsv.length}));
+    await currency.selectOption("TRY");
+    // #144 inceleme 4990985297: menüden Genel Bakış'a gidip menüden dönünce Siparişler'in bağımsız dönemi (Mart) korunur.
+    const navTo = async id => { if (width < 700) { if (id !== "ozet" && id !== "siparisler") return; await pg.getByRole("navigation", {name: "Telefon menüsü"}).locator(`[href='#${id}']`).click(); }
+      else await pg.locator(`nav[aria-label='Ana menü'] a[href='#${id}']`).click(); };
+    await navTo("ozet");
+    await pg.locator(".metric").first().waitFor();
+    await navTo("siparisler");
+    await pg.locator('[data-period-state="partial"]').waitFor();
+    const keptMarch = numbers(await rowsNow());
+    log(await group.getByRole("button", {name: "Özel tarih aralığı"}).getAttribute("aria-pressed") === "true" && await startIn.inputValue() === "2026-03-01"
+      && JSON.stringify(keptMarch) === JSON.stringify(["MAR-31", "SAME-140", "SAME-140"]), tag + "#144 menüden dönüşte bağımsız dönem korunur " + JSON.stringify(keptMarch));
+    // Genel Bakış'ta Son 14 gün seçiliyken Sipariş sayısı → Siparişler gösterilen dönemi (Son 14 gün) açar; Mart filtresi taşınmaz.
+    await navTo("ozet");
+    await pg.locator(".period").getByRole("button", {name: "Son 14 gün"}).click();
+    const shownCount = squash(await pg.locator(".metric", {hasText: "Sipariş sayısı"}).locator("strong").first().textContent());
+    await pg.locator(".metric", {hasText: "Sipariş sayısı"}).click();
+    await pg.locator("tr.order-row").first().waitFor();
+    const fromOverview = numbers(await rowsNow());
+    log(await group.getByRole("button", {name: "Son 14 gün"}).getAttribute("aria-pressed") === "true" && JSON.stringify(fromOverview) === JSON.stringify(["REC-1", "REC-10"])
+      && shownCount === "2", tag + "#144 Genel Bakış Sipariş sayısı (Son 14 gün: " + shownCount + ") aynı dönemin siparişlerini açar " + JSON.stringify(fromOverview));
+    // Kanal payı bağlantısı da gösterilen dönemi taşır.
+    await group.getByRole("button", {name: "Özel tarih aralığı"}).click();
+    await pg.locator('[data-period-state]').first().waitFor();
+    await navTo("ozet");
+    await pg.locator(".share-row").first().click();
+    await pg.locator("tr.order-row").first().waitFor();
+    log(await group.getByRole("button", {name: "Son 14 gün"}).getAttribute("aria-pressed") === "true" && JSON.stringify(numbers(await rowsNow())) === JSON.stringify(["REC-1", "REC-10"]),
+      tag + "#144 kanal payı bağlantısı gösterilen dönemi açar");
+    await group.getByRole("button", {name: "Özel tarih aralığı"}).click();
+    await startIn.fill("2024-01-01");
+    await endIn.fill("2024-01-31");
+    await pg.locator('[data-period-state="none"]').waitFor();
     const clear = group.getByRole("button", {name: "Dönemi temizle"});
     const box = await clear.boundingBox(), inputBox = await startIn.boundingBox();
     const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

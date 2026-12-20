@@ -1502,3 +1502,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Kaynak:** Yıl ve özel aralık mevcut kalıcı geçmiş ucundan (`/api/management?view=history`, yetki aynı) + panelin doğrudan satışları; yanıt mağaza aktarım revizyonlarıyla eşleşmezse kullanılmaz (`useOrderHistory`). Liste, kanal/mağaza/durum sayaçları ve CSV aynı `orderRows` kümesinden türer; kanal, mağaza, durum, metin ve para birimi filtreleri birlikte çalışır.
 - **Kapsam uyarısı:** `periodCoverage` ile hiç arşivlenmemiş dönem, kısmen arşivlenmiş dönem (mağaza başına eksik gün), aktarım sınırı ve 5.000 paketlik okuma sınırı ayrı yazılır; tam kapsam kısa bilgi satırıyla, boş dönem mevcut boş liste durumuyla. Ters/eksik/uzun aralık uyarılır, kayıt gösterilmez.
 - **Testler:** `tests/order-period.test.ts` (2026 yılı, 1–31 Mart, iki sınır, 29 Şubat, ters aralık, iki mağazada aynı numara, kapsam, demo geçmiş ucu); panel ekran testi 360/390/1280 (Mart + Trendyol, liste = sayaç = CSV, ters aralık, yıl, hiç arşivlenmemiş dönem, Dönemi temizle ≥ 44 px).
+
+## 2026-12-20 · #140 inceleme turu (PR #144, inceleme 6427718544)
+
+- **4990985297 [P2]:** Genel Bakış'taki Sipariş tutarı, Sipariş sayısı ve kanal payı bağlantıları artık gösterilen dönemi (Son 7/14 gün) taşır (`goOrders(…, fromOverview)`); menüden Siparişler'e girişte Siparişler'in kendi dönemi (yıl/özel aralık) korunur.
+- **4990985300 [P2]:** Siparişler'in para birimi seçenekleri dönem kaynağından da türer (`orderCurrencies`); yalnız arşivde kalan para birimi seçilebilir. Liste, sayaç ve CSV aynı `orderSource` + `orderCode` kümesini kullanır. Satış özetinin para birimi seçenekleri değişmedi.
+- **Testler (panel ekran testi 360/390/1280):** güncel veride yalnız TRY, Mart arşivinde USD: seçenekler TRY/USD, USD'de liste = sayaç = CSV = 1 kayıt; Mart filtresi menüden Genel Bakış'a gidip dönünce korunur; Genel Bakış Son 14 gün iken Sipariş sayısı (2) ve kanal payı aynı iki kaydı açar.
