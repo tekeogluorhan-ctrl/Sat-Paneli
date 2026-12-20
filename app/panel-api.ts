@@ -24,7 +24,7 @@ export const panelApi: PanelClient = {
     saleSync: (saleId, signal) => call("/api/direct-sales?" + new URLSearchParams({saleSync: saleId}), {signal})},
   stockSync: {read: signal => call("/api/stock-sync", {signal}), run: () => call("/api/stock-sync", {method: "POST"})},
   management: ({view, body, signal}) => call(view ? "/api/management?view=" + view : "/api/management", {body, signal}),
-  history: (range, signal) => call("/api/management?" + new URLSearchParams({view: "history", ...range}), {signal}),
+  history: (range, signal, scope) => call("/api/management?" + new URLSearchParams({view: "history", ...range, ...(scope ? {scope} : {})}), {signal}),
   commissions: body => call("/api/commissions", {body}),
   profits: body => call("/api/profits", {body}),
   expenses: body => call("/api/expenses", {body}),

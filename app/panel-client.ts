@@ -134,7 +134,8 @@ export type PanelClient = {
   /** `view: "cockpit"` salt okunur kokpit okuması; gövde varsa POST (kayıt, fatura, sipariş kârı). */
   management: (request: {view?: "cockpit"; body?: unknown; signal?: AbortSignal}) => Promise<Reply<ManagementReply>>;
   /** Dönemler (#52): `start`/`end` `YYYY-MM-DD`, bitiş dahil. Yazma yapmaz. */
-  history: (range: {start: string; end: string}, signal?: AbortSignal) => Promise<Reply<HistoryReply>>;
+  /** Sipariş geçmişi (#52). `scope: "orders"` Siparişler arşivi (#144): Siparişler görüntüleme yetkisiyle sipariş alanları tam gelir. */
+  history: (range: {start: string; end: string}, signal?: AbortSignal, scope?: "orders") => Promise<Reply<HistoryReply>>;
   commissions: (body?: unknown) => Promise<Reply<CommissionReply>>;
   profits: (body?: unknown) => Promise<Reply<ProfitReply>>;
   /** İşletme giderleri (#54): gövdesiz liste, gövdeyle `save`/`remove`. */

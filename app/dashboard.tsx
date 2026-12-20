@@ -21,6 +21,9 @@ import { Inventory } from "./inventory";
 import type { ScenarioSource } from "./stock-scenario";
 import DirectSales, { PhysicalInventory, type Sell } from "./direct-sales";
 import Payables from "./payables";
+import { OrderPeriodControls, OrderPeriodNotice } from "./order-period-ui";
+import { useOrderHistory } from "./order-history";
+import { defaultOrderPeriod, orderYears, periodOrders, resolveOrderPeriod, type OrderPeriod } from "@/lib/commerce/order-period";
 import { MovementsDialog, StockChangedError, StockLinksContext, type StockLinks } from "./stock-ledger-ui";
 import Purchases, { type PurchaseTarget } from "./purchases";
 import { Channels, type ConnectionAction, type ConnectOptions } from "./channel-settings";
@@ -36,7 +39,7 @@ import { allows, ownerView, type AccessView } from "@/lib/commerce/access";
 import { useHistory } from "./management/history-data";
 import StockCoverageSection, { type CoverageFilter, type CoverageSource } from "./stock-coverage";
 import ReplacementSection from "./replacement";
-import { cashForecast, cashLookback, presetPeriods, returnAnalysis, setupChecklist, stockCoverage, todoRules, type SetupStepId } from "@/lib/commerce/insights";
+import { cashForecast, cashLookback, periodCoverage, presetPeriods, returnAnalysis, setupChecklist, stockCoverage, todoRules, type SetupStepId } from "@/lib/commerce/insights";
 import { SetupCard } from "./setup";
 import { StoreFilter, StoreStatus, WorkItems, type WorkSource, type WorkTarget } from "./today";
 import { scopeOf, storeHealth, storeScopes, todayWork } from "@/lib/commerce/today";
@@ -136,7 +139,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   // #132: Siparişler ekranının mağaza seçimi ve Genel Bakış'tan gelen kayıt açma isteği.
   const [orderStore,setOrderStore]=useState("all"),[orderRequest,setOrderRequest]=useState<OrderOpenRequest|null>(null);
   const [inventoryFocus,setInventoryFocus]=useState<string|undefined>(undefined);
-  function goOrders(f:OrderFilter="all",c?:SalesChannel,store="all"){setFilter(f);setChannel(c||"all");setOrderStore(store);setOrderRequest(null);go("siparisler");}
+  // #140: Siparişler'in kendi dönemi var (Son 7/14 gün, Yıl, Özel aralık); Satış özetinin dönemine bağlı değildir. Genel Bakış'tan
+  // gelen geçişte (kayıt veya iş açma) özetin son günleri kullanılır ki istenen kayıt listede bulunsun.
+  const [orderPeriod,setOrderPeriod]=useState<OrderPeriod>(defaultOrderPeriod);
+  function goOrders(f:OrderFilter="all",c?:SalesChannel,store="all",fromOverview=false){setFilter(f);setChannel(c||"all");setOrderStore(store);setOrderRequest(null);
+    if(fromOverview)setOrderPeriod({kind:"days",days:period===14?14:7});go("siparisler");}
   function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setInventoryFocus(undefined);setCoverageOpen({filter:undefined,nonce:0});}go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
   const data=useMemo(()=>demo?demoData(now):{
@@ -164,6 +171,22 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const currencies=[...new Set([...data.orders.map(o=>o.currency),...data.products.map(p=>p.currency)])].sort();
   const code=currencies.includes(chosenCode)?chosenCode:(currencies[0]||"TRY");
   const rows=useMemo(()=>data.orders.filter(o=>o.at>=since(now,period)&&o.at<=now&&o.currency===code).sort((a,b)=>b.at-a.at),[data,now,period,code]);
+  // #140: Siparişler kapsamı. Son günler panelin kayıtlarından; yıl/özel aralık kalıcı geçmişten + doğrudan satışlar. Liste, sayaç ve
+  // CSV aynı `orderRows` kümesinden türer.
+  const orderRange=useMemo(()=>resolveOrderPeriod(orderPeriod,now),[orderPeriod,now]);
+  const orderHistory=useOrderHistory(client,page==="siparisler"&&!demo?orderRange.history:null,stocked);
+  // #144 inceleme 4990985300: yıl/özel aralıkta para birimi seçenekleri dönem kaynağından da gelir; yalnız arşivde kalan para birimi
+  // (ör. güncel veride TRY, Mart arşivinde USD) seçilebilir ve liste/sayaç/CSV aynı kümeyi kullanır.
+  const orderSource=useMemo(()=>!orderRange.period?[]:(!orderRange.history||demo)?data.orders
+    :orderHistory.status==="ready"?[...orderHistory.orders,...direct.orders]:[],[orderRange,demo,data.orders,orderHistory,direct.orders]);
+  const orderCurrencies=useMemo(()=>{
+    const p=orderRange.period;
+    return [...new Set([...currencies,...orderSource.filter(o=>p&&o.at>=p.start&&o.at<p.end).map(o=>o.currency)])].sort();
+  },[currencies,orderSource,orderRange]);
+  const orderCode=orderCurrencies.includes(chosenCode)?chosenCode:orderCurrencies.includes(code)?code:(orderCurrencies[0]||"TRY");
+  const orderRows=useMemo(()=>orderRange.period?periodOrders(orderSource,orderRange.period,orderCode):[],[orderRange,orderSource,orderCode]);
+  const orderCoverage=orderRange.history&&orderRange.period&&orderHistory.status==="ready"
+    ?{...periodCoverage(orderRange.period,stocked.map(c=>({channel:c.channel,label:c.label})),orderHistory.windows,now),limit:orderHistory.partial}:null;
   // Genel Bakış kokpiti (#46). Finansal alanlar Yönetim Raporu ile aynı rapor verisini ve Satış Satırları hesabını kullanır.
   // Açılış salt okunurdur (`view=cockpit`); kayıt sonrası aynı veri hem kokpiti hem listeyi günceller.
   const report=useReportData(client);
@@ -274,14 +297,14 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
   const stockDiff=work.stockDiff;
   function openWork(target:WorkTarget){
     const item=target.item;
-    goOrders("all",undefined,storeKey(item.channel,item.account));
+    goOrders("all",undefined,storeKey(item.channel,item.account),true);
     setOrderRequest({key:orderProfitKey(item.order),focus:target.kind==="invoice"?{section:"invoice"}:{section:"package",pkg:target.item.pkg},nonce:Date.now()});
   }
   function openCockpit(target:CockpitTarget){
     if(target.kind==="orders"){
       // Tek kayıt varsa doğrudan o sipariş; değilse Siparişler seçili mağaza ve "Hazırlanacak" durumuyla.
       const single=work.open.single;
-      goOrders("open",undefined,todayStore);
+      goOrders("open",undefined,todayStore,true);
       if(single)setOrderRequest({key:orderProfitKey(single.order),nonce:Date.now()});
     }
     else if(target.kind==="stock"){setStockFilter("diff");setInventoryFocus(todayStore==="all"?undefined:todayStore);go("urunler");}
@@ -462,9 +485,11 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {data.partial&&!loadFailed&&page!=="karlilik"&&page!=="piyasa"&&<div className="notice warning"><Info size={17}/>Aktarım sınırına ulaşıldı. Tablolar ve toplamlar yalnızca getirilen kayıtları kapsıyor.</div>}
     {problem&&<div className="notice warning" role="status"><CircleAlert size={17}/>{problem}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setProblem("")}><X size={16}/></button></div>}
     {message&&<div className="notice success" role="status"><CircleCheck size={17}/>{message}<button className="notice-close" aria-label="Bildirimi kapat" onClick={()=>setMessage("")}><X size={16}/></button></div>}
-    {dated&&!loadFailed&&<div className="period-line"><div className="period-controls"><div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>
-      {currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
-    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={goOrders} onCurrency={currencies.length>1?setCode:undefined}
+    {dated&&!loadFailed&&<div className="period-line"><div className="period-controls">{page==="siparisler"?<OrderPeriodControls value={orderPeriod} onChange={setOrderPeriod} years={orderYears(now,data.orders.reduce<number|null>((m,o)=>m===null||o.at<m?o.at:m,null))} today={istanbulDate(now)}/>
+        :<div className="segmented period"><CalendarDays size={15}/>{[7,14].map(n=><button key={n} data-on={period===n} aria-pressed={period===n} onClick={()=>setPeriod(n)}>Son {n} gün</button>)}</div>}
+      {page==="siparisler"?orderCurrencies.length>1&&<Select value={orderCode} label="Para birimi" onChange={setCode}>{orderCurrencies.map(c=><option key={c}>{c}</option>)}</Select>
+        :currencies.length>1&&<Select value={code} label="Para birimi" onChange={setCode}>{currencies.map(c=><option key={c}>{c}</option>)}</Select>}</div><Freshness>{page==="siparisler"&&orderPeriod.kind!=="days"?orderRange.label:freshness?"Son aktarım "+dateTime(freshness,{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}</Freshness></div>}
+    {page==="ozet"&&!loadFailed&&<Overview all={data.orders} period={period} now={now} code={code} channels={activeIds} openOrders={(f,c)=>goOrders(f,c,"all",true)} onCurrency={currencies.length>1?setCode:undefined}
       cockpit={<Cockpit finance={finance} onRetry={reportNeeded?refreshReport:undefined} currency={code} demo={demo} openOrders={work.open.count} stockDiff={stockDiff} lowStock={signedIn&&!demo?lowStock:undefined} rules={rules} onOpen={openCockpit}
         storeNote={scopes.find(s=>s.key===todayStore)?.label}
         scope={scopes.length?<div className="today-scope"><StoreFilter scopes={scopes} store={todayStore} onStore={setTodayStore}/>
@@ -474,8 +499,9 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
           tracking={work.tracking.items} trackingOrders={work.tracking.orders} onOpen={openWork} onRetry={todayRecords?.reload}/>:undefined}
         period={dateTime(since(now,period),{day:"numeric",month:"short"})+" – "+dateTime(now,{day:"numeric",month:"short"})}/>}
       setup={rulesNeeded?<SetupCard checklist={setup} onOpen={openSetup}/>:undefined}>
-      <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
-    {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo}
+      <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders("all",undefined,"all",true)}/></Overview>}
+    {page==="siparisler"&&!loadFailed&&<OrderPeriodNotice range={orderRange} history={orderHistory} coverage={orderCoverage} stores={stocked.length} demo={demo}/>}
+    {page==="siparisler"&&!loadFailed&&<Orders orders={orderRows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo}
       store={orderStore} setStore={setOrderStore} request={orderRequest} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} sell={sellDirect} canRetrySync={allows(access,"urunler","write")} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}

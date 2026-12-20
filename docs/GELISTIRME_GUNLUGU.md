@@ -1548,3 +1548,22 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - **4990985251 [P2]:** "Kendi ürünüm" açılır listesinden seçim artık öneriden seçimle aynı: ürün bağını kurar, arama alanını ürün adıyla doldurur, piyasa araması başlatmaz; sorgu Ara ile gider. Açık "Barkodla ara" eylemi korundu (bağlı kartla tek istek). Seçim notu "aramak için Ara’ya basın" diyor.
 - **Testler:** panel ekran testi 360/390/1280: açılır listeden seçimde `/api/market` POST 0, Ara ile 1 (bağlı kart kimliğiyle), Barkodla ara ile 1 (barkod + kart); öneriden seçimde 0 / Ara ile 1 (mevcut denetim). Demo ekran testinde Kendi ürünüm seçiminin arama başlatmadığı denetlenir, arama Ara ile.
+
+## 2026-12-20 · #140 Siparişler'e yıl ve özel tarih aralığı (PR #144)
+
+- **Dönem:** Siparişler'in kendi dönemi var: Son 7/14 gün (panelin mağaza kayıtları), **Yıl seç** (1 Ocak–31 Aralık) ve **Özel tarih aralığı** (iki uç dahil, en çok 400 gün). Türkiye saatiyle `[başlangıç, bitiş+1 gün)`. Satış özetinin dönemi bağımsız; yalnız Genel Bakış'tan kayıt/iş açarken özetin son günleri taşınır ki istenen kayıt listede olsun.
+- **Kaynak:** Yıl ve özel aralık mevcut kalıcı geçmiş ucundan (`/api/management?view=history`, yetki aynı) + panelin doğrudan satışları; yanıt mağaza aktarım revizyonlarıyla eşleşmezse kullanılmaz (`useOrderHistory`). Liste, kanal/mağaza/durum sayaçları ve CSV aynı `orderRows` kümesinden türer; kanal, mağaza, durum, metin ve para birimi filtreleri birlikte çalışır.
+- **Kapsam uyarısı:** `periodCoverage` ile hiç arşivlenmemiş dönem, kısmen arşivlenmiş dönem (mağaza başına eksik gün), aktarım sınırı ve 5.000 paketlik okuma sınırı ayrı yazılır; tam kapsam kısa bilgi satırıyla, boş dönem mevcut boş liste durumuyla. Ters/eksik/uzun aralık uyarılır, kayıt gösterilmez.
+- **Testler:** `tests/order-period.test.ts` (2026 yılı, 1–31 Mart, iki sınır, 29 Şubat, ters aralık, iki mağazada aynı numara, kapsam, demo geçmiş ucu); panel ekran testi 360/390/1280 (Mart + Trendyol, liste = sayaç = CSV, ters aralık, yıl, hiç arşivlenmemiş dönem, Dönemi temizle ≥ 44 px).
+
+## 2026-12-20 · #140 inceleme turu (PR #144, inceleme 6427718544)
+
+- **4990985297 [P2]:** Genel Bakış'taki Sipariş tutarı, Sipariş sayısı ve kanal payı bağlantıları artık gösterilen dönemi (Son 7/14 gün) taşır (`goOrders(…, fromOverview)`); menüden Siparişler'e girişte Siparişler'in kendi dönemi (yıl/özel aralık) korunur.
+- **4990985300 [P2]:** Siparişler'in para birimi seçenekleri dönem kaynağından da türer (`orderCurrencies`); yalnız arşivde kalan para birimi seçilebilir. Liste, sayaç ve CSV aynı `orderSource` + `orderCode` kümesini kullanır. Satış özetinin para birimi seçenekleri değişmedi.
+- **Testler (panel ekran testi 360/390/1280):** güncel veride yalnız TRY, Mart arşivinde USD: seçenekler TRY/USD, USD'de liste = sayaç = CSV = 1 kayıt; Mart filtresi menüden Genel Bakış'a gidip dönünce korunur; Genel Bakış Son 14 gün iken Sipariş sayısı (2) ve kanal payı aynı iki kaydı açar.
+
+## 2026-12-20 · #140 ikinci inceleme turu (PR #144, inceleme 6428499830)
+
+- **4991516950 [P2]:** Siparişler arşivi (Yıl / Özel aralık) geçmiş ucunu `scope=orders` ile ister. Bu kapsam `needs.orders.read` (Siparişler görüntüleme) ister ve sipariş alanlarını mağaza aktarımıyla aynı (tutar, satır satışı dahil) döndürür. Rapor girdileri ve komisyonlar boş kalır, komisyon hesaplanmaz. Kapsamsız istek (stok planı) değişmedi: Yönetim/Genel Bakış yetkisi olmayan üye talep girdisini (`demandOrders`, tutar `null`) alır. Kokpit ve Yönetim girdileri bu üyeye kapalı (403).
+- **Testler:** `members-api`: yalnız `{siparisler:"view"}` üye arşivde tutar 500, girdi/komisyon yok, gövdede Yönetim/komisyon verisi yok; kapsamsız istekte tutar `null`; Siparişler yetkisi olmayan üyede `scope=orders` 403; kokpit/Yönetim 403. Panel ekran testi 360/390/1280: aynı üye Son 7 günde ₺100,00 görür; Mart ve 2026 arşiv listesinde aynı tutar, CSV Tutar sütunu 100.
+- **Eski kod deneyi:** istemci `scope` göndermeyince ekran testi düşer (listede "—", CSV'de boş tutar).

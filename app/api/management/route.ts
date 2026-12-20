@@ -48,6 +48,13 @@ export async function GET(request:Request){
       if(!range)return respond({error:"Tarih aralığı geçersiz (en çok "+historyMaxDays+" gün)."},400);
       const db=getDb(),stores=await listChannels(owner);
       const history=await readHistory(db,owner,stores,range.start,range.end);
+      // #144 inceleme 6428499830: Siparişler arşivi (yıl/özel aralık) son 7/14 gündeki sipariş alanlarını Siparişler görüntüleme
+      // yetkisiyle alır (mağaza aktarımındaki `channelFields` kuralı). Rapor girdisi ve komisyon gövdeye girmez; stok planı
+      // isteği (`scope` yok) talep girdisiyle kalır.
+      if(params.get("scope")==="orders"){
+        if(!permits(auth.access,needs.orders.read))return forbidden();
+        return respond({orders:history.orders,windows:history.windows,partial:history.partial,entries:[],commissions:[],revisions:storeRevisions(stores)});
+      }
       // #127 inceleme 7852694611: Yönetim/Genel bakış yetkisi olmayan üye (stok planı, siparişler) yalnız talep girdisini alır:
       // rapor girdileri, komisyon sonuçları ve tutarlar gövdeye girmez; komisyon hesaplanmaz.
       if(!fullHistory(auth.access))
