@@ -199,3 +199,16 @@ export function dueInputOf(draft: DueDraft): {input: DueInput; error?: string} {
   }
   return {input: {basis: null, days: null, date: null}};
 }
+
+/**
+ * Satıcı varsayılan vadesi (#142 inceleme 4990985201). Vade elle girilmediyse (boş ya da önceki satıcının varsayılanı) yeni
+ * satıcının varsayılan günü uygulanır (kaynak: gün, fatura tarihinden hesaplanır); yeni satıcının varsayılanı yoksa önceki
+ * otomatik vade kaldırılır. Elle girilen vade ve kayıtlı faturanın vadesi korunur. Açılır listeden seçim, PDF'den tanınan
+ * satıcı ve satıcı değişimi aynı kuralı kullanır.
+ */
+export function supplierDue(invoiceDate: string | null, current: {due: DueDraft; auto: boolean}, fallback: number | null | undefined): {due: DueDraft; auto: boolean} {
+  const empty = current.due.basis === null && !current.due.daysText.trim() && !current.due.date;
+  if (!empty && !current.auto) return current;
+  if (fallback === null || fallback === undefined) return current.auto ? {due: emptyDue, auto: false} : current;
+  return {due: editDue(invoiceDate, {basis: "days", daysText: String(fallback), date: ""}), auto: true};
+}

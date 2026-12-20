@@ -14,7 +14,7 @@ import {
   diffFieldNames, type PurchaseLineInput, type PurchasePlatform, type ReadDiff, type ReadLine, type PurchaseSource, type PurchaseSummary, type ReadReply, type SearchItem, type Supplier,
 } from "@/lib/commerce/purchase";
 import { kurusText, parseKurus, useStockLinks } from "./stock-ledger-ui";
-import { dueDraftOf, dueInputOf, dueText, editDue, emptyDue, type DueDraft } from "@/lib/commerce/payables";
+import { dueDraftOf, dueInputOf, dueText, editDue, emptyDue, supplierDue, type DueDraft } from "@/lib/commerce/payables";
 import { DueFields } from "./due-fields";
 import { usePanelClient, type PurchaseClient, type PurchaseReply, type Reply, type TermChangeView } from "./panel-client";
 import { pathText, ProductPicker } from "./product-picker";
@@ -35,9 +35,11 @@ const emptyLine = (): LineState => ({id: crypto.randomUUID(), docName: "", docCo
   review: [], unitsText: "", totalText: "", product: null});
 /** `payableText` ve `due` (#137): KDV dahil ödenecek toplam ve vade girişi (son düzenlenen alan kaynak). */
 type Head = Omit<PurchaseDraftInput, "lines" | "revision" | "id" | "payableTotal" | "dueBasis" | "dueDays" | "dueDate"> & {stockTotalText: string;
-  payableText: string; due: DueDraft};
+  payableText: string; due: DueDraft;
+  /** #142 inceleme: `due` satıcı varsayılanından mı geldi (true) yoksa elle mi girildi / kayıtlı mı (false). */
+  dueAuto: boolean};
 const emptyHead = (): Head => ({source: "offline", platform: null, supplierId: null, invoiceNo: "", invoiceDate: null, purchaseDate: today(),
-  deliveredDate: today(), currency: "TRY", stockTotal: null, stockTotalText: "", waybillNo: null, waybillDate: null, review: [], payableText: "", due: emptyDue});
+  deliveredDate: today(), currency: "TRY", stockTotal: null, stockTotalText: "", waybillNo: null, waybillDate: null, review: [], payableText: "", due: emptyDue, dueAuto: false});
 
 type Conflict = {field: HeaderFlag | "lines"; label: string; value: string; supplierId?: string};
 /** Okunan satırlar düzenlenebilir satırlara: eşleşen kartın gerçek adı, SKU'su ve varyantı; faturadaki ad ayrıca korunur. */
@@ -209,7 +211,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     revRef.current = p.revision; setRevision(p.revision); setStatus(p.status); setDocs({file: p.file, waybill: p.waybill});
     setHead({source: p.source, platform: p.platform, supplierId: p.supplierId, invoiceNo: p.invoiceNo, invoiceDate: p.invoiceDate, purchaseDate: p.purchaseDate,
       deliveredDate: p.deliveredDate, currency: p.currency, stockTotal: p.stockTotal, stockTotalText: textOfKurus(p.stockTotal), waybillNo: p.waybillNo,
-      waybillDate: p.waybillDate, review: p.review, payableText: textOfKurus(p.payableTotal ?? null), due: dueDraftOf(p)});
+      waybillDate: p.waybillDate, review: p.review, payableText: textOfKurus(p.payableTotal ?? null), due: dueDraftOf(p), dueAuto: false});
     setLines(p.lines.map(l => ({...l, unitsText: l.units === null ? "" : String(l.units), totalText: textOfKurus(l.total)})));
     dirty.current = false;
   }, []);
@@ -233,7 +235,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
 
   const draft = (h: Head, ls: LineState[]): PurchaseDraftInput => {
     const due = dueInputOf(h.due).input;
-    return {...omit(h, "stockTotalText", "payableText", "due"), id: invoiceId, revision: revRef.current, stockTotal: parseKurus(h.stockTotalText),
+    return {...omit(h, "stockTotalText", "payableText", "due", "dueAuto"), id: invoiceId, revision: revRef.current, stockTotal: parseKurus(h.stockTotalText),
       payableTotal: parseKurus(h.payableText), dueBasis: due.basis, dueDays: due.days, dueDate: due.date, lines: ls.map(l => ({
       // Sunucunun döndürdüğü görünüm alanları (ürün, hareket) kayıt isteğine girmez.
       ...omit(l as LineState & {movementId?: string | null}, "unitsText", "totalText", "product", "candidates", "movementId"), units: /^\d{1,10}$/.test(l.unitsText.trim()) && Number(l.unitsText) > 0 ? Number(l.unitsText) : null,
@@ -252,7 +254,9 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     setBusy("save");
     try {
       const r = await must(client.save({action: "save-draft", draft: draft(head0, lines0)}));
-      if (r.purchase) { const keep = lines0; apply(r.purchase); setLines(r.purchase.lines.map((l, i) => ({...l, unitsText: l.units === null ? "" : String(l.units),
+      // #142 inceleme: bu oturumda satıcı varsayılanından gelen vade kayıttan sonra da otomatik sayılır (satıcı değişince güncellenir);
+      // yeniden açılan kayıtlı faturanın vadesi korunur.
+      if (r.purchase) { const keep = lines0; apply(r.purchase); if (head0.dueAuto) setHead(h => ({...h, dueAuto: true})); setLines(r.purchase.lines.map((l, i) => ({...l, unitsText: l.units === null ? "" : String(l.units),
         totalText: textOfKurus(l.total), candidates: keep[i]?.candidates}))); }
       setCheck(null);
       if (!quiet) setMessage("Taslak kaydedildi. Stok değişmedi.");
@@ -285,6 +289,11 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
    * seçeneği sunulur. Satırlar yalnız taslakta dolu satır yoksa gelir. Ardından taslak kaydedilir ve stok önizlemesi hazırlanır;
    * stok yalnız "Onayla ve stoğa dahil et" ile değişir.
    */
+  /** Satıcı atanınca varsayılan vade kuralı (`supplierDue`); `list`: güncel satıcı listesi (yeni eklenen satıcı dahil). */
+  const withSupplier = (h: Head, id: string | null, list: Supplier[] = suppliers): Head => {
+    const d = supplierDue(h.invoiceDate, {due: h.due, auto: h.dueAuto}, list.find(x => x.id === id)?.dueDays);
+    return {...h, supplierId: id, due: d.due, dueAuto: d.auto};
+  };
   async function autoFill(r: ReadReply) {
     setRead(r);
     const h: Head = {...head, review: [...head.review]};
@@ -300,15 +309,19 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     field("invoiceDate", r.invoiceDate, "invoiceDate", "Fatura tarihi", !h.invoiceDate);
     field("stockTotalText", r.stockTotal === null ? null : textOfKurus(r.stockTotal), "stockTotal", "Stok matrahı", !h.stockTotalText.trim());
     field("currency", r.currency, "currency", "Para birimi", h.currency === "TRY" && r.currency !== "TRY" && !h.invoiceNo.trim() && !lines.length);
-    let supplierId = r.supplierId;
+    let supplierId = r.supplierId, list = suppliers;
     if (!supplierId && r.supplierName && !r.review.includes("supplier") && !h.supplierId) {
       try {
         const s = await must(client.save({action: "save-supplier", id: crypto.randomUUID(), name: r.supplierName, taxNo: r.supplierTaxNo}));
-        setSuppliers(s.suppliers ?? []); supplierId = s.supplier?.id ?? null;
+        list = s.suppliers ?? []; setSuppliers(list); supplierId = s.supplier?.id ?? null;
       } catch { supplierId = null; }
     }
+    // #142 inceleme: PDF satıcıyı listeden önce tanıyabilir (sayfa yeni açıldı); varsayılan vade için güncel satıcı kartı okunur.
+    if (supplierId && !list.some(x => x.id === supplierId)) {
+      try { list = (await must(client.list({status: "draft"}))).suppliers ?? list; setSuppliers(list); } catch { /* vade önerisi atlanır */ }
+    }
     if (supplierId) {
-      if (!h.supplierId) { h.supplierId = supplierId; h.review = h.review.filter(f => f !== "supplier"); }
+      if (!h.supplierId) { Object.assign(h, withSupplier(h, supplierId, list)); h.review = h.review.filter(f => f !== "supplier"); }
       else if (h.supplierId !== supplierId) { found.push({field: "supplier", label: "Satıcı", value: r.supplierName ?? "", supplierId}); flag("supplier"); }
     } else if (r.supplierName && !h.supplierId) { setNewSupplier({name: r.supplierName, taxNo: r.supplierTaxNo ?? ""}); flag("supplier"); }
     const readLines = linesFromRead(r);
@@ -329,8 +342,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
       if (c.field === "invoiceDate") next.invoiceDate = c.value;
       if (c.field === "currency") next.currency = c.value;
       if (c.field === "stockTotal") { next.stockTotalText = c.value; next.stockTotal = parseKurus(c.value); }
-      if (c.field === "supplier" && c.supplierId) next.supplierId = c.supplierId;
-      return next;
+      return c.field === "supplier" && c.supplierId ? withSupplier(next, c.supplierId) : next;
     });
     setConflicts(cs => cs.filter(x => x !== c));
   }
@@ -341,7 +353,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
       const r = await must(client.save({action: "save-supplier", id: crypto.randomUUID(), name: newSupplier.name.trim(),
         taxNo: /^\d{10,11}$/.test(newSupplier.taxNo) ? newSupplier.taxNo : null}));
       setSuppliers(r.suppliers ?? []);
-      if (r.supplier) { setHead(h => ({...h, supplierId: r.supplier!.id, review: h.review.filter(f => f !== "supplier")})); dirty.current = true; }
+      if (r.supplier) { setHead(h => ({...withSupplier(h, r.supplier!.id, r.suppliers ?? []), review: h.review.filter(f => f !== "supplier")})); dirty.current = true; }
       setNewSupplier(null);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(""); }
@@ -440,11 +452,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           {head.source === "online" && <label className="field">Platform<select value={head.platform ?? "trendyol"} onChange={e => change(h => ({...h, platform: e.target.value as PurchasePlatform}))}>
             {purchasePlatforms.map(p => <option key={p} value={p}>{platformNames[p]}</option>)}</select></label>}
           <div className="field"><label htmlFor="purchase-supplier">Faturayı kesen satıcı</label>
-            <select id="purchase-supplier" value={head.supplierId ?? ""} onChange={e => { const id = e.target.value || null;
-              // #137: vade girilmemişse satıcı kartındaki varsayılan vade günü önerilir (kaynak: gün); fatura tarihinden hesaplanır.
-              const fallback = suppliers.find(x => x.id === id)?.dueDays;
-              change(h => ({...h, supplierId: id, due: h.due.basis === null && fallback != null
-                ? editDue(h.invoiceDate, {basis: "days", daysText: String(fallback), date: ""}) : h.due})); }}>
+            <select id="purchase-supplier" value={head.supplierId ?? ""} onChange={e => { const id = e.target.value || null; change(h => withSupplier(h, id)); }}>
               <option value="">Satıcı seçin</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}{s.taxNo ? " · " + s.taxNo : ""}</option>)}</select>
             {!newSupplier && <button className="text-btn" type="button" onClick={() => setNewSupplier({name: "", taxNo: ""})}><Plus size={14} aria-hidden="true"/> Yeni satıcı</button>}
             {headFlag("supplier")}</div>
@@ -461,7 +469,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           <label className="field">Ödenecek toplam (KDV dahil, {head.currency || "TRY"})<input inputMode="decimal" placeholder="12.000,00" value={head.payableText}
             onChange={e => change(h => ({...h, payableText: e.target.value}))}/>
             <small className="field-help">Cari borç bu tutardan izlenir; stok maliyeti KDV hariç matrahtan gelir.</small></label>
-          <DueFields idPrefix="purchase-due" invoiceDate={head.invoiceDate} value={head.due} onChange={due => change(h => ({...h, due}))}/>
+          <DueFields idPrefix="purchase-due" invoiceDate={head.invoiceDate} value={head.due} onChange={due => change(h => ({...h, due, dueAuto: false}))}/>
           <label className="field">İrsaliye no (isteğe bağlı)<input value={head.waybillNo ?? ""} maxLength={60} onChange={e => change(h => ({...h, waybillNo: e.target.value || null}))}/></label>
           <label className="field">İrsaliye tarihi<input type="date" value={head.waybillDate ?? ""} onChange={e => change(h => ({...h, waybillDate: e.target.value || null}))}/></label>
         </div>

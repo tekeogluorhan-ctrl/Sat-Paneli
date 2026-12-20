@@ -122,3 +122,16 @@ test("demo: satın almada satıcı ve işlenmiş fatura → cari; kısmi ve tam 
   assert.deepEqual([terms.body.purchase!.dueDays, terms.body.terms!.length, terms.body.terms![0].reason], [45, 1, "Satıcı vadeyi uzattı"]);
   assert.equal((await backend.client.direct.read()).body.panel!.products.find(x => x.id === card0.id)!.quantity, stockAfterPost, "cari kayıtlar stoğa yazmaz");
 });
+
+test("#142 inceleme: satıcı varsayılan vadesi elle seçim, PDF ve satıcı değişiminde aynı kural; elle girilen vade korunur", async () => {
+  const {supplierDue} = await import("../lib/commerce/payables");
+  const start = {due: emptyDue, auto: false};
+  const a = supplierDue("2026-12-19", start, 30);
+  assert.deepEqual([a.due.daysText, a.due.date, a.auto], ["30", "2027-01-18", true], "boş vade → satıcı varsayılanı");
+  const b = supplierDue("2026-12-19", a, 45);
+  assert.deepEqual([b.due.daysText, b.due.date, b.auto], ["45", "2027-02-02", true], "satıcı değişince yeni varsayılan");
+  assert.deepEqual(supplierDue("2026-12-19", b, null), {due: emptyDue, auto: false}, "varsayılanı olmayan satıcı → otomatik vade kalkar");
+  const manual = {due: editDue("2026-12-19", {...emptyDue, basis: "days", daysText: "10"}), auto: false};
+  assert.deepEqual(supplierDue("2026-12-19", manual, 30), manual, "elle girilen vade korunur");
+  assert.deepEqual(supplierDue("2026-12-19", start, undefined), start, "satıcı yok/bilinmiyor → değişmez");
+});

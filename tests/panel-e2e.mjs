@@ -1940,6 +1940,49 @@ try {
       tag + "#137 salt okunur üye: aynı bakiye ve geçmiş, kayıt düğmesi yok " + JSON.stringify(roState));
     await ro.ctx.close();
   }
+  // #142 inceleme 4990985201: satıcı varsayılan vadesi PDF'den tanınan satıcıda, elle seçimde ve satıcı değişiminde aynı kural; elle girilen vade korunur.
+  {
+    const t0 = Date.now();
+    for (const [name, key, tax, due] of [["Vadeli Tedarik", "vadeli tedarik", "1112223334", 30], ["Kırkbeş Tedarik", "kirkbes tedarik", null, 45], ["Vadesiz Tedarik", "vadesiz tedarik", null, null]])
+      await db.prepare("INSERT OR IGNORE INTO suppliers (owner,id,name,name_key,tax_no,created_at,due_days,note) VALUES (?,?,?,?,?,?,?,'')").bind("qa-owner", crypto.randomUUID(), name, key, tax, t0, due).run();
+    for (const width of [360, 390, 1280]) {
+      const tag = `[${width}] `;
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width < 700,
+        extraHTTPHeaders: {"oai-authenticated-user-email": "panel-owner@example.test", "oai-authenticated-user-id": "qa"}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage(), errs = [];
+      pg.on("pageerror", e => errs.push(String(e)));
+      const f = value => ({value, sure: true, page: 1});
+      readerReply = {supplierName: f("Vadeli Tedarik"), supplierTaxNo: f("1112223334"), invoiceNo: f("VADE-" + width), invoiceDate: f("2026-12-19"), currency: f("TRY"),
+        stockNetTotal: f("100.00"), warnings: [], lines: [{kind: "stock", name: "Deneme ürünü", code: "", unit: "ADET", quantity: 1, netTotal: "100.00", vatRate: 20, sure: true, page: 1, note: ""}]};
+      await pg.goto(url.href + "#satin-alma");
+      const pp = pg.locator(".purchase-panel");
+      await pp.first().waitFor({timeout: 30_000});
+      await pp.locator(".doc-slot input[type=file]").first().setInputFiles({name: "vade.pdf", mimeType: "application/pdf", buffer: textInvoicePdf([["Fatura VADE"]])});
+      await pp.locator("p.notice.success", {hasText: "PDF okundu"}).waitFor({timeout: 30_000});
+      const days = pp.getByRole("spinbutton", {name: "Vade günü"}), date = pp.getByLabel("Vade tarihi"), supplier = pp.locator("#purchase-supplier");
+      const state = async () => [await supplier.locator("option:checked").textContent(), await days.inputValue(), await date.inputValue()];
+      const fromPdf = await state();
+      // Kaydedilen taslak da PDF'den gelen satıcının varsayılan vadesini taşır.
+      const stored = await db.prepare("SELECT due_days AS d, due_date AS t FROM purchase_invoices WHERE owner='qa-owner' AND invoice_no=?").bind("VADE-" + width).first();
+      await supplier.selectOption({label: "Kırkbeş Tedarik"});
+      const changed = await state();
+      await supplier.selectOption({label: "Vadesiz Tedarik"});
+      const none = await state();
+      await supplier.selectOption({label: "Vadeli Tedarik · 1112223334"});
+      const manualPick = await state();
+      await days.fill("10");
+      await supplier.selectOption({label: "Kırkbeş Tedarik"});
+      const kept = await state();
+      log(JSON.stringify(fromPdf) === JSON.stringify(["Vadeli Tedarik · 1112223334", "30", "2027-01-18"]) && JSON.stringify(changed.slice(1)) === JSON.stringify(["45", "2027-02-02"])
+        && JSON.stringify(none.slice(1)) === JSON.stringify(["", ""]) && JSON.stringify(manualPick.slice(1)) === JSON.stringify(["30", "2027-01-18"])
+        && JSON.stringify(kept.slice(1)) === JSON.stringify(["10", "2026-12-29"]) && stored.d === 30 && stored.t === "2027-01-18" && errs.length === 0,
+        tag + "#142 varsayılan vade: PDF'den tanınan satıcı 30, satıcı değişince 45, varsayılansız satıcıda boş, elle seçimde 30, elle girilen 10 gün korunur "
+          + JSON.stringify({fromPdf, changed, none, manualPick, kept, stored}));
+      await ctx.close();
+    }
+    readerReply = null;
+  }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
 } finally {
