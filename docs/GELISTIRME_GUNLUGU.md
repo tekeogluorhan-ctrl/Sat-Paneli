@@ -1504,3 +1504,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Testler:** `tests/market-suggest.test.ts`; panel ekran testi 360/390 (dokunma) ve 1280 (klavye): “maket” → 5'li paket, tam barkod → 10'lu, bağın kalkması, eşleşmesiz Ara, geciken yanıt. Demo ekran testine #123'te açılan kartla denetim eklendi.
 - **Dikkat:** Demo ekran testinin Stok planı adımı İstanbul tarihi 20.12.2026 olduğunda örnek veride "Atıl" çipi oluşmadığı için düşüyor; #136 dalında da aynı (bu işten bağımsız, tarihe bağlı).
 - **#139 ek:** 640 px altında öneri listesi akış içinde açılır (Ara düğmesinin üstüne binmez); demo ekran testinin 360 px Piyasa adımı bununla geçti.
+
+## 2026-12-20 · #139 inceleme turu (PR #143, inceleme 6427718483)
+
+- **4990985251 [P2]:** "Kendi ürünüm" açılır listesinden seçim artık öneriden seçimle aynı: ürün bağını kurar, arama alanını ürün adıyla doldurur, piyasa araması başlatmaz; sorgu Ara ile gider. Açık "Barkodla ara" eylemi korundu (bağlı kartla tek istek). Seçim notu "aramak için Ara’ya basın" diyor.
+- **Testler:** panel ekran testi 360/390/1280: açılır listeden seçimde `/api/market` POST 0, Ara ile 1 (bağlı kart kimliğiyle), Barkodla ara ile 1 (barkod + kart); öneriden seçimde 0 / Ara ile 1 (mevcut denetim). Demo ekran testinde Kendi ürünüm seçiminin arama başlatmadığı denetlenir, arama Ara ile.

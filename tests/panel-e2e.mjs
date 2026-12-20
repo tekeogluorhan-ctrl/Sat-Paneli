@@ -1948,6 +1948,22 @@ try {
     await input.pressSequentially("maket", {delay: 10});
     await list.getByRole("option").first().waitFor();
     await pg.screenshot({path: path.join(shots, "piyasa-oneri-139-" + width + ".png")});
+    // #143 inceleme 4990985251: açılır listeden (Kendi ürünüm) seçim de yalnız bağı kurar: seçimde dış piyasa isteği 0, Ara ile 1.
+    // Açık "Barkodla ara" eylemi korunur ve bağlı kartla tek istek gönderir.
+    await input.press("Escape");
+    const n0 = posts.length;
+    const value5 = await pg.$eval("#market-product", (sel, code) => [...sel.options].find(o => o.textContent.includes(code))?.value, "0105-0001-18-PAK5");
+    await pg.locator("#market-product").selectOption(value5);
+    const dropLinked = await linked(), dropText = await input.inputValue(), dropCalls = posts.length - n0;
+    await pg.getByRole("button", {name: "Ara", exact: true}).click();
+    for (let i = 0; i < 100 && posts.length < n0 + 1; i++) await pg.waitForTimeout(50);
+    const araCalls = posts.length - n0, araBody = posts.at(-1);
+    await pg.getByRole("button", {name: "Barkodla ara (8690000000501)"}).click();
+    for (let i = 0; i < 100 && posts.length < n0 + 2; i++) await pg.waitForTimeout(50);
+    const barcodeBody = posts.at(-1);
+    log(/PAK5/.test(dropLinked) && dropText === "Metal Gövdeli Maket Bıçağı 18 mm (5'li Paket)" && dropCalls === 0 && araCalls === 1 && araBody.productId === ids.k5
+      && posts.length === n0 + 2 && barcodeBody.query === "8690000000501" && barcodeBody.productId === ids.k5,
+      tag + "#143 açılır listeden seçim: bağ kuruldu, seçimde dış istek 0, Ara ile 1; Barkodla ara bağlı kartla 1 istek " + JSON.stringify({dropCalls, araCalls, araBody, barcodeBody}));
     log(stale === 0 && /PAK10/.test(linkedAfter) && posts.at(-1).productId === ids.k5 && overflow <= 0 && errs.length === 0,
       tag + "#139 geciken 5'li yanıtı 10'lu seçime bağlanmadı; taşma ve hata yok " + JSON.stringify({stale, linkedAfter, overflow, errs: errs.slice(0, 2)}));
     await ctx.close();

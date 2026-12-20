@@ -1627,6 +1627,9 @@ async function run(label, options) {
   await open("piyasa");
   const own316 = await page.$eval("#market-product", s => [...s.options].find(o => /EV-316/.test(o.textContent) && /Fiziki|Doğrudan/.test(o.parentElement.label ?? ""))?.value);
   await page.locator("#market-product").selectOption(own316);
+  // #143 inceleme: açılır listeden seçim yalnız bağı kurar; arama Ara ile başlar.
+  log(await page.locator(".market-summary").count() === 0, tag + "#143 Kendi ürünüm seçimi arama başlatmaz");
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
   await page.locator(".market-table").first().waitFor();
   await productTab("Satış fiyatları", "#urunler/satis-fiyatlari");
   await priceRow("EV-316").locator("[data-market='found']").waitFor();

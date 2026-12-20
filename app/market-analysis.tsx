@@ -170,12 +170,15 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
       list => { setRecords(list); setRecordsError(""); },
       (e: unknown) => setRecordsError(recordsFailure(e)));
   }
+  /**
+   * #143 inceleme 4990985251: Kendi ürünüm açılır listesinden seçim öneriden seçimle aynıdır: ürün bağını kurar ve arama alanını
+   * ürün adıyla doldurur; piyasa sorgusu kullanıcı Ara (veya Barkodla ara) dediğinde gider.
+   */
   function choose(next: Product | null) {
-    setProduct(next);
-    if (!next) return;
+    setOpen(false); setActive(-1);
+    if (!next) { setProduct(null); return; }
     link(next);
-    const query = productQuery(next);
-    setText(query); void search(query, next);
+    setText(productQuery(next));
   }
   /** #139: yazarken öneri listesi açılır; metin seçili ürünün kendi araması (ad, SKU, barkod) değilse Kendi ürünüm bağı kalkar. */
   function type(value: string) {
