@@ -6,7 +6,7 @@
 import type { Member, MemberCommand, MemberEvent } from "@/lib/commerce/access";
 import { createContext, useContext } from "react";
 import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
-import type { DirectCommand, DirectPanel } from "@/lib/commerce/direct-sale";
+import type { DirectCommand, DirectPanel, SaleSyncData } from "@/lib/commerce/direct-sale";
 import type { StockMovement } from "@/lib/commerce/stock-plan";
 import type { SimulationReply, StockPreviewData } from "./stock-ledger-ui";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
@@ -21,6 +21,8 @@ import type { StructureReply } from "@/lib/commerce/product-structure-memory";
 import type { PickQuery, PickReply } from "@/lib/commerce/product-picker";
 import type { ListingCommand, ListingReply } from "@/lib/commerce/listing-title";
 import type { HistoryRow, Purchase, PurchaseCheck, PurchaseSummary, ReadReply, SearchItem, Supplier } from "@/lib/commerce/purchase";
+import type { SupplierAccount } from "@/lib/commerce/payables";
+import type { PayableCommand } from "@/lib/commerce/panel-commands";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
@@ -36,7 +38,7 @@ export type ChannelCommand = {action: "connect"; channel: Channel; values: Crede
 /** `imported` (#100): Excel stok yüklemesinin satır sonuçları. */
 /** `repeated`: satış iptali (#106) aynı içerikle daha önce kaydedilmişti; durum değişmedi. */
 /** `current` (#112): stok önizlemesi değiştiyse güncel bakiye (409). */
-export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; repeated?: boolean; error?: string;
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; syncFrom?: number; imported?: ImportResult[]; repeated?: boolean; error?: string;
   current?: StockPreviewData};
 export type MovementsReply = {items?: StockMovement[]; next?: number | null; error?: string};
 export type SimulationResult = SimulationReply & {error?: string};
@@ -68,7 +70,9 @@ export type FulfillmentClient = {
 };
 
 /** Satın alma (#114): her yanıt ilgili güncel kaydı taşır. `check`: 409/422'de güncel kontrol. */
-export type PurchaseReply = {purchase?: Purchase; suppliers?: Supplier[]; supplier?: Supplier; invoices?: PurchaseSummary[]; check?: PurchaseCheck;
+/** `terms` (#137): işlenmiş faturanın vade/toplam düzeltme kayıtları (en yeni önce). */
+export type TermChangeView = {at: number; actor: string; reason: string; before: Record<string, unknown>; after: Record<string, unknown>};
+export type PurchaseReply = {purchase?: Purchase; suppliers?: Supplier[]; supplier?: Supplier; invoices?: PurchaseSummary[]; check?: PurchaseCheck; terms?: TermChangeView[];
   repeated?: boolean; deleted?: string; items?: SearchItem[]; next?: number | null; rows?: HistoryRow[]; read?: ReadReply; error?: string};
 export type PurchaseDocKind = "invoice" | "waybill";
 /**
@@ -87,6 +91,14 @@ export type PurchaseClient = {
   upload: (id: string, kind: PurchaseDocKind, revision: string, file: File) => Promise<Reply<PurchaseReply>>;
   read: (id: string) => Promise<Reply<PurchaseReply>>;
   fileUrl: (id: string, kind: PurchaseDocKind) => string | null;
+};
+
+/** Cari İşlemler (#137). Üretim: `/api/payables`; statik demo: Satın alma belleğiyle ortak örnek kayıtlar. */
+export type PayablesReply = {accounts?: SupplierAccount[]; today?: string; repeated?: boolean; error?: string};
+export type PayablesClient = {
+  persistent: boolean;
+  read: () => Promise<Reply<PayablesReply>>;
+  save: (command: PayableCommand) => Promise<Reply<PayablesReply>>;
 };
 
 /** Ürün yapısı (#118). `save` gövdesi `structureCommand`; `preview: true` yazmaz, etkileri döndürür. */
@@ -115,7 +127,9 @@ export type PanelClient = {
   direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>;
     /** Stok hareketleri (#112), yeniden eskiye sayfalı; kronolojik düzeltme önizlemesi (yazmaz). */
     movements?: (productId: string, before: number | null) => Promise<Reply<MovementsReply>>;
-    simulate?: (productId: string, opening: string | null) => Promise<Reply<SimulationResult>>};
+    simulate?: (productId: string, opening: string | null) => Promise<Reply<SimulationResult>>;
+    /** #141: satış makbuzundaki mağaza teyidi (yalnız o satışın bağlı ilanları; Doğrudan satış görüntüleme yetkisi yeter). */
+    saleSync?: (saleId: string, signal?: AbortSignal) => Promise<Reply<{sync?: SaleSyncData; error?: string}>>};
   stockSync: {read: (signal: AbortSignal) => Promise<Reply<StockSyncReply>>; run: () => Promise<Reply<StockSyncReply>>};
   /** `view: "cockpit"` salt okunur kokpit okuması; gövde varsa POST (kayıt, fatura, sipariş kârı). */
   management: (request: {view?: "cockpit"; body?: unknown; signal?: AbortSignal}) => Promise<Reply<ManagementReply>>;
@@ -132,6 +146,8 @@ export type PanelClient = {
   fulfillment?: FulfillmentClient;
   /** Satın alma (#114). */
   purchases?: PurchaseClient;
+  /** Cari İşlemler (#137). */
+  payables?: PayablesClient;
   /** Ürün yapısı bakımı (#118). */
   structure?: StructureClient;
   /** Shopify ilan başlığı (#120). */

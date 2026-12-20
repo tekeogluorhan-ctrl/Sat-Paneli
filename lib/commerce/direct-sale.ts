@@ -1,4 +1,4 @@
-import { recordKey, salesNames, type Connected, type Product, type SalesChannel, type StockSource } from "./model";
+import { recordKey, salesNames, type Channel, type Connected, type Product, type SalesChannel, type StockSource } from "./model";
 import type { Shipment } from "./management";
 import type { ImportRow } from "./stock-import";
 import type { CostState } from "./stock-ledger";
@@ -164,4 +164,29 @@ export function directSaleOrder(sale:DirectSaleRecord):Shipment {
     ...(cancelled?{cancellation:{...cancelled,gross,lines:sale.lines.map(line=>({id:line.productId,name:line.name,sku:line.sku,
       units:line.units,gross:line.price*line.units}))}}:{}),
   };
+}
+
+/**
+ * Satış sonrası eşitleme özeti (#141 inceleme 4990985142): yalnız bu satışın SKU'larına doğrulanmış fiziki bağı olan ilanlar,
+ * o mağazaların eşitleme sonucu ve ilanların fiziki adedi. Mağaza siparişleri, diğer ürünler ve kimlik bilgisi taşımaz; böylece
+ * yalnız Doğrudan satış yetkili üye de kendi satışının mağaza teyidini görür (genel mağaza okuma/yazma yetkisi gerekmez).
+ */
+export type SaleSyncData = {
+  connections: {channel:Channel; label:string; products:{id:string; sku:string; quantity:number|null}[]}[];
+  storeStock: DirectPanel["storeStock"];
+  status: {running:boolean; finishedAt:number|null; stores:{channel:Channel; account:string; state:"matched"|"sending"|"pending"|"waiting"|"error"; detail:string; updatedAt:number}[]};
+};
+export function saleSyncData(skus:string[], connections:Pick<Connected,"channel"|"label"|"products">[], storeStock:DirectPanel["storeStock"],
+  status:SaleSyncData["status"]):SaleSyncData {
+  const wanted=new Set(skus.filter(Boolean));
+  const out:SaleSyncData["connections"]=[], stock:DirectPanel["storeStock"]={};
+  for(const c of connections){
+    const products=c.products.filter(p=>wanted.has(p.sku)&&storeStock[recordKey({channel:c.channel,account:c.label,id:p.id})]?.linked)
+      .map(p=>({id:p.id,sku:p.sku,quantity:p.quantity}));
+    if(!products.length)continue;
+    out.push({channel:c.channel,label:c.label,products});
+    for(const p of products){const k=recordKey({channel:c.channel,account:c.label,id:p.id});stock[k]=storeStock[k];}
+  }
+  const keys=new Set(out.map(c=>c.channel+"\u0000"+c.label));
+  return {connections:out,storeStock:stock,status:{...status,stores:status.stores.filter(s=>keys.has(s.channel+"\u0000"+s.account))}};
 }

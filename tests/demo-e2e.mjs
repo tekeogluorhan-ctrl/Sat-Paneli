@@ -202,7 +202,7 @@ try { ({chromium} = require("playwright")); } catch { console.error("Playwright 
 const browser = await chromium.launch();
 // Dokuz sekme (#48): üretimdeki menü sırası ve sayfa başlıkları.
 const tabs = [["ozet", "Genel bakış", "Satış özeti"], ["siparisler", "Siparişler", "Siparişler"], ["dogrudan-satis", "Doğrudan satış", "Doğrudan satış"],
-  ["satin-alma", "Satın alma", "Satın alma"],
+  ["satin-alma", "Satın alma", "Satın alma"], ["cari", "Cari İşlemler", "Cari İşlemler"],
   ["urunler", "Ürünler ve stok", "Ürünler ve stok"], ["karlilik", "Fiyat ve maliyet planı", "Fiyat ve maliyet planı"], ["piyasa", "Piyasa Analizi", "Piyasa Analizi"],
   ["yonetim", "Yönetim raporu", "Yönetim raporu"], ["komisyonlar", "Komisyon oranları", "Komisyon oranları"], ["kanallar", "Bağlantılar", "Mağaza bağlantıları"]];
 const heading = Object.fromEntries(tabs.map(([id, , h1]) => [id, h1]));
@@ -225,7 +225,7 @@ async function run(label, options) {
   const nav = page.locator("nav[aria-label='Ana menü'] a");
   // #89: 640 px altında yan menü gizlidir; gezinme alt çubuktan (Özet · Siparişler · Ürünler · Rapor · Diğer) yapılır.
   const phoneNav = page.getByRole("navigation", {name: "Telefon menüsü"});
-  const phoneMoreIds = ["dogrudan-satis", "satin-alma", "karlilik", "piyasa", "komisyonlar", "kanallar"];
+  const phoneMoreIds = ["dogrudan-satis", "satin-alma", "cari", "karlilik", "piyasa", "komisyonlar", "kanallar"];
   const open = async (id) => {
     if (await nav.first().isVisible()) await nav.and(page.locator(`[href='#${id}']`)).click();
     else {
@@ -261,7 +261,7 @@ async function run(label, options) {
     log(box && Math.abs(box.y + box.height - page.viewportSize().height) <= 1 && box.width >= 359, tag + "#89 alt çubuk ekranın altına sabit " + JSON.stringify(box));
     await phoneNav.getByRole("button", {name: "Diğer"}).click();
     const moreLabels = (await more.locator("a").allTextContents()).map(squash);
-    log(await more.isVisible() && JSON.stringify(moreLabels) === JSON.stringify(["Doğrudan satış", "Satın alma", "Fiyat ve maliyet planı", "Piyasa Analizi", "Komisyon oranları", "Bağlantılar"]),
+    log(await more.isVisible() && JSON.stringify(moreLabels) === JSON.stringify(["Doğrudan satış", "Satın alma", "Cari İşlemler", "Fiyat ve maliyet planı", "Piyasa Analizi", "Komisyon oranları", "Bağlantılar"]),
       tag + "#89 Diğer menüsü kalan altı sekme " + JSON.stringify(moreLabels));
     await page.keyboard.press("Escape");
     log(!(await more.isVisible()) && await phoneNav.getByRole("button", {name: "Diğer"}).getAttribute("aria-expanded") === "false", tag + "#89 Escape Diğer menüsünü kapatır");
@@ -299,13 +299,18 @@ async function run(label, options) {
   await h1("urunler").waitFor();
   log(await page.evaluate(() => location.hash) === "#urunler" && await stockLine().count() === 1, tag + "Doğrudan satış → Ürünler ve stok › Envanter");
   await open("dogrudan-satis");
-  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
+  // #136: yeni satışta stok kaynağı sabit "Fiziki envanter"; mağaza ilanı seçilemez, ürünler fiziki katalogdan gelir.
+  const source136 = page.locator(".direct-source-value");
+  const options136 = (await page.locator(".direct-line select").first().locator("option").allTextContents()).map(squash);
+  log(await page.getByRole("combobox", {name: "Stok kaynağı"}).count() === 0 && squash(await source136.textContent()) === "Fiziki envanter"
+    && options136.some(o => /EV-405 · 34 adet$/.test(o)) && !options136.some(o => /Örnek mağaza|Trendyol/.test(o)),
+    tag + "#136 stok kaynağı sabit Fiziki envanter; ürünler fiziki katalogdan " + JSON.stringify(options136.slice(0, 3)));
   const productSelect = page.locator(".direct-line select").first();
   await productSelect.selectOption(await productSelect.locator("option", {hasText: "EV-405"}).first().getAttribute("value"));
   const units = page.getByRole("spinbutton", {name: "Adet"});
   await units.fill("35");
   await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
-  log(/mevcut stoğu kontrol edin/.test(await text(page.getByRole("alert"))), tag + "35 adet (stoktan fazla) reddedilir");
+  log(/mevcut fiziki stoğu kontrol edin/.test(await text(page.getByRole("alert"))), tag + "35 adet (stoktan fazla) reddedilir");
   await units.fill("2");
   await page.getByRole("textbox", {name: /Birim satış/}).fill("465");
   await page.getByRole("textbox", {name: /KDV oranı/}).fill("20");
@@ -313,7 +318,15 @@ async function run(label, options) {
   const receipt = page.locator(".direct-success");
   await receipt.waitFor();
   const saleNo = (await text(receipt)).match(/DS-[0-9A-F]+/)?.[0] ?? "";
-  log(!!saleNo && /kaydedildi\. Stok düşüldü\./.test(await text(receipt)), tag + "2 adet satış " + saleNo + " kaydedildi");
+  log(!!saleNo && /kaydedildi\. Fiziki stoktan düşüldü\./.test(await text(receipt)), tag + "2 adet satış " + saleNo + " kaydedildi");
+  // #136: satıştan sonra EV-405'e bağlı her mağaza ilanı ayrı izlenir; demo eşitlemesi güncel adetle doğrulanınca "Eşitlendi".
+  const sync136 = page.locator('.direct-sync[data-sale-sync="done"]');
+  await sync136.waitFor({timeout: 15_000});
+  const stores136 = (await sync136.locator(".cancel-sync-list li").allInnerTexts()).map(squash);
+  log(stores136.length === 3 && stores136.every(t => /Eşitlendi/.test(t)) && (await sync136.locator('li[data-state="done"]').count()) === 3,
+    tag + "#136 satış sonrası üç bağlı mağaza ayrı ayrı Eşitlendi " + JSON.stringify(stores136));
+  log(await overflow() <= 0, tag + "#136 satış ve eşitleme durumu taşma yok");
+  await page.screenshot({path: path.join(shotDir, label + "-136-satis-esitleme.png"), fullPage: true});
   // Ürünler ve stok
   await open("urunler");
   log(await physical() === "32 adet", tag + "fiziki stok 34 → 32");
@@ -1646,7 +1659,6 @@ async function run(label, options) {
   log(/799,90 biçiminde/.test(await text(cupRow.locator(".price-error"))), tag + "geçersiz fiyat reddedilir");
   log(await overflow() <= 0, tag + "Satış fiyatları taşma yok");
   await open("dogrudan-satis");
-  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
   const priceSelect = page.locator(".direct-line select").first();
   await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
   const defaultPrice = await page.getByRole("textbox", {name: /Birim satış/}).inputValue();
@@ -1723,7 +1735,6 @@ async function run(label, options) {
     tag + "#100 onayla satış fiyatı " + matched + "; eşit fiyatta eylem kapalı");
   log(await overflow() <= 0, tag + "#100 Satış fiyatları taşma yok");
   await open("dogrudan-satis");
-  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
   await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
   log(await page.getByRole("textbox", {name: /Birim satış/}).inputValue() === matched, tag + "#100 yeni fiziki doğrudan satışta varsayılan fiyat " + matched);
   await page.reload();
@@ -1808,7 +1819,6 @@ async function run(label, options) {
   // Elden satış: maliyet stoktan ayrılır (formda birim maliyet alanı yok); 4 adet × ₺224,50 = ₺898,00.
   await open("dogrudan-satis");
   log(await page.getByRole("textbox", {name: "Birim maliyet"}).count() === 0, tag + "#112 satış formunda birim maliyet alanı yok");
-  await page.getByRole("combobox", {name: "Stok kaynağı"}).selectOption({label: "Fiziki envanter"});
   const sel112 = page.locator(".direct-line select").first();
   await sel112.selectOption(await sel112.locator("option", {hasText: "EV-405"}).first().getAttribute("value"));
   await page.getByRole("spinbutton", {name: "Adet"}).fill("4");
@@ -1857,6 +1867,21 @@ async function run(label, options) {
   await pp.getByRole("textbox", {name: /^Fatura no/}).fill("A-114");
   await pp.getByLabel(/^Fatura tarihi/).fill("2026-12-01");
   await pp.getByRole("textbox", {name: /Faturadaki stok ürünleri matrahı/}).fill("2.460,00");
+  // #137: ödenecek toplam (KDV dahil) ve vade. 19.12.2026 + 30 gün = 18.01.2027; tarih girilince gün; fatura tarihi değişince kaynak korunur.
+  await pp.getByRole("textbox", {name: /Ödenecek toplam/}).fill("12.000,00");
+  const dueDays = pp.getByRole("spinbutton", {name: "Vade günü"}), dueDate = pp.getByLabel("Vade tarihi");
+  await pp.getByLabel(/^Fatura tarihi/).fill("2026-12-19");
+  await dueDays.fill("30");
+  const due1 = await dueDate.inputValue();
+  await dueDate.fill("2027-01-18");
+  const due2 = await dueDays.inputValue();
+  await dueDays.fill("0");
+  const sameDay = squash(await pp.locator("[data-due-summary]").textContent());
+  await dueDays.fill("30");
+  await pp.getByLabel(/^Fatura tarihi/).fill("2026-12-01");
+  const due3 = await dueDate.inputValue();
+  log(due1 === "2027-01-18" && due2 === "30" && /Aynı gün · 19\.12\.2026/.test(sameDay) && due3 === "2026-12-31",
+    tag + "#137 vade: 19.12.2026 + 30 = 18.01.2027, tarih → 30 gün, 0 gün aynı gün, fatura tarihi değişince yeniden " + JSON.stringify({due1, due2, sameDay, due3}));
   await pp.getByRole("button", {name: "Satır ekle"}).click();
   const line1 = pp.locator(".purchase-line").nth(0);
   await line1.getByRole("textbox", {name: "Faturadaki ürün adı"}).fill("Servis tahtası (faturadaki ad)");
@@ -1936,6 +1961,51 @@ async function run(label, options) {
   await page.screenshot({path: path.join(shotDir, label + "-alis-gecmisi.png"), fullPage: true});
   log(await overflow() <= 0, tag + "#114 taşma yok " + await overflow());
   log(errors.length === 0, tag + "#114 akışlarında hata yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // #137 Cari İşlemler (demo): Satın alma'da eklenen satıcı cari listede; 12.000 TL fatura, kartla 5.000 → Kısmi ödendi (7.000 açık),
+  // havale ile 7.000 → Kapandı. Varsayılan vade günü kartta. Ağ isteği yok; stok değişmez.
+  {
+    const before137 = requests.length;
+    await open("cari");
+    const row = page.locator(".cari-row").filter({hasText: "Örnek Tedarik"});
+    await row.click();
+    const accountBox = page.locator(".cari-account");
+    await accountBox.getByRole("tab", {name: "Cari kart ve ödemeler"}).waitFor();
+    const invoice = accountBox.locator(".cari-invoices li").filter({hasText: "A-114"});
+    log(/Ödenmedi/.test(await text(invoice)) && /Toplam ₺12\.000,00/.test(await text(invoice)) && /31\.12\.2026/.test(await text(invoice)),
+      tag + "#137 işlenmiş fatura cari listede: Ödenmedi, 12.000, vade 31.12.2026 " + await text(invoice));
+    await accountBox.getByRole("spinbutton", {name: "Varsayılan vade günü"}).fill("45");
+    await accountBox.getByRole("button", {name: "Kartı kaydet"}).click();
+    await accountBox.getByText("Cari kart kaydedildi.").waitFor();
+    await accountBox.getByRole("button", {name: "Ödeme kaydet"}).click();
+    const form = accountBox.locator(".cari-payment");
+    await form.getByRole("textbox", {name: "Tutar"}).fill("5.000,00");
+    await form.getByRole("combobox", {name: "Yöntem"}).selectOption("card");
+    await form.getByRole("textbox", {name: /A-114/}).fill("5.000,00");
+    await form.getByRole("button", {name: "Ödemeyi kaydet"}).click();
+    await form.getByText(/ödeme kaydedildi/).waitFor();
+    const partial = await text(invoice);
+    await form.getByRole("textbox", {name: "Tutar"}).fill("7.000,00");
+    await form.getByRole("combobox", {name: "Yöntem"}).selectOption("transfer");
+    await form.getByRole("button", {name: "Açığı kapat"}).click();
+    const filled = await form.getByRole("textbox", {name: /A-114/}).inputValue();
+    await form.getByRole("button", {name: "Ödemeyi kaydet"}).click();
+    await invoice.getByText("Kapandı").waitFor();
+    const payments = (await accountBox.locator(".cari-payments li").allInnerTexts()).map(squash);
+    log(/Kısmi ödendi/.test(partial) && /Açık ₺7\.000,00/.test(partial) && filled === "7.000,00" && /Açık ₺0,00/.test(await text(invoice))
+      && payments.length === 2 && payments.some(p => /Kart/.test(p) && /₺5\.000,00/.test(p)) && payments.some(p => /Havale\/EFT/.test(p) && /₺7\.000,00/.test(p)),
+      tag + "#137 kartla 5.000 → Kısmi ödendi (7.000 açık); havale ile 7.000 → Kapandı " + JSON.stringify({partial, filled, payments}));
+    log(squash(await accountBox.locator("[data-currency=TRY] [data-open]").textContent()) === "₺0,00", tag + "#137 satıcı toplamı güncellendi (açık ₺0,00)");
+    await page.screenshot({path: path.join(shotDir, label + "-137-cari.png"), fullPage: true});
+    // Varsayılan vade sonraki faturaya önerilir.
+    await open("satin-alma");
+    await page.getByRole("tab", {name: "Yeni satın alma"}).click();
+    await page.locator("#purchase-supplier option", {hasText: "Örnek Tedarik"}).waitFor({state: "attached"});
+    await page.locator("#purchase-supplier").selectOption({label: "Örnek Tedarik"});
+    log(await page.getByRole("spinbutton", {name: "Vade günü"}).inputValue() === "45", tag + "#137 yeni faturada satıcının varsayılan vadesi (45 gün) önerilir");
+    const net137 = requests.slice(before137).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
+    log(await overflow() <= 0 && errors.length === 0 && net137.length === 0, tag + "#137 taşma, hata ve ağ isteği yok " + JSON.stringify({o: await overflow(), e: errors.slice(0, 2), n: net137.slice(0, 2)}));
+  }
 
   // #118 Ürün Yapısı Bakımı: örnek ağaç (Nalburiye şablonu + iki model), yazdıkça önizlenen standart ad, önizleme/onay ile
   // bellek içi stoksuz kart; ağ isteği ve üretim verisi yok.
@@ -2065,7 +2135,6 @@ async function run(label, options) {
     tag + "#123 demo: aynı oturumda Stok ekle 30 PAK / 4.200 / 140, son alış 150 " + JSON.stringify(b123.rows));
   await page.getByPlaceholder("Fiziki envanterde ara").fill("");
   log(await overflow() <= 0 && errors.length === 0, tag + "#123 demo: taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
-
   // #125 Fiziki envanter: "Yeni ürün kartı aç" (Basit ürün / Kategorili-paketli ürün) ve "Mevcut ürüne stok gir" ayrı; #123'te 30 PAK
   // girilen kart satış biriminde (30 PAK), paket içeriği ayrı (5 ADT/PAK); sınıflandırılmamış kart adet.
   const head125 = page.locator(".direct-stock-heading");
@@ -2119,6 +2188,28 @@ async function run(label, options) {
   await page.locator(".product-tab", {hasText: "Envanter"}).click();
   await new125.waitFor();
   log(await overflow() <= 0 && errors.length === 0, tag + "#125 demo: taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
+
+  // #136: PAK kartında satış miktarı kartın satış birimidir (2 PAK, 10 ADT değil).
+  await open("dogrudan-satis");
+  const line136 = page.getByRole("group", {name: "Satış satırı 1"});
+  await line136.getByLabel("Ürün").selectOption(await line136.locator("option", {hasText: "0105-0001-18-PAK5"}).first().getAttribute("value"));
+  const pakUnits = line136.getByRole("spinbutton", {name: "Miktar (PAK)"});
+  log(await pakUnits.count() === 1 && /Fiziki stok 30 PAK · paket içeriği 5 ADT\/PAK/.test(squash(await line136.textContent())),
+    tag + "#136 PAK kartında miktar PAK cinsinden, paket içeriği ayrı");
+  await pakUnits.fill("2");
+  await line136.getByRole("textbox", {name: /Birim satış/}).fill("300");
+  await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+  // Kartın SKU'suna bağlı ilan varsa her mağaza ayrı doğrulanır; yoksa yalnız fiziki stok düşer.
+  const pakSync = page.locator('.direct-sync[data-sale-sync="no-stores"], .direct-sync[data-sale-sync="done"]');
+  await pakSync.waitFor({timeout: 15_000});
+  const pakSyncText = squash(await pakSync.textContent());
+  log(/bağlı mağaza ilanı yok|Eşitlendi/.test(pakSyncText) && !/başarısız/.test(pakSyncText), tag + "#136 PAK satışı sonrası eşitleme durumu " + pakSyncText.slice(0, 160));
+  await open("urunler");
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("0105-0001-18-PAK5");
+  log(/28 PAK/.test(squash(await page.locator(".direct-stock-list li").filter({hasText: "0105-0001-18-PAK5"}).textContent())),
+    tag + "#136 PAK kartı 30 → 28 PAK (hareket satış biriminde)");
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("");
+
 
   // #139 Piyasa Analizi (demo): yazdıkça örnek katalogdan öneri; #123'te açılan 5'li maket kartı seçilir, Kendi ürünüm bağı kurulur.
   // Yazarken ve seçimde ağ isteği ya da piyasa sorgusu yok.

@@ -10,7 +10,7 @@ import { z } from "zod";
 
 export const sections = [
   {id: "ozet", label: "Genel bakış"}, {id: "siparisler", label: "Siparişler"}, {id: "dogrudan-satis", label: "Doğrudan satış"},
-  {id: "satin-alma", label: "Satın alma"}, {id: "urunler", label: "Ürünler ve stok"}, {id: "karlilik", label: "Fiyat ve maliyet planı"},
+  {id: "satin-alma", label: "Satın alma"}, {id: "cari", label: "Cari İşlemler"}, {id: "urunler", label: "Ürünler ve stok"}, {id: "karlilik", label: "Fiyat ve maliyet planı"},
   {id: "piyasa", label: "Piyasa Analizi"}, {id: "yonetim", label: "Yönetim raporu"}, {id: "komisyonlar", label: "Komisyon oranları"},
   {id: "kanallar", label: "Bağlantılar"},
 ] as const;
@@ -74,7 +74,9 @@ export const needs = {
   channels: {read: view("ozet", "siparisler", "urunler", "karlilik", "piyasa", "yonetim", "komisyonlar", "kanallar"),
     connect: ownerOnly, disconnect: ownerOnly, sync: write("kanallar")},
   direct: {read: view("ozet", "siparisler", "dogrudan-satis", "satin-alma", "urunler", "karlilik", "piyasa", "yonetim"),
-    movements: view("urunler", "siparisler"), simulate: view("urunler")},
+    movements: view("urunler", "siparisler"), simulate: view("urunler"),
+    /** #141: satış makbuzundaki mağaza teyidi; yalnız o satışın bağlı ilanları (genel mağaza okuma yetkisi vermez). */
+    saleSync: view("dogrudan-satis")},
   directActions: {
     sell: write("dogrudan-satis"), "cancel-sale": write("siparisler"), "return-stock": write("siparisler"),
     "add-product": write("urunler"), "add-stock": write("urunler"), "count-stock": write("urunler"), "revalue-stock": write("urunler"),
@@ -96,6 +98,8 @@ export const needs = {
   market: {read: view("piyasa", "urunler"), run: write("piyasa", "urunler")},
   orders: {read: view("siparisler")},
   fulfillment: {read: view("siparisler"), save: write("siparisler")},
+  /** Cari İşlemler (#137): kart, bakiye ve ödeme geçmişi görüntüleme; kart düzenleme, ödeme ve ters kayıt yazma. */
+  payables: {read: view("cari"), save: write("cari")},
   purchases: {read: view("satin-alma"), search: view("satin-alma", "urunler"), history: view("satin-alma", "urunler"), save: write("satin-alma")},
   structure: {read: view("urunler"), pick: view("urunler", "satin-alma"), preview: view("urunler"), apply: write("urunler")},
   /** Shopify ilan başlığı (#120): önizleme mağazadan canlı okur, uygulama Shopify'a yazar; ikisi de Ürünler yazma yetkisi ister. */

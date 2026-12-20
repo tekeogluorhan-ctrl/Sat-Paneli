@@ -1496,6 +1496,45 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Ekran denetimleri (panel 360/390/1280, demo 1280/360/390):** Tab odağında halka `solid 3px`, boşluk `3px`, sarmalayıcıda halka yok. Halkanın dış kutusu kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde (kırpılmıyor).
 - **Eski kod deneyi:** `outline-offset: 2px` geri konunca boşluk denetimi düşer (`offset` "2px").
 
+## 2026-12-19 · #137 Cari İşlemler, fatura vadesi ve satıcı ödeme kaydı (PR #142)
+
+- **Şema (0027, ileri yönlü):** `suppliers`'a telefon, e-posta, not, varsayılan vade günü ve kart revizyonu; `purchase_invoices`'a `payable_total` (KDV dahil ödenecek toplam, kuruş metni), `due_basis`/`due_days`/`due_date`; yeni `supplier_payments`, `payment_allocations`, `purchase_term_changes`. Eski SQL ve metaveri değişmedi.
+- **Kurallar (`lib/commerce/payables.ts`, sunucu ve demo ortak):** vade = fatura tarihi + takvim günü; son düzenlenen alan kaynak, sunucu kayıtta yeniden türetir (çelişki yok); 0 gün aynı gün, boş "Vade girilmedi". Durum bakiyeden: Ödenmedi / Kısmi ödendi / Kapandı; ödenecek toplamı olmayan işlenmiş fatura "Fatura toplamı eksik" (borca ve vadesi geçene katılmaz). Vadesi geçen yalnız açık tutar. Para birimleri ayrı toplam. Borç yalnız işlenmiş faturadan; `stockTotal` borç değildir.
+- **Ödeme (`/api/payables`):** tarih (bugün veya önce), tutar, para birimi, Kart/Nakit/Havale-EFT, açıklama, dekont. Aynı satıcı ve para birimindeki faturalara tam/kısmi dağıtım; dağıtım toplamı ödemeyi, her dağıtım faturanın açık tutarını aşamaz (okunan görüntüde ve yazma anında SQL koşuluyla, tek batch). Kalan avans. Aynı kimlik + aynı içerik tek ödeme (`repeated`), farklı içerik 409. Hatalı kayıt tek ters kayıtla düzeltilir; silinmez.
+- **İşlenmiş fatura:** `set-terms` (Satın alma yazma yetkisi) ödenecek toplam/vadeyi revizyon koşuluyla değiştirir; kim, ne zaman, önce/sonra ve neden `purchase_term_changes`'e yazılır. Toplam bağlı ödemelerin altına inmez. Stok hareketi/bakiye yazımı yok.
+- **Yetki:** yeni bölüm `cari` (görüntüle/yaz); okuma ve yazma çalışma alanına sınırlı. Yeni tablolar kök tablodan türediği için `ownedTables` değişmedi (members testi türetilmiş listeye eklendi).
+- **Ekran:** Ana menüde Cari İşlemler: satıcı listesi (para birimi başına açık/vadesi geçen/avans), "Cari kart ve ödemeler" alt sekmesi (kart, toplamlar, faturalar, Ödeme kaydet, ödeme geçmişi ve ters kayıt). Satın alma taslağında Ödenecek toplam + Vade günü/Vade tarihi; satıcı seçilince kartın varsayılan vadesi önerilir; işlenmiş faturada "Ödeme koşulları" ve düzeltme geçmişi. Demo aynı ekranı bellek içi kayıtlarla kullanır.
+- **Testler:** `tests/payables.test.ts` (kurallar + demo akışı), `tests/payables-api.mjs` (dönüşüm, vade, kısmi/tam, iki fatura + avans, başka satıcı/para birimi, mükerrer/eşzamanlı, ters kayıt, düzeltme izi, stok yazımı yok, yetkiler), panel ekran testi (360/390/1280; yazma yetkili sahip ve salt okunur üye), demo ekran testi (1280/360).
+
+## 2026-12-20 · #137 inceleme turu (PR #142, inceleme 6427718422)
+
+- **4990985198 [P1]:** `setInvoiceTerms` her durumda aynı batch'te etkin dağıtımı denetler: toplam silinirken `etkin dağıtım = 0`, değişirken `etkin dağıtım ≤ yeni toplam`. Önceki sürüm toplam silinirken koşulu atlıyordu; arada işlenen ödemeyle "toplam yok + etkin ödeme" kalabiliyordu. Ödeme yazımında zaten `payable_total IS NOT NULL` ve açık tutar koşulu var.
+- **Regresyon (`tests/payables-api.mjs`, `PANEL_TEST_HOOKS` + `qa_pause`):** iki sıra deterministik: (a) toplam silme ön okumadan sonra bekletilir, ödeme yazılır → silme 409, toplam ve dağıtım kalır; (b) ödeme bekletilir, toplam silinir → ödeme 409, dağıtım yok. Ters kayıtla etkin dağıtım 0 olunca toplam silinir. Eski kod deneyi: (a) eski koşulla düşüyor.
+- **4990985201 [P2]:** `supplierDue` (saf): vade boşsa veya önceki satıcının varsayılanıysa yeni satıcının varsayılanı uygulanır; varsayılansız satıcıda otomatik vade kalkar; elle girilen ve kayıtlı vade korunur. Açılır liste, PDF'den tanınan satıcı (`autoFill`, satıcı listesi henüz okunmadıysa okunur), çakışmadaki satıcıyı alma ve yeni satıcı ekleme aynı kuralı kullanır; oturumdaki otomatik kaynak kayıttan sonra korunur.
+- **Testler:** birim (`supplierDue`), panel ekran testi 360/390/1280 (PDF → 30 gün / 18.01.2027 ve taslakta kayıtlı; satıcı değişince 45; varsayılansızda boş; elle seçimde 30; elle girilen 10 gün korunur).
+
+## 2026-12-20 · #137 ikinci inceleme turu (PR #142, inceleme 6428499885)
+
+- **4991516986 [P2]:** Fatura tarihi değişiminin bütün yolları `withInvoiceDate` ile aynı yeniden hesaplamayı (`editDue`) kullanır: elle tarih girişi, PDF çakışmasında "Okunanı kullan", PDF farkını uygulama ve boş taslağın PDF'den doldurulması. Gün kaynağında vade tarihi, tarih kaynağında gün sayısı güncellenir.
+- **Test (panel ekran testi 360/390/1280):** girilen 19.12.2026, PDF'den okunan 20.12.2026. Gün kaynağı (30) → "Okunanı kullan" sonrası 30 gün / 19.01.2027; tarih kaynağı (18.01.2027) → 29 gün / 18.01.2027.
+
+## 2026-12-19 · #136 Doğrudan satışta fiziki envanter stok kaynağı (PR #141)
+
+- **Kural:** Yeni elden satışın stok kaynağı yalnız fiziki envanterdir. Form kaynağı sabit "Fiziki envanter" gösterir, ürün fiziki katalogdan (kart kimliği) seçilir; miktar kartın satış birimindedir (ADT → "Adet", PAK → "Miktar (PAK)", paket içeriği ayrı).
+- **API ve demo:** `recordDirectSale` ve demo `sell` mağaza kaynaklı yeni satışı 422 ile reddeder (kayıt, stok düşümü ve mağaza yazımı yok). Kayıt ve çıkış mevcut `StockPlan` / `commitStock` yolunda tek işlemde. Aynı kimlikli tekrar, kaynak denetiminden önce mevcut idempotency kuralıyla döner: önceden kaydedilmiş mağaza kaynaklı satışlar okunur, tekrarı ikinci düşüm yapmaz, iptal edilir.
+- **Eşitleme:** Satıştan sonra mevcut SKU eşitlemesi tetiklenir (üretimde `triggerStockSync`, demoda hemen `syncStores`). Yanıt `syncFrom` (sunucunun isteği aldığı an) taşır; yalnız bu andan sonraki mağaza sonucu bu satışın sonucu sayılır.
+- **Durum ekranı:** İptal ekranının eşitleme görünümü `stockEventSyncView` olarak genelleştirildi (`cancelSyncView` aynı davranışla onu çağırır). Yeni satış onayının altında `SaleSyncStatus` her bağlı mağazayı ayrı gösterir (henüz çalışmadı / işleniyor / eşitlendi / başarısız); "Eşitlendi" yalnız mağazanın bildirdiği adet güncel fiziki adede eşitse verilir. Bağsız ilan listelenmez.
+- **Testler:**
+  - Birim (demo): fiziki 10 → 2 satış → 8, iki ilan 8; tekrar ve farklı içerikli tekrar; yetersiz stok; mağaza kaynaklı yeni satış reddi; bir mağaza hatası/eski sonuç/doğrulanmamış adet görünümü.
+  - API: iki mağaza + bağsız ilan, tek mağaza yazım hatası ve iyileşme, tekrar, yetersiz stok, eski mağaza kaynaklı kayıt (okuma, tekrar, iptal).
+  - Panel ekran testi (360/390/1280) ve demo ekran testi (1280/360): sabit kaynak, satış, mağaza bazında durum, PAK satışı (30 → 28 PAK).
+- **Not:** #106 testlerindeki mağaza kaynaklı demo satışları fiziki kaynaklı satışa çevrildi (iptal ve eşitleme denetimleri aynı).
+
+## 2026-12-20 · #136 inceleme turu (PR #141, inceleme 6427718353)
+
+- **4990985142 [P2]:** Makbuzdaki mağaza teyidi artık yeni dar uçtan gelir: `GET /api/direct-sales?saleSync=<satış>` (yetki `direct.saleSync` = Doğrudan satış görüntüleme). Yanıt (`saleSyncData`) yalnız bu satışın SKU'larına doğrulanmış fiziki bağı olan ilanları (kimlik, SKU, mağazanın bildirdiği adet), bu ilanların fiziki hedefini ve yalnız bu mağazaların eşitleme sonucunu taşır; mağaza siparişi, diğer ürünler ve kimlik bilgisi yok. `channels.read`, `stockSync.read/run` değişmedi. Yeniden deneme düğmesi yalnız mevcut eşitleme yetkisi (Ürünler ve stok yazma) olanda; diğerine "eşitleme arka planda sürer" notu. Demo aynı özeti bellekten verir.
+- **Testler:** API: yalnız Doğrudan satış Yaz yetkili üye satar (10 → 8), teyitte iki bağlı ilan (bildirilen 10, hedef 8; eşitleme sonrası 8 = 8, `matched`), bağsız ilan yok, `channels`/`stock-sync` GET ve POST 403, başka çalışma alanı 404, tekrar istekte ikinci düşüm ve mağaza yazımı yok. Birim (demo): özet yalnız satışın mağazaları. Panel ekran testi 360/390/1280: sahip (A eşitlendi, B hata, yeniden deneme var) ve üye (önce "henüz çalışmadı" → iki mağaza "Eşitlendi", yeniden deneme yok, eşitleme ucu çağrılmadı).
+
 ## 2026-12-20 · #139 Piyasa Analizi'nde yazdıkça kendi ürün önerisi (PR #143)
 
 - **Kaynak:** Öneriler Piyasa Analizi'nin zaten okuduğu katalogdan (canlıda sahibin ilanları ve fiziki kartları, demoda örnek/bellek katalog) `lib/commerce/market-suggest.ts` ile üretilir; yazarken ağ isteği ve piyasa sorgusu yoktur. Ürün Seçici araması Ürünler/Satın alma yetkisi istediği için Piyasa'ya özel üyenin kapsamına uymaz; bu yüzden kullanılmadı.

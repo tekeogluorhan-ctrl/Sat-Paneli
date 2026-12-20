@@ -10,6 +10,8 @@ import { listingLink } from "../lib/commerce/market";
 import { findRecord, priceMinor, rebuyScenario, stockScenario, storeScenarioSummaries } from "../lib/commerce/profit";
 import { cockpitSummary, panelReportInput, salesLineRange, salesLineReport } from "../lib/commerce/sales-lines";
 import type { DirectPanel } from "../lib/commerce/direct-sale";
+import { saleSyncNames, stockEventSyncView } from "../lib/commerce/cancel-sync";
+import type { StockSyncStatus } from "../lib/commerce/stock-sync-model";
 
 const start = Date.UTC(2026, 11, 4, 12, 0); // 15:00 Türkiye
 const uuid = (n: number) => "10000000-0000-4000-8000-" + String(n).padStart(12, "0");
@@ -62,17 +64,22 @@ test("EV-405: fiziki 34 → 2 adet örnek doğrudan satışla 32; satış sipari
   assert.equal(fresh.panel.orders.some(o => o.id === reply.body.saleId), false);
 });
 
-test("yetersiz stokta satış reddedilir; mağaza kaynaklı satış da aynı fiziki stoktan düşer", async () => {
+test("yetersiz stokta satış reddedilir; mağaza ilanı kaynaklı yeni satış kaydedilmez (#136)", async () => {
   const backend = open();
   const refused = await sell(backend, 35);
   assert.equal(refused.status, 409);
-  assert.match(refused.body.error!, /Stok yetersiz/);
+  assert.match(refused.body.error!, /stok yetersiz/i);
   assert.equal(ev405((await backend.client.direct.read()).body.panel!).quantity, 34);
+  const listingBefore = (await backend.client.channels.list()).body.channels!.find(c => c.channel === "trendyol")!.products.find(p => p.id === "v-EV-405")!.quantity;
   const fromStore = await sell(backend, 3, uuid(2), {channel: "trendyol", account: demoAccounts.trendyol}, "v-EV-405");
-  assert.equal(fromStore.ok, true, JSON.stringify(fromStore.body));
-  const panel = fromStore.body.panel!;
-  assert.equal(ev405(panel).quantity, 31);
-  assert.equal(panel.deductions[recordKey({channel: "trendyol", account: demoAccounts.trendyol, id: "v-EV-405"})], 3);
+  assert.equal(fromStore.status, 422, JSON.stringify(fromStore.body));
+  assert.match(fromStore.body.error!, /fiziki envanter/);
+  const panel = (await backend.client.direct.read()).body.panel!;
+  assert.equal(ev405(panel).quantity, 34, "reddedilen satış stok düşmez");
+  assert.equal(panel.orders.some(o => o.id === uuid(2)), false, "satış kaydı yok");
+  assert.equal(panel.deductions[recordKey({channel: "trendyol", account: demoAccounts.trendyol, id: "v-EV-405"})], undefined);
+  assert.equal((await backend.client.channels.list()).body.channels!.find(c => c.channel === "trendyol")!.products.find(p => p.id === "v-EV-405")!.quantity,
+    listingBefore, "mağaza ilanına yazım yok");
   // Yarın tarihli satış ve fiziki kaydı olmayan ürün reddedilir.
   const tomorrow = await backend.client.direct.save({action: "sell", id: uuid(3), source: {channel: "manual", account: directAccount}, currency: "TRY",
     date: istanbulDate(start + day), lines: [{productId: ev405(panel).id, units: 1, price: 100, vatBp: 0, unitCost: null}]});
@@ -287,4 +294,97 @@ test("Fiziki EV-405 → Piyasada ara: aynı çalışma alanının kaydıyla ₺1
   assert.equal(s.currentProfit, 16600);
   assert.equal(s.profit, 13600);
   assert.equal(s.physicalDiff, 3000);
+});
+
+// #136: doğrudan satış fiziki envanterden bir kez düşer; satıştan sonra SKU'ya bağlı her mağaza ilanının hedefi kalan fiziki adettir.
+test("#136 fiziki 10, iki bağlı mağaza: 2 satış → fiziki 8, iki ilan 8; tekrar ikinci düşüm yapmaz; yetersiz stokta kayıt ve yazım yok", async () => {
+  const backend = open();
+  const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.sku === "EV-207")!;
+  const counted = await backend.client.direct.save({action: "count-stock", id: card.id, revision: card.stock?.revision ?? card.revision, balance: card.quantity, quantity: 10});
+  assert.equal(counted.ok, true, JSON.stringify(counted.body));
+  const listings = async () => (await backend.client.channels.list()).body.channels!.flatMap(c => c.products.filter(p => p.sku === "EV-207")
+    .map(p => [c.channel, p.quantity] as const));
+  const sale = {action: "sell" as const, id: uuid(136), source: {channel: "manual" as const, account: directAccount}, currency: "TRY", date: today,
+    lines: [{productId: card.id, units: 2, price: 46500, vatBp: 2000}]};
+  const sold = await backend.client.direct.save(sale);
+  assert.equal(sold.ok, true, JSON.stringify(sold.body));
+  const panel = sold.body.panel!;
+  assert.equal(panel.products.find(p => p.id === card.id)!.quantity, 8, "fiziki 10 − 2");
+  assert.deepEqual(await listings(), [["hepsiburada", 8], ["trendyol", 8]], "iki bağlı ilanın hedefi 8");
+  // Eşitleme mevcut SKU akışıdır (üretimdeki gibi): her bağlı ilan kendi kartının fiziki adedine çekilir; satış başka kartı düşürmez.
+  const physical = new Map(panel.products.map(p => [p.sku, p.quantity]));
+  for (const c of (await backend.client.channels.list()).body.channels!) for (const p of c.products)
+    assert.equal(p.quantity, physical.get(p.sku), c.channel + " " + p.sku + " fiziki adede eşit");
+  assert.equal(physical.get("EV-405"), 34, "başka kart değişmez");
+  const order = panel.orders.find(o => o.id === sale.id)!;
+  assert.deepEqual([order.stockSource, order.lines![0].sku, order.lines![0].units], [{channel: "manual", account: directAccount}, "EV-207", 2]);
+  // Mağaza bazında durum: satıştan sonra yazılmış sonuç, güncel adetle doğrulanmış.
+  const syncFrom = sold.body.syncFrom!;
+  assert.ok(Number.isFinite(syncFrom));
+  const status = (await backend.client.stockSync.read(new AbortController().signal)).body;
+  const shops = applySharedStock((await backend.client.channels.list()).body.channels!, panel.storeStock);
+  const view = stockEventSyncView({at: syncFrom, skus: ["EV-207"], phrase: "Satış sonrası"}, shops, status, panel.storeStock);
+  assert.ok(view.kind === "stores", JSON.stringify(view));
+  assert.deepEqual(view.stores.map(s => [s.channel, s.state]), [["hepsiburada", "done"], ["trendyol", "done"]]);
+  // Aynı istek tekrarı: ikinci satış, stok hareketi veya maliyet tahsisi yok.
+  const allocations = panel.stock!.allocations.filter(a => a.ref === sale.id).length;
+  const again = await backend.client.direct.save(sale);
+  assert.equal(again.ok, true);
+  assert.equal(again.body.panel!.products.find(p => p.id === card.id)!.quantity, 8, "tekrar ikinci kez düşmez");
+  assert.equal(again.body.panel!.orders.filter(o => o.id === sale.id).length, 1);
+  assert.equal(again.body.panel!.stock!.allocations.filter(a => a.ref === sale.id).length, allocations);
+  assert.deepEqual(await listings(), [["hepsiburada", 8], ["trendyol", 8]]);
+  // Aynı kimlikle farklı içerik: ilk kayıt değişmez.
+  assert.equal((await backend.client.direct.save({...sale, lines: [{...sale.lines[0], units: 3}]})).status, 409);
+  // Yetersiz stok: satış kaydı ve mağaza yazımı yok.
+  const short = await backend.client.direct.save({...sale, id: uuid(137), lines: [{...sale.lines[0], units: 9}]});
+  assert.equal(short.status, 409);
+  const after = (await backend.client.direct.read()).body.panel!;
+  assert.equal(after.orders.some(o => o.id === uuid(137)), false);
+  assert.equal(after.products.find(p => p.id === card.id)!.quantity, 8);
+  assert.deepEqual(await listings(), [["hepsiburada", 8], ["trendyol", 8]]);
+});
+
+test("#136 satış sonrası eşitleme: bir mağaza hata verirse diğerinin teyidi bağımsız; satıştan önceki sonuç sayılmaz; bağsız ilan listelenmez", () => {
+  const at = start + 5_000;
+  const key = (channel: string, id: string) => recordKey({channel: channel as never, account: "A", id});
+  const shops = [
+    {channel: "trendyol", label: "A", products: [{id: "T1", sku: "KP-1", quantity: 8, reportedQuantity: 8, physicalLinked: true}]},
+    {channel: "hepsiburada", label: "A", products: [{id: "H1", sku: "KP-1", quantity: 8, reportedQuantity: 10, physicalLinked: true}]},
+    {channel: "shopify", label: "A", products: [{id: "S1", sku: "KP-1", quantity: 8, reportedQuantity: 10, physicalLinked: true}]},
+  ] as unknown as Connected[];
+  const storeStock = {[key("trendyol", "T1")]: {quantity: 8, linked: true}, [key("hepsiburada", "H1")]: {quantity: 8, linked: true},
+    [key("shopify", "S1")]: {quantity: 8, linked: true}};
+  const status = {running: false, finishedAt: at + 10, stores: [
+    {channel: "trendyol", account: "A", state: "matched", detail: "1 ilanın stoğu fiziki adetle eşleşiyor.", updatedAt: at + 10},
+    {channel: "hepsiburada", account: "A", state: "error", detail: "Mağaza bazı stok güncellemelerini reddetti.", updatedAt: at + 10},
+    {channel: "shopify", account: "A", state: "matched", detail: "eski", updatedAt: at - 1},
+  ]} as StockSyncStatus;
+  const view = stockEventSyncView({at, skus: ["KP-1"], phrase: "Satış sonrası"}, shops, status, storeStock);
+  assert.ok(view.kind === "stores");
+  assert.deepEqual(view.stores.map(s => [s.channel, s.state]), [["trendyol", "done"], ["hepsiburada", "failed"], ["shopify", "not-run"]]);
+  assert.equal(view.retry, true, "hatalı ve çalışmamış mağaza için yeniden deneme");
+  assert.equal(saleSyncNames["not-run"], "Satış sonrası eşitleme henüz çalışmadı");
+  // Mağaza 10 bildiriyor, fiziki 8: "eşitlendi" yazılsa bile güncel adet doğrulanmadan teyit verilmez.
+  const late = stockEventSyncView({at, skus: ["KP-1"], phrase: "Satış sonrası"}, shops,
+    {...status, stores: status.stores.map(s => ({...s, state: "matched" as const, updatedAt: at + 10}))}, storeStock);
+  assert.ok(late.kind === "stores");
+  assert.deepEqual(late.stores.map(s => s.state), ["done", "waiting", "waiting"]);
+  assert.match(late.stores[1].detail!, /Satış sonrası adet henüz mağazaya yazılmadı/);
+  assert.deepEqual(stockEventSyncView({at, skus: ["YOK-1"], phrase: "Satış sonrası"}, shops, status, storeStock), {kind: "no-stores"});
+});
+
+test("#141 inceleme: makbuz teyidi yalnız satışın bağlı ilanlarını ve onların mağaza sonucunu taşır", async () => {
+  const backend = open();
+  const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.sku === "EV-207")!;
+  const sale = {action: "sell" as const, id: uuid(141), source: {channel: "manual" as const, account: directAccount}, currency: "TRY", date: today,
+    lines: [{productId: card.id, units: 2, price: 46500, vatBp: 2000}]};
+  assert.equal((await backend.client.direct.save(sale)).ok, true);
+  const r = await backend.client.direct.saleSync!(sale.id);
+  assert.equal(r.ok, true);
+  const sync = r.body.sync!;
+  assert.deepEqual(sync.connections.map(c => [c.channel, c.products.map(p => p.sku)]), [["hepsiburada", ["EV-207"]], ["trendyol", ["EV-207"]]]);
+  assert.deepEqual(sync.status.stores.map(s => s.channel).sort(), ["hepsiburada", "trendyol"], "başka mağazanın sonucu yok");
+  assert.ok(Object.values(sync.storeStock).every(x => x.linked && x.quantity === card.quantity - 2));
+  assert.equal((await backend.client.direct.saleSync!(uuid(999))).status, 404);
 });

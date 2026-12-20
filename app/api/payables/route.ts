@@ -1,0 +1,46 @@
+import type { z } from "zod";
+import { authorize } from "@/app/access";
+import { needs } from "@/lib/commerce/access";
+import { istanbulDate } from "@/lib/commerce/management";
+import { payableCommand } from "@/lib/commerce/panel-commands";
+import { readPayables, recordPayment, reversePayment, saveCard } from "@/lib/commerce/payables-store";
+import { PanelError } from "@/lib/commerce/provider-http";
+
+// Cari İşlemler (#137): her çağrıda doğrulanmış çalışma alanına sınırlı. Yanıtlar özel ve önbelleksizdir.
+export const dynamic = "force-dynamic";
+const json = (body: unknown, status = 200) => Response.json(body, {status, headers: {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}});
+const fail = (e: unknown, fallback: string) => e instanceof PanelError ? json({error: e.message}, e.status) : json({error: fallback}, 503);
+
+/** GET: satıcı cari hesapları (kart, para birimi başına toplamlar, faturalar, ödeme geçmişi) ve bugünün tarihi. */
+export async function GET() {
+  const auth = await authorize(needs.payables.read);
+  if (auth.kind === "anon") return json({error: "Cari hesapları görmek için oturum açın."}, 401);
+  if (auth.kind === "denied") return auth.response;
+  const today = istanbulDate(Date.now());
+  try { return json({accounts: await readPayables(auth.access.owner, today), today}); }
+  catch (e) { return fail(e, "Cari hesaplar yüklenemedi."); }
+}
+
+export async function POST(request: Request) {
+  const auth = await authorize(needs.payables.save);
+  if (auth.kind === "anon") return json({error: "Cari kayıt için oturum açın."}, 401);
+  if (auth.kind === "denied") return auth.response;
+  if (request.headers.get("origin") !== new URL(request.url).origin) return json({error: "İstek kaynağı doğrulanamadı."}, 403);
+  if (!request.headers.get("content-type")?.startsWith("application/json")) return json({error: "İstek biçimi geçersiz."}, 415);
+  const limit = 40_000;
+  if (Number(request.headers.get("content-length")) > limit) return json({error: "Form çok büyük."}, 413);
+  let input: z.infer<typeof payableCommand>;
+  try {
+    const raw = await request.text();
+    if (raw.length > limit) return json({error: "Form çok büyük."}, 413);
+    input = payableCommand.parse(JSON.parse(raw));
+  } catch { return json({error: "Cari bilgileri geçersiz. Tarih, tutar, yöntem ve e-postayı kontrol edin."}, 400); }
+  const {owner, actor} = auth.access, today = istanbulDate(Date.now());
+  try {
+    let repeated: boolean | undefined;
+    if (input.action === "save-card") await saveCard(owner, input);
+    else if (input.action === "pay") repeated = (await recordPayment(owner, actor.email, input, today)).repeated;
+    else repeated = (await reversePayment(owner, actor.email, input.id, input.payment, input.reason, today)).repeated;
+    return json({accounts: await readPayables(owner, today), today, repeated});
+  } catch (e) { return fail(e, "Cari kayıt yapılamadı. Biraz sonra yeniden deneyin."); }
+}

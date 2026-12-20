@@ -1,13 +1,13 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
 import { getD1, getDb } from "@/db";
-import { channels, directProducts, directSaleCancellations, directSales, marketChecks, priceTolerances } from "@/db/schema";
+import { directProducts, directSaleCancellations, directSales, marketChecks, priceTolerances } from "@/db/schema";
 import {
   checkCancelReason, directAccount, directSaleOrder, maxDirectStock,
   type DirectPanel, type DirectProduct, type DirectProductInput, type DirectSaleInput, type DirectSaleLine, type DirectSaleRecord,
 } from "./direct-sale";
 import { dateFloor, istanbulDate } from "./management";
-import { recordKey, type Channel, type Product, type Snapshot } from "./model";
+import { recordKey, type Channel } from "./model";
 import { physicalStock, sharedStock } from "./physical-stock";
 import { PanelError } from "./provider-http";
 import { importMessages, type ImportResult, type ImportRow } from "./stock-import";
@@ -430,33 +430,20 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
   const now=Date.now(),today=istanbulDate(now),dateAt=dateFloor(date);
   if(!Number.isFinite(dateAt)||date>today||istanbulDate(dateAt)!==date)
     throw new PanelError("Bugün veya daha önceki bir satış tarihi girin.",422);
+  // #136: yeni satışın stok kaynağı yalnız fiziki envanterdir; ürün fiziki katalogdan (kart kimliği) seçilir. Mağaza kaynaklı
+  // eski satışlar okunur ve iptal edilir; aynı kimlikle tekrarı yukarıdaki kuralla döner (ikinci düşüm yok). Mağaza ilanları
+  // satıştan sonra mevcut SKU eşitlemesiyle fiziki bakiyeye çekilir.
+  if(source.channel!=="manual")
+    throw new PanelError("Yeni satış yalnız fiziki envanterden kaydedilir. Ürünü fiziki envanterden seçin.",422);
+  if(source.account!==directAccount||currency!=="TRY")throw new PanelError("Fiziki envanteri ve para birimini kontrol edin.",422);
   const at=date===today?now:dateAt;
   for(let attempt=0;;attempt++){
-    let catalog:Pick<Product,"id"|"name"|"sku"|"barcode"|"currency"|"quantity">[];
     const products=await db.select().from(directProducts).where(eq(directProducts.owner,owner));
-    const cards=new Map(products.map(product=>[product.sku,product]));
-    let conditions:SQL[]=[];
-    if(source.channel==="manual"){
-      if(source.account!==directAccount||currency!=="TRY")throw new PanelError("Fiziki envanteri ve para birimini kontrol edin.",422);
-      catalog=products.map(p=>({...p,currency:"TRY",quantity:0}));
-    }else{
-      const connection=await db.select({snapshot:channels.snapshot,revision:channels.revision}).from(channels)
-        .where(and(eq(channels.owner,owner),eq(channels.channel,source.channel),eq(channels.label,source.account))).get();
-      if(!connection)throw new PanelError("Seçilen mağaza bağlantısı bulunamadı.",404);
-      catalog=(JSON.parse(connection.snapshot) as Snapshot).products;
-      conditions=[sql`EXISTS (SELECT 1 FROM channels WHERE owner=${owner} AND channel=${source.channel} AND label=${source.account}
-        AND revision=${connection.revision})`];
-    }
+    const cards=new Map(products.map(product=>[product.id,product]));
     const items:DirectSaleLine[]=lines.map(line=>{
-      const matches=catalog.filter(product=>product.id===line.productId);
-      if(matches.length!==1||matches[0].currency!==currency)
-        throw new PanelError("Ürün, mağaza veya para birimi doğrulanamadı.",422);
-      const {name,sku,barcode}=matches[0];
-      const card=cards.get(sku);
-      if(!card)throw new PanelError("Önce bu SKU’yu fiziki envantere ekleyin.",422);
-      // Mağaza kaynaklı satışta ilan stoğu ortak fiziki stoktan okunur: ilan stok bildirmeli, kart sayılmış olmalı.
-      if(source.channel!=="manual"&&(matches[0].quantity===null||card.countedAt===null))
-        throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
+      const card=cards.get(line.productId);
+      if(!card)throw new PanelError("Ürün fiziki envanterde bulunamadı. Listeyi yenileyip yeniden seçin.",422);
+      const {name,sku,barcode}=card;
       return {...line,unitCost:null,name,sku,barcode,physicalProductId:card.id};
     });
     const byCard=new Map<string,DirectSaleLine[]>();
@@ -465,21 +452,21 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
     for(const [card,group] of byCard){
       const b=balances.get(card);
       if(!b||b.units<group.reduce((n,l)=>n+l.units,0))
-        throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
+        throw new PanelError("Fiziki stok yetersiz. Güncel stoğu kontrol edin.",409);
     }
     const plan=new StockPlan(balances,now,()=>crypto.randomUUID(),requestHash);
     for(const [card,group] of byCard)
       plan.exit(card,group.reduce((n,l)=>n+l.units,0),at,{type:"direct-sale",channel:source.channel,account:source.account,ref:id},
         "sale:"+id+":"+card,group.map(l=>({line:l.productId,units:l.units})));
     try{
-      await commitStock(owner,plan,{conditions,before:[nativeStatement(sql`
+      await commitStock(owner,plan,{before:[nativeStatement(sql`
         INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines)
         VALUES (${owner},${id},${requestHash},${source.channel},${source.account},${currency},${at},${JSON.stringify(items)})`)]});
       return id;
     }catch(e){
       if(replay(await priorSale()))return id;
       if(e instanceof StockConflict&&attempt<2)continue;
-      if(e instanceof StockConflict||e instanceof StockReplay)throw new PanelError("Stok yetersiz veya mağaza verisi yenilendi. Mevcut stoğu kontrol edin.",409);
+      if(e instanceof StockConflict||e instanceof StockReplay)throw new PanelError("Fiziki stok yetersiz. Güncel stoğu kontrol edin.",409);
       throw e;
     }
   }

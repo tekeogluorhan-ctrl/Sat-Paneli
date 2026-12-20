@@ -9,6 +9,7 @@ import {
   saveSupplier, searchProducts,
 } from "@/lib/commerce/purchase-store";
 import { triggerStockSync } from "@/lib/commerce/stock-sync";
+import { readTermChanges, setInvoiceTerms } from "@/lib/commerce/payables-store";
 
 // Satın alma (#114): her çağrıda oturum sahibine sınırlı. Yanıtlar özel ve önbelleksizdir.
 export const dynamic = "force-dynamic";
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
     if (id !== null) {
       if (!isUuid(id)) return json({error: "Fatura seçimi geçersiz."}, 400);
       const purchase = await readPurchase(owner, id);
-      return purchase ? json({purchase, suppliers: await readSuppliers(owner)}) : json({error: "Fatura bulunamadı."}, 404);
+      return purchase ? json({purchase, suppliers: await readSuppliers(owner), terms: await readTermChanges(owner, id)}) : json({error: "Fatura bulunamadı."}, 404);
     }
     if (check !== null) {
       if (!isUuid(check)) return json({error: "Fatura seçimi geçersiz."}, 400);
@@ -84,6 +85,11 @@ export async function POST(request: Request) {
     if (input.action === "accept-read") {
       await acceptRead(owner, input.id, input.revision, input.fingerprint);
       return json({purchase: await readPurchase(owner, input.id), check: await checkPurchase(owner, input.id)});
+    }
+    // #137: işlenmiş faturanın ödenecek toplamı/vadesi; kim ve neden izlenebilir kayıtta.
+    if (input.action === "set-terms") {
+      await setInvoiceTerms(owner, auth.access.actor.email, input);
+      return json({purchase: await readPurchase(owner, input.id), terms: await readTermChanges(owner, input.id)});
     }
     if (input.action === "save-draft") {
       await saveDraft(owner, input.draft);

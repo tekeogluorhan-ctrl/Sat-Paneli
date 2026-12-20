@@ -9,6 +9,8 @@
 import { averageCost, emptyPool, moneyText, parseMoney, type CostState, type Pool } from "./stock-ledger";
 import { applyReceipt } from "./stock-ledger";
 
+import type { DueBasis } from "./payables";
+
 export const purchaseSources = ["online", "offline"] as const;
 export type PurchaseSource = typeof purchaseSources[number];
 export const purchasePlatforms = ["trendyol", "hepsiburada", "n11", "shopify", "other"] as const;
@@ -44,6 +46,8 @@ export type PurchaseDraftInput = {
   invoiceNo: string; invoiceDate: string | null; purchaseDate: string | null; deliveredDate: string | null; currency: string;
   stockTotal: string | null; waybillNo: string | null; waybillDate: string | null; review: HeaderFlag[];
   lines: PurchaseLineInput[];
+  /** Cari (#137): KDV dahil ödenecek toplam (kuruş metni) ve vade (`resolveDue`). Eski istemcide yoksa "girilmedi". */
+  payableTotal?: string | null; dueBasis?: DueBasis | null; dueDays?: number | null; dueDate?: string | null;
 };
 export type PurchaseDoc = {name: string; size: number} | null;
 /** Satır görünümü: eşlenen kartın güncel adı/SKU'su ve (onaydan sonra) stok hareketi. */
@@ -62,7 +66,8 @@ export type PurchaseSummary = {
   invoiceNo: string; invoiceDate: string | null; purchaseDate: string | null; total: string | null; lines: number; hasFile: boolean;
   updatedAt: number; postedAt: number | null;
 };
-export type Supplier = {id: string; name: string; taxNo: string | null};
+/** `dueDays` (#137): cari karttaki varsayılan vade günü; yeni faturaya önerilir. */
+export type Supplier = {id: string; name: string; taxNo: string | null; dueDays?: number | null};
 /**
  * Arama sonucu. `units`: kartın defterdeki bakiyesi (kartın satış biriminde). `unit`/`content` (#119 inceleme): ürün yapısında
  * sınıflandırılmışsa satış birimi ve paket içeriği (ADT, paketsizse 0); sınıflandırılmamış kartta null/0 (birim "adet").
