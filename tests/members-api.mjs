@@ -173,7 +173,9 @@ try{
   const ownerTables=[...schema.matchAll(/sqliteTable\("(\w+)", \{\n\s*owner\s*:/g)].map(m=>m[1]);
   const store=await readFile("lib/commerce/members-store.ts","utf8");
   const derived=new Set(["direct_sale_cancellations","shop_stock_sales","stock_sync_stores","order_history_windows","dispatch_jobs","invoice_file_cleanup",
-    "purchase_lines","supplier_product_matches","purchase_file_cleanup","product_fields","product_options","product_models","product_skus","workspace_member_events"]);
+    "purchase_lines","supplier_product_matches","purchase_file_cleanup","product_fields","product_options","product_models","product_skus","workspace_member_events",
+    // #137: satıcıdan (suppliers) ve işlenmiş faturadan (purchase_invoices) türeyen cari kayıtları.
+    "supplier_payments","payment_allocations","purchase_term_changes"]);
   for(const t of ownerTables)assert.ok(derived.has(t)||store.includes('"'+t+'"'),"kendi veri denetimi tabloyu kapsamalı: "+t);
 
   // ══ İnceleme 7852694611 regresyonları: yanıt alanları ve D1'deki kalıcı değişiklikler ayrı ayrı ══════════════════════

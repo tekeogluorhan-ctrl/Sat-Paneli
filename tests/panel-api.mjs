@@ -10,6 +10,8 @@ const shopFixtures=new Map([["4101",{quantity:8,orders:[]}],["4102",{quantity:7,
 const stockWrites=[], stockBatches=new Map();
 // #106 inceleme: mağaza stok yazmasını reddeden geçici hata (HTTP durumu; 0 = kapalı).
 let stockWriteFailure=0;
+// #136: yalnız bir mağazanın stok yazmasını reddeden hata (hesap → HTTP durumu).
+const stockWriteFailures=new Map();
 const orderDetailRequests=[];
 const marketRequests=[];
 const serpApiKey="serpapi-test-key";
@@ -95,10 +97,12 @@ const mf = new Miniflare({
     if(url.hostname!=="apigw.trendyol.com"||!shop)return new Response("unexpected test request",{status:502});
     if(url.pathname.endsWith("/orders/stream"))return Response.json({content:shop.orders,hasMore:false});
     if(url.pathname.endsWith("/products/approved"))return Response.json({totalPages:1,content:[{
-      title:"Ortak ürün",variants:[{variantId:"shared-listing",barcode:"qa-barcode",stockCode:"SHARED-QA",stock:{quantity:shop.quantity},price:{salePrice:100}}],
+      title:"Ortak ürün",variants:[{variantId:"shared-listing",barcode:"qa-barcode",stockCode:"SHARED-QA",stock:{quantity:shop.quantity},price:{salePrice:100}},
+        // #136: fiziki kartı olmayan SKU (bağsız ilan); eşitleme ona yazmaz.
+        ...(shop.unlinked===undefined?[]:[{variantId:"unlinked-listing",barcode:"qa-unlinked",stockCode:"UNLINKED-QA",stock:{quantity:shop.unlinked},price:{salePrice:100}}])],
     }]});
     if(url.pathname.endsWith("/products/price-and-inventory")&&request.method==="POST"){
-      if(stockWriteFailure)return new Response("stock write refused",{status:stockWriteFailure});
+      if(stockWriteFailure||stockWriteFailures.get(account))return new Response("stock write refused",{status:stockWriteFailure||stockWriteFailures.get(account)});
       assert.equal(request.headers.get("storeFrontCode"),"TR");
       const {items}=await request.json();
       assert.deepEqual(items,[{barcode:"qa-barcode",quantity:items[0].quantity}]);
@@ -376,23 +380,20 @@ try {
   assert.equal((await direct("alpha")).result.panel.products.find(p=>p.id===add.id).quantity,4);
   const multi={...sale,id:crypto.randomUUID(),lines:[line,{...line,productId:addSecond.id,units:1,price:3000,vatBp:null}]};
   assert.equal((await direct("alpha",multi)).result.panel.orders.find(o=>o.id===multi.id).amount,270);
+  // #136: yeni satışın stok kaynağı yalnız fiziki envanterdir; mağaza ilanı kaynaklı yeni satış kaydedilmez ve stok düşmez.
   const fromStore={...sale,id:crypto.randomUUID(),source:{channel:"trendyol",account:"1234"},
     lines:[{...line,productId:commissionProduct.id,units:1}]};
-  assert.equal((await direct("beta",fromStore)).status,404);
-  assert.equal((await direct("alpha",fromStore)).status,422);
   const countForShop={...add,id:crypto.randomUUID(),sku:commissionProduct.sku,quantity:6};
   assert.equal((await direct("alpha",countForShop)).status,200);
-  const saleFromShop=await direct("alpha",fromStore);
-  assert.equal(saleFromShop.status,200,JSON.stringify(saleFromShop.result));
-  assert.equal(saleFromShop.result.panel.products.find(p=>p.id===countForShop.id).quantity,5);
-  assert.equal(saleFromShop.result.panel.storeStock[JSON.stringify(["trendyol","1234",commissionProduct.id])].quantity,5);
-  assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:6}]})).status,409);
-  await db.prepare("UPDATE channels SET snapshot=?, revision=? WHERE owner=? AND channel=? AND label=?")
-    .bind(JSON.stringify({orders:[],products:[{...commissionProduct,quantity:3}],partial:false}),crypto.randomUUID(),"alpha","trendyol","1234").run();
-  const afterSync=(await direct("alpha")).result.panel;
-  assert.equal(afterSync.deductions[JSON.stringify(["trendyol","1234",commissionProduct.id])],1);
-  assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:3}]})).status,200);
-  assert.equal((await direct("alpha",{...fromStore,id:crypto.randomUUID(),lines:[{...fromStore.lines[0],units:3}]})).status,409);
+  const storeRefused=await direct("alpha",fromStore);
+  assert.equal(storeRefused.status,422,JSON.stringify(storeRefused.result));
+  assert.match(storeRefused.result.error,/fiziki envanter/);
+  assert.equal((await direct("beta",fromStore)).status,422);
+  const refusedPanel=(await direct("alpha")).result.panel;
+  assert.equal(refusedPanel.products.find(p=>p.id===countForShop.id).quantity,6,"reddedilen satış stok düşmez");
+  assert.equal(refusedPanel.orders.some(o=>o.id===fromStore.id),false,"satış kaydı yok");
+  // Ürün fiziki katalogdan (kart kimliği) seçilir; mağaza ilanı kimliği fiziki kaynakta geçersizdir.
+  assert.equal((await direct("alpha",{...fromStore,source:physical})).status,422);
   assert.deepEqual((await direct("beta")).result.panel,{products:[],orders:[],deductions:{},storeStock:{},
     stock:{allocations:[],loss:{total:"0",pending:0,count:0},cutovers:{}}});
 
@@ -504,8 +505,7 @@ try {
   shopFixtures.get("4102").orders=[{...currentOrder,shipmentPackageId:"replacement",originPackageIds:["current"]}];
   assert.equal((await refreshShop("4102")).products[0].quantity,9);
 
-  const shopSale={...sale,id:crypto.randomUUID(),source:{channel:"trendyol",account:"4101"},
-    lines:[{...line,productId:"shared-listing",units:2}]};
+  const shopSale={...sale,id:crypto.randomUUID(),lines:[{...line,productId:shared.id,units:2}]};
   const afterShopSale=await direct(stockUser,shopSale);
   assert.equal(afterShopSale.status,200,JSON.stringify(afterShopSale.result));
   assert.equal(afterShopSale.result.panel.products[0].quantity,7);
@@ -593,6 +593,112 @@ try {
   assert.deepEqual([shopFixtures.get("4101").quantity,shopFixtures.get("4102").quantity],[expected,expected],"mağazalar güncel bakiyeye eşitlendi");
   assert.equal((await direct(stockUser)).result.panel.products[0].quantity,expected,"yeniden deneme adedi ikinci kez eklemez");
   assert.deepEqual((await stockJob(stockUser)).result.stores.map(shop=>shop.state),["matched","matched"]);
+
+  // #136: doğrudan satış fiziki envanterden bir kez düşer; doğrulanmış fiziki bağı olan her ilanın hedefi kalan fiziki adettir.
+  // Bağsız ilana yazım yok; bir mağazanın hatası diğerinin teyidini değiştirmez; tekrar ve yetersiz stok ikinci düşüm/yazım üretmez.
+  {
+    const user="direct-136-qa";
+    shopFixtures.set("4301",{quantity:10,unlinked:5,orders:[]});
+    shopFixtures.set("4302",{quantity:10,orders:[]});
+    for(const account of ["4301","4302"]){
+      const connected=await links(user,{action:"connect",channel:"trendyol",values:{account,key:"fixture-key",secret:"fixture-secret"}});
+      assert.equal(connected.status,200,JSON.stringify(connected.result));
+    }
+    const card={...add,id:crypto.randomUUID(),sku:"SHARED-QA",quantity:10,totalCost:"50000"};
+    assert.equal((await direct(user,card)).status,200);
+    const listing=(panel,account,id="shared-listing")=>panel.storeStock[JSON.stringify(["trendyol",account,id])];
+    const physicalOf=panel=>panel.products.find(p=>p.id===card.id).quantity;
+    const job=()=>api(user,{},origin,"stock-sync");
+    const settle=async ()=>{let r;for(let i=0;i<6;i++){r=await job();if(r.result.stores.every(x=>x.state==="matched"||x.state==="error"))break;}return r.result;};
+    const opened=(await direct(user)).result.panel;
+    assert.deepEqual(["4301","4302"].map(a=>listing(opened,a)),[{quantity:10,linked:true},{quantity:10,linked:true}]);
+    assert.deepEqual(listing(opened,"4301","unlinked-listing"),{quantity:null,linked:false},"bağsız ilan fiziki adet taşımaz");
+    const writesBefore=stockWrites.length;
+    // #141 inceleme 4990985142: satışı yalnız Doğrudan satış Yaz yetkili üye yapar; makbuz teyidi `?saleSync=` ile, genel uçlar kapalı kalır.
+    const seller="satisci-136";
+    await db.prepare(`INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at)
+      VALUES (?,?,?,?,'active',?,?,?,?,?,?,?)`).bind(user,crypto.randomUUID(),seller+"@example.test",seller,JSON.stringify({"dogrudan-satis":"write"}),crypto.randomUUID(),
+      Date.now(),user,Date.now(),user,Date.now()).run();
+    const saleSync=(who,id)=>api(who,undefined,origin,"direct-sales?saleSync="+id);
+    const sale136={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:[{productId:card.id,units:2,price:12000,vatBp:2000}]};
+    const sold=await direct(seller,sale136);
+    assert.equal(sold.status,200,JSON.stringify(sold.result));
+    assert.equal(physicalOf(sold.result.panel),8,"fiziki 10 − 2");
+    assert.deepEqual(["4301","4302"].map(a=>listing(sold.result.panel,a).quantity),[8,8],"iki ilan hedefi 8");
+    assert.ok(Number.isFinite(sold.result.syncFrom)&&Math.abs(sold.result.syncFrom-Date.now())<60_000,"eşitleme başlangıç zamanı");
+    assert.deepEqual(sold.result.panel.orders.find(o=>o.id===sale136.id).stockSource,physical);
+    const pending=await saleSync(seller,sale136.id);
+    assert.equal(pending.status,200,JSON.stringify(pending.result));
+    assert.deepEqual(pending.result.sync.connections.map(c=>[c.label,c.products.map(p=>[p.id,p.quantity])]),[["4301",[["shared-listing",10]]],["4302",[["shared-listing",10]]]],
+      "yalnız bu satışın bağlı ilanları (bağsız ilan yok); mağazanın bildirdiği adet 10");
+    assert.deepEqual(Object.values(pending.result.sync.storeStock).map(x=>x.quantity),[8,8],"fiziki hedef 8");
+    assert.equal(JSON.stringify(pending.result).includes("unlinked-listing"),false);
+    assert.equal(pending.result.sync.connections.some(c=>"orders" in c),false,"mağaza siparişleri taşınmaz");
+    for(const [route,payload] of [["channels",undefined],["stock-sync",undefined],["stock-sync",{}]])
+      assert.equal((await api(seller,payload,origin,route)).status,403,"genel uç yetkisi genişlemez: "+route+(payload?" POST":""));
+    assert.equal((await saleSync("baska-136",sale136.id)).status,404,"başka çalışma alanı");
+    assert.equal((await saleSync(seller,crypto.randomUUID())).status,404);
+    const first=await settle();
+    const confirmed=(await saleSync(seller,sale136.id)).result.sync;
+    assert.deepEqual([confirmed.status.stores.map(x=>[x.account,x.state,x.updatedAt>=sold.result.syncFrom]),confirmed.connections.map(c=>c.products[0].quantity)],
+      [[["4301","matched",true],["4302","matched",true]],[8,8]],"üye makbuzunda iki mağaza teyidi: mağaza 8 = fiziki 8");
+    assert.deepEqual(first.stores.map(x=>[x.account,x.state,x.updatedAt>=sold.result.syncFrom]),[["4301","matched",true],["4302","matched",true]],JSON.stringify(first));
+    assert.deepEqual(stockWrites.slice(writesBefore),[{account:"4301",quantity:8},{account:"4302",quantity:8}],"yalnız bağlı ilanlara, birer kez");
+    assert.deepEqual([shopFixtures.get("4301").quantity,shopFixtures.get("4302").quantity,shopFixtures.get("4301").unlinked],[8,8,5],"bağsız ilan 5 kalır");
+    // Tekrar: ikinci düşüm ve ikinci mağaza yazımı yok.
+    const writesAfterSale=stockWrites.length;
+    const again=await direct(seller,sale136);
+    assert.equal(again.status,200);
+    assert.equal(physicalOf(again.result.panel),8);
+    assert.equal(again.result.panel.orders.filter(o=>o.id===sale136.id).length,1);
+    assert.equal(again.result.panel.stock,undefined,"üyeye stok defteri özeti gitmez (mevcut yetki)");
+    assert.equal((await direct(user)).result.panel.stock.allocations.filter(a=>a.ref===sale136.id).length,1,"tek maliyet tahsisi");
+    await settle();
+    assert.equal(stockWrites.length,writesAfterSale,"tekrar mağazaya yazmaz");
+    assert.equal((await direct(user,{...sale136,lines:[{...sale136.lines[0],units:3}]})).status,409,"aynı kimlikle farklı içerik");
+    // Yetersiz stok: satış kaydı ve mağaza yazımı yok.
+    const short=await direct(user,{...sale136,id:crypto.randomUUID(),lines:[{...sale136.lines[0],units:9}]});
+    assert.equal(short.status,409);
+    const afterShort=(await direct(user)).result.panel;
+    assert.equal(physicalOf(afterShort),8);
+    assert.equal(afterShort.orders.length,1);
+    await settle();
+    assert.equal(stockWrites.length,writesAfterSale,"yetersiz stokta mağaza yazımı yok");
+    // Bir mağaza hata verir: diğerinin teyidi bağımsız; yerel satış kalıcı.
+    stockWriteFailures.set("4302",400);
+    const one=await direct(user,{...sale136,id:crypto.randomUUID(),lines:[{...sale136.lines[0],units:1}]});
+    assert.equal(physicalOf(one.result.panel),7);
+    const mixed=await settle();
+    assert.deepEqual(mixed.stores.map(x=>[x.account,x.state,x.updatedAt>=one.result.syncFrom]),[["4301","matched",true],["4302","error",true]],JSON.stringify(mixed));
+    assert.deepEqual([shopFixtures.get("4301").quantity,shopFixtures.get("4302").quantity],[7,8]);
+    assert.equal(physicalOf((await direct(user)).result.panel),7,"mağaza hatası satışı geri almaz");
+    stockWriteFailures.delete("4302");
+    await db.prepare("UPDATE stock_sync_stores SET retry_at=0 WHERE owner=?").bind(user).run();
+    const healed=await settle();
+    assert.deepEqual(healed.stores.map(x=>x.state),["matched","matched"]);
+    assert.deepEqual([shopFixtures.get("4301").quantity,shopFixtures.get("4302").quantity,shopFixtures.get("4301").unlinked],[7,7,5]);
+    // Önceden kaydedilmiş mağaza kaynaklı satış (eski sürüm): kendi kimliğiyle okunur, aynı istek tekrarı ikinci düşüm yapmaz, iptal edilir.
+    const legacyLine={productId:"shared-listing",units:1,price:12000,vatBp:2000,unitCost:null};
+    const legacy={action:"sell",id:crypto.randomUUID(),source:{channel:"trendyol",account:"4301"},currency:"TRY",date,lines:[legacyLine]};
+    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([legacy.source,legacy.currency,legacy.date,legacy.lines])));
+    const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+    await db.prepare("INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(user,legacy.id,hash,"trendyol","4301","TRY",Date.now()-60_000,JSON.stringify([{...legacyLine,name:"Ortak ürün",sku:"SHARED-QA",barcode:"qa-barcode",physicalProductId:card.id}])).run();
+    const withLegacy=(await direct(user)).result.panel;
+    const legacyOrder=withLegacy.orders.find(o=>o.id===legacy.id);
+    assert.deepEqual([legacyOrder.stockSource,legacyOrder.status,legacyOrder.lines[0].sku],[{channel:"trendyol",account:"4301"},"delivered","SHARED-QA"]);
+    const beforeReplay=physicalOf(withLegacy);
+    const replayed=await direct(user,legacy);
+    assert.equal(replayed.status,200,JSON.stringify(replayed.result));
+    assert.equal(replayed.result.saleId,legacy.id);
+    assert.equal(physicalOf(replayed.result.panel),beforeReplay,"eski kaydın tekrarı ikinci düşüm yapmaz");
+    assert.equal((await direct(user,{...legacy,lines:[{...legacyLine,units:2}]})).status,409);
+    const cancelled=await direct(user,{action:"cancel-sale",id:legacy.id,reason:"Eski kayıt iptali",restock:false});
+    assert.equal(cancelled.status,200,JSON.stringify(cancelled.result));
+    assert.equal(cancelled.result.panel.orders.find(o=>o.id===legacy.id).status,"cancelled");
+    assert.equal(physicalOf(cancelled.result.panel),beforeReplay,"stoğa dönüşsüz iptal adedi değiştirmez");
+    assert.deepEqual((await direct("beta")).result.panel.orders,[],"başka kullanıcı göremez");
+  }
 
   // #18: salt okunur sipariş detayı, mağaza sınırı ve iki paket.
   const detailUser="order-detail-qa";

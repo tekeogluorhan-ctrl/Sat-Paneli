@@ -21,6 +21,8 @@ export const cancelSyncNames: Record<CancelSyncState, string> = {
   "not-run": "İptal sonrası eşitleme henüz çalışmadı", working: "Mağaza güncellemeyi işliyor", done: "Eşitlendi",
   waiting: "Eşitleme bekliyor", failed: "Eşitleme başarısız",
 };
+/** Doğrudan satış sonrası (#136) aynı durumlar; yalnız henüz çalışmamış eşitlemenin adı satışa göredir. */
+export const saleSyncNames: Record<CancelSyncState, string> = {...cancelSyncNames, "not-run": "Satış sonrası eşitleme henüz çalışmadı"};
 
 /**
  * İptal edilen satışın stoğa dönüşü için ilgili mağazalar: iptal edilen kalemlerin SKU'sunu taşıyan bağlı ilanı olan
@@ -43,12 +45,25 @@ export function cancelSyncView(order: Pick<Order, "cancellation">, connections: 
   status: StockSyncStatus | null, storeStock: DirectPanel["storeStock"] | null | undefined, stockVerified = true): CancelSyncView {
   const cancellation = order.cancellation;
   if (!cancellation?.restock) return {kind: "not-needed"};
-  const skus = new Set(cancellation.lines.map(l => l.sku).filter(Boolean));
+  return stockEventSyncView({at: cancellation.at, skus: cancellation.lines.map(l => l.sku), phrase: "İptal sonrası"},
+    connections, status, storeStock, stockVerified);
+}
+
+/**
+ * Fiziki stok değiştiren bir olaydan (stoğa dönüşlü iptal #106, doğrudan satış #136) sonra ilgili mağazaların eşitleme durumu.
+ * `at` olayın sunucu zamanıdır: bu andan önce yazılmış mağaza sonucu olayın sonucu sayılmaz. `phrase` bekleme ayrıntısında
+ * olayı adlandırır ("İptal sonrası", "Satış sonrası"). Kurallar `cancelSyncView` açıklamasındakiyle aynıdır; her mağaza kendi
+ * sonucuyla ayrı değerlendirilir (bir mağazanın hatası diğerinin teyidini değiştirmez).
+ */
+export function stockEventSyncView(event: {at: number; skus: (string | undefined)[]; phrase: string},
+  connections: Pick<Connected, "channel" | "label" | "products">[], status: StockSyncStatus | null,
+  storeStock: DirectPanel["storeStock"] | null | undefined, stockVerified = true): Exclude<CancelSyncView, {kind: "not-needed"}> {
+  const skus = new Set(event.skus.filter((sku): sku is string => !!sku));
   const related = connections.filter(c => c.products.some(p => skus.has(p.sku)));
   if (!related.length) return {kind: "no-stores"};
   const stores = related.map((c): CancelSyncStore => {
     const s = status?.stores.find(x => x.channel === c.channel && x.account === c.label);
-    if (!s || s.updatedAt < cancellation.at) return {channel: c.channel, account: c.label, state: "not-run", detail: null, updatedAt: s?.updatedAt ?? null};
+    if (!s || s.updatedAt < event.at) return {channel: c.channel, account: c.label, state: "not-run", detail: null, updatedAt: s?.updatedAt ?? null};
     let state: CancelSyncState = s.state === "matched" ? "done" : s.state === "sending" || s.state === "pending" ? "working"
       : s.state === "error" ? "failed" : "waiting";
     let detail = s.detail || null;
@@ -67,7 +82,7 @@ export function cancelSyncView(order: Pick<Order, "cancellation">, connections: 
         if (gaps.length) {
           state = "waiting";
           detail = "Mağazada " + gaps.map(g => g.reported).join(", ") + " adet, fiziki stok " + gaps.map(g => g.physical).join(", ") +
-            " adet. İptal sonrası adet henüz mağazaya yazılmadı.";
+            " adet. " + event.phrase + " adet henüz mağazaya yazılmadı.";
         } else if (unverified.length) {
           state = "waiting";
           detail = "Mağaza veya fiziki adet doğrulanamadı (" + [...new Set(unverified)].join(", ") + ").";

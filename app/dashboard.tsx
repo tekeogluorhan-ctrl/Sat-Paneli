@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, ShoppingBag, Boxes, PackagePlus, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search, ShieldCheck } from "lucide-react";
+import { LayoutGrid, ShoppingBag, Boxes, PackagePlus, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search, ShieldCheck, Wallet } from "lucide-react";
 import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
 import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
@@ -19,7 +19,8 @@ import { cockpitSummary, panelReportInput, reportReadiness, salesLineRange, sale
 import { OrderDetail, Orders, Recent } from "./records";
 import { Inventory } from "./inventory";
 import type { ScenarioSource } from "./stock-scenario";
-import DirectSales, { PhysicalInventory } from "./direct-sales";
+import DirectSales, { PhysicalInventory, type Sell } from "./direct-sales";
+import Payables from "./payables";
 import { OrderPeriodControls, OrderPeriodNotice } from "./order-period-ui";
 import { useOrderHistory } from "./order-history";
 import { defaultOrderPeriod, orderYears, periodOrders, resolveOrderPeriod, type OrderPeriod } from "@/lib/commerce/order-period";
@@ -52,6 +53,7 @@ import type { PayoutTerm } from "@/lib/commerce/payout";
 const nav=[
   {id:"ozet",label:"Genel bakış",icon:LayoutGrid}, {id:"siparisler",label:"Siparişler",icon:ShoppingBag},
   {id:"dogrudan-satis",label:"Doğrudan satış",icon:Banknote}, {id:"satin-alma",label:"Satın alma",icon:PackagePlus},
+  {id:"cari",label:"Cari İşlemler",icon:Wallet},
   {id:"urunler",label:"Ürünler ve stok",icon:Boxes}, {id:"karlilik",label:"Fiyat ve maliyet planı",icon:Calculator}, {id:"piyasa",label:"Piyasa Analizi",icon:Search}, {id:"yonetim",label:"Yönetim raporu",icon:ChartNoAxesCombined}, {id:"komisyonlar",label:"Komisyon oranları",icon:Percent}, {id:"kanallar",label:"Bağlantılar",icon:Cable}, {id:"kullanicilar",label:"Kullanıcılar ve Yetkiler",icon:ShieldCheck},
 ] as const;
 // Telefon alt menüsü (#89): 640 px altında yan menü yerine sabit alt çubuk. Aynı `nav` listesinden üretilir: dört ana sekme kısa adla,
@@ -63,6 +65,7 @@ const headings: Record<View,[string,string]> = {
   siparisler:["Siparişler","Tüm satış kanallarındaki siparişleri ve paket durumlarını inceleyin."],
   "dogrudan-satis":["Doğrudan satış","Elden teslim ettiğiniz ürünlerin satışını ve stok düşümünü kaydedin."],
   "satin-alma":["Satın alma","Alış faturasını taslağa alın, kontrol edin ve tek onayla stoğa dahil edin."],
+  cari:["Cari İşlemler","Satıcı borçlarını, fatura vadelerini ve yaptığınız ödemeleri izleyin."],
   urunler:["Ürünler ve stok","Mağazalarınızın ürünlerini, stoklarını ve satış fiyatlarını izleyin."],
   karlilik:["Fiyat ve maliyet planı","Planlanan satış fiyatı, birim maliyet ve analiz adediyle beklenen kârı hesaplayın. Gerçekleşen kâr Yönetim raporundadır."],
   piyasa:["Piyasa Analizi","Bir ürünü arayın; Türkiye’deki pazaryeri ve mağaza tekliflerini kargo dahil toplamla karşılaştırın."],
@@ -380,6 +383,12 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     const {panel,saleId}=await saveDirectPanel(command);
     return panel.orders.find(order=>order.id===saleId);
   }
+  /** #136: fiziki envanterden satış; mağaza eşitlemesi sunucunun isteği aldığı andan sonraki sonuçlarla izlenir. */
+  const sellDirect:Sell=async command=>{
+    const {panel,saleId,syncFrom}=await saveDirectPanel(command);
+    const order=panel.orders.find(order=>order.id===saleId);
+    return order&&syncFrom!==undefined?{order,syncFrom}:undefined;
+  };
   /**
    * Tedarik bilgisi (#86): tek komut; revizyonu pencere verir (açılış veya önceki adımın yanıtı), en yeni kart revizyonu
    * kullanılmaz (#86 inceleme 7579081739). Sıralama ve yeniden deneme `writeSupply` içinde.
@@ -419,7 +428,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
       applyDirect(reply.panel);setNow(Math.max(Date.now(),order?.at??0));
-      return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision};
+      return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision,syncFrom:reply.syncFrom};
     }finally{lock.current=false;}
   }
   // Stok hareketi ↔ sipariş bağlantıları (#112): hareketler penceresi, siparişten karta ve karttan siparişe.
@@ -463,7 +472,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     <main id="main" tabIndex={-1}><div className="heading"><div><div className="page-date"><CalendarDays size={15}/>{dateTime(now,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</div>
       <h1>{headings[page][0]}</h1><p>{headings[page][1]}</p></div>
       {(page==="siparisler"||page==="urunler")?can("dogrudan-satis")&&<button className="btn primary main-cta" onClick={()=>go("dogrudan-satis")}><Plus size={17}/> Doğrudan satış</button>:
-        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&page!=="piyasa"&&page!=="satin-alma"&&page!=="kullanicilar"&&can("kanallar")&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
+        page!=="kanallar"&&page!=="karlilik"&&page!=="dogrudan-satis"&&page!=="piyasa"&&page!=="satin-alma"&&page!=="cari"&&page!=="kullanicilar"&&can("kanallar")&&<button className="btn primary main-cta" onClick={()=>go("kanallar")}>{connected.length?<Cable size={17}/>:<Plus size={17}/>} {connected.length?"Bağlantıları yönet":"Mağaza bağla"}</button>}</div>
     {/* #127: salt okunur bölümde kayıt, yükleme ve iptal sunucuda reddedilir; kullanıcı baştan bilgilendirilir. */}
     {access.role==="member"&&page!=="kullanicilar"&&!allows(access,page,"write")&&<p className="notice access-readonly" role="note"><Info size={17}/>
       Bu bölümde yalnız görüntüleme yetkiniz var. Kayıt, yükleme ve iptal işlemleri yapılamaz.</p>}
@@ -494,8 +503,10 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="siparisler"&&!loadFailed&&<OrderPeriodNotice range={orderRange} history={orderHistory} coverage={orderCoverage} stores={stocked.length} demo={demo}/>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={orderRows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo}
       store={orderStore} setStore={setOrderStore} request={orderRequest} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
-    {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
-      signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
+    {page==="dogrudan-satis"&&<DirectSales panel={direct} now={now} signedIn={signedIn}
+      signInUrl={directSignInUrl} sell={sellDirect} canRetrySync={allows(access,"urunler","write")} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
+    {page==="cari"&&(signedIn?<Payables canWrite={allows(access,"cari","write")}/>
+      :<section className="panel record-panel"><p className="empty">Cari hesapları görmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>
       :<section className="panel record-panel purchase-panel"><p className="empty">Satın alma kaydetmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}

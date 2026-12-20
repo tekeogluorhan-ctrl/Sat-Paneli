@@ -1,8 +1,9 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CircleAlert, ExternalLink, Info, RefreshCw, Search, Store } from "lucide-react";
 import { conditionLabel, marketQuery, offerPriceText, offerTotalText, shippingText, type MarketOffer, type MarketResult, type MarketSource } from "@/lib/commerce/market";
-import { countText, dateTime, recordKey, type Product } from "@/lib/commerce/model";
+import { countText, dateTime, recordKey, salesNames, type Product } from "@/lib/commerce/model";
+import { ownQuery, packLabel, suggestProducts } from "@/lib/commerce/market-suggest";
 import { marketStats, type ProfitRecord } from "@/lib/commerce/profit";
 import { linkedPhysical } from "@/lib/commerce/inventory";
 import { exampleFor, exampleMarket, exampleProfitRecords, isExample } from "@/lib/commerce/demo";
@@ -12,7 +13,8 @@ import type { MarketClient } from "./market-client";
 type State =
   | { status: "idle" }
   | { status: "loading"; query: string }
-  | { status: "done"; result: MarketResult }
+  /** `product`: aramanın yapıldığı andaki Kendi ürünüm bağı (#139); sonradan değişen seçim bu sonuca bağlanmaz. */
+  | { status: "done"; result: MarketResult; product: Product | null }
   | { status: "error"; error: string; code?: string }
   | { status: "sign-in" }
   | { status: "offline" };
@@ -86,6 +88,8 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
   const [incoming] = useState(() => request ? {product: catalog.find(p => recordKey(p) === recordKey(request)) ?? null, name: request.name} : null);
   const [text, setText] = useState(() => incoming?.product ? productQuery(incoming.product) : "");
   const [state, setState] = useState<State>({status: "idle"});
+  const [open, setOpen] = useState(false), [active, setActive] = useState(-1);
+  const suggestions = useMemo(() => open ? suggestProducts(catalog, text) : [], [open, catalog, text]);
   // Örnek ürünlerin kârlılık girdileri bellekte türetilir (kanal, mağaza, SKU ve para birimiyle eşleşir); gerçek kayıt okunmaz.
   const sampleRecords = useMemo(() => example ? exampleProfitRecords(catalog) : [], [example, catalog]);
   // Kendi ürünüm: kârlılık kayıtları ilk seçimde bir kez okunur (oturumdaki kullanıcıya ait kayıtlar).
@@ -135,7 +139,7 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
     if (own && sample) {
       pending.current?.abort();
       if (own !== selected) setProduct(own);
-      setState({status: "done", result: sample});
+      setState({status: "done", result: sample, product: own});
       return;
     }
     const query = marketQuery(raw);
@@ -154,20 +158,47 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
       const card = linkedCard(selected, physical);
       const {ok, reply} = await client.search(query.query, controller.signal, card?.id);
       if (controller.signal.aborted) return;
-      setState(ok && reply?.result ? {status: "done", result: reply.result} : {status: "error", error: reply?.error || failure, code: reply?.code});
+      setState(ok && reply?.result ? {status: "done", result: reply.result, product: selected} : {status: "error", error: reply?.error || failure, code: reply?.code});
     } catch {
       if (!controller.signal.aborted) setState({status: "error", error: failure});
     }
   }
 
-  function choose(next: Product | null) {
+  function link(next: Product) {
     setProduct(next);
-    if (!next) return;
     if (!isExample(next) && signedIn) requestRecords()?.then(
       list => { setRecords(list); setRecordsError(""); },
       (e: unknown) => setRecordsError(recordsFailure(e)));
-    const query = productQuery(next);
-    setText(query); void search(query, next);
+  }
+  /**
+   * #143 inceleme 4990985251: Kendi ürünüm açılır listesinden seçim öneriden seçimle aynıdır: ürün bağını kurar ve arama alanını
+   * ürün adıyla doldurur; piyasa sorgusu kullanıcı Ara (veya Barkodla ara) dediğinde gider.
+   */
+  function choose(next: Product | null) {
+    setOpen(false); setActive(-1);
+    if (!next) { setProduct(null); return; }
+    link(next);
+    setText(productQuery(next));
+  }
+  /** #139: yazarken öneri listesi açılır; metin seçili ürünün kendi araması (ad, SKU, barkod) değilse Kendi ürünüm bağı kalkar. */
+  function type(value: string) {
+    setText(value); setOpen(true); setActive(-1);
+    if (product && !ownQuery(product, value)) setProduct(null);
+  }
+  /** Öneri seçimi Kendi ürünüm bağını kurar; tam barkod yazıldıysa barkod korunur, aksi halde ürün adı. Piyasa sorgusu Ara ile. */
+  function pick(next: Product) {
+    setOpen(false); setActive(-1);
+    setText(next.barcode && text.trim() === next.barcode ? text.trim() : productQuery(next));
+    link(next);
+  }
+  function suggestKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") { setOpen(false); return; }
+    if (!suggestions.length || !open) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const n = suggestions.length;
+      setActive(i => e.key === "ArrowDown" ? (i + 1) % n : (i <= 0 ? n - 1 : i - 1));
+    } else if (e.key === "Enter" && active >= 0 && suggestions[active]) { e.preventDefault(); pick(suggestions[active]); }
   }
 
   const result = state.status === "done" ? state.result : null;
@@ -184,7 +215,8 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
   const sampleProduct = isExample(product);
   const shownRecords = sampleProduct ? sampleRecords : records, shownError = sampleProduct ? "" : recordsError;
   // Örnek ürünün maliyet ve senaryo kartları yalnızca örnek tekliflerle açılır; bağımsız canlı sonuçla karışmaz.
-  const cardProduct = product && (!sampleProduct || sample) ? product : null;
+  // #139: kartlar yalnız bu sonucun ait olduğu bağla gösterilir (geciken yanıt veya sonradan değişen seçim karışmaz).
+  const cardProduct = product && state.status === "done" && state.product === product && (!sampleProduct || sample) ? product : null;
 
   return <section className="market" aria-labelledby="market-search-title">
     <form className="panel market-form" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void search(text); }} role="search">
@@ -192,8 +224,21 @@ export default function MarketAnalysis({example = false, signedIn, signInUrl = "
       <CatalogPicker catalog={catalog} selected={product} onSelect={choose} disabled={state.status === "loading"} example={example}/>
       <label htmlFor="market-query">Ürün adı, marka/model veya barkod</label>
       <div className="market-input">
-        <input id="market-query" type="search" value={text} onChange={e => setText(e.target.value)} maxLength={120}
-          placeholder="ör. Apple iPhone 15 128GB veya 8690000000000" autoComplete="off" enterKeyHint="search"/>
+        <div className="market-combo">
+          <input id="market-query" type="search" value={text} onChange={e => type(e.target.value)} maxLength={120}
+            placeholder="ör. Apple iPhone 15 128GB veya 8690000000000" autoComplete="off" enterKeyHint="search"
+            role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls="market-suggestions"
+            aria-activedescendant={active >= 0 && suggestions[active] ? "market-suggestion-" + active : undefined}
+            onKeyDown={suggestKey} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}/>
+          {suggestions.length > 0 && <ul id="market-suggestions" className="market-suggestions" role="listbox" aria-label="Kendi ürünlerim">
+            {suggestions.map((p, i) => { const pack = packLabel(p), exact = !!(p.barcode && p.barcode === text.trim()) || (!!p.sku && p.sku.toLocaleUpperCase("tr") === text.trim().toLocaleUpperCase("tr"));
+              return <li key={recordKey(p)} id={"market-suggestion-" + i} role="option" aria-selected={i === active} data-active={i === active || undefined}
+                onMouseDown={e => e.preventDefault()} onClick={() => pick(p)}>
+                <b>{p.name}{pack ? " · " + pack : ""}</b>
+                <small>{[exact ? "Tam eşleşme" : null, p.sku, p.barcode, salesNames[p.channel] + (p.account && p.channel !== "manual" ? " · " + p.account : "")].filter(Boolean).join(" · ")}</small>
+              </li>; })}
+          </ul>}
+        </div>
         <button className="btn primary" type="submit" disabled={state.status === "loading"}>
           {state.status === "loading" ? <RefreshCw className="spin" size={16} aria-hidden="true"/> : <Search size={16} aria-hidden="true"/>} Ara</button>
       </div>
