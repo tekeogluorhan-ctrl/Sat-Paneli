@@ -19,7 +19,7 @@ import { cockpitSummary, panelReportInput, reportReadiness, salesLineRange, sale
 import { OrderDetail, Orders, Recent } from "./records";
 import { Inventory } from "./inventory";
 import type { ScenarioSource } from "./stock-scenario";
-import DirectSales, { PhysicalInventory } from "./direct-sales";
+import DirectSales, { PhysicalInventory, type Sell } from "./direct-sales";
 import Payables from "./payables";
 import { MovementsDialog, StockChangedError, StockLinksContext, type StockLinks } from "./stock-ledger-ui";
 import Purchases, { type PurchaseTarget } from "./purchases";
@@ -360,6 +360,12 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     const {panel,saleId}=await saveDirectPanel(command);
     return panel.orders.find(order=>order.id===saleId);
   }
+  /** #136: fiziki envanterden satış; mağaza eşitlemesi sunucunun isteği aldığı andan sonraki sonuçlarla izlenir. */
+  const sellDirect:Sell=async command=>{
+    const {panel,saleId,syncFrom}=await saveDirectPanel(command);
+    const order=panel.orders.find(order=>order.id===saleId);
+    return order&&syncFrom!==undefined?{order,syncFrom}:undefined;
+  };
   /**
    * Tedarik bilgisi (#86): tek komut; revizyonu pencere verir (açılış veya önceki adımın yanıtı), en yeni kart revizyonu
    * kullanılmaz (#86 inceleme 7579081739). Sıralama ve yeniden deneme `writeSupply` içinde.
@@ -399,7 +405,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       }
       const order=reply.panel.orders.find(order=>order.id===reply.saleId);
       applyDirect(reply.panel);setNow(Math.max(Date.now(),order?.at??0));
-      return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision};
+      return {panel:reply.panel,saleId:reply.saleId,revision:reply.revision,syncFrom:reply.syncFrom};
     }finally{lock.current=false;}
   }
   // Stok hareketi ↔ sipariş bağlantıları (#112): hareketler penceresi, siparişten karta ve karttan siparişe.
@@ -471,8 +477,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo}
       store={orderStore} setStore={setOrderStore} request={orderRequest} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
-    {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
-      signInUrl={directSignInUrl} save={saveDirect} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
+    {page==="dogrudan-satis"&&<DirectSales panel={direct} now={now} signedIn={signedIn}
+      signInUrl={directSignInUrl} sell={sellDirect} canRetrySync={allows(access,"urunler","write")} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
     {page==="cari"&&(signedIn?<Payables canWrite={allows(access,"cari","write")}/>
       :<section className="panel record-panel"><p className="empty">Cari hesapları görmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>

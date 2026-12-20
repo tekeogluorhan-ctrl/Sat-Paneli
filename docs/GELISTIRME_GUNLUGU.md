@@ -1517,3 +1517,20 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - **4991516986 [P2]:** Fatura tarihi değişiminin bütün yolları `withInvoiceDate` ile aynı yeniden hesaplamayı (`editDue`) kullanır: elle tarih girişi, PDF çakışmasında "Okunanı kullan", PDF farkını uygulama ve boş taslağın PDF'den doldurulması. Gün kaynağında vade tarihi, tarih kaynağında gün sayısı güncellenir.
 - **Test (panel ekran testi 360/390/1280):** girilen 19.12.2026, PDF'den okunan 20.12.2026. Gün kaynağı (30) → "Okunanı kullan" sonrası 30 gün / 19.01.2027; tarih kaynağı (18.01.2027) → 29 gün / 18.01.2027.
+
+## 2026-12-19 · #136 Doğrudan satışta fiziki envanter stok kaynağı (PR #141)
+
+- **Kural:** Yeni elden satışın stok kaynağı yalnız fiziki envanterdir. Form kaynağı sabit "Fiziki envanter" gösterir, ürün fiziki katalogdan (kart kimliği) seçilir; miktar kartın satış birimindedir (ADT → "Adet", PAK → "Miktar (PAK)", paket içeriği ayrı).
+- **API ve demo:** `recordDirectSale` ve demo `sell` mağaza kaynaklı yeni satışı 422 ile reddeder (kayıt, stok düşümü ve mağaza yazımı yok). Kayıt ve çıkış mevcut `StockPlan` / `commitStock` yolunda tek işlemde. Aynı kimlikli tekrar, kaynak denetiminden önce mevcut idempotency kuralıyla döner: önceden kaydedilmiş mağaza kaynaklı satışlar okunur, tekrarı ikinci düşüm yapmaz, iptal edilir.
+- **Eşitleme:** Satıştan sonra mevcut SKU eşitlemesi tetiklenir (üretimde `triggerStockSync`, demoda hemen `syncStores`). Yanıt `syncFrom` (sunucunun isteği aldığı an) taşır; yalnız bu andan sonraki mağaza sonucu bu satışın sonucu sayılır.
+- **Durum ekranı:** İptal ekranının eşitleme görünümü `stockEventSyncView` olarak genelleştirildi (`cancelSyncView` aynı davranışla onu çağırır). Yeni satış onayının altında `SaleSyncStatus` her bağlı mağazayı ayrı gösterir (henüz çalışmadı / işleniyor / eşitlendi / başarısız); "Eşitlendi" yalnız mağazanın bildirdiği adet güncel fiziki adede eşitse verilir. Bağsız ilan listelenmez.
+- **Testler:**
+  - Birim (demo): fiziki 10 → 2 satış → 8, iki ilan 8; tekrar ve farklı içerikli tekrar; yetersiz stok; mağaza kaynaklı yeni satış reddi; bir mağaza hatası/eski sonuç/doğrulanmamış adet görünümü.
+  - API: iki mağaza + bağsız ilan, tek mağaza yazım hatası ve iyileşme, tekrar, yetersiz stok, eski mağaza kaynaklı kayıt (okuma, tekrar, iptal).
+  - Panel ekran testi (360/390/1280) ve demo ekran testi (1280/360): sabit kaynak, satış, mağaza bazında durum, PAK satışı (30 → 28 PAK).
+- **Not:** #106 testlerindeki mağaza kaynaklı demo satışları fiziki kaynaklı satışa çevrildi (iptal ve eşitleme denetimleri aynı).
+
+## 2026-12-20 · #136 inceleme turu (PR #141, inceleme 6427718353)
+
+- **4990985142 [P2]:** Makbuzdaki mağaza teyidi artık yeni dar uçtan gelir: `GET /api/direct-sales?saleSync=<satış>` (yetki `direct.saleSync` = Doğrudan satış görüntüleme). Yanıt (`saleSyncData`) yalnız bu satışın SKU'larına doğrulanmış fiziki bağı olan ilanları (kimlik, SKU, mağazanın bildirdiği adet), bu ilanların fiziki hedefini ve yalnız bu mağazaların eşitleme sonucunu taşır; mağaza siparişi, diğer ürünler ve kimlik bilgisi yok. `channels.read`, `stockSync.read/run` değişmedi. Yeniden deneme düğmesi yalnız mevcut eşitleme yetkisi (Ürünler ve stok yazma) olanda; diğerine "eşitleme arka planda sürer" notu. Demo aynı özeti bellekten verir.
+- **Testler:** API: yalnız Doğrudan satış Yaz yetkili üye satar (10 → 8), teyitte iki bağlı ilan (bildirilen 10, hedef 8; eşitleme sonrası 8 = 8, `matched`), bağsız ilan yok, `channels`/`stock-sync` GET ve POST 403, başka çalışma alanı 404, tekrar istekte ikinci düşüm ve mağaza yazımı yok. Birim (demo): özet yalnız satışın mağazaları. Panel ekran testi 360/390/1280: sahip (A eşitlendi, B hata, yeniden deneme var) ve üye (önce "henüz çalışmadı" → iki mağaza "Eşitlendi", yeniden deneme yok, eşitleme ucu çağrılmadı).

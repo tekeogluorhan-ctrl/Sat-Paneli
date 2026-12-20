@@ -6,7 +6,7 @@
 import type { Member, MemberCommand, MemberEvent } from "@/lib/commerce/access";
 import { createContext, useContext } from "react";
 import type { CategoryMapping, CommissionResult, CommissionRule } from "@/lib/commerce/commission";
-import type { DirectCommand, DirectPanel } from "@/lib/commerce/direct-sale";
+import type { DirectCommand, DirectPanel, SaleSyncData } from "@/lib/commerce/direct-sale";
 import type { StockMovement } from "@/lib/commerce/stock-plan";
 import type { SimulationReply, StockPreviewData } from "./stock-ledger-ui";
 import type { BusinessExpense } from "@/lib/commerce/expenses";
@@ -38,7 +38,7 @@ export type ChannelCommand = {action: "connect"; channel: Channel; values: Crede
 /** `imported` (#100): Excel stok yüklemesinin satır sonuçları. */
 /** `repeated`: satış iptali (#106) aynı içerikle daha önce kaydedilmişti; durum değişmedi. */
 /** `current` (#112): stok önizlemesi değiştiyse güncel bakiye (409). */
-export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; imported?: ImportResult[]; repeated?: boolean; error?: string;
+export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; syncFrom?: number; imported?: ImportResult[]; repeated?: boolean; error?: string;
   current?: StockPreviewData};
 export type MovementsReply = {items?: StockMovement[]; next?: number | null; error?: string};
 export type SimulationResult = SimulationReply & {error?: string};
@@ -127,7 +127,9 @@ export type PanelClient = {
   direct: {read: () => Promise<Reply<DirectReply>>; save: (command: DirectCommand) => Promise<Reply<DirectReply>>;
     /** Stok hareketleri (#112), yeniden eskiye sayfalı; kronolojik düzeltme önizlemesi (yazmaz). */
     movements?: (productId: string, before: number | null) => Promise<Reply<MovementsReply>>;
-    simulate?: (productId: string, opening: string | null) => Promise<Reply<SimulationResult>>};
+    simulate?: (productId: string, opening: string | null) => Promise<Reply<SimulationResult>>;
+    /** #141: satış makbuzundaki mağaza teyidi (yalnız o satışın bağlı ilanları; Doğrudan satış görüntüleme yetkisi yeter). */
+    saleSync?: (saleId: string, signal?: AbortSignal) => Promise<Reply<{sync?: SaleSyncData; error?: string}>>};
   stockSync: {read: (signal: AbortSignal) => Promise<Reply<StockSyncReply>>; run: () => Promise<Reply<StockSyncReply>>};
   /** `view: "cockpit"` salt okunur kokpit okuması; gövde varsa POST (kayıt, fatura, sipariş kârı). */
   management: (request: {view?: "cockpit"; body?: unknown; signal?: AbortSignal}) => Promise<Reply<ManagementReply>>;

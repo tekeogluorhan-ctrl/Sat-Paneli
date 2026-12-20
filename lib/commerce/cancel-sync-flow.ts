@@ -6,7 +6,7 @@
 // bitene kadar sonuç beklemede kalır. Biri başarısızsa "failed" olur, sonraki okuma turunda ve yeniden denemede tekrar denenir.
 import type { DirectPanel } from "./direct-sale";
 import type { Connected, Order } from "./model";
-import { cancelSyncView, type CancelSyncView } from "./cancel-sync";
+import { cancelSyncView, stockEventSyncView, type CancelSyncView } from "./cancel-sync";
 import type { StockSyncStatus } from "./stock-sync-model";
 
 type Reply<T> = {ok: boolean; status: number; body: T};
@@ -62,6 +62,12 @@ export class CancelSyncTracker {
   view(order: Pick<Order, "cancellation">, connections: Pick<Connected, "channel" | "label" | "products">[],
     storeStock: DirectPanel["storeStock"] | null | undefined): CancelSyncView {
     return cancelSyncView(order, connections, this.status, storeStock, this.stock === "ok");
+  }
+
+  /** Doğrudan satış (#136) gibi başka bir stok olayı için aynı izleme: olay zamanı ve kalemlerin SKU'ları. */
+  eventView(event: Parameters<typeof stockEventSyncView>[0], connections: Pick<Connected, "channel" | "label" | "products">[],
+    storeStock: DirectPanel["storeStock"] | null | undefined) {
+    return stockEventSyncView(event, connections, this.status, storeStock, this.stock === "ok");
   }
 
   /** Durum okuması: yeni çalışma bittiyse veya stok henüz doğrulanmadıysa stok yeniden okunur. */
