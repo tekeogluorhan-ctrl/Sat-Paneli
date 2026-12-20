@@ -21,6 +21,8 @@ import type { StructureReply } from "@/lib/commerce/product-structure-memory";
 import type { PickQuery, PickReply } from "@/lib/commerce/product-picker";
 import type { ListingCommand, ListingReply } from "@/lib/commerce/listing-title";
 import type { HistoryRow, Purchase, PurchaseCheck, PurchaseSummary, ReadReply, SearchItem, Supplier } from "@/lib/commerce/purchase";
+import type { SupplierAccount } from "@/lib/commerce/payables";
+import type { PayableCommand } from "@/lib/commerce/panel-commands";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
@@ -68,7 +70,9 @@ export type FulfillmentClient = {
 };
 
 /** Satın alma (#114): her yanıt ilgili güncel kaydı taşır. `check`: 409/422'de güncel kontrol. */
-export type PurchaseReply = {purchase?: Purchase; suppliers?: Supplier[]; supplier?: Supplier; invoices?: PurchaseSummary[]; check?: PurchaseCheck;
+/** `terms` (#137): işlenmiş faturanın vade/toplam düzeltme kayıtları (en yeni önce). */
+export type TermChangeView = {at: number; actor: string; reason: string; before: Record<string, unknown>; after: Record<string, unknown>};
+export type PurchaseReply = {purchase?: Purchase; suppliers?: Supplier[]; supplier?: Supplier; invoices?: PurchaseSummary[]; check?: PurchaseCheck; terms?: TermChangeView[];
   repeated?: boolean; deleted?: string; items?: SearchItem[]; next?: number | null; rows?: HistoryRow[]; read?: ReadReply; error?: string};
 export type PurchaseDocKind = "invoice" | "waybill";
 /**
@@ -87,6 +91,14 @@ export type PurchaseClient = {
   upload: (id: string, kind: PurchaseDocKind, revision: string, file: File) => Promise<Reply<PurchaseReply>>;
   read: (id: string) => Promise<Reply<PurchaseReply>>;
   fileUrl: (id: string, kind: PurchaseDocKind) => string | null;
+};
+
+/** Cari İşlemler (#137). Üretim: `/api/payables`; statik demo: Satın alma belleğiyle ortak örnek kayıtlar. */
+export type PayablesReply = {accounts?: SupplierAccount[]; today?: string; repeated?: boolean; error?: string};
+export type PayablesClient = {
+  persistent: boolean;
+  read: () => Promise<Reply<PayablesReply>>;
+  save: (command: PayableCommand) => Promise<Reply<PayablesReply>>;
 };
 
 /** Ürün yapısı (#118). `save` gövdesi `structureCommand`; `preview: true` yazmaz, etkileri döndürür. */
@@ -132,6 +144,8 @@ export type PanelClient = {
   fulfillment?: FulfillmentClient;
   /** Satın alma (#114). */
   purchases?: PurchaseClient;
+  /** Cari İşlemler (#137). */
+  payables?: PayablesClient;
   /** Ürün yapısı bakımı (#118). */
   structure?: StructureClient;
   /** Shopify ilan başlığı (#120). */

@@ -1,0 +1,61 @@
+/* Cari İşlemler (#137) ve Satın alma ödeme koşulları: yalnız DESIGN.md tokenları. */
+.cari-page { display: grid; gap: var(--space-4); }
+.cari-panel { padding: var(--space-5); min-width: 0; }
+.cari-panel > .section-heading { padding: 0 0 var(--space-3); display: flex; align-items: center; gap: var(--space-2); }
+.cari-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.cari-row { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2) var(--space-4); text-align: left;
+  padding: var(--space-3); min-height: 44px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--rounded-md); color: var(--ink); cursor: pointer; }
+.cari-row[aria-pressed="true"] { border-color: var(--primary-line); background: var(--primary-tint); }
+.cari-name, .cari-sums { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.cari-sums { justify-items: end; text-align: right; }
+.cari-name small, .cari-sums small { color: var(--muted); font-size: .8125rem; }
+.cari-tabs { margin-bottom: var(--space-3); }
+.cari-body { display: grid; gap: var(--space-3); min-width: 0; }
+.cari-card, .cari-payment { border: 1px solid var(--line); border-radius: var(--rounded-md); padding: var(--space-3); margin: 0; min-width: 0; }
+.cari-card legend, .cari-payment legend { padding: 0 var(--space-1); }
+.cari-static { display: flex; align-items: center; min-height: 40px; padding: var(--space-2) var(--space-3); background: var(--surface-sunken);
+  border-radius: var(--rounded-md); color: var(--ink-2); overflow-wrap: anywhere; }
+.cari-note textarea { min-height: 64px; }
+.cari-totals { display: grid; gap: var(--space-2); }
+.cari-total { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-2); margin: 0; padding: var(--space-3);
+  background: var(--surface-sunken); border-radius: var(--rounded-md); }
+.cari-total > div { display: grid; gap: 2px; min-width: 0; }
+.cari-total dt { color: var(--muted); font-size: .75rem; font-weight: 650; }
+.cari-total dd { margin: 0; font-size: 1rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cari-invoices, .cari-payments, .cari-split, .purchase-terms-log { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.cari-invoices li, .cari-payments li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2) var(--space-3);
+  padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--rounded-md); font-size: .875rem; }
+.cari-invoices li > div, .cari-payments li > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.cari-invoices .num, .cari-payments .num { justify-items: end; text-align: right; font-variant-numeric: tabular-nums; }
+.cari-invoices small, .cari-payments small { color: var(--muted); font-size: .8125rem; }
+.cari-invoices .text-btn { justify-self: start; }
+.cari-payments li[data-reversed] { background: var(--surface-sunken); }
+.cari-payments .cari-reverse { flex-basis: 100%; }
+.cari-page .status-tag.success, .purchase-terms .status-tag.success { background: var(--success-bg); color: var(--success); }
+.cari-page .status-tag.warning, .purchase-terms .status-tag.warning { background: var(--warning-bg); color: var(--warning); white-space: normal; }
+.cari-page .status-tag.danger, .purchase-terms .status-tag.danger { background: var(--danger-bg); color: var(--danger); }
+.cari-split li { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
+.cari-split li .field { flex: 1 1 200px; margin: 0; }
+.cari-split .text-btn { min-height: 44px; }
+.cari-split-title { margin: var(--space-3) 0 var(--space-2); font-size: 1rem; }
+.cari-split-sum { margin: var(--space-2) 0; font-variant-numeric: tabular-nums; }
+.cari-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.purchase-terms { margin-top: var(--space-3); display: grid; gap: var(--space-2); }
+.purchase-terms-now { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin: 0; }
+.purchase-terms-now > div { display: grid; gap: 2px; }
+.purchase-terms-now dt { color: var(--muted); font-size: .75rem; font-weight: 650; }
+.purchase-terms-now dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.purchase-terms .btn { justify-self: start; }
+.purchase-terms-form { border: 1px solid var(--line); border-radius: var(--rounded-md); padding: var(--space-3); margin: 0; }
+.purchase-terms-log li { display: grid; gap: 2px; padding: var(--space-2) var(--space-3); background: var(--surface-sunken); border-radius: var(--rounded-md);
+  font-size: .8125rem; overflow-wrap: anywhere; }
+.purchase-terms-log small { color: var(--muted); }
+@media (max-width: 640px) {
+  .cari-panel { padding: var(--space-3); }
+  .cari-sums { justify-items: start; text-align: left; }
+  .cari-invoices .num, .cari-payments .num { justify-items: start; text-align: left; }
+}
+.cari-panel > .section-heading { justify-content: flex-start; }
+.cari-panel .field input, .cari-panel .field select, .cari-panel .field textarea { min-height: 40px; padding: var(--space-2) var(--space-3);
+  border-radius: var(--rounded-md); border: 1px solid var(--line-input); background: var(--surface); color: var(--ink); width: 100%; font: inherit; font-size: 1rem; }
+.cari-panel .field input:disabled, .cari-panel .field select:disabled, .cari-panel .field textarea:disabled { background: var(--surface-sunken); color: var(--ink-2); }

@@ -9,6 +9,7 @@ import "../app/purchases.css";
 import "../app/product-structure.css";
 import "../app/product-picker.css";
 import "../app/order-detail.css";
+import "../app/payables.css";
 import "../app/market-analysis.css";
 import "../app/profit/profit.css";
 import "../app/management/management.css";

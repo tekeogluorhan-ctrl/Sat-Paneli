@@ -437,6 +437,12 @@ export const suppliers = sqliteTable("suppliers", {
   nameKey:text("name_key").notNull(),
   taxNo:text("tax_no"),
   createdAt:integer("created_at").notNull(),
+  /** Cari kart (#137): iletişim, not ve sonraki faturalara önerilen varsayılan vade günü; `revision` kart düzenlemesinin sürümü. */
+  phone:text("phone"),
+  email:text("email"),
+  note:text("note").notNull().default(""),
+  dueDays:integer("due_days"),
+  revision:text("revision"),
 }, t=>[
   primaryKey({columns:[t.owner,t.id]}),
   uniqueIndex("suppliers_name").on(t.owner,t.nameKey),
@@ -483,6 +489,14 @@ export const purchaseInvoices = sqliteTable("purchase_invoices", {
   readAt:integer("read_at"),
   /** Taslak ile okunan PDF arasındaki farkları kullanıcının doğruladığı parmak izi (PDF özeti + farklar); farklar değişince geçersiz. */
   readAck:text("read_ack"),
+  /**
+   * Cari (#137): KDV dahil ödenecek toplam (kuruş metni; `stock_total` KDV hariç stok matrahıdır, borç değildir) ve vade.
+   * `due_basis` son düzenlenen alandır (gün veya tarih); diğeri fatura tarihinden türetilmiş olarak saklanır.
+   */
+  payableTotal:text("payable_total"),
+  dueBasis:text("due_basis",{enum:["days","date"]}),
+  dueDays:integer("due_days"),
+  dueDate:text("due_date"),
   createdAt:integer("created_at").notNull(),
   updatedAt:integer("updated_at").notNull(),
   postedAt:integer("posted_at"),
@@ -518,6 +532,59 @@ export const purchaseLines = sqliteTable("purchase_lines", {
   primaryKey({columns:[t.owner,t.invoiceId,t.id]}),
   uniqueIndex("purchase_lines_movement").on(t.owner,t.movementId).where(sql`movement_id IS NOT NULL`),
   index("purchase_lines_product").on(t.owner,t.productId),
+]);
+
+/**
+ * İşlenmiş faturanın vade/ödenecek toplam düzeltmesi (#137): kim, ne zaman, önce ve sonra (JSON) ve neden. Kayıt silinmez.
+ */
+export const purchaseTermChanges = sqliteTable("purchase_term_changes", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  invoiceId:text("invoice_id").notNull(),
+  at:integer("at").notNull(),
+  actor:text("actor").notNull(),
+  before:text("before").notNull(),
+  after:text("after").notNull(),
+  reason:text("reason").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  index("purchase_term_changes_invoice").on(t.owner,t.invoiceId,t.at),
+]);
+
+/**
+ * Satıcı ödemesi (#137): gerçekleşmiş ödeme (tarih, tutar, para birimi, yöntem). `request_hash` aynı kimlikli tekrarın aynı
+ * içerik olduğunu doğrular. Hatalı kayıt silinmez; `reverses` dolu satır o ödemenin ters kaydıdır ve bir ödeme yalnız bir kez
+ * ters kayıtla düzeltilir. Tutarlar kuruş metni.
+ */
+export const supplierPayments = sqliteTable("supplier_payments", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  requestHash:text("request_hash").notNull(),
+  supplierId:text("supplier_id").notNull(),
+  currency:text("currency").notNull(),
+  amount:text("amount").notNull(),
+  method:text("method",{enum:["card","cash","transfer"]}).notNull(),
+  paidOn:text("paid_on").notNull(),
+  note:text("note").notNull().default(""),
+  reference:text("reference").notNull().default(""),
+  reverses:text("reverses"),
+  createdAt:integer("created_at").notNull(),
+  actor:text("actor").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("supplier_payments_reverses").on(t.owner,t.reverses).where(sql`reverses IS NOT NULL`),
+  index("supplier_payments_supplier").on(t.owner,t.supplierId,t.paidOn),
+]);
+
+/** Ödemenin faturaya dağıtımı (#137): tam veya kısmi; dağıtılmayan kısım avanstır. */
+export const paymentAllocations = sqliteTable("payment_allocations", {
+  owner:text("owner").notNull(),
+  paymentId:text("payment_id").notNull(),
+  invoiceId:text("invoice_id").notNull(),
+  amount:text("amount").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.paymentId,t.invoiceId]}),
+  index("payment_allocations_invoice").on(t.owner,t.invoiceId),
 ]);
 
 /** Tedarikçi ürün eşleşmesi (#114): stoğa dahil edilen satırın faturadaki kodu/adı → panel ürünü. Okuma önerisinde öncelikli. */

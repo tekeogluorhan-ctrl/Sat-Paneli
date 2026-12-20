@@ -10,6 +10,7 @@ import { maxLowerBp, maxMoney, maxUnits, maxUpperBp } from "./profit";
 import { pickSteps } from "./product-picker";
 import { fieldKinds, levels, maxClassifyRows, maxContent as maxClassifyContent } from "./product-structure";
 import { headerFlags, lineFlags, maxPurchaseLines, purchasePlatforms, purchaseSources } from "./purchase";
+import { maxAllocations, maxDueDays, paymentMethods } from "./payables";
 
 // ── Mağaza bağlantıları (`/api/channels`) ─────────────────────────────────────────────────────────────────────
 export const channelCommand = z.object({action:z.enum(["connect","sync","disconnect"]),channel:z.enum(channelIds),values:z.unknown().optional(),
@@ -168,7 +169,10 @@ export const purchaseDraft=z.object({id:uuid,revision:uuid.nullable(),source:z.e
   supplierId:uuid.nullable(),invoiceNo:docText(60),invoiceDate:isoDate.nullable(),purchaseDate:isoDate.nullable(),deliveredDate:isoDate.nullable(),
   currency:z.string().regex(/^[A-Z]{3}$/),stockTotal:stockMoney.nullable(),waybillNo:docText(60).nullable(),waybillDate:isoDate.nullable(),
   review:z.array(z.enum(headerFlags)).max(headerFlags.length),
-  lines:z.array(purchaseLine).max(maxPurchaseLines).refine(lines=>new Set(lines.map(l=>l.id)).size===lines.length)}).strict()
+  lines:z.array(purchaseLine).max(maxPurchaseLines).refine(lines=>new Set(lines.map(l=>l.id)).size===lines.length),
+  // #137: ödenecek toplam (KDV dahil) ve vade; sunucu vadeyi fatura tarihinden yeniden türetir (çelişkisiz kayıt).
+  payableTotal:stockMoney.nullable().optional(),dueBasis:z.enum(["days","date"]).nullable().optional(),
+  dueDays:z.number().int().min(0).max(maxDueDays).nullable().optional(),dueDate:isoDate.nullable().optional()}).strict()
   .refine(p=>(p.source==="online")===(p.platform!==null),{message:"İnternet alımında platform seçilir; dışarıdan alımda platform yoktur."});
 export const purchaseCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("save-draft"),draft:purchaseDraft}).strict(),
@@ -179,7 +183,23 @@ export const purchaseCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("post"),id:uuid,revision:uuid,stock:z.record(uuid,uuid),acknowledge:z.boolean()}).strict(),
   // PDF ile taslak farklarını doğrula (#114 inceleme): gösterilen farkların parmak izi; farklar veya PDF değişince geçersiz.
   z.object({action:z.literal("accept-read"),id:uuid,revision:uuid,fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict(),
+  // #137: işlenmiş faturanın ödenecek toplamı ve vadesi; düzeltme nedeniyle izlenebilir kayıt yazılır (stok değişmez).
+  z.object({action:z.literal("set-terms"),id:uuid,revision:uuid,payableTotal:stockMoney.nullable(),dueBasis:z.enum(["days","date"]).nullable(),
+    dueDays:z.number().int().min(0).max(maxDueDays).nullable(),dueDate:isoDate.nullable(),reason:z.string().trim().min(3).max(300).refine(noControls)}).strict(),
 ]);
+
+// ── Cari İşlemler (`/api/payables`, #137) ─────────────────────────────────────────────────────────────────────
+const cariText=(max:number)=>z.string().trim().max(max).refine(noControls);
+export const payableCommand=z.discriminatedUnion("action",[
+  z.object({action:z.literal("save-card"),id:uuid,revision:uuid.nullable(),phone:cariText(40).nullable(),
+    email:z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).nullable(),note:cariText(1000),
+    dueDays:z.number().int().min(0).max(maxDueDays).nullable()}).strict(),
+  z.object({action:z.literal("pay"),id:uuid,supplierId:uuid,currency:z.string().regex(/^[A-Z]{3}$/),amount:stockMoney,method:z.enum(paymentMethods),
+    paidOn:isoDate,note:cariText(300),reference:cariText(120),
+    allocations:z.array(z.object({invoiceId:uuid,amount:stockMoney}).strict()).max(maxAllocations)}).strict(),
+  z.object({action:z.literal("reverse"),id:uuid,payment:uuid,reason:z.string().trim().min(3).max(300).refine(noControls)}).strict(),
+]);
+export type PayableCommand = z.input<typeof payableCommand>;
 export const purchaseFileQuery=z.object({id:uuid,kind:z.enum(["invoice","waybill"]),revision:uuid,name:z.string().max(255).optional()}).strict();
 
 // ── Ürün yapısı (`/api/product-structure`, #118) ──────────────────────────────────────────────────────────────
