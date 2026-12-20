@@ -17,7 +17,7 @@ import {
 } from "./payables";
 import { PanelError } from "./provider-http";
 import { StockConflict } from "./stock-plan";
-import { guardedBatch, statement } from "./stock-store";
+import { guardedBatch, statement, testPause } from "./stock-store";
 
 type InvoiceRow = Omit<PayableSource, "payable"> & {payable: string | null};
 
@@ -62,10 +62,13 @@ const priorPayment = (owner: string, id: string) =>
   statement(sql`SELECT request_hash AS hash FROM supplier_payments WHERE owner=${owner} AND id=${id}`).first<{hash: string}>();
 const replayed = "Bu işlem numarasıyla farklı bir ödeme kaydedilmiş. Ödeme geçmişini kontrol edin.";
 
-/** Faturanın güncel açık tutarı (kuruş): ödenecek toplam − ters kaydı olmayan ödemelerin dağıtımları. */
+/** Faturaya bağlı etkin dağıtım toplamı (kuruş): ters kaydı olmayan ödemelerin dağıtımları. */
+const paidSql = (owner: string, invoice: string) => sql`COALESCE((SELECT SUM(CAST(a.amount AS INTEGER)) FROM payment_allocations AS a
+  WHERE a.owner=${owner} AND a.invoice_id=${invoice}
+    AND NOT EXISTS (SELECT 1 FROM supplier_payments AS r WHERE r.owner=${owner} AND r.reverses=a.payment_id)), 0)`;
+/** Faturanın güncel açık tutarı (kuruş): ödenecek toplam − etkin dağıtımlar. */
 const openSql = (owner: string, invoice: string) => sql`(CAST((SELECT payable_total FROM purchase_invoices WHERE owner=${owner} AND id=${invoice}) AS INTEGER)
-  - COALESCE((SELECT SUM(CAST(a.amount AS INTEGER)) FROM payment_allocations AS a WHERE a.owner=${owner} AND a.invoice_id=${invoice}
-    AND NOT EXISTS (SELECT 1 FROM supplier_payments AS r WHERE r.owner=${owner} AND r.reverses=a.payment_id)), 0))`;
+  - ${paidSql(owner, invoice)})`;
 
 /**
  * Gerçekleşmiş ödemeyi kaydeder ve faturalara dağıtır. Kurallar `allocationProblem` (okunan anlık görüntüde) ve aynı koşulların
@@ -91,6 +94,7 @@ export async function recordPayment(owner: string, actor: string, input: Payment
     ]),
   ];
   const now = Date.now();
+  await testPause("payment_write");
   try {
     await guardedBatch(conditions, [
       statement(sql`INSERT INTO supplier_payments (owner,id,request_hash,supplier_id,currency,amount,method,paid_on,note,reference,reverses,created_at,actor)
@@ -154,11 +158,13 @@ export async function setInvoiceTerms(owner: string, actor: string, t: TermsInpu
   const before = {payableTotal: row.payable, dueBasis: row.dueBasis, dueDays: row.dueDays, dueDate: row.dueDate};
   const after = {payableTotal: t.payableTotal, ...due};
   const next = crypto.randomUUID(), now = Date.now();
+  await testPause("terms_write");
   try {
     await guardedBatch([
       sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${t.id} AND revision=${t.revision} AND status='posted')`,
-      ...(t.payableTotal === null || row.payable === null ? [] : [sql`${openSql(owner, t.id)} - CAST((SELECT payable_total FROM purchase_invoices WHERE owner=${owner} AND id=${t.id}) AS INTEGER)
-        + ${Number(t.payableTotal)} >= 0`]),
+      // #142 inceleme 4990985198: toplam silinirken etkin dağıtım 0, değişirken yeni toplamı aşmaz. Koşul yazmayla aynı D1
+      // batch'inde (tek işlem) değerlendirilir; arada işlenen bir ödeme varsa düzeltme 409 ile geri alınır.
+      t.payableTotal === null ? sql`${paidSql(owner, t.id)} = 0` : sql`${paidSql(owner, t.id)} <= ${Number(t.payableTotal)}`,
     ], [
       statement(sql`UPDATE purchase_invoices SET payable_total=${t.payableTotal}, due_basis=${due.dueBasis}, due_days=${due.dueDays}, due_date=${due.dueDate},
         revision=${next}, updated_at=${now} WHERE owner=${owner} AND id=${t.id} AND revision=${t.revision}`),

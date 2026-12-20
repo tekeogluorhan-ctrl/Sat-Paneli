@@ -12,7 +12,7 @@ const paths=(await readdir(root,{recursive:true})).filter(p=>p.endsWith(".js")&&
 const mf=new Miniflare({
   modules:["index.js",...paths].map(file=>({type:"ESModule",path:resolve(root,file)})),
   modulesRoot:root, compatibilityDate:"2026-05-15", compatibilityFlags:["nodejs_compat"],
-  bindings:{PANEL_OWNER_EMAIL:"panel-owner@example.test",PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64")},
+  bindings:{PANEL_OWNER_EMAIL:"panel-owner@example.test",PANEL_OWNER_ACCOUNT_ID:"qa-panel-owner",CHANNEL_VAULT_KEY:Buffer.alloc(32,7).toString("base64"),PANEL_TEST_HOOKS:"1"},
   outboundService:async ()=>new Response("unexpected test request",{status:502}),
   d1Databases:["DB"], r2Buckets:["BUCKET"], cf:false,
 });
@@ -147,6 +147,41 @@ try{
   assert.equal((await purchases(owner,"",{action:"set-terms",id:legacyInvoice,revision:legacyPurchase.revision,payableTotal:"1",dueBasis:null,dueDays:null,dueDate:null,reason:"Eski"})).status,409,"eski revizyon");
   assert.equal(account(await cari(owner),legacySupplier).invoices.find(i=>i.id===legacyInvoice).state,"unpaid");
   assert.equal(await stockState(),stockBefore,"vade ve ödeme kayıtları stok adedi ve maliyetine yazmaz");
+  // #142 inceleme 4990985198: toplam silme ile ödeme aynı anda. Her iki sırada da biri yazmadan önce bekletilir (ön okuma geçmiştir),
+  // diğeri tamamlanır; bekleyen yazma aynı batch'teki koşula takılıp 409 alır. Sonuçta "toplam yok + etkin ödeme" kalmaz.
+  await db.prepare("CREATE TABLE IF NOT EXISTS qa_pause (point TEXT PRIMARY KEY, state TEXT NOT NULL)").run();
+  const hold=async point=>{for(let i=0;i<500;i++){if((await db.prepare("SELECT state FROM qa_pause WHERE point=?").bind(point).first())?.state==="held")return;
+    await new Promise(res=>setTimeout(res,10));}throw new Error(point+" beklemeye girmedi");};
+  const arm=point=>db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES (?,'armed')").bind(point).run();
+  const release=point=>db.prepare("UPDATE qa_pause SET state='released' WHERE point=?").bind(point).run();
+  const activePaid=async id=>(await db.prepare(`SELECT COALESCE(SUM(CAST(a.amount AS INTEGER)),0) AS n FROM payment_allocations a WHERE a.owner=? AND a.invoice_id=?
+    AND NOT EXISTS (SELECT 1 FROM supplier_payments r WHERE r.owner=a.owner AND r.reverses=a.payment_id)`).bind(owner,id).first()).n;
+  const payableOf=async id=>(await db.prepare("SELECT payable_total AS p FROM purchase_invoices WHERE owner=? AND id=?").bind(owner,id).first()).p;
+  const clearTerms=async id=>{const p=(await purchases(owner,"?id="+id)).result.purchase;
+    return purchases(owner,"",{action:"set-terms",id,revision:p.revision,payableTotal:null,dueBasis:null,dueDays:null,dueDate:null,reason:"Toplam silindi"});};
+  // Sıra 1: toplam silme ön okumayı geçti ve bekliyor → ödeme yazılır → silme koşula takılır.
+  const raceA=await posted("F-RACE-A","200000");
+  await arm("terms_write");
+  const clearingA=clearTerms(raceA);
+  await hold("terms_write");
+  const payA=await cari(owner,pay("100000","card",[{invoiceId:raceA,amount:"100000"}]));
+  await release("terms_write");
+  const clearedA=await clearingA;
+  assert.deepEqual([payA.status,clearedA.status,await payableOf(raceA),await activePaid(raceA)],[200,409,"200000",100000],"ödeme önce: toplam silinmez "+JSON.stringify(clearedA.result));
+  // Sıra 2: ödeme ön okumayı geçti ve bekliyor → toplam silinir → ödeme koşula takılır.
+  const raceB=await posted("F-RACE-B","200000");
+  await arm("payment_write");
+  const payingB=cari(owner,pay("100000","card",[{invoiceId:raceB,amount:"100000"}]));
+  await hold("payment_write");
+  const clearedB=await clearTerms(raceB);
+  await release("payment_write");
+  const payB=await payingB;
+  assert.deepEqual([clearedB.status,payB.status,await payableOf(raceB),await activePaid(raceB)],[200,409,null,0],"toplam silme önce: ödeme yazılmaz "+JSON.stringify(payB.result));
+  // Ters kayıtla etkin dağıtım sıfırlanınca toplam silinebilir.
+  const payment=(await db.prepare("SELECT payment_id AS id FROM payment_allocations WHERE owner=? AND invoice_id=?").bind(owner,raceA).first()).id;
+  assert.equal((await cari(owner,{action:"reverse",id:uuid(),payment,reason:"Yarış testi"})).status,200);
+  assert.equal((await clearTerms(raceA)).status,200,"etkin dağıtım 0 iken toplam silinir");
+
   // Kart: revizyon koşulu
   const card=account(await cari(owner),supplier.id).supplier;
   assert.equal((await cari(owner,{action:"save-card",id:supplier.id,revision:card.revision,phone:"0212 000 00 00",email:"satis@example.test",note:"Pazartesi teslim",dueDays:30})).status,200);
