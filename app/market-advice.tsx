@@ -31,7 +31,7 @@ export function CatalogPicker({catalog, selected, onSelect, disabled, example = 
         </option>)}
       </optgroup>)}
     </select>
-    {selected && <p className="market-hint">{storeName(selected)} · {selected.currency}{selected.barcode ? " · barkod " + selected.barcode : ""}. Ürün adı aramaya taşındı; öneri mağaza fiyatını değiştirmez.</p>}
+    {selected && <p className="market-hint">{storeName(selected)} · {selected.currency}{selected.barcode ? " · barkod " + selected.barcode : ""}. Ürün adı aramaya taşındı; aramak için Ara’ya basın. Öneri mağaza fiyatını değiştirmez.</p>}
   </div>;
 }
 

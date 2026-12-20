@@ -1640,6 +1640,9 @@ async function run(label, options) {
   await open("piyasa");
   const own316 = await page.$eval("#market-product", s => [...s.options].find(o => /EV-316/.test(o.textContent) && /Fiziki|Doğrudan/.test(o.parentElement.label ?? ""))?.value);
   await page.locator("#market-product").selectOption(own316);
+  // #143 inceleme: açılır listeden seçim yalnız bağı kurar; arama Ara ile başlar.
+  log(await page.locator(".market-summary").count() === 0, tag + "#143 Kendi ürünüm seçimi arama başlatmaz");
+  await page.getByRole("button", {name: "Ara", exact: true}).click();
   await page.locator(".market-table").first().waitFor();
   await productTab("Satış fiyatları", "#urunler/satis-fiyatlari");
   await priceRow("EV-316").locator("[data-market='found']").waitFor();
@@ -2207,6 +2210,24 @@ async function run(label, options) {
     tag + "#136 PAK kartı 30 → 28 PAK (hareket satış biriminde)");
   await page.getByPlaceholder("Fiziki envanterde ara").fill("");
 
+
+  // #139 Piyasa Analizi (demo): yazdıkça örnek katalogdan öneri; #123'te açılan 5'li maket kartı seçilir, Kendi ürünüm bağı kurulur.
+  // Yazarken ve seçimde ağ isteği ya da piyasa sorgusu yok.
+  {
+    const before139 = requests.length;
+    await open("piyasa");
+    const input = page.locator("#market-query");
+    await input.click();
+    await input.pressSequentially("maket", {delay: 20});
+    const option = page.getByRole("listbox", {name: "Kendi ürünlerim"}).getByRole("option").filter({hasText: "5'li paket"}).first();
+    await option.waitFor();
+    const label = squash(await option.innerText());
+    if (mobile) await option.tap(); else await option.click();
+    const linked = await page.$eval("#market-product", s => s.selectedIndex > 0 ? s.options[s.selectedIndex].textContent : "");
+    const net = requests.slice(before139).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
+    log(/18 mm \(5'li Paket\) · 5'li paket/.test(label) && /0105-0001-18-PAK5/.test(linked) && await page.locator(".market-summary").count() === 0 && net.length === 0
+      && await overflow() <= 0, tag + "#139 demo: “maket” → 5'li paket önerisi seçildi, bağ kuruldu, arama Ara'ya kadar başlamadı " + JSON.stringify({label, linked}));
+  }
 
   // #120 Shopify ilan başlığı (demo): aynı önizleme ve onay akışı örnek Shopify mağazasında; Shopify'a ve başka adrese istek yok.
   {
