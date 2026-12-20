@@ -74,7 +74,9 @@ export const needs = {
   channels: {read: view("ozet", "siparisler", "urunler", "karlilik", "piyasa", "yonetim", "komisyonlar", "kanallar"),
     connect: ownerOnly, disconnect: ownerOnly, sync: write("kanallar")},
   direct: {read: view("ozet", "siparisler", "dogrudan-satis", "satin-alma", "urunler", "karlilik", "piyasa", "yonetim"),
-    movements: view("urunler", "siparisler"), simulate: view("urunler")},
+    movements: view("urunler", "siparisler"), simulate: view("urunler"),
+    /** #141: satış makbuzundaki mağaza teyidi; yalnız o satışın bağlı ilanları (genel mağaza okuma yetkisi vermez). */
+    saleSync: view("dogrudan-satis")},
   directActions: {
     sell: write("dogrudan-satis"), "cancel-sale": write("siparisler"), "return-stock": write("siparisler"),
     "add-product": write("urunler"), "add-stock": write("urunler"), "count-stock": write("urunler"), "revalue-stock": write("urunler"),

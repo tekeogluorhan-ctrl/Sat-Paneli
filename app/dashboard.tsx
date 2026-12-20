@@ -474,8 +474,8 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       <Recent rows={rows} onDetail={setDetail} allOrders={()=>goOrders()}/></Overview>}
     {page==="siparisler"&&!loadFailed&&<Orders orders={rows} filter={filter} setFilter={setFilter} channel={channel} setChannel={setChannel} demo={demo}
       store={orderStore} setStore={setOrderStore} request={orderRequest} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
-    {page==="dogrudan-satis"&&<DirectSales panel={direct} connections={stocked} now={now} signedIn={signedIn}
-      signInUrl={directSignInUrl} sell={sellDirect} afterSync={reloadVerifiedStock} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
+    {page==="dogrudan-satis"&&<DirectSales panel={direct} now={now} signedIn={signedIn}
+      signInUrl={directSignInUrl} sell={sellDirect} canRetrySync={allows(access,"urunler","write")} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
     {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>
       :<section className="panel record-panel purchase-panel"><p className="empty">Satın alma kaydetmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}

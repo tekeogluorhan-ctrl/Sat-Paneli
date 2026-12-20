@@ -11,7 +11,12 @@ import { stockMoney } from "@/lib/commerce/panel-commands";
 import type { ImportResult } from "@/lib/commerce/stock-import";
 import { directCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
-import { triggerStockSync } from "@/lib/commerce/stock-sync";
+import { readStockSync, triggerStockSync } from "@/lib/commerce/stock-sync";
+import { saleSyncData } from "@/lib/commerce/direct-sale";
+import { listChannels } from "@/lib/commerce/storage";
+import { getDb } from "@/db";
+import { directSales } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 
 export const dynamic="force-dynamic";
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{
@@ -29,7 +34,22 @@ export async function GET(request:Request) {
   if(auth.kind==="anon")return json({error:"Doğrudan satışları görmek için oturum açın."},401);
   if(auth.kind==="denied")return auth.response;
   const access=auth.access,owner=access.owner;
-  const url=new URL(request.url),movements=url.searchParams.get("movements"),simulate=url.searchParams.get("simulate");
+  const url=new URL(request.url),movements=url.searchParams.get("movements"),simulate=url.searchParams.get("simulate"),saleSync=url.searchParams.get("saleSync");
+  // #141 inceleme 4990985142: satış makbuzundaki mağaza teyidi; yalnız bu satışın bağlı ilanları ve onların mağaza sonucu.
+  if(saleSync!==null){
+    if(!permits(access,needs.direct.saleSync))return forbidden();
+    if(!uuidPattern.test(saleSync))return json({error:"İstek geçersiz."},400);
+    try{
+      const sale=await getDb().select({lines:directSales.lines}).from(directSales).where(and(eq(directSales.owner,owner),eq(directSales.id,saleSync))).get();
+      if(!sale)return json({error:"Satış bulunamadı."},404);
+      const panel=await ledgerRead(access,()=>readDirectPanel(owner));
+      const [stores,status]=await Promise.all([listChannels(owner),readStockSync(owner)]);
+      return json({sync:saleSyncData((sale.lines as {sku:string}[]).map(l=>l.sku),stores,panel.storeStock,status)});
+    }catch(e){
+      if(e instanceof PanelError)return json({error:e.message},e.status);
+      return json({error:"Mağaza eşitleme durumu okunamadı."},503);
+    }
+  }
   // #127: hareketler, düzeltme önizlemesi ve panel ayrı sekme gerekleriyle; panel yalnız açık sekmelerin alanlarıyla döner.
   if(!permits(access,movements!==null?needs.direct.movements:simulate!==null?needs.direct.simulate:needs.direct.read))return forbidden();
   try{

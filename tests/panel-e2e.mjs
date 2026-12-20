@@ -1874,63 +1874,94 @@ try {
   }
   // #136 Doğrudan satış (gerçek Worker + D1): stok kaynağı sabit Fiziki envanter, ürün fiziki katalogdan; 10 → 8 bir kez düşer, iki bağlı
   // ilanın hedefi 8, bağsız ilan etkilenmez. Mağaza durumları ayrı: A eşitlendi (mağaza 8 bildirir), B hata verir.
+  // #141 inceleme 4990985142: makbuz teyidi `?saleSync=` ile; sahip ve yalnız Doğrudan satış Yaz yetkili üye aynı teyidi görür,
+  // üyede yeniden deneme düğmesi yok, genel mağaza/eşitleme uçları kapalı kalır.
   for (const width of [360, 390, 1280]) {
-    const tag = `[${width}] `, user = "qa-136-" + width, sku = "S136-" + width, t0 = Date.now();
+    const tag = `[${width}] `, user = "qa-136-" + width, member = user + "-satis", sku = "S136-" + width, t0 = Date.now();
     const listing = (id, q, s = sku) => ({id, sku: s, name: "Ürün 136", barcode: "", quantity: q, price: 100, currency: "TRY"});
     const shop = (label, products) => db.prepare("INSERT INTO channels (owner,channel,label,secret,snapshot,synced_at,revision) VALUES (?,?,?,?,?,?,?) "
       + "ON CONFLICT(owner,channel,label) DO UPDATE SET snapshot=excluded.snapshot, revision=excluded.revision")
       .bind(user, "trendyol", label, "opaque-fixture", JSON.stringify({orders: [], products, partial: false}), t0, crypto.randomUUID()).run();
+    const syncRow = (account, state, detail) => db.prepare("INSERT INTO stock_sync_stores (owner,channel,account,state,detail,updated_at,retry_at,batch) VALUES (?,?,?,?,?,?,0,NULL) "
+      + "ON CONFLICT(owner,channel,account) DO UPDATE SET state=excluded.state, detail=excluded.detail, updated_at=excluded.updated_at")
+      .bind(user, "trendyol", account, state, detail, Date.now()).run();
     await shop("A136", [listing("LA", 10), listing("LU", 5, "BAGSIZ-136")]);
     await shop("B136", [listing("LB", 10)]);
     const card = crypto.randomUUID();
     await db.prepare("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,?,?,?,?,?)")
       .bind(user, card, crypto.randomUUID(), sku, "Ürün 136", "", 10, t0, 15000, 5000).run();
-    const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width < 700,
-      extraHTTPHeaders: {"oai-authenticated-user-email": user + "@example.test", "oai-authenticated-user-id": user}});
-    await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
-    const pg = await ctx.newPage();
-    const errs = [];
-    pg.on("pageerror", e => errs.push(String(e)));
-    // Eşitleme sonucu (yerel ortamda iş yalnız panel sahibi için tetiklenir): A eşitlendi, B reddetti; ikisi de satıştan sonra.
-    let syncAt = 0;
-    await pg.route("**/api/stock-sync", route => route.request().method() === "GET" ? route.fulfill({status: 200, contentType: "application/json",
-      body: JSON.stringify(syncAt ? {running: false, finishedAt: syncAt, stores: [
-        {channel: "trendyol", account: "A136", state: "matched", detail: "1 ilanın stoğu fiziki adetle eşleşiyor.", updatedAt: syncAt},
-        {channel: "trendyol", account: "B136", state: "error", detail: "Mağaza bazı stok güncellemelerini reddetti.", updatedAt: syncAt}]}
-        : {running: false, finishedAt: null, stores: []})}) : route.continue());
-    await pg.goto(url.href + "#dogrudan-satis");
-    const line = pg.getByRole("group", {name: "Satış satırı 1"});
-    await line.waitFor();
-    const opts = (await line.getByLabel("Ürün").locator("option").allTextContents()).map(squash);
-    log(await pg.getByRole("combobox", {name: "Stok kaynağı"}).count() === 0 && squash(await pg.locator(".direct-source-value").textContent()) === "Fiziki envanter"
-      && opts.includes("Ürün 136 · " + sku + " · 10 adet") && !opts.some(o => /BAGSIZ|A136|B136/.test(o)),
+    await db.prepare("INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(user, crypto.randomUUID(), member + "@example.test", member, "active", JSON.stringify({"dogrudan-satis": "write"}), crypto.randomUUID(), t0, user, t0, user, t0).run();
+    const open = async who => {
+      const ctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width < 700,
+        extraHTTPHeaders: {"oai-authenticated-user-email": who + "@example.test", "oai-authenticated-user-id": who}});
+      await ctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+      const pg = await ctx.newPage(), errs = [], calls = [];
+      pg.on("pageerror", e => errs.push(String(e)));
+      pg.on("request", r => { const u = new URL(r.url()); if (u.pathname.startsWith("/api/")) calls.push(r.method() + " " + u.pathname + u.search); });
+      await pg.goto(url.href + "#dogrudan-satis");
+      return {ctx, pg, errs, calls};
+    };
+    const sell = async (pg, units) => {
+      const line = pg.getByRole("group", {name: "Satış satırı 1"});
+      await line.waitFor();
+      await line.getByLabel("Ürün").selectOption({value: card});
+      await line.getByRole("spinbutton", {name: "Adet"}).fill(String(units));
+      await pg.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+      await pg.locator(".direct-success").waitFor();
+    };
+    // Sahip: 10 → 8.
+    const o = await open(user);
+    await o.pg.getByRole("group", {name: "Satış satırı 1"}).getByLabel("Ürün").locator("option", {hasText: sku}).waitFor({state: "attached"});
+    const opts = (await o.pg.getByRole("group", {name: "Satış satırı 1"}).getByLabel("Ürün").locator("option").allTextContents()).map(squash);
+    log(await o.pg.getByRole("combobox", {name: "Stok kaynağı"}).count() === 0 && squash(await o.pg.locator(".direct-source-value").textContent()) === "Fiziki envanter"
+      && opts.includes("Ürün 136 · " + sku + " · 10 adet") && !opts.some(x => /BAGSIZ|A136|B136/.test(x)),
       tag + "#136 stok kaynağı sabit Fiziki envanter; seçenekler fiziki katalog " + JSON.stringify(opts));
-    await line.getByLabel("Ürün").selectOption({value: card});
-    await line.getByRole("spinbutton", {name: "Adet"}).fill("2");
-    await pg.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
-    await pg.locator(".direct-success").waitFor();
-    const read = () => pg.evaluate(async () => (await (await fetch("/api/direct-sales")).json()).panel);
-    const panel = await read();
-    const ss = k => panel.storeStock[JSON.stringify(["trendyol", ...k])];
-    log(panel.products.find(p => p.id === card).quantity === 8 && ss(["A136", "LA"]).quantity === 8 && ss(["B136", "LB"]).quantity === 8
-      && ss(["A136", "LU"]).linked === false && ss(["A136", "LU"]).quantity === null && panel.orders.length === 1,
+    await sell(o.pg, 2);
+    const read = pg => pg.evaluate(async () => (await (await fetch("/api/direct-sales")).json()).panel);
+    const panel = await read(o.pg);
+    const ss = (p, k) => p.storeStock[JSON.stringify(["trendyol", ...k])];
+    log(panel.products.find(p => p.id === card).quantity === 8 && ss(panel, ["A136", "LA"]).quantity === 8 && ss(panel, ["B136", "LB"]).quantity === 8
+      && ss(panel, ["A136", "LU"]).linked === false && ss(panel, ["A136", "LU"]).quantity === null && panel.orders.length === 1,
       tag + "#136 fiziki 10 → 8; iki bağlı ilan hedefi 8; bağsız ilan fiziki adet almaz");
-    // Mağaza A yazımı tamamladı (8 bildiriyor), B reddetti.
+    // Mağaza A yazımı tamamladı (8 bildiriyor), B reddetti; sonuç D1'deki eşitleme kaydından okunur.
     await shop("A136", [listing("LA", 8), listing("LU", 5, "BAGSIZ-136")]);
-    syncAt = Date.now();
-    const box = pg.locator(".direct-sync");
-    const done = box.locator('li[data-state="done"]', {hasText: "A136"}), failed = box.locator('li[data-state="failed"]', {hasText: "B136"});
-    const seen = await Promise.all([done.waitFor({timeout: 20_000}), failed.waitFor({timeout: 20_000})]).then(() => true, () => false);
+    await syncRow("A136", "matched", "1 ilanın stoğu fiziki adetle eşleşiyor.");
+    await syncRow("B136", "error", "Mağaza bazı stok güncellemelerini reddetti.");
+    const box = o.pg.locator(".direct-sync");
+    const seen = await Promise.all([box.locator('li[data-state="done"]', {hasText: "A136"}).waitFor({timeout: 20_000}),
+      box.locator('li[data-state="failed"]', {hasText: "B136"}).waitFor({timeout: 20_000})]).then(() => true, () => false);
     const items = (await box.locator("li").allInnerTexts()).map(squash);
     log(seen && items.length === 2 && /Eşitlendi/.test(items[0]) && /Eşitleme başarısız/.test(items[1]) && await box.getByRole("button", {name: "Eşitlemeyi yeniden dene"}).count() === 1,
-      tag + "#136 mağaza bazında durum: A eşitlendi, B hata; bağımsız " + JSON.stringify(items));
-    const after = await read();
-    const overflow = await pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      tag + "#136 sahip: mağaza bazında durum A eşitlendi, B hata; yeniden deneme var " + JSON.stringify(items));
+    const overflow = await o.pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     await box.scrollIntoViewIfNeeded();
-    await pg.screenshot({path: path.join(shots, "dogrudan-satis-136-" + width + ".png")});
-    log(after.products.find(p => p.id === card).quantity === 8 && after.orders.length === 1 && overflow <= 0 && errs.length === 0,
-      tag + "#136 mağaza hatası satışı geri almaz; tek satış, taşma yok, hata yok " + JSON.stringify({overflow, errs: errs.slice(0, 2)}));
-    await ctx.close();
+    await o.pg.screenshot({path: path.join(shots, "dogrudan-satis-136-" + width + ".png")});
+    log((await read(o.pg)).products.find(p => p.id === card).quantity === 8 && overflow <= 0 && o.errs.length === 0,
+      tag + "#136 mağaza hatası satışı geri almaz; tek satış, taşma yok, hata yok " + JSON.stringify({overflow, errs: o.errs.slice(0, 2)}));
+    await o.ctx.close();
+    // Yalnız Doğrudan satış Yaz yetkili üye: 8 → 7; makbuzda iki bağlı mağaza teyidi (yeniden deneme yok); genel uçlar çağrılmaz.
+    const m = await open(member);
+    await sell(m.pg, 1);
+    const mbox = m.pg.locator(".direct-sync");
+    await mbox.locator("li", {hasText: "A136"}).waitFor({timeout: 20_000});
+    const before = (await mbox.locator("li").allInnerTexts()).map(squash);
+    await shop("A136", [listing("LA", 7), listing("LU", 5, "BAGSIZ-136")]);
+    await shop("B136", [listing("LB", 7)]);
+    await syncRow("A136", "matched", "1 ilanın stoğu fiziki adetle eşleşiyor.");
+    await syncRow("B136", "matched", "1 ilanın stoğu fiziki adetle eşleşiyor.");
+    const done = await mbox.locator('[data-sale-sync="done"]').or(m.pg.locator('.direct-sync[data-sale-sync="done"]')).first().waitFor({timeout: 20_000}).then(() => true, () => false);
+    const after = (await mbox.locator("li").allInnerTexts()).map(squash);
+    const forbidden = m.calls.filter(c => /\/api\/stock-sync|\/api\/channels/.test(c) && !c.startsWith("GET /api/channels"));
+    const ownerView = (await db.prepare("SELECT received_units AS r FROM direct_products WHERE id=?").bind(card).first()).r;
+    log(done && before.length === 2 && before.every(t => /henüz çalışmadı/.test(t)) && after.length === 2 && after.every(t => /Eşitlendi/.test(t))
+      && await mbox.getByRole("button", {name: /yeniden dene|durumunu kontrol et/i}).count() === 0 && forbidden.length === 0 && m.calls.some(c => c.includes("saleSync=")) && m.errs.length === 0,
+      tag + "#141 yalnız Doğrudan satış Yaz yetkili üye: makbuzda iki bağlı mağaza teyidi (önce çalışmadı → eşitlendi), yeniden deneme yok, eşitleme ucu çağrılmadı "
+        + JSON.stringify({before, after, forbidden, received: ownerView}));
+    const memberOverflow = await m.pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await m.pg.screenshot({path: path.join(shots, "dogrudan-satis-141-uye-" + width + ".png")});
+    log(memberOverflow <= 0, tag + "#141 üye makbuzu taşma yok " + memberOverflow);
+    await m.ctx.close();
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));

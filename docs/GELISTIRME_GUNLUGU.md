@@ -1507,3 +1507,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
   - API: iki mağaza + bağsız ilan, tek mağaza yazım hatası ve iyileşme, tekrar, yetersiz stok, eski mağaza kaynaklı kayıt (okuma, tekrar, iptal).
   - Panel ekran testi (360/390/1280) ve demo ekran testi (1280/360): sabit kaynak, satış, mağaza bazında durum, PAK satışı (30 → 28 PAK).
 - **Not:** #106 testlerindeki mağaza kaynaklı demo satışları fiziki kaynaklı satışa çevrildi (iptal ve eşitleme denetimleri aynı).
+
+## 2026-12-20 · #136 inceleme turu (PR #141, inceleme 6427718353)
+
+- **4990985142 [P2]:** Makbuzdaki mağaza teyidi artık yeni dar uçtan gelir: `GET /api/direct-sales?saleSync=<satış>` (yetki `direct.saleSync` = Doğrudan satış görüntüleme). Yanıt (`saleSyncData`) yalnız bu satışın SKU'larına doğrulanmış fiziki bağı olan ilanları (kimlik, SKU, mağazanın bildirdiği adet), bu ilanların fiziki hedefini ve yalnız bu mağazaların eşitleme sonucunu taşır; mağaza siparişi, diğer ürünler ve kimlik bilgisi yok. `channels.read`, `stockSync.read/run` değişmedi. Yeniden deneme düğmesi yalnız mevcut eşitleme yetkisi (Ürünler ve stok yazma) olanda; diğerine "eşitleme arka planda sürer" notu. Demo aynı özeti bellekten verir.
+- **Testler:** API: yalnız Doğrudan satış Yaz yetkili üye satar (10 → 8), teyitte iki bağlı ilan (bildirilen 10, hedef 8; eşitleme sonrası 8 = 8, `matched`), bağsız ilan yok, `channels`/`stock-sync` GET ve POST 403, başka çalışma alanı 404, tekrar istekte ikinci düşüm ve mağaza yazımı yok. Birim (demo): özet yalnız satışın mağazaları. Panel ekran testi 360/390/1280: sahip (A eşitlendi, B hata, yeniden deneme var) ve üye (önce "henüz çalışmadı" → iki mağaza "Eşitlendi", yeniden deneme yok, eşitleme ucu çağrılmadı).

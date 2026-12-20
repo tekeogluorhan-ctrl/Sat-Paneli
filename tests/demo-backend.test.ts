@@ -373,3 +373,18 @@ test("#136 satış sonrası eşitleme: bir mağaza hata verirse diğerinin teyid
   assert.match(late.stores[1].detail!, /Satış sonrası adet henüz mağazaya yazılmadı/);
   assert.deepEqual(stockEventSyncView({at, skus: ["YOK-1"], phrase: "Satış sonrası"}, shops, status, storeStock), {kind: "no-stores"});
 });
+
+test("#141 inceleme: makbuz teyidi yalnız satışın bağlı ilanlarını ve onların mağaza sonucunu taşır", async () => {
+  const backend = open();
+  const card = (await backend.client.direct.read()).body.panel!.products.find(p => p.sku === "EV-207")!;
+  const sale = {action: "sell" as const, id: uuid(141), source: {channel: "manual" as const, account: directAccount}, currency: "TRY", date: today,
+    lines: [{productId: card.id, units: 2, price: 46500, vatBp: 2000}]};
+  assert.equal((await backend.client.direct.save(sale)).ok, true);
+  const r = await backend.client.direct.saleSync!(sale.id);
+  assert.equal(r.ok, true);
+  const sync = r.body.sync!;
+  assert.deepEqual(sync.connections.map(c => [c.channel, c.products.map(p => p.sku)]), [["hepsiburada", ["EV-207"]], ["trendyol", ["EV-207"]]]);
+  assert.deepEqual(sync.status.stores.map(s => s.channel).sort(), ["hepsiburada", "trendyol"], "başka mağazanın sonucu yok");
+  assert.ok(Object.values(sync.storeStock).every(x => x.linked && x.quantity === card.quantity - 2));
+  assert.equal((await backend.client.direct.saleSync!(uuid(999))).status, 404);
+});

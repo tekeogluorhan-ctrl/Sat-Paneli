@@ -614,24 +614,45 @@ try {
     assert.deepEqual(["4301","4302"].map(a=>listing(opened,a)),[{quantity:10,linked:true},{quantity:10,linked:true}]);
     assert.deepEqual(listing(opened,"4301","unlinked-listing"),{quantity:null,linked:false},"bağsız ilan fiziki adet taşımaz");
     const writesBefore=stockWrites.length;
+    // #141 inceleme 4990985142: satışı yalnız Doğrudan satış Yaz yetkili üye yapar; makbuz teyidi `?saleSync=` ile, genel uçlar kapalı kalır.
+    const seller="satisci-136";
+    await db.prepare(`INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at)
+      VALUES (?,?,?,?,'active',?,?,?,?,?,?,?)`).bind(user,crypto.randomUUID(),seller+"@example.test",seller,JSON.stringify({"dogrudan-satis":"write"}),crypto.randomUUID(),
+      Date.now(),user,Date.now(),user,Date.now()).run();
+    const saleSync=(who,id)=>api(who,undefined,origin,"direct-sales?saleSync="+id);
     const sale136={action:"sell",id:crypto.randomUUID(),source:physical,currency:"TRY",date,lines:[{productId:card.id,units:2,price:12000,vatBp:2000}]};
-    const sold=await direct(user,sale136);
+    const sold=await direct(seller,sale136);
     assert.equal(sold.status,200,JSON.stringify(sold.result));
     assert.equal(physicalOf(sold.result.panel),8,"fiziki 10 − 2");
     assert.deepEqual(["4301","4302"].map(a=>listing(sold.result.panel,a).quantity),[8,8],"iki ilan hedefi 8");
     assert.ok(Number.isFinite(sold.result.syncFrom)&&Math.abs(sold.result.syncFrom-Date.now())<60_000,"eşitleme başlangıç zamanı");
     assert.deepEqual(sold.result.panel.orders.find(o=>o.id===sale136.id).stockSource,physical);
+    const pending=await saleSync(seller,sale136.id);
+    assert.equal(pending.status,200,JSON.stringify(pending.result));
+    assert.deepEqual(pending.result.sync.connections.map(c=>[c.label,c.products.map(p=>[p.id,p.quantity])]),[["4301",[["shared-listing",10]]],["4302",[["shared-listing",10]]]],
+      "yalnız bu satışın bağlı ilanları (bağsız ilan yok); mağazanın bildirdiği adet 10");
+    assert.deepEqual(Object.values(pending.result.sync.storeStock).map(x=>x.quantity),[8,8],"fiziki hedef 8");
+    assert.equal(JSON.stringify(pending.result).includes("unlinked-listing"),false);
+    assert.equal(pending.result.sync.connections.some(c=>"orders" in c),false,"mağaza siparişleri taşınmaz");
+    for(const [route,payload] of [["channels",undefined],["stock-sync",undefined],["stock-sync",{}]])
+      assert.equal((await api(seller,payload,origin,route)).status,403,"genel uç yetkisi genişlemez: "+route+(payload?" POST":""));
+    assert.equal((await saleSync("baska-136",sale136.id)).status,404,"başka çalışma alanı");
+    assert.equal((await saleSync(seller,crypto.randomUUID())).status,404);
     const first=await settle();
+    const confirmed=(await saleSync(seller,sale136.id)).result.sync;
+    assert.deepEqual([confirmed.status.stores.map(x=>[x.account,x.state,x.updatedAt>=sold.result.syncFrom]),confirmed.connections.map(c=>c.products[0].quantity)],
+      [[["4301","matched",true],["4302","matched",true]],[8,8]],"üye makbuzunda iki mağaza teyidi: mağaza 8 = fiziki 8");
     assert.deepEqual(first.stores.map(x=>[x.account,x.state,x.updatedAt>=sold.result.syncFrom]),[["4301","matched",true],["4302","matched",true]],JSON.stringify(first));
     assert.deepEqual(stockWrites.slice(writesBefore),[{account:"4301",quantity:8},{account:"4302",quantity:8}],"yalnız bağlı ilanlara, birer kez");
     assert.deepEqual([shopFixtures.get("4301").quantity,shopFixtures.get("4302").quantity,shopFixtures.get("4301").unlinked],[8,8,5],"bağsız ilan 5 kalır");
     // Tekrar: ikinci düşüm ve ikinci mağaza yazımı yok.
     const writesAfterSale=stockWrites.length;
-    const again=await direct(user,sale136);
+    const again=await direct(seller,sale136);
     assert.equal(again.status,200);
     assert.equal(physicalOf(again.result.panel),8);
     assert.equal(again.result.panel.orders.filter(o=>o.id===sale136.id).length,1);
-    assert.equal(again.result.panel.stock.allocations.filter(a=>a.ref===sale136.id).length,1,"tek maliyet tahsisi");
+    assert.equal(again.result.panel.stock,undefined,"üyeye stok defteri özeti gitmez (mevcut yetki)");
+    assert.equal((await direct(user)).result.panel.stock.allocations.filter(a=>a.ref===sale136.id).length,1,"tek maliyet tahsisi");
     await settle();
     assert.equal(stockWrites.length,writesAfterSale,"tekrar mağazaya yazmaz");
     assert.equal((await direct(user,{...sale136,lines:[{...sale136.lines[0],units:3}]})).status,409,"aynı kimlikle farklı içerik");

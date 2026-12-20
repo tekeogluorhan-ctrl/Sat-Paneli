@@ -32,8 +32,8 @@ const match=(product:Product,query:string)=>[product.name,product.sku,product.ba
  * birimindedir (ADT/PAK) ve kayıt fiziki bakiyeden bir kez düşer. Bağlı mağaza ilanları satıştan sonra mevcut eşitlemeyle
  * kalan fiziki miktara çekilir; durumları mağaza bazında ayrı gösterilir.
  */
-function SaleForm({panel,connections,today,sell,viewReceipt,afterSync}:{
-  panel:DirectPanel;connections:Connected[];today:string;sell:Sell;viewReceipt:(order:Order)=>void;afterSync?:()=>Promise<boolean>;
+function SaleForm({panel,today,sell,viewReceipt,canRetrySync}:{
+  panel:DirectPanel;today:string;sell:Sell;viewReceipt:(order:Order)=>void;canRetrySync:boolean;
 }) {
   const [date,setDate]=useState(today),[drafts,setDrafts]=useState<Draft[]>([blank(0)]),[query,setQuery]=useState("");
   const [saving,setSaving]=useState(false),[error,setError]=useState("");
@@ -87,7 +87,7 @@ function SaleForm({panel,connections,today,sell,viewReceipt,afterSync}:{
     {receipt&&<><div className="notice success direct-success" role="status"><CircleCheck size={18}/>
       <span>{receipt.order.number} kaydedildi. Fiziki stoktan düşüldü.</span><button type="button" className="text-btn" onClick={()=>viewReceipt(receipt.order)}>Siparişi aç</button>
     </div>
-      <SaleSyncStatus key={receipt.order.id} order={receipt.order} since={receipt.syncFrom} connections={connections} storeStock={panel.storeStock} onSynced={afterSync}/></>}
+      <SaleSyncStatus key={receipt.order.id} order={receipt.order} since={receipt.syncFrom} canRetry={canRetrySync}/></>}
     <form onSubmit={submit}>
       <fieldset className="direct-fields" disabled={saving}>
         <div className="direct-top-fields">
@@ -286,11 +286,11 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
   </section>;
 }
 
-export default function DirectSales({panel,connections,now,signedIn,signInUrl,sell,viewReceipt,openInventory,afterSync}:{
-  panel:DirectPanel;connections:Connected[];now:number;signedIn:boolean;signInUrl:string;
+export default function DirectSales({panel,now,signedIn,signInUrl,sell,viewReceipt,openInventory,canRetrySync}:{
+  panel:DirectPanel;now:number;signedIn:boolean;signInUrl:string;
   sell:Sell;viewReceipt:(order:Order)=>void;
-  /** #136: satış sonrası eşitleme doğrulaması için fiziki stok ve mağaza verisini salt okunur yeniden okur. */
-  afterSync?:()=>Promise<boolean>;
+  /** #141: satış sonrası eşitlemeyi yeniden deneme mevcut eşitleme yetkisiyle (Ürünler ve stok yazma); yetki genişletilmez. */
+  canRetrySync:boolean;
   /** #86: fiziki envanter Ürünler ve stok › Envanter'de yönetilir. */
   openInventory:()=>void;
 }) {
@@ -300,7 +300,7 @@ export default function DirectSales({panel,connections,now,signedIn,signInUrl,se
     <a className="btn primary" href={signInUrl} target="_top">ChatGPT ile giriş yap</a>
   </div>;
   return <div className="direct-grid">
-    <SaleForm panel={panel} connections={connections} today={istanbulDate(now)} sell={sell} viewReceipt={viewReceipt} afterSync={afterSync}/>
+    <SaleForm panel={panel} today={istanbulDate(now)} sell={sell} viewReceipt={viewReceipt} canRetrySync={canRetrySync}/>
     <p className="direct-help direct-inventory-link"><Boxes size={16} aria-hidden="true"/>
       <button className="text-btn" type="button" onClick={openInventory}>{"Fiziki envanteri Ürünler ve stok'ta yönetin"}</button></p>
   </div>;

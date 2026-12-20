@@ -11,6 +11,7 @@ import {
 import { exampleListings, exampleMarket, exampleText, demoData, examplePhysicalSpec } from "@/lib/commerce/demo";
 import {
   checkCancelReason, directAccount, directSaleOrder, maxDirectStock, type DirectPanel, type DirectProduct, type DirectSaleLine, type DirectSaleRecord,
+  saleSyncData,
 } from "@/lib/commerce/direct-sale";
 import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, type Shipment } from "@/lib/commerce/management";
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
@@ -541,6 +542,12 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     },
     direct: {
       read: async () => reply({panel: panel()}),
+      // #141: üretimdeki `?saleSync=` ile aynı özet (yalnız bu satışın bağlı ilanları ve mağaza sonucu).
+      saleSync: async (saleId: string) => {
+        const sale = s.sales.find(x => x.id === saleId);
+        if (!sale) return reply({error: "Satış bulunamadı."}, 404);
+        return reply({sync: saleSyncData(sale.lines.map(l => l.sku), channels(), panel().storeStock, s.sync)});
+      },
       // #112: kartın stok hareketleri (yeniden eskiye, 25'erli) ve kronolojik düzeltme önizlemesi (yazmaz).
       movements: async (productId, before) => {
         const items = ledger.movements.filter(m => m.productId === productId && (before === null || m.seq < before)).sort((a, b) => b.seq - a.seq);
