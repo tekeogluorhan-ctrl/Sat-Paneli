@@ -1979,6 +1979,29 @@ try {
         && JSON.stringify(kept.slice(1)) === JSON.stringify(["10", "2026-12-29"]) && stored.d === 30 && stored.t === "2027-01-18" && errs.length === 0,
         tag + "#142 varsayılan vade: PDF'den tanınan satıcı 30, satıcı değişince 45, varsayılansız satıcıda boş, elle seçimde 30, elle girilen 10 gün korunur "
           + JSON.stringify({fromPdf, changed, none, manualPick, kept, stored}));
+      // #142 inceleme 4991516986: PDF'deki farklı fatura tarihi "Okunanı kullan" ile kabul edilince vade elle tarih değişikliğiyle aynı
+      // yoldan yeniden hesaplanır: gün kaynağında tarih, tarih kaynağında gün güncellenir. Okunan tarih 20.12.2026, girilen 19.12.2026.
+      for (const basis of ["days", "date"]) {
+        readerReply = {supplierName: f("Vadeli Tedarik"), supplierTaxNo: f("1112223334"), invoiceNo: f("OKU-" + basis + "-" + width), invoiceDate: f("2026-12-20"), currency: f("TRY"),
+          stockNetTotal: f("100.00"), warnings: [], lines: [{kind: "stock", name: "Deneme ürünü", code: "", unit: "ADET", quantity: 1, netTotal: "100.00", vatRate: 20, sure: true, page: 1, note: ""}]};
+        await pg.goto(url.href + "#satin-alma");
+        await pg.reload();
+        const p2 = pg.locator(".purchase-panel");
+        await p2.first().waitFor({timeout: 30_000});
+        await p2.getByLabel(/^Fatura tarihi/).fill("2026-12-19");
+        if (basis === "days") await p2.getByRole("spinbutton", {name: "Vade günü"}).fill("30");
+        else await p2.getByLabel("Vade tarihi").fill("2027-01-18");
+        const before2 = [await p2.getByRole("spinbutton", {name: "Vade günü"}).inputValue(), await p2.getByLabel("Vade tarihi").inputValue()];
+        await p2.locator(".doc-slot input[type=file]").first().setInputFiles({name: "oku.pdf", mimeType: "application/pdf", buffer: textInvoicePdf([["Fatura OKU " + basis]])});
+        const use = p2.locator(".read-conflicts li", {hasText: "Fatura tarihi"}).getByRole("button", {name: "Okunanı kullan"});
+        await use.waitFor({timeout: 30_000});
+        if (width < 700) await use.tap(); else await use.click();
+        await pg.waitForFunction(() => document.querySelector("input[type=date]")?.value === "2026-12-20" || [...document.querySelectorAll("input[type=date]")].some(i => i.value === "2026-12-20"));
+        const after2 = [await p2.getByLabel(/^Fatura tarihi/).inputValue(), await p2.getByRole("spinbutton", {name: "Vade günü"}).inputValue(), await p2.getByLabel("Vade tarihi").inputValue()];
+        const want = basis === "days" ? ["2026-12-20", "30", "2027-01-19"] : ["2026-12-20", "29", "2027-01-18"];
+        log(JSON.stringify(before2) === JSON.stringify(["30", "2027-01-18"]) && JSON.stringify(after2) === JSON.stringify(want) && errs.length === 0,
+          tag + "#142 PDF tarihi “Okunanı kullan” ile kabul edildi; vade " + (basis === "days" ? "gün kaynağında tarih 19.01.2027" : "tarih kaynağında gün 29") + " oldu " + JSON.stringify({before2, after2}));
+      }
       await ctx.close();
     }
     readerReply = null;

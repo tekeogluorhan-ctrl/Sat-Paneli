@@ -289,6 +289,12 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
    * seçeneği sunulur. Satırlar yalnız taslakta dolu satır yoksa gelir. Ardından taslak kaydedilir ve stok önizlemesi hazırlanır;
    * stok yalnız "Onayla ve stoğa dahil et" ile değişir.
    */
+  /**
+   * Fatura tarihi değişince vade aynı yoldan yeniden hesaplanır (#142 inceleme 4991516986): gün kaynağında tarih, tarih
+   * kaynağında gün güncellenir. Elle tarih girişi, PDF çakışmasında "Okunanı kullan", PDF farkını uygulama ve boş taslağın
+   * PDF'den doldurulması bunu kullanır.
+   */
+  const withInvoiceDate = (h: Head, date: string | null): Head => ({...h, invoiceDate: date, due: editDue(date, h.due)});
   /** Satıcı atanınca varsayılan vade kuralı (`supplierDue`); `list`: güncel satıcı listesi (yeni eklenen satıcı dahil). */
   const withSupplier = (h: Head, id: string | null, list: Supplier[] = suppliers): Head => {
     const d = supplierDue(h.invoiceDate, {due: h.due, auto: h.dueAuto}, list.find(x => x.id === id)?.dueDays);
@@ -307,6 +313,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     for (const f of r.review) flag(f);
     field("invoiceNo", r.invoiceNo || null, "invoiceNo", "Fatura no", !h.invoiceNo.trim());
     field("invoiceDate", r.invoiceDate, "invoiceDate", "Fatura tarihi", !h.invoiceDate);
+    Object.assign(h, withInvoiceDate(h, h.invoiceDate));
     field("stockTotalText", r.stockTotal === null ? null : textOfKurus(r.stockTotal), "stockTotal", "Stok matrahı", !h.stockTotalText.trim());
     field("currency", r.currency, "currency", "Para birimi", h.currency === "TRY" && r.currency !== "TRY" && !h.invoiceNo.trim() && !lines.length);
     let supplierId = r.supplierId, list = suppliers;
@@ -337,9 +344,9 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     if (!read) return;
     if (c.field === "lines") { dirty.current = true; setCheck(null); setLines(linesFromRead(read)); }
     else change(h => {
-      const next = {...h, review: h.review.filter(f => f !== c.field)};
+      let next = {...h, review: h.review.filter(f => f !== c.field)};
       if (c.field === "invoiceNo") next.invoiceNo = c.value;
-      if (c.field === "invoiceDate") next.invoiceDate = c.value;
+      if (c.field === "invoiceDate") next = withInvoiceDate(next, c.value);
       if (c.field === "currency") next.currency = c.value;
       if (c.field === "stockTotal") { next.stockTotalText = c.value; next.stockTotal = parseKurus(c.value); }
       return c.field === "supplier" && c.supplierId ? withSupplier(next, c.supplierId) : next;
@@ -400,7 +407,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
       ls[d.line] = cur;
     } else {
       if (d.field === "invoiceNo") h.invoiceNo = d.read ?? "";
-      if (d.field === "invoiceDate") h.invoiceDate = d.read;
+      if (d.field === "invoiceDate") Object.assign(h, withInvoiceDate(h, d.read));
       if (d.field === "currency") h.currency = d.read ?? "TRY";
       if (d.field === "stockTotal") { h.stockTotalText = textOfKurus(d.read); h.stockTotal = d.read; }
       h.review = h.review.filter(f => f !== d.field);
@@ -458,7 +465,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
             {headFlag("supplier")}</div>
           <label className="field">Fatura no<input value={head.invoiceNo} maxLength={60} onChange={e => change(h => ({...h, invoiceNo: e.target.value}))}/>{headFlag("invoiceNo")}</label>
           <label className="field">Fatura tarihi<input type="date" value={head.invoiceDate ?? ""} onChange={e => { const v = e.target.value || null;
-            change(h => ({...h, invoiceDate: v, due: editDue(v, h.due)})); }}/>{headFlag("invoiceDate")}</label>
+            change(h => withInvoiceDate(h, v)); }}/>{headFlag("invoiceDate")}</label>
           <label className="field">Alış tarihi<input type="date" value={head.purchaseDate ?? ""} onChange={e => change(h => ({...h, purchaseDate: e.target.value || null}))}/></label>
           <label className="field">Fiilî teslim tarihi<input type="date" value={head.deliveredDate ?? ""} onChange={e => change(h => ({...h, deliveredDate: e.target.value || null}))}/></label>
           <label className="field">Para birimi<input value={head.currency} maxLength={3} onChange={e => change(h => ({...h, currency: e.target.value.toUpperCase()}))}/>{headFlag("currency")}</label>

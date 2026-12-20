@@ -1512,3 +1512,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Regresyon (`tests/payables-api.mjs`, `PANEL_TEST_HOOKS` + `qa_pause`):** iki sıra deterministik: (a) toplam silme ön okumadan sonra bekletilir, ödeme yazılır → silme 409, toplam ve dağıtım kalır; (b) ödeme bekletilir, toplam silinir → ödeme 409, dağıtım yok. Ters kayıtla etkin dağıtım 0 olunca toplam silinir. Eski kod deneyi: (a) eski koşulla düşüyor.
 - **4990985201 [P2]:** `supplierDue` (saf): vade boşsa veya önceki satıcının varsayılanıysa yeni satıcının varsayılanı uygulanır; varsayılansız satıcıda otomatik vade kalkar; elle girilen ve kayıtlı vade korunur. Açılır liste, PDF'den tanınan satıcı (`autoFill`, satıcı listesi henüz okunmadıysa okunur), çakışmadaki satıcıyı alma ve yeni satıcı ekleme aynı kuralı kullanır; oturumdaki otomatik kaynak kayıttan sonra korunur.
 - **Testler:** birim (`supplierDue`), panel ekran testi 360/390/1280 (PDF → 30 gün / 18.01.2027 ve taslakta kayıtlı; satıcı değişince 45; varsayılansızda boş; elle seçimde 30; elle girilen 10 gün korunur).
+
+## 2026-12-20 · #137 ikinci inceleme turu (PR #142, inceleme 6428499885)
+
+- **4991516986 [P2]:** Fatura tarihi değişiminin bütün yolları `withInvoiceDate` ile aynı yeniden hesaplamayı (`editDue`) kullanır: elle tarih girişi, PDF çakışmasında "Okunanı kullan", PDF farkını uygulama ve boş taslağın PDF'den doldurulması. Gün kaynağında vade tarihi, tarih kaynağında gün sayısı güncellenir.
+- **Test (panel ekran testi 360/390/1280):** girilen 19.12.2026, PDF'den okunan 20.12.2026. Gün kaynağı (30) → "Okunanı kullan" sonrası 30 gün / 19.01.2027; tarih kaynağı (18.01.2027) → 29 gün / 18.01.2027.
