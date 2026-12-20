@@ -22,7 +22,7 @@ export const panelApi: PanelClient = {
     simulate: (productId, opening) => call("/api/direct-sales?" + new URLSearchParams({simulate: productId, ...(opening === null ? {} : {opening})}))},
   stockSync: {read: signal => call("/api/stock-sync", {signal}), run: () => call("/api/stock-sync", {method: "POST"})},
   management: ({view, body, signal}) => call(view ? "/api/management?view=" + view : "/api/management", {body, signal}),
-  history: (range, signal) => call("/api/management?" + new URLSearchParams({view: "history", ...range}), {signal}),
+  history: (range, signal, scope) => call("/api/management?" + new URLSearchParams({view: "history", ...range, ...(scope ? {scope} : {})}), {signal}),
   commissions: body => call("/api/commissions", {body}),
   profits: body => call("/api/profits", {body}),
   expenses: body => call("/api/expenses", {body}),

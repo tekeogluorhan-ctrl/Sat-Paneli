@@ -1508,3 +1508,9 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **4990985297 [P2]:** Genel Bakış'taki Sipariş tutarı, Sipariş sayısı ve kanal payı bağlantıları artık gösterilen dönemi (Son 7/14 gün) taşır (`goOrders(…, fromOverview)`); menüden Siparişler'e girişte Siparişler'in kendi dönemi (yıl/özel aralık) korunur.
 - **4990985300 [P2]:** Siparişler'in para birimi seçenekleri dönem kaynağından da türer (`orderCurrencies`); yalnız arşivde kalan para birimi seçilebilir. Liste, sayaç ve CSV aynı `orderSource` + `orderCode` kümesini kullanır. Satış özetinin para birimi seçenekleri değişmedi.
 - **Testler (panel ekran testi 360/390/1280):** güncel veride yalnız TRY, Mart arşivinde USD: seçenekler TRY/USD, USD'de liste = sayaç = CSV = 1 kayıt; Mart filtresi menüden Genel Bakış'a gidip dönünce korunur; Genel Bakış Son 14 gün iken Sipariş sayısı (2) ve kanal payı aynı iki kaydı açar.
+
+## 2026-12-20 · #140 ikinci inceleme turu (PR #144, inceleme 6428499830)
+
+- **4991516950 [P2]:** Siparişler arşivi (Yıl / Özel aralık) geçmiş ucunu `scope=orders` ile ister. Bu kapsam `needs.orders.read` (Siparişler görüntüleme) ister ve sipariş alanlarını mağaza aktarımıyla aynı (tutar, satır satışı dahil) döndürür. Rapor girdileri ve komisyonlar boş kalır, komisyon hesaplanmaz. Kapsamsız istek (stok planı) değişmedi: Yönetim/Genel Bakış yetkisi olmayan üye talep girdisini (`demandOrders`, tutar `null`) alır. Kokpit ve Yönetim girdileri bu üyeye kapalı (403).
+- **Testler:** `members-api`: yalnız `{siparisler:"view"}` üye arşivde tutar 500, girdi/komisyon yok, gövdede Yönetim/komisyon verisi yok; kapsamsız istekte tutar `null`; Siparişler yetkisi olmayan üyede `scope=orders` 403; kokpit/Yönetim 403. Panel ekran testi 360/390/1280: aynı üye Son 7 günde ₺100,00 görür; Mart ve 2026 arşiv listesinde aynı tutar, CSV Tutar sütunu 100.
+- **Eski kod deneyi:** istemci `scope` göndermeyince ekran testi düşer (listede "—", CSV'de boş tutar).

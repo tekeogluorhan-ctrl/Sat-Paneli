@@ -1982,6 +1982,45 @@ try {
       && overflow <= 0 && (width > 700 || (box.height >= 44 && inputBox.height >= 44)) && errs.length === 0,
       tag + "#140 tarih girişleri ve Dönemi temizle erişilebilir; temizleyince Son 7 gün; taşma ve hata yok " + JSON.stringify({overflow, clear: box && Math.round(box.height), input: inputBox && Math.round(inputBox.height), errs: errs.slice(0, 2)}));
     await ctx.close();
+    // #144 inceleme 6428499830: yalnız Siparişler Görüntüle yetkili üye. Son 7 günde gördüğü sipariş tutarını Özel aralıkta (Mart)
+    // ve Yıl 2026'da arşiv listesinde ve CSV'de de görür; Genel Bakış/Yönetim verisi istenmez.
+    const sipUser = user + "-sip", sipNow = Date.now();
+    await db.prepare("INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(user, crypto.randomUUID(), sipUser + "@example.test", sipUser, "active", JSON.stringify({siparisler: "view"}), crypto.randomUUID(), sipNow, user, sipNow, user, sipNow).run();
+    const sctx = await browser.newContext({viewport: {width, height: 900}, hasTouch: width < 700, acceptDownloads: true,
+      extraHTTPHeaders: {"oai-authenticated-user-email": sipUser + "@example.test", "oai-authenticated-user-id": sipUser}});
+    await sctx.route(u => u.hostname !== url.hostname, route => route.fulfill({status: 204, body: ""}));
+    const sp = await sctx.newPage(), serrs = [], mgmt = [];
+    sp.on("pageerror", e => serrs.push(String(e)));
+    sp.on("response", r => { if (r.url().includes("/api/management")) mgmt.push([new URL(r.url()).search, r.status()]); });
+    await sp.goto(url.href + "#siparisler");
+    const sgroup = sp.getByRole("group", {name: "Sipariş dönemi"});
+    const amountOf = async number => squash(await sp.locator("tr.order-row", {hasText: number}).first().locator("td.amount").textContent());
+    await sp.locator("tr.order-row", {hasText: "REC-1"}).first().waitFor();
+    const liveAmount = await amountOf("REC-1");
+    const csvOf = async () => {
+      const [dl] = await Promise.all([sp.waitForEvent("download"), sp.getByRole("button", {name: "CSV indir"}).click()]);
+      const [head, ...lines] = (await readFile(await dl.path(), "utf8")).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+      const sep = head.includes(";") ? ";" : ",", col = head.split(sep).map(h => h.replace(/"/g, "")).indexOf("Tutar");
+      return lines.map(l => [(l.match(/(SAME-140|MAR-31|FEB-28|APR-01|JAN-01)/) ?? [""])[0], l.split(sep)[col]]);
+    };
+    await sgroup.getByRole("button", {name: "Özel tarih aralığı"}).click();
+    await sgroup.getByLabel("Başlangıç").fill("2026-03-01");
+    await sgroup.getByLabel("Bitiş").fill("2026-03-31");
+    await sp.locator('[data-period-state="partial"]').waitFor();
+    await sp.locator("tr.order-row", {hasText: "MAR-31"}).first().waitFor();
+    const marchAmounts = [await amountOf("MAR-31"), await amountOf("SAME-140")], marchCsv = await csvOf();
+    await sgroup.getByRole("button", {name: "Yıl seç"}).click();
+    await sgroup.getByLabel("Yıl").selectOption("2026");
+    await sp.locator("tr.order-row", {hasText: "JAN-01"}).first().waitFor();
+    const yearAmount = await amountOf("JAN-01"), yearCsv = await csvOf();
+    const csvOk = rows => rows.length > 0 && rows.every(([, v]) => Number(String(v).replace(/"/g, "")) === 100);
+    log(/100/.test(liveAmount) && marchAmounts.every(a => a === liveAmount) && yearAmount === liveAmount && csvOk(marchCsv) && marchCsv.length === 3 && csvOk(yearCsv)
+      && mgmt.every(([q]) => !q.includes("view=history") || q.includes("scope=orders")) && mgmt.every(([q]) => !q.includes("view=cockpit"))
+      && mgmt.some(([q, st]) => q.includes("scope=orders") && st === 200) && serrs.length === 0,
+      tag + "#144 yalnız Siparişler Görüntüle üye: Son 7 gün tutarı (" + liveAmount + ") Özel aralık ve Yıl arşiv listesinde ve CSV'de aynı "
+      + JSON.stringify({marchAmounts, yearAmount, marchCsv, yearCsv: yearCsv.length, mgmt}));
+    await sctx.close();
   }
   await browser.close();
   log(outbound.length === 0, "sağlayıcıya dış istek yok " + JSON.stringify(outbound.slice(0, 3)));

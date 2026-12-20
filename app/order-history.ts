@@ -21,7 +21,7 @@ export function useOrderHistory(client: PanelClient, range: {start: string; end:
   useEffect(() => {
     if (!key) return;
     const id = ++latest.current, controller = new AbortController(), [start, end] = key.split("/");
-    client.history({start, end}, controller.signal).then(({ok, body}) => {
+    client.history({start, end}, controller.signal, "orders").then(({ok, body}) => {
       if (id !== latest.current) return;
       if (!ok || !Array.isArray(body.orders) || !Array.isArray(body.windows) || !body.revisions) throw new Error(body.error || "Sipariş geçmişi okunamadı.");
       setLoaded({key, orders: body.orders, windows: body.windows, partial: !!body.partial, revisions: body.revisions});

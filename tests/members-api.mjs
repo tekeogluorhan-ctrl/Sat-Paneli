@@ -217,6 +217,19 @@ try{
     [[],[],null,null,null,1,"EKIP-1"],"talep girdisi: SKU ve adet var, rapor verisi yok");
   const body=JSON.stringify(r.result);
   assert.ok(!body.includes("12000")&&!body.includes('"rateBp"')&&!body.includes("category"),"gövdede Yönetim/komisyon verisi yok");
+  // #144 inceleme 6428499830: yalnız Siparişler görüntüleme yetkili üye, Siparişler arşivinde (scope=orders) sipariş tutarını
+  // son 7/14 gündeki mağaza aktarımıyla aynı görür; rapor girdisi/komisyon yok. Stok planı isteği (scope yok) talep girdisiyle kalır.
+  const ordersOnly=["uye-siparis","siparis@example.test"];
+  await join(ordersOnly,"siparis@example.test",{siparisler:"view"});
+  r=await call(ordersOnly,"management?view=history&scope=orders&"+range);
+  assert.equal(r.status,200);
+  const archived=r.result.orders.find(o=>o.id==="c127-1");
+  assert.deepEqual([r.result.entries,r.result.commissions,archived.amount,archived.lines[0].sales!==null],[[],[],500,true],"Siparişler arşivi tutarlı "+JSON.stringify(archived).slice(0,200));
+  assert.ok(!JSON.stringify(r.result).includes("12000")&&!JSON.stringify(r.result).includes('"rateBp"'),"Siparişler arşivinde Yönetim/komisyon verisi yok");
+  assert.equal((await call(ordersOnly,"management?view=history&"+range)).result.orders.find(o=>o.id==="c127-1").amount,null,"stok planı kapsamı değişmedi");
+  assert.equal((await call(reader,"management?view=history&scope=orders&"+range)).status,403,"Siparişler yetkisi olmayan üye arşiv tutarını alamaz");
+  assert.equal((await call(ordersOnly,"management?view=cockpit")).status,403,"Genel Bakış kapalı");
+  assert.equal((await call(ordersOnly,"management")).status,403,"Yönetim girdileri kapalı");
 
   // 3) Yalnız Piyasa Analizi + değerli stok: kartlar maliyetsiz; API gövdesi ve ilk sayfa verisi ayrı ayrı.
   const market=["uye-piyasa","piyasa@example.test"];
