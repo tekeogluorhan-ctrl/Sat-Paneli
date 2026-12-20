@@ -1496,6 +1496,28 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Ekran denetimleri (panel 360/390/1280, demo 1280/360/390):** Tab odağında halka `solid 3px`, boşluk `3px`, sarmalayıcıda halka yok. Halkanın dış kutusu kart içinde, görünüm alanında ve taşmayı kesen her üst öğenin içinde (kırpılmıyor).
 - **Eski kod deneyi:** `outline-offset: 2px` geri konunca boşluk denetimi düşer (`offset` "2px").
 
+## 2026-12-19 · #137 Cari İşlemler, fatura vadesi ve satıcı ödeme kaydı (PR #142)
+
+- **Şema (0027, ileri yönlü):** `suppliers`'a telefon, e-posta, not, varsayılan vade günü ve kart revizyonu; `purchase_invoices`'a `payable_total` (KDV dahil ödenecek toplam, kuruş metni), `due_basis`/`due_days`/`due_date`; yeni `supplier_payments`, `payment_allocations`, `purchase_term_changes`. Eski SQL ve metaveri değişmedi.
+- **Kurallar (`lib/commerce/payables.ts`, sunucu ve demo ortak):** vade = fatura tarihi + takvim günü; son düzenlenen alan kaynak, sunucu kayıtta yeniden türetir (çelişki yok); 0 gün aynı gün, boş "Vade girilmedi". Durum bakiyeden: Ödenmedi / Kısmi ödendi / Kapandı; ödenecek toplamı olmayan işlenmiş fatura "Fatura toplamı eksik" (borca ve vadesi geçene katılmaz). Vadesi geçen yalnız açık tutar. Para birimleri ayrı toplam. Borç yalnız işlenmiş faturadan; `stockTotal` borç değildir.
+- **Ödeme (`/api/payables`):** tarih (bugün veya önce), tutar, para birimi, Kart/Nakit/Havale-EFT, açıklama, dekont. Aynı satıcı ve para birimindeki faturalara tam/kısmi dağıtım; dağıtım toplamı ödemeyi, her dağıtım faturanın açık tutarını aşamaz (okunan görüntüde ve yazma anında SQL koşuluyla, tek batch). Kalan avans. Aynı kimlik + aynı içerik tek ödeme (`repeated`), farklı içerik 409. Hatalı kayıt tek ters kayıtla düzeltilir; silinmez.
+- **İşlenmiş fatura:** `set-terms` (Satın alma yazma yetkisi) ödenecek toplam/vadeyi revizyon koşuluyla değiştirir; kim, ne zaman, önce/sonra ve neden `purchase_term_changes`'e yazılır. Toplam bağlı ödemelerin altına inmez. Stok hareketi/bakiye yazımı yok.
+- **Yetki:** yeni bölüm `cari` (görüntüle/yaz); okuma ve yazma çalışma alanına sınırlı. Yeni tablolar kök tablodan türediği için `ownedTables` değişmedi (members testi türetilmiş listeye eklendi).
+- **Ekran:** Ana menüde Cari İşlemler: satıcı listesi (para birimi başına açık/vadesi geçen/avans), "Cari kart ve ödemeler" alt sekmesi (kart, toplamlar, faturalar, Ödeme kaydet, ödeme geçmişi ve ters kayıt). Satın alma taslağında Ödenecek toplam + Vade günü/Vade tarihi; satıcı seçilince kartın varsayılan vadesi önerilir; işlenmiş faturada "Ödeme koşulları" ve düzeltme geçmişi. Demo aynı ekranı bellek içi kayıtlarla kullanır.
+- **Testler:** `tests/payables.test.ts` (kurallar + demo akışı), `tests/payables-api.mjs` (dönüşüm, vade, kısmi/tam, iki fatura + avans, başka satıcı/para birimi, mükerrer/eşzamanlı, ters kayıt, düzeltme izi, stok yazımı yok, yetkiler), panel ekran testi (360/390/1280; yazma yetkili sahip ve salt okunur üye), demo ekran testi (1280/360).
+
+## 2026-12-20 · #137 inceleme turu (PR #142, inceleme 6427718422)
+
+- **4990985198 [P1]:** `setInvoiceTerms` her durumda aynı batch'te etkin dağıtımı denetler: toplam silinirken `etkin dağıtım = 0`, değişirken `etkin dağıtım ≤ yeni toplam`. Önceki sürüm toplam silinirken koşulu atlıyordu; arada işlenen ödemeyle "toplam yok + etkin ödeme" kalabiliyordu. Ödeme yazımında zaten `payable_total IS NOT NULL` ve açık tutar koşulu var.
+- **Regresyon (`tests/payables-api.mjs`, `PANEL_TEST_HOOKS` + `qa_pause`):** iki sıra deterministik: (a) toplam silme ön okumadan sonra bekletilir, ödeme yazılır → silme 409, toplam ve dağıtım kalır; (b) ödeme bekletilir, toplam silinir → ödeme 409, dağıtım yok. Ters kayıtla etkin dağıtım 0 olunca toplam silinir. Eski kod deneyi: (a) eski koşulla düşüyor.
+- **4990985201 [P2]:** `supplierDue` (saf): vade boşsa veya önceki satıcının varsayılanıysa yeni satıcının varsayılanı uygulanır; varsayılansız satıcıda otomatik vade kalkar; elle girilen ve kayıtlı vade korunur. Açılır liste, PDF'den tanınan satıcı (`autoFill`, satıcı listesi henüz okunmadıysa okunur), çakışmadaki satıcıyı alma ve yeni satıcı ekleme aynı kuralı kullanır; oturumdaki otomatik kaynak kayıttan sonra korunur.
+- **Testler:** birim (`supplierDue`), panel ekran testi 360/390/1280 (PDF → 30 gün / 18.01.2027 ve taslakta kayıtlı; satıcı değişince 45; varsayılansızda boş; elle seçimde 30; elle girilen 10 gün korunur).
+
+## 2026-12-20 · #137 ikinci inceleme turu (PR #142, inceleme 6428499885)
+
+- **4991516986 [P2]:** Fatura tarihi değişiminin bütün yolları `withInvoiceDate` ile aynı yeniden hesaplamayı (`editDue`) kullanır: elle tarih girişi, PDF çakışmasında "Okunanı kullan", PDF farkını uygulama ve boş taslağın PDF'den doldurulması. Gün kaynağında vade tarihi, tarih kaynağında gün sayısı güncellenir.
+- **Test (panel ekran testi 360/390/1280):** girilen 19.12.2026, PDF'den okunan 20.12.2026. Gün kaynağı (30) → "Okunanı kullan" sonrası 30 gün / 19.01.2027; tarih kaynağı (18.01.2027) → 29 gün / 18.01.2027.
+
 ## 2026-12-19 · #136 Doğrudan satışta fiziki envanter stok kaynağı (PR #141)
 
 - **Kural:** Yeni elden satışın stok kaynağı yalnız fiziki envanterdir. Form kaynağı sabit "Fiziki envanter" gösterir, ürün fiziki katalogdan (kart kimliği) seçilir; miktar kartın satış birimindedir (ADT → "Adet", PAK → "Miktar (PAK)", paket içeriği ayrı).

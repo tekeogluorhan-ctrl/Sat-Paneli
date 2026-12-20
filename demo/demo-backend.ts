@@ -2,7 +2,7 @@
 // yanıtlar üretim uçlarının JSON gövdeleriyle aynı biçimdedir. Ağ isteği, kimlik bilgisi veya kalıcı kayıt yoktur:
 // durum yalnızca bu sayfa açıkken bellekte tutulur, sayfa yenilenince başlangıç örnekleri geri gelir.
 // Doğrulamalar (`lib/commerce/panel-commands.ts`), stok, komisyon, sipariş kârı ve rapor hesapları üretimle ortaktır.
-import type { PanelClient, PurchaseClient, Reply, SimulationResult } from "@/app/panel-client";
+import type { PanelClient, PayablesClient, PurchaseClient, Reply, SimulationResult } from "@/app/panel-client";
 import type { ScenarioData } from "@/app/stock-scenario";
 import {
   commissionCandidates, commissionKey, commissionOutcomes, commissionShipments, commissionSnapshot, sampleCommissionRules,
@@ -16,7 +16,7 @@ import {
 import { dateFloor, istanbulDate, lineKey, type ReportEntry, type SalesLine, type Shipment } from "@/lib/commerce/management";
 import { day, names, recordKey, startOfDay, storeKey, type Channel, type Connected, type Product, type Snapshot, type Status } from "@/lib/commerce/model";
 import { calculateOrderCharges, calculateOrderProfits } from "@/lib/commerce/order-profit";
-import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, payoutCommand, profitCommand, purchaseCommand } from "@/lib/commerce/panel-commands";
+import { channelCommand, commissionCommand, directCommand, expenseCommand, managementCommand, payableCommand, payoutCommand, profitCommand, purchaseCommand } from "@/lib/commerce/panel-commands";
 import { cardMarketQuery, marketCheckOf, ownCardQuery, type MarketCheck, type PriceBasis, type ProfitCommissionBasis, type ProfitRecord, type ScenarioProduct } from "@/lib/commerce/profit";
 import { salesLinesDemo, storeRevisions } from "@/lib/commerce/sales-lines";
 import type { StockSyncStatus } from "@/lib/commerce/stock-sync-model";
@@ -500,10 +500,17 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
   const listing = createMemoryListing({newId, seed: sampleShopProducts,
     stores: () => s.stores.filter(c => c.channel === "shopify").map(c => c.label),
     card: async id => { const r = await structure.read(); return r.body.structure ? cardContext(r.body.structure, id) : null; }});
+  // Cari İşlemler (#137): Satın alma belleğindeki satıcı ve işlenmiş faturalarla; üretimdeki komut doğrulamasıyla.
+  const payables: PayablesClient = {persistent: false, read: purchaseMemory.payables.read, save: async command => {
+    const input = payableCommand.safeParse(json(command));
+    if (!input.success) return reply({error: "Cari bilgileri geçersiz. Tarih, tutar, yöntem ve e-postayı kontrol edin."}, 400);
+    return purchaseMemory.payables.save(input.data);
+  }};
   const client: PanelClient = {
     listingTitles: {live: false, read: listing.read, act: listing.act},
     fulfillment,
     purchases,
+    payables,
     structure: {persistent: false, read: structure.read, save: structure.save, pick: structure.pick},
     channels: {
       list: async () => reply({signedIn: true, channels: channels()}),

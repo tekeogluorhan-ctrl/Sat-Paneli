@@ -21,6 +21,7 @@ import {
   type SearchItem, type Supplier,
 } from "./purchase";
 import { readSchema, suggestionFromRead, type ReadSuggestion } from "./purchase-read";
+import { resolveDue, type DueBasis } from "./payables";
 import { parseMoney } from "./stock-ledger";
 import { newBalance, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
 import { commitStock, ensureBalances, guardedBatch, ledgerPreviewStatements, parseLedgerPreview, readBalances, readBalancesPreview, statement, StockReplay, testPause, type Statement } from "./stock-store";
@@ -46,6 +47,7 @@ type InvoiceRow = {
   currency: string; stockTotal: string | null; waybillNo: string | null; waybillDate: string | null; fileName: string | null; fileSize: number | null;
   fileSha: string | null; waybillName: string | null; waybillSize: number | null; review: string; readSha: string | null; readAt: number | null;
   createdAt: number; updatedAt: number; postedAt: number | null;
+  payableTotal: string | null; dueBasis: DueBasis | null; dueDays: number | null; dueDate: string | null;
 };
 type LineRow = {
   id: string; docName: string; docCode: string; docUnit: string; units: number | null; total: string | null; productId: string | null;
@@ -56,7 +58,8 @@ const invoiceColumns = sql`i.id, i.revision, i.status, i.source, i.platform, i.s
   i.invoice_no AS invoiceNo, i.invoice_date AS invoiceDate, i.purchase_date AS purchaseDate, i.delivered_date AS deliveredDate,
   i.currency, i.stock_total AS stockTotal, i.waybill_no AS waybillNo, i.waybill_date AS waybillDate, i.file_name AS fileName,
   i.file_size AS fileSize, i.file_sha AS fileSha, i.waybill_name AS waybillName, i.waybill_size AS waybillSize, i.review,
-  i.read_sha AS readSha, i.read_at AS readAt, i.created_at AS createdAt, i.updated_at AS updatedAt, i.posted_at AS postedAt`;
+  i.read_sha AS readSha, i.read_at AS readAt, i.created_at AS createdAt, i.updated_at AS updatedAt, i.posted_at AS postedAt,
+  i.payable_total AS payableTotal, i.due_basis AS dueBasis, i.due_days AS dueDays, i.due_date AS dueDate`;
 
 const lineOf = (r: LineRow): PurchaseLine => ({
   id: r.id, docName: r.docName, docCode: r.docCode, docUnit: r.docUnit, units: r.units, total: r.total,
@@ -73,6 +76,7 @@ const purchaseOf = (r: InvoiceRow, lines: LineRow[]): Purchase => ({
   waybill: r.waybillName === null ? null : {name: r.waybillName, size: r.waybillSize ?? 0},
   createdAt: r.createdAt, updatedAt: r.updatedAt, postedAt: r.postedAt,
   read: r.readAt === null ? null : {at: r.readAt, stale: r.readSha !== r.fileSha},
+  payableTotal: r.payableTotal, dueBasis: r.dueBasis, dueDays: r.dueDays, dueDate: r.dueDate,
   lines: lines.map(lineOf),
 });
 
@@ -92,7 +96,7 @@ export async function readPurchase(owner: string, id: string): Promise<Purchase 
 }
 
 export async function readSuppliers(owner: string): Promise<Supplier[]> {
-  const {results} = await statement(sql`SELECT id, name, tax_no AS taxNo FROM suppliers WHERE owner=${owner} ORDER BY name_key`).all<Supplier>();
+  const {results} = await statement(sql`SELECT id, name, tax_no AS taxNo, due_days AS dueDays FROM suppliers WHERE owner=${owner} ORDER BY name_key`).all<Supplier>();
   return results;
 }
 
@@ -194,11 +198,11 @@ export async function searchProducts(owner: string, raw: string, offset = 0): Pr
 // ── Taslak ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export async function saveSupplier(owner: string, id: string, name: string, taxNo: string | null): Promise<Supplier> {
   const key = fold(name);
-  const existing = await statement(sql`SELECT id, name, tax_no AS taxNo FROM suppliers WHERE owner=${owner} AND name_key=${key}`).first<Supplier>();
+  const existing = await statement(sql`SELECT id, name, tax_no AS taxNo, due_days AS dueDays FROM suppliers WHERE owner=${owner} AND name_key=${key}`).first<Supplier>();
   if (existing) return existing;
   await statement(sql`INSERT INTO suppliers (owner,id,name,name_key,tax_no,created_at) VALUES (${owner},${id},${name.trim()},${key},${taxNo},${Date.now()})
     ON CONFLICT DO NOTHING`).run();
-  const saved = await statement(sql`SELECT id, name, tax_no AS taxNo FROM suppliers WHERE owner=${owner} AND name_key=${key}`).first<Supplier>();
+  const saved = await statement(sql`SELECT id, name, tax_no AS taxNo, due_days AS dueDays FROM suppliers WHERE owner=${owner} AND name_key=${key}`).first<Supplier>();
   if (!saved) throw new PanelError("Satıcı kaydedilemedi.", 503);
   return saved;
 }
@@ -241,6 +245,10 @@ const insertLine = (owner: string, invoiceId: string, l: PurchaseDraftInput["lin
  */
 export async function saveDraft(owner: string, d: PurchaseDraftInput): Promise<string> {
   await checkReferences(owner, d);
+  // #137: vade son düzenlenen alandan ve fatura tarihinden yeniden türetilir; gün ile tarih çelişkili kaydedilmez.
+  const {due, error} = resolveDue(d.invoiceDate, {basis: d.dueBasis ?? null, days: d.dueDays ?? null, date: d.dueDate ?? null});
+  if (error) throw new PanelError(error, 422);
+  const payable = d.payableTotal ?? null;
   const now = Date.now(), next = crypto.randomUUID();
   const head = {platform: d.platform, supplier: d.supplierId, no: d.invoiceNo.trim(), key: invoiceKey(d.invoiceNo)};
   const condition = d.revision === null
@@ -248,12 +256,14 @@ export async function saveDraft(owner: string, d: PurchaseDraftInput): Promise<s
     : sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${d.id} AND revision=${d.revision} AND status='draft')`;
   const write = d.revision === null
     ? statement(sql`INSERT INTO purchase_invoices (owner,id,revision,status,source,platform,supplier_id,invoice_no,invoice_key,invoice_date,purchase_date,
-        delivered_date,currency,stock_total,waybill_no,waybill_date,review,created_at,updated_at)
+        delivered_date,currency,stock_total,waybill_no,waybill_date,review,created_at,updated_at,payable_total,due_basis,due_days,due_date)
       VALUES (${owner},${d.id},${next},'draft',${d.source},${head.platform},${head.supplier},${head.no},${head.key},${d.invoiceDate},${d.purchaseDate},
-        ${d.deliveredDate},${d.currency},${d.stockTotal},${d.waybillNo},${d.waybillDate},${JSON.stringify(d.review)},${now},${now})`)
+        ${d.deliveredDate},${d.currency},${d.stockTotal},${d.waybillNo},${d.waybillDate},${JSON.stringify(d.review)},${now},${now},
+        ${payable},${due.dueBasis},${due.dueDays},${due.dueDate})`)
     : statement(sql`UPDATE purchase_invoices SET revision=${next},source=${d.source},platform=${head.platform},supplier_id=${head.supplier},
         invoice_no=${head.no},invoice_key=${head.key},invoice_date=${d.invoiceDate},purchase_date=${d.purchaseDate},delivered_date=${d.deliveredDate},
         currency=${d.currency},stock_total=${d.stockTotal},waybill_no=${d.waybillNo},waybill_date=${d.waybillDate},review=${JSON.stringify(d.review)},
+        payable_total=${payable},due_basis=${due.dueBasis},due_days=${due.dueDays},due_date=${due.dueDate},
         updated_at=${now} WHERE owner=${owner} AND id=${d.id} AND revision=${d.revision}`);
   try {
     await guardedBatch([condition], [write, statement(sql`DELETE FROM purchase_lines WHERE owner=${owner} AND invoice_id=${d.id}`),

@@ -10,6 +10,11 @@ import {
   type PurchaseSummary, type SearchItem, type Supplier,
 } from "./purchase";
 import { parseMoney } from "./stock-ledger";
+import { istanbulDate } from "./management";
+import {
+  allocationProblem, paidByInvoice, resolveDue, supplierAccounts, validDate,
+  type AllocationRecord, type PayableSource, type PaymentInput, type PaymentRecord, type SupplierCard,
+} from "./payables";
 import { newBalance, StockPlan, type StockBalance, type StockMovement } from "./stock-plan";
 
 type Reply<T> = {ok: boolean; status: number; body: T};
@@ -30,7 +35,16 @@ const ok = <T extends Body>(body: T, status = 200): Reply<T> => ({ok: status < 3
 const fail = (status: number, error: string, extra: Body = {}): Reply<Body> => ({ok: false, status, body: {error, ...clone(extra)}});
 
 export function createMemoryPurchases(d: MemoryDeps) {
-  const suppliers: Supplier[] = [];
+  const suppliers: SupplierCard[] = [];
+  // Cari (#137): ödemeler, dağıtımlar ve işlenmiş fatura vade/toplam düzeltme kayıtları (sunucudaki tabloların bellek karşılığı).
+  const payments: (PaymentRecord & {hash: string})[] = [];
+  const allocations: AllocationRecord[] = [];
+  const termChanges: {invoiceId: string; at: number; actor: string; reason: string; before: Record<string, unknown>; after: Record<string, unknown>}[] = [];
+  const today = () => istanbulDate(d.now());
+  const sources = (): PayableSource[] => [...invoices.values()].filter(p => p.status === "posted" && p.supplierId).map(p => ({id: p.id,
+    supplierId: p.supplierId!, invoiceNo: p.invoiceNo, invoiceDate: p.invoiceDate, currency: p.currency, payable: p.payableTotal ?? null,
+    dueDays: p.dueDays ?? null, dueDate: p.dueDate ?? null, postedAt: p.postedAt, revision: p.revision}));
+  const accounts = () => supplierAccounts(suppliers, sources(), payments.map(p => omit(p, "hash")), allocations, today());
   const invoices = new Map<string, Purchase & {fileUrl?: string; waybillUrl?: string}>();
   const matches = new Map<string, string>();
   const card = (id: string) => d.cards().find(c => c.id === id);
@@ -85,7 +99,8 @@ export function createMemoryPurchases(d: MemoryDeps) {
     if (c.action === "save-supplier") {
       const name = String(c.name).trim(), key = fold(name);
       let s = suppliers.find(x => fold(x.name) === key);
-      if (!s) { s = {id: String(c.id), name, taxNo: (c.taxNo as string | null) ?? null}; suppliers.push(s); }
+      if (!s) { s = {id: String(c.id), name, taxNo: (c.taxNo as string | null) ?? null, phone: null, email: null, note: "", dueDays: null, revision: null};
+        suppliers.push(s); }
       return ok({supplier: s, suppliers});
     }
     if (c.action === "delete-draft") {
@@ -99,7 +114,10 @@ export function createMemoryPurchases(d: MemoryDeps) {
       if (draft.revision === null ? !!prior : !prior || prior.revision !== draft.revision) return fail(409, "Bu fatura başka bir oturumda değişti. Güncel taslağı açıp yeniden kaydedin.");
       if (prior?.status === "posted") return fail(409, "Bu fatura stoğa dahil edildi; tutarlar doğrudan değiştirilemez.");
       for (const l of draft.lines) if (l.match && "product" in l.match && !card(l.match.product)) return fail(404, "Seçilen ürün bulunamadı. Ürünü yeniden arayın.");
-      const {lines} = draft, head = omit(draft, "lines", "revision");
+      // #137: sunucudaki gibi vade fatura tarihinden yeniden türetilir.
+      const {due, error} = resolveDue(draft.invoiceDate, {basis: draft.dueBasis ?? null, days: draft.dueDays ?? null, date: draft.dueDate ?? null});
+      if (error) return fail(422, error);
+      const {lines} = draft, head = {...omit(draft, "lines", "revision"), payableTotal: draft.payableTotal ?? null, ...due};
       invoices.set(draft.id, {...head, revision: crypto.randomUUID(), status: "draft", supplierName: null, file: prior?.file ?? null, waybill: prior?.waybill ?? null,
         fileUrl: prior?.fileUrl, waybillUrl: prior?.waybillUrl, createdAt: prior?.createdAt ?? now, updatedAt: now, postedAt: null, read: null,
         lines: lines.map(l => ({...l, product: null, movementId: null}))});
@@ -140,6 +158,59 @@ export function createMemoryPurchases(d: MemoryDeps) {
         lines: p.lines.map(l => ({...l, movementId: moves.get(l.id) ?? null}))});
       for (const l of p.lines) if (p.supplierId) matches.set(p.supplierId + "|" + docKey(l), l.match && "new" in l.match ? l.match.new.id : (l.match as {product: string}).product);
       return ok({check: check(p.id), repeated: false});
+    }
+    if (c.action === "set-terms") {
+      const p = invoices.get(String(c.id));
+      if (!p) return fail(404, "Fatura bulunamadı.");
+      if (p.status !== "posted") return fail(422, "Taslak faturada vade ve toplam taslakla birlikte kaydedilir.");
+      if (p.revision !== c.revision) return fail(409, "Bu fatura başka bir oturumda değişti. Güncel faturayı açıp yeniden deneyin.");
+      const {due, error} = resolveDue(p.invoiceDate, {basis: c.dueBasis as "days" | "date" | null, days: c.dueDays as number | null, date: c.dueDate as string | null});
+      if (error) return fail(422, error);
+      const paid = paidByInvoice(payments, allocations).get(p.id) ?? BigInt(0), total = c.payableTotal as string | null;
+      if (paid > BigInt(0) && (total === null || BigInt(total) < paid))
+        return fail(422, "Ödenecek toplam, faturaya bağlanmış ödemelerin altında olamaz. Önce hatalı ödemeyi ters kayıtla düzeltin.");
+      const before = {payableTotal: p.payableTotal ?? null, dueBasis: p.dueBasis ?? null, dueDays: p.dueDays ?? null, dueDate: p.dueDate ?? null};
+      Object.assign(p, {payableTotal: total, ...due, revision: crypto.randomUUID(), updatedAt: now});
+      termChanges.push({invoiceId: p.id, at: now, actor: "Örnek kullanıcı", reason: String(c.reason), before, after: {payableTotal: total, ...due}});
+      return ok({purchase: withProducts(p), terms: terms(p.id)});
+    }
+    return fail(400, "İstek geçersiz.");
+  }
+  const terms = (id: string) => termChanges.filter(t => t.invoiceId === id).sort((a, b) => b.at - a.at).map(t => omit(t, "invoiceId"));
+
+  /** Cari kayıtları (#137): sunucudaki `saveCard` / `recordPayment` / `reversePayment` kuralları bellekte. */
+  function savePayable(c: {action: string} & Record<string, unknown>): Reply<Body> {
+    const now = d.now(), hash = JSON.stringify(c.action === "pay" ? omit(c as Record<string, unknown>, "id") : [c.payment, c.reason]);
+    if (c.action === "save-card") {
+      const s = suppliers.find(x => x.id === c.id);
+      if (!s) return fail(404, "Satıcı bulunamadı.");
+      if (s.revision !== c.revision) return fail(409, "Cari kart başka bir oturumda değişti. Güncel kartı açıp yeniden kaydedin.");
+      Object.assign(s, {phone: (c.phone as string | null) || null, email: (c.email as string | null) || null, note: String(c.note),
+        dueDays: c.dueDays as number | null, revision: crypto.randomUUID()});
+      return ok({accounts: accounts(), today: today()});
+    }
+    const prior = payments.find(p => p.id === c.id);
+    if (prior) return prior.hash === hash ? ok({accounts: accounts(), today: today(), repeated: true})
+      : fail(409, "Bu işlem numarasıyla farklı bir ödeme kaydedilmiş. Ödeme geçmişini kontrol edin.");
+    if (c.action === "pay") {
+      const input = c as unknown as PaymentInput;
+      if (!validDate(input.paidOn) || input.paidOn > today()) return fail(422, "Ödeme tarihi bugün veya daha önce olmalı.");
+      if (!suppliers.some(s => s.id === input.supplierId)) return fail(404, "Satıcı bulunamadı.");
+      const problem = allocationProblem(input, new Map(sources().map(i => [i.id, i])), paidByInvoice(payments, allocations));
+      if (problem) return fail(422, problem);
+      payments.push({id: input.id, hash, supplierId: input.supplierId, currency: input.currency, amount: input.amount, method: input.method,
+        paidOn: input.paidOn, note: input.note, reference: input.reference, reverses: null, createdAt: now, actor: "Örnek kullanıcı"});
+      for (const a of input.allocations) allocations.push({paymentId: input.id, invoiceId: a.invoiceId, amount: a.amount});
+      return ok({accounts: accounts(), today: today(), repeated: false});
+    }
+    if (c.action === "reverse") {
+      const original = payments.find(p => p.id === c.payment);
+      if (!original) return fail(404, "Ödeme bulunamadı.");
+      if (original.reverses) return fail(422, "Ters kayıt yeniden ters çevrilemez.");
+      if (payments.some(p => p.reverses === original.id)) return fail(409, "Bu ödeme daha önce ters kayıtla düzeltildi.");
+      payments.push({...original, id: String(c.id), hash, paidOn: today(), note: String(c.reason), reference: "", reverses: original.id, createdAt: now,
+        actor: "Örnek kullanıcı"});
+      return ok({accounts: accounts(), today: today(), repeated: false});
     }
     return fail(400, "İstek geçersiz.");
   }
@@ -194,7 +265,7 @@ export function createMemoryPurchases(d: MemoryDeps) {
         .sort((a, b) => (b.postedAt ?? b.updatedAt) - (a.postedAt ?? a.updatedAt));
       return ok({invoices: rows.map(summary), suppliers});
     },
-    get: async (id: string) => invoices.has(id) ? ok({purchase: strip(invoices.get(id)!), suppliers}) : fail(404, "Fatura bulunamadı."),
+    get: async (id: string) => invoices.has(id) ? ok({purchase: strip(invoices.get(id)!), suppliers, terms: terms(id)}) : fail(404, "Fatura bulunamadı."),
     check: async (id: string) => invoices.has(id) ? ok({check: {...check(id), purchase: strip(invoices.get(id)!)}}) : fail(404, "Fatura bulunamadı."),
     save: async (command: unknown) => {
       const reply = save(command as {action: string});
@@ -218,6 +289,12 @@ export function createMemoryPurchases(d: MemoryDeps) {
       return ok({purchase: strip(p)});
     },
     read: async () => fail(503, demoReaderMessage),
+    /** Cari İşlemler (#137): aynı bellek kayıtları (satıcılar ve işlenmiş faturalar Satın alma ile ortak). */
+    payables: {
+      persistent: false,
+      read: async () => ok({accounts: accounts(), today: today()}),
+      save: async (command: unknown) => savePayable(JSON.parse(JSON.stringify(command)) as {action: string}),
+    },
     fileUrl: (id: string, kind: "invoice" | "waybill") => (kind === "invoice" ? invoices.get(id)?.fileUrl : invoices.get(id)?.waybillUrl) ?? null,
     /** Demo: önceden onaylanmış tedarikçi eşleşmesi (okuma yok; testler için). */
     matchFor: (supplierId: string, line: Pick<PurchaseLine, "docCode" | "docName">) => matches.get(supplierId + "|" + docKey(line)) ?? null,

@@ -10,7 +10,7 @@ import { z } from "zod";
 
 export const sections = [
   {id: "ozet", label: "Genel bakış"}, {id: "siparisler", label: "Siparişler"}, {id: "dogrudan-satis", label: "Doğrudan satış"},
-  {id: "satin-alma", label: "Satın alma"}, {id: "urunler", label: "Ürünler ve stok"}, {id: "karlilik", label: "Fiyat ve maliyet planı"},
+  {id: "satin-alma", label: "Satın alma"}, {id: "cari", label: "Cari İşlemler"}, {id: "urunler", label: "Ürünler ve stok"}, {id: "karlilik", label: "Fiyat ve maliyet planı"},
   {id: "piyasa", label: "Piyasa Analizi"}, {id: "yonetim", label: "Yönetim raporu"}, {id: "komisyonlar", label: "Komisyon oranları"},
   {id: "kanallar", label: "Bağlantılar"},
 ] as const;
@@ -98,6 +98,8 @@ export const needs = {
   market: {read: view("piyasa", "urunler"), run: write("piyasa", "urunler")},
   orders: {read: view("siparisler")},
   fulfillment: {read: view("siparisler"), save: write("siparisler")},
+  /** Cari İşlemler (#137): kart, bakiye ve ödeme geçmişi görüntüleme; kart düzenleme, ödeme ve ters kayıt yazma. */
+  payables: {read: view("cari"), save: write("cari")},
   purchases: {read: view("satin-alma"), search: view("satin-alma", "urunler"), history: view("satin-alma", "urunler"), save: write("satin-alma")},
   structure: {read: view("urunler"), pick: view("urunler", "satin-alma"), preview: view("urunler"), apply: write("urunler")},
   /** Shopify ilan başlığı (#120): önizleme mağazadan canlı okur, uygulama Shopify'a yazar; ikisi de Ürünler yazma yetkisi ister. */
