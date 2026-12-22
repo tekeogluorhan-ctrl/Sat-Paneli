@@ -2068,7 +2068,7 @@ async function run(label, options) {
     await accountBox.getByRole("tab", {name: "Alış ve ödeme geçmişi"}).click();
     const past = accountBox.locator(".cari-history-list > li");
     await past.nth(1).waitFor();
-    const a114 = await text(past.filter({hasText: "A-114"}));
+    const a114 = squash(await past.filter({hasText: "A-114"}).innerText());
     await accountBox.getByRole("textbox", {name: "Ürün veya SKU"}).fill("SSK-750");
     // Aynı SKU iki faturada: her belge ayrı kalır; fatura no ile daralır.
     await accountBox.getByText(/^2 fatura/).waitFor();
