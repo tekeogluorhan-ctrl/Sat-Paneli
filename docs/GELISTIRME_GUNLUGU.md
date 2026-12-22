@@ -1567,3 +1567,16 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **4991516950 [P2]:** Siparişler arşivi (Yıl / Özel aralık) geçmiş ucunu `scope=orders` ile ister. Bu kapsam `needs.orders.read` (Siparişler görüntüleme) ister ve sipariş alanlarını mağaza aktarımıyla aynı (tutar, satır satışı dahil) döndürür. Rapor girdileri ve komisyonlar boş kalır, komisyon hesaplanmaz. Kapsamsız istek (stok planı) değişmedi: Yönetim/Genel Bakış yetkisi olmayan üye talep girdisini (`demandOrders`, tutar `null`) alır. Kokpit ve Yönetim girdileri bu üyeye kapalı (403).
 - **Testler:** `members-api`: yalnız `{siparisler:"view"}` üye arşivde tutar 500, girdi/komisyon yok, gövdede Yönetim/komisyon verisi yok; kapsamsız istekte tutar `null`; Siparişler yetkisi olmayan üyede `scope=orders` 403; kokpit/Yönetim 403. Panel ekran testi 360/390/1280: aynı üye Son 7 günde ₺100,00 görür; Mart ve 2026 arşiv listesinde aynı tutar, CSV Tutar sütunu 100.
 - **Eski kod deneyi:** istemci `scope` göndermeyince ekran testi düşer (listede "—", CSV'de boş tutar).
+
+## 2026-12-22 · #145 Ürün kartı silme ve arşivleme
+
+- **Silme:** Ürünler ve stok → kart → Diğer → Sil. Yalnız hiç kullanılmamış kart (stok 0; hareket, alış, satış, mağaza siparişi ve ilan bağlantısı yok) onayla kalıcı silinir. Koşullar silmeyle aynı D1 batch'inde denetlenir; silinemeyen kartın nedenleri pencerede yazılır ve arşivleme önerilir.
+- **Arşiv:** `direct_products.archived_at` (migration `0028_kart_arsivi`, boş = aktif). Arşivdeki kart yeni alış, satış ve stok girişinde kullanılamaz; eski fatura, satış, hareket ve raporda kalır. Envanterde "Arşiv (n)" görünümünden geri alınır. Stok bakiyesi ve mağaza ilanı değişmez.
+- **Karar:** Arşivlemek için stok sıfır olması istenmez; bağlı ilanın eşitlemesi sürer (pencere söyler). Aynı SKU veya kombinasyonla yeni kart açılırken arşivdeki kart söylenir.
+- **Testler:** `tests/product-archive.test.ts` (kural + demo), `tests/product-archive-api.mjs` (0028 öncesi kart, her bağlantı türünde ret, araya giren stok girişi, arşiv, yetki ve çalışma alanı), yeni `tests/cards-e2e.mjs` (360/390/1280; `test:panel-e2e` içinde), demo ekran testi.
+- **Demo ekran testi:** `main`'de de düşen Stok planı adımı düzeltildi: satış sonrası demo eşitlemesi mağaza aktarımını yeniler, panel yeni aktarımı 30 sn'lik yenilemede okur; test artık 45 sn bekler (ürün davranışı değişmedi; bu arada "Satış geçmişi okunuyor…" görünür).
+
+## 2026-12-22 · #145 inceleme turu (PR #149, inceleme 6459105697)
+
+- **5016484061 [P2]:** Arşivdeki karta yeni alış taslağı bağı kaydedilmez (canlı ve demo). Etkinlik taslağın yazıldığı D1 batch'inde denetlenir; seçimle kayıt arasında başka oturum kartı arşivlerse taslak yazılmaz. Arşivden önceki taslak okunur, öteki alanları kaydedilir ve kartı değiştirilir; aynı satırda kayıtlı eski bağ yeni bağ sayılmaz.
+- **Testler:** `product-archive-api` (yeni taslak reddi, araya giren arşiv, eski taslağın okunması/kaydı/kart değişimi, başka satıra taşıma reddi) ve `product-archive.test.ts` (aynı kurallar demoda).

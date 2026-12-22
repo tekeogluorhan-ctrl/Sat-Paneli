@@ -168,6 +168,7 @@ function InventoryTable({rows, columns, totals, unitTotals, unitOf, physical, va
             <span className="mono">{row.sku||"SKU eksik"}</span>
             {!combined&&(row.ambiguous||!row.sku)&&product.barcode&&
               <span className="mono">Barkod {product.barcode}</span>}
+            {row.entries.some(p=>"archivedAt" in p&&p.archivedAt!=null)&&<span className="status-tag">Arşivde</span>}
             {row.diff&&<span className="status-tag s-shipped">Stok farkı</span>}
             {row.ambiguous&&<span className="status-tag s-returned">SKU tekrarı</span>}
           </div>

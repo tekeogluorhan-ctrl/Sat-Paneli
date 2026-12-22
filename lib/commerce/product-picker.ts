@@ -68,7 +68,7 @@ export function candidates(s: Structure, sel: Selection, use: {unit: boolean; co
   const values = sel.values ?? {};
   const axes = axesOf(s, model!.nodeId, false);
   for (const id of Object.keys(values)) if (!axes.some(f => f.id === id)) throw invalid("Varyant ekseni");
-  return s.skus.filter(k => k.modelId === model!.id && s.cards.some(c => c.id === k.productId)
+  return s.skus.filter(k => k.modelId === model!.id && s.cards.some(c => c.id === k.productId && !c.archived)
     && Object.entries(values).every(([f, v]) => v === noValue ? k.values[f] === undefined : k.values[f] === v)
     && Object.entries(k.values).every(([f, v]) => { const field = axes.find(x => x.id === f); return !!field && (field.kind !== "option" || !!s.options.find(o => o.id === v && o.active)); })
     && (!use.unit || !sel.unit || k.unit === sel.unit)
@@ -113,7 +113,7 @@ export function pickOptions(s: Structure, query: Extract<PickQuery, {kind: "opti
   if (step === "model") {
     const {external} = checkChain(s, sel, "model");
     const items = s.models.filter(m => m.nodeId === external!.id && m.active).map(m => {
-      const n = s.skus.filter(k => k.modelId === m.id).length;
+      const n = s.skus.filter(k => k.modelId === m.id && !s.cards.find(c => c.id === k.productId)?.archived).length;
       return {value: m.id, label: m.name, code: m.code, hint: n + " SKU"};
     }).sort(byCode);
     return page(items, q, offset);

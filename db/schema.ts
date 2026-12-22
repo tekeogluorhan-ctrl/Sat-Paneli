@@ -112,6 +112,8 @@ export const directProducts = sqliteTable("direct_products", {
   leadDays:integer("lead_days"),
   /** Varyant bilgisi (#114): renk, boy, hacim gibi; aynı adlı benzer kartları ayırt eder. Boş olabilir. */
   variant:text("variant").notNull().default(""),
+  /** Arşivlendiği an (#145); boşsa kart aktiftir. Arşivdeki kart geçmişte görünür, yeni alış ve satış seçimine gelmez. */
+  archivedAt:integer("archived_at"),
 }, t=>[
   primaryKey({columns:[t.owner,t.id]}),
   uniqueIndex("direct_products_sku").on(t.owner,t.sku),

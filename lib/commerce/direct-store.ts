@@ -9,6 +9,8 @@ import {
 import { dateFloor, istanbulDate } from "./management";
 import { recordKey, type Channel } from "./model";
 import { physicalStock, sharedStock } from "./physical-stock";
+import { archivedCard } from "./product-archive";
+import { activeCards, requireActive } from "./product-archive-store";
 import { PanelError } from "./provider-http";
 import { importMessages, type ImportResult, type ImportRow } from "./stock-import";
 import { averageCost, moneyText, parseMoney } from "./stock-ledger";
@@ -28,7 +30,7 @@ import { ledgerMaintenanceAllowed, ledgerNotOpen, ledgerPending } from "./ledger
  */
 const dialect=new SQLiteAsyncDialect();
 type ProductRow = {id:string; sku:string; name:string; barcode:string; revision:string; countedAt:number|null; quantity:number; shortage:number;
-  price:number; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null;
+  price:number; replacementCost:number|null; replacementAt:number|null; leadDays:number|null; tolerance:string|null; archivedAt:number|null;
   units:number|null; stockValue:string|null; costState:StockBalance["costState"]|null; stockRevision:string|null; cutoverAt:number|null;
   valuedSince:number|null; legacyPending:0|1; packUnit:string|null; packContent:number|null};
 type StoreRow = {channel:Channel; account:string; id:string; quantity:number|null; linked:0|1; physicalId:string|null};
@@ -48,7 +50,7 @@ export async function readDirectPanel(owner:string):Promise<DirectPanel> {
       WITH ${physicalStock(owner)}
       SELECT s.id,s.sku,s.name,s.barcode,s.revision,s.counted_at AS countedAt,MAX(0,s.balance) AS quantity,MAX(0,-s.balance) AS shortage,
         s.sale_minor/100.0 AS price,s.replacement_cost_minor AS replacementCost,s.replacement_at AS replacementAt,
-        s.lead_days AS leadDays,CASE WHEN t.revision IS NULL THEN NULL
+        s.lead_days AS leadDays,s.archived_at AS archivedAt,CASE WHEN t.revision IS NULL THEN NULL
           ELSE json_object('lowerBp',t.lower_bp,'upperBp',t.upper_bp,'revision',t.revision) END AS tolerance,
         b.units,b.value_minor AS stockValue,b.cost_state AS costState,b.revision AS stockRevision,b.cutover_at AS cutoverAt,
         b.valued_since AS valuedSince,
@@ -158,6 +160,9 @@ export async function addDirectProduct(owner:string,input:DirectProductInput) {
   }
   const prior=await db.select().from(directProducts).where(and(eq(directProducts.owner,owner),eq(directProducts.id,id))).get();
   if(prior&&sameCard(prior,input)&&prior.price===price)return;
+  const holder=await db.select({name:directProducts.name,archivedAt:directProducts.archivedAt}).from(directProducts)
+    .where(and(eq(directProducts.owner,owner),eq(directProducts.sku,sku))).get();
+  if(holder&&holder.archivedAt!==null)throw new PanelError("Bu ürün kodu arşivdeki "+holder.name+" kartında. Yeni kart açmak yerine kartı arşivden çıkarın.",409);
   throw new PanelError("Fiziki envanterde bu ürün kodu zaten kullanılıyor.",409);
 }
 
@@ -187,19 +192,21 @@ export async function addDirectStock(owner:string,id:string,revision:string,requ
     return true;
   };
   if(await prior())return;
+  await requireActive(owner,[id]);
   const balances=await readBalances(owner,[id]);
   const b=balances.get(id);
   if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
-  if(b.revision!==revision)throw new StockChanged(previewOf(b));
+  // Aynı isteğin eşzamanlı eşi ilk okumadan sonra yazmış olabilir: revizyon onun yüzünden değiştiyse yanıt başarıdır.
+  if(b.revision!==revision){if(await prior())return;throw new StockChanged(previewOf(b));}
   if(b.units+units>maxDirectStock)throw new PanelError("Fiziki stok üst sınırı aşılıyor.",422);
   const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID(),hash);
   plan.receipt(id,units,parseMoney(totalCost),{type:"form"},opKey);
   try{
-    await commitStock(owner,plan,{receivedDelta:new Map([[id,units]]),after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
+    await commitStock(owner,plan,{conditions:[activeCards(owner,[id])],receivedDelta:new Map([[id,units]]),after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
       WHERE owner=${owner} AND id=${id}`)]});
   }catch(e){
-    if(e instanceof StockReplay&&await prior())return;
-    if(e instanceof StockConflict)throw new StockChanged(await currentPreview(owner,id));
+    if((e instanceof StockReplay||e instanceof StockConflict)&&await prior())return;
+    if(e instanceof StockConflict){await requireActive(owner,[id]);throw new StockChanged(await currentPreview(owner,id));}
     throw e;
   }
 }
@@ -443,6 +450,7 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
     const items:DirectSaleLine[]=lines.map(line=>{
       const card=cards.get(line.productId);
       if(!card)throw new PanelError("Ürün fiziki envanterde bulunamadı. Listeyi yenileyip yeniden seçin.",422);
+      if(card.archivedAt!==null)throw new PanelError(archivedCard(card.name),422);
       const {name,sku,barcode}=card;
       return {...line,unitCost:null,name,sku,barcode,physicalProductId:card.id};
     });
@@ -459,7 +467,7 @@ export async function recordDirectSale(owner:string,input:DirectSaleInput):Promi
       plan.exit(card,group.reduce((n,l)=>n+l.units,0),at,{type:"direct-sale",channel:source.channel,account:source.account,ref:id},
         "sale:"+id+":"+card,group.map(l=>({line:l.productId,units:l.units})));
     try{
-      await commitStock(owner,plan,{before:[nativeStatement(sql`
+      await commitStock(owner,plan,{conditions:[activeCards(owner,[...byCard.keys()])],before:[nativeStatement(sql`
         INSERT INTO direct_sales (owner,id,request_hash,source_channel,source_account,currency,sold_at,lines)
         VALUES (${owner},${id},${requestHash},${source.channel},${source.account},${currency},${at},${JSON.stringify(items)})`)]});
       return id;

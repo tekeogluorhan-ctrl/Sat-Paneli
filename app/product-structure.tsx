@@ -464,7 +464,7 @@ function Skus({data, model, preview, busy}: {data: StructureView; model: PModel;
       <tbody>{skus.map(k => {
         const card = data.cards.find(c => c.id === k.productId);
         const issue = k.status === "review" || data.problems[k.productId];
-        return <tr key={k.productId}><td>{card?.sku ?? "—"}</td><td>{card?.name ?? "—"}</td><td>{data.names[k.productId]}</td><td>{k.unit}</td>
+        return <tr key={k.productId}><td>{card?.sku ?? "—"}</td><td>{card?.name ?? "—"}{card?.archived && <> <span className="status-tag">Arşivde</span></>}</td><td>{data.names[k.productId]}</td><td>{k.unit}</td>
           <td className="num">{k.content || "—"}</td>
           <td>{issue ? <span className="status-tag warning" title={data.problems[k.productId]}>İnceleme: {data.problems[k.productId] ?? "tanım değişti"}</span>
             : <span className="status-tag success">Tamam</span>}</td>

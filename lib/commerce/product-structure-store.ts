@@ -37,7 +37,7 @@ export async function readStructure(owner: string): Promise<Structure> {
     all<Record<string, unknown>>(sql`SELECT id, node_id AS nodeId, code, name, attrs, sort, active, revision FROM product_models WHERE owner=${owner} ORDER BY sort, code`),
     all<Record<string, unknown>>(sql`SELECT product_id AS productId, model_id AS modelId, variant_key AS variantKey, axis_values AS "values", unit, content,
       status, revision FROM product_skus WHERE owner=${owner} ORDER BY created_at`),
-    all<PCard>(sql`SELECT id, sku, name, barcode, variant, revision FROM direct_products WHERE owner=${owner} ORDER BY sku`),
+    all<Omit<PCard, "archived"> & {archived: number}>(sql`SELECT id, sku, name, barcode, variant, revision, archived_at IS NOT NULL AS archived FROM direct_products WHERE owner=${owner} ORDER BY sku`),
     all<PTemplate>(sql`SELECT template, version, loaded_at AS loadedAt FROM product_templates WHERE owner=${owner}`),
   ]);
   return {
@@ -47,7 +47,7 @@ export async function readStructure(owner: string): Promise<Structure> {
     units: units.map(r => ({...r, packaged: bool(r.packaged), active: bool(r.active)}) as PUnit),
     models: models.map(r => ({...r, attrs: json(r.attrs, {}), active: bool(r.active)}) as PModel),
     skus: skus.map(r => ({...r, values: json(r.values, {})}) as PSku),
-    cards, templates,
+    cards: cards.map(({archived, ...c}) => archived ? {...c, archived: true} : c), templates,
   };
 }
 

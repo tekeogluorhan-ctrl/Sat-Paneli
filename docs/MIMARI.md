@@ -747,3 +747,11 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
   - Seçim yalnız istemci durumudur; Yenile veya okuma yanıtı seçimi değiştirmez.
   - Ekran ve açma işlemleri mevcut sekme izinlerine bağlıdır.
 - **Şema:** değişiklik yok.
+
+## Ürün kartı silme ve arşivleme (#145)
+
+- **Kural:** `lib/commerce/product-archive.ts` (`CardUse` → `deleteBlockers`), sunucu ve demo ortak. Silme yalnız kullanılmamış kart içindir: fiziki stok 0; stok hareketi, doğrudan satış, mağaza siparişi, alış faturası/taslağı ve aynı SKU'lu mağaza ilanı yok. Sistemin bakiyesiz karta yazdığı 0 adetlik açılış (`source_type='migration'`) hareket sayılmaz.
+- **Yazma:** `POST /api/direct-sales` `delete-product` ve `archive-product` (`id`, `revision`; yetki Ürünler ve stok yazma). Silme koşulları `guardedBatch` ile silmeyle aynı D1 batch'inde yeniden denetlenir; tutmazsa 409 ve `blockers`. Kartın sınıflandırması, fiyat toleransı, piyasa kontrolü ve satıcı eşleşmesi kartla birlikte silinir.
+- **Arşiv:** `direct_products.archived_at` (`drizzle/0028_kart_arsivi.sql`). Arşivdeki kart ürün aramasında, ürün seçicide, satış formunda, stok planı, fiyat ve piyasa listelerinde yoktur; sunucu yeni satışı, stok girişini ve alış kesinleştirmesini reddeder (yazma koşulu `activeCards`). Mağaza siparişleri stoktan düşmeye, mevcut mağaza eşitlemesi çalışmaya devam eder; iade, iptal, sayım ve değer düzeltmesi açıktır. Raporlar ve geçmiş bütün kartları okur.
+- **Alış taslağı:** Arşivdeki karta yeni taslak bağı kaydedilmez (422). Kartın etkinliği taslağı yazan D1 batch'inde, eski satırlar silinmeden denetlenir (`newArchivedLinks`). Aynı satırda arşivden önce kayıtlı bağ kalabilir: taslak okunur, öteki alanları kaydedilir, kartı değiştirilir; arşivli kartla kesinleşmez.
+- Stok bakiyesine ve mağaza ilanına yazılmaz, stok eşitlemesi tetiklenmez.

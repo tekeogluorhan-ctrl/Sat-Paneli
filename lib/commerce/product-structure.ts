@@ -42,7 +42,9 @@ export type PModel = {id: string; nodeId: string; code: string; name: string; at
 export type PSku = {productId: string; modelId: string; variantKey: string; values: Values; unit: string; content: number; status: "ok" | "review";
   revision: string};
 /** Fiziki kartın bu ekranda kullanılan alanları (kimlik, SKU, ad); bakiye ve maliyet burada okunmaz ve yazılmaz. */
-export type PCard = {id: string; sku: string; name: string; barcode: string; variant: string; revision: string};
+export type PCard = {id: string; sku: string; name: string; barcode: string; variant: string; revision: string;
+  /** Kart arşivde (#145): yapı kaydı kalır, ürün seçicide önerilmez. */
+  archived?: boolean};
 export type PTemplate = {template: string; version: string; loadedAt: number};
 export type Structure = {nodes: PNode[]; fields: PField[]; options: POption[]; units: PUnit[]; models: PModel[]; skus: PSku[]; cards: PCard[];
   templates: PTemplate[]};
@@ -450,6 +452,7 @@ export function plan(current: Structure, command: StructureCommand, ctx: PlanCon
       const held = findCombo(next, combo);
       if (held) {
         const card = next.cards.find(c => c.id === held.productId);
+        if (card?.archived) throw new StructureError("Bu kombinasyon arşivdeki " + card.sku + " kartında. Yeni kart açmak yerine kartı arşivden çıkarın.", 409);
         sku = {productId: held.productId, sku: card?.sku ?? "", name: card?.name ?? standardName(next, held), existing: true};
         notes.push("Bu kombinasyon zaten " + (card?.sku ?? "bir") + " kartında. Yeni kart açılmaz.");
         break;

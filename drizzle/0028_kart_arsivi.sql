@@ -1,0 +1,1 @@
+ALTER TABLE `direct_products` ADD `archived_at` integer;

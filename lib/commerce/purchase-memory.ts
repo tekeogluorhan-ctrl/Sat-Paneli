@@ -9,6 +9,7 @@ import {
   type HistoryRow, type LinkCandidate, type NewProduct, type Purchase, type PurchaseCheck, type PurchaseDraftInput, type PurchaseLine,
   type PurchaseSummary, type SearchItem, type Supplier,
 } from "./purchase";
+import { archivedCard } from "./product-archive";
 import { parseMoney } from "./stock-ledger";
 import { istanbulDate } from "./management";
 import {
@@ -19,7 +20,9 @@ import { newBalance, StockPlan, type StockBalance, type StockMovement } from "./
 
 type Reply<T> = {ok: boolean; status: number; body: T};
 type Body = Record<string, unknown> & {error?: string};
-export type MemoryCard = {id: string; sku: string; name: string; barcode: string; variant: string; units: number; unit?: string | null; content?: number};
+export type MemoryCard = {id: string; sku: string; name: string; barcode: string; variant: string; units: number; unit?: string | null; content?: number;
+  /** Arşivdeki kart (#145) aramada çıkmaz ve yeni alışa girmez. */
+  archived?: boolean};
 export type MemoryDeps = {
   now: () => number; newId: () => string;
   cards: () => MemoryCard[];
@@ -70,6 +73,10 @@ export function createMemoryPurchases(d: MemoryDeps) {
     // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden.
     const items = p.status === "posted" ? posted(p) : purchasePreview(p.lines, balances);
     const problems = p.status === "posted" ? [] : purchaseProblems(p, {hasFile: !!p.file});
+    if (p.status === "draft") for (const l of p.lines) if (l.match && "product" in l.match) {
+      const held = card(l.match.product);
+      if (held?.archived) problems.push({line: l.id, text: archivedCard(held.name)});
+    }
     if (p.status === "draft") for (const l of p.lines) if (l.match && "new" in l.match) {
       const n = l.match.new, clash = d.cards().find(c => c.sku === n.sku || (n.barcode && c.barcode === n.barcode));
       if (clash) problems.push({line: l.id, text: `${l.docName}: Yeni ürünün SKU/barkodu "${clash.name} · ${clash.sku}" kartında kullanılıyor. Mevcut ürünü seçin veya kodu değiştirin.`});
@@ -114,6 +121,11 @@ export function createMemoryPurchases(d: MemoryDeps) {
       if (draft.revision === null ? !!prior : !prior || prior.revision !== draft.revision) return fail(409, "Bu fatura başka bir oturumda değişti. Güncel taslağı açıp yeniden kaydedin.");
       if (prior?.status === "posted") return fail(409, "Bu fatura stoğa dahil edildi; tutarlar doğrudan değiştirilemez.");
       for (const l of draft.lines) if (l.match && "product" in l.match && !card(l.match.product)) return fail(404, "Seçilen ürün bulunamadı. Ürünü yeniden arayın.");
+      // #145: arşivdeki karta yeni bağ kurulmaz; aynı satırda önceden kayıtlı bağ kalabilir.
+      for (const l of draft.lines) if (l.match && "product" in l.match) {
+        const {product} = l.match, held = card(product), old = prior?.lines.find(x => x.id === l.id)?.match;
+        if (held?.archived && !(old && "product" in old && old.product === product)) return fail(422, archivedCard(held.name));
+      }
       // #137: sunucudaki gibi vade fatura tarihinden yeniden türetilir.
       const {due, error} = resolveDue(draft.invoiceDate, {basis: draft.dueBasis ?? null, days: draft.dueDays ?? null, date: draft.dueDate ?? null});
       if (error) return fail(422, error);
@@ -221,7 +233,7 @@ export function createMemoryPurchases(d: MemoryDeps) {
     const tokens = key.split(" ").slice(0, 5);
     const rank = (c: MemoryCard) => fold(c.sku) === key || (c.barcode && c.barcode === text) ? 0
       : fold(c.sku).startsWith(key) || (c.barcode && c.barcode.startsWith(text)) ? 1 : 2;
-    const found = d.cards().filter(c => tokens.every(t => [c.name, c.variant, c.sku].some(v => fold(v).includes(t)) || c.barcode.includes(t)))
+    const found = d.cards().filter(c => !c.archived && tokens.every(t => [c.name, c.variant, c.sku].some(v => fold(v).includes(t)) || c.barcode.includes(t)))
       .sort((a, b) => rank(a) - rank(b) || fold(a.name).localeCompare(fold(b.name)) || a.variant.localeCompare(b.variant) || a.sku.localeCompare(b.sku));
     const page = found.slice(offset, offset + searchPage);
     return {items: page.map(c => ({id: c.id, name: c.name, sku: c.sku, barcode: c.barcode, variant: c.variant, units: c.units, exact: rank(c) === 0,
@@ -296,6 +308,12 @@ export function createMemoryPurchases(d: MemoryDeps) {
       save: async (command: unknown) => savePayable(JSON.parse(JSON.stringify(command)) as {action: string}),
     },
     fileUrl: (id: string, kind: "invoice" | "waybill") => (kind === "invoice" ? invoices.get(id)?.fileUrl : invoices.get(id)?.waybillUrl) ?? null,
+    /** #145: kartın kesinleşmiş ve taslak fatura satırları (silme denetimi). */
+    cardUse: (id: string) => {
+      const lines = (status: Purchase["status"]) => [...invoices.values()].filter(p => p.status === status).flatMap(p => p.lines)
+        .filter(l => l.match && ("new" in l.match ? status === "posted" && l.match.new.id === id : l.match.product === id)).length;
+      return {purchases: lines("posted"), drafts: lines("draft")};
+    },
     /** Demo: önceden onaylanmış tedarikçi eşleşmesi (okuma yok; testler için). */
     matchFor: (supplierId: string, line: Pick<PurchaseLine, "docCode" | "docName">) => matches.get(supplierId + "|" + docKey(line)) ?? null,
   };

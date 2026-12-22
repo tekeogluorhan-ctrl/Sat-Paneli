@@ -30,6 +30,7 @@ import { createMemoryPurchases } from "@/lib/commerce/purchase-memory";
 import { createMemoryStructure } from "@/lib/commerce/product-structure-memory";
 import { createMemoryListing, sampleShopProducts } from "@/lib/commerce/listing-title-memory";
 import { cardContext } from "@/lib/commerce/listing-title";
+import { archivedCard, cardChanged, cardNotDeletable, deleteBlockers } from "@/lib/commerce/product-archive";
 import { sampleStructure } from "@/lib/commerce/product-samples-nalburiye";
 import { averageCost, moneyText, parseMoney } from "@/lib/commerce/stock-ledger";
 import { newBalance, poolOf, StockPlan, type StockBalance, type StockMovement } from "@/lib/commerce/stock-plan";
@@ -62,7 +63,9 @@ const newId = () => crypto.randomUUID();
 type Physical = {id: string; sku: string; name: string; barcode: string; variant?: string; price: number; unitCost: number | null; received: number; countedAt: number | null; revision: string;
   priceBasis?: PriceBasis; replacementCost?: number | null; replacementAt?: number | null; leadDays?: number | null;
   /** Tolerans aralığı (#102): özel ayar; yoksa varsayılan −%5 / +%5. Yalnız bu bellekte. */
-  tolerance?: {lowerBp: number; upperBp: number; revision: string} | null};
+  tolerance?: {lowerBp: number; upperBp: number; revision: string} | null;
+  /** Arşivlendiği an (#145). */
+  archivedAt?: number | null};
 type Sale = DirectSaleRecord & {hash: string};
 type Store = Connected;
 type Sample = {channel: Channel; account: string; snapshot: () => Snapshot};
@@ -255,7 +258,8 @@ const failure = <T>(e: unknown, fallback: Fail): Reply<T> => {
   const f = e instanceof DemoError ? {status: e.status, error: e.message} : fallback;
   // Stok önizlemesi değiştiyse (#112) güncel bakiye de döner (üretimdeki 409 yanıtı gibi).
   const current = e instanceof DemoError ? (e as DemoError & {current?: unknown}).current : undefined;
-  return {ok: false, status: f.status, body: {error: f.error, ...(current ? {current} : {})} as T};
+  const blockers = e instanceof DemoError ? (e as DemoError & {blockers?: string[]}).blockers : undefined;
+  return {ok: false, status: f.status, body: {error: f.error, ...(current ? {current} : {}), ...(blockers ? {blockers} : {})} as T};
 };
 /** İstek gövdesi üretimdeki gibi JSON'a çevrilip doğrulanır (bellekteki nesne paylaşılmaz). */
 const json = (body: unknown) => JSON.parse(JSON.stringify(body ?? null)) as unknown;
@@ -324,7 +328,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
         stock: book ? {value: book.costState === "known" ? book.value : null, costState: book.costState, revision: book.revision, cutoverAt: book.cutoverAt,
           valuedSince: book.valuedSince, legacyOpening: false} : undefined,
         replacementCost: p.replacementCost ?? null, replacementAt: p.replacementAt ?? null, leadDays: p.leadDays ?? null, tolerance: p.tolerance ?? null,
-        pack: structure.packOf(p.id),
+        pack: structure.packOf(p.id), archivedAt: p.archivedAt ?? null,
         ...(p.priceBasis ? {priceBasis: p.priceBasis} : {})};
     });
     const storeStock = Object.fromEntries(s.stores.flatMap(c => c.products.map(product => {
@@ -363,6 +367,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     const items: DirectSaleLine[] = input.lines.map(l => {
       const physical = s.physical.find(p => p.id === l.productId);
       if (!physical) throw new DemoError(422, "Ürün fiziki envanterde bulunamadı. Listeyi yenileyip yeniden seçin.");
+      if (physical.archivedAt) throw new DemoError(422, archivedCard(physical.name));
       return {...l, name: physical.name, sku: physical.sku, barcode: physical.barcode, physicalProductId: physical.id};
     });
     // Aynı fiziki ürüne düşen adetler birlikte denetlenir (üretimdeki tek yazımlı stok denetimiyle aynı kural).
@@ -463,7 +468,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       .filter(o => orderRef({...o, channel: t.channel}) === t.order).map(o => ({channel: t.channel, id: o.id, shipments: o.shipments}))});
   // Satın alma (#114): bellek içi; aynı StockPlan ve kontrol kurallarıyla. Yeni kartlar onayda açılır.
   const purchaseMemory = createMemoryPurchases({now: clock, newId,
-    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", units: balance(p),
+    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", units: balance(p), archived: !!p.archivedAt,
       unit: structure.packOf(p.id)?.unit ?? null, content: structure.packOf(p.id)?.content ?? 0})),
     balances: () => new Map(ledger.balances),
     movements: () => ledger.movements,
@@ -487,7 +492,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
   }};
   // Ürün yapısı (#118): bellek içi; Nalburiye şablonu ve iki örnek model hazır, SKU yok. Yeni SKU stoksuz demo kartı açar.
   const structure = createMemoryStructure({now: clock, newId, seed: c => sampleStructure(c).s,
-    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", revision: p.revision})),
+    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", revision: p.revision,
+      ...(p.archivedAt ? {archived: true} : {})})),
     addCard: card => {
       if (s.physical.some(p => p.id === card.id || p.sku === card.sku)) throw new DemoError(409, "SKU kodu veya kart başka bir kayıtta kullanılıyor.");
       s.physical.push({id: card.id, sku: card.sku, name: card.name, barcode: card.barcode, variant: card.variant, price: 0, unitCost: null, received: 0,
@@ -630,6 +636,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             else {
               const p = s.physical.find(x => x.id === c.id), b = ledger.balances.get(c.id);
               if (!p || !b) throw new DemoError(404, "Fiziki ürün bulunamadı.");
+              if (p.archivedAt) throw new DemoError(422, archivedCard(p.name));
               if (b.revision !== c.revision) throw stockConflict(b);
               if (b.units + c.units > maxDirectStock) throw new DemoError(422, "Fiziki stok üst sınırı aşılıyor.");
               const plan = new StockPlan(balancesOf([c.id]), clock(), newId, hash);
@@ -704,6 +711,21 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             if ((p.tolerance?.revision ?? null) !== c.revision) throw new DemoError(409, conflict);
             if (c.action === "reset-tolerance") { revision = c.revision; p.tolerance = null; }
             else p.tolerance = {lowerBp: c.lowerBp, upperBp: c.upperBp, revision: revision = newId()};
+          } else if (c.action === "delete-product") {
+            // #145: üretimdeki `deleteProduct` koşulları, bellekte. Mağaza ilanı ve stok bakiyesi değişmez.
+            const p = own(c.id, c.revision, cardChanged);
+            const usesSku = (o: {lines?: {sku?: string}[]}) => (o.lines ?? []).some(l => l.sku === p.sku);
+            const blockers = deleteBlockers({units: balance(p), movements: ledger.movements.filter(m => m.productId === p.id).length,
+              directSales: s.sales.filter(x => x.lines.some(l => (l.physicalProductId ?? (x.sourceChannel === "manual" ? l.productId : undefined)) === p.id)).length,
+              shopSales: 0, ...purchaseMemory.cardUse(p.id), listings: s.stores.flatMap(x => x.products).filter(x => x.sku === p.sku).length,
+              listingOps: 0, orders: s.stores.flatMap(x => x.orders).filter(usesSku).length + s.history.filter(usesSku).length});
+            if (blockers.length) throw Object.assign(new DemoError(409, cardNotDeletable + " " + blockers.join(" ")), {blockers});
+            s.physical.splice(s.physical.indexOf(p), 1);
+            ledger.balances.delete(p.id);
+            s.marketChecks.delete(p.id); s.marketStarted.delete(p.id);
+            structure.forget(p.id);
+          } else if (c.action === "archive-product") {
+            Object.assign(own(c.id, c.revision, cardChanged), {archivedAt: c.archived ? clock() : null, revision: revision = newId()});
           } else if (c.action === "import-stock") {
             imported = importStock(c.rows);
             // Üretimde en az bir satır yazılınca SKU eşitlemesi tetiklenir; demoda örnek ilanlar hemen eşitlenir.
@@ -714,7 +736,8 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
             const prior = s.physical.find(p => p.id === c.id || p.sku === c.sku);
             if (prior) {
               if (!(prior.id === c.id && prior.sku === c.sku && prior.name === c.name && prior.barcode === c.barcode && prior.price === c.price))
-                throw new DemoError(409, "Fiziki envanterde bu ürün kodu zaten kullanılıyor.");
+                throw new DemoError(409, prior.archivedAt ? "Bu ürün kodu arşivdeki " + prior.name + " kartında. Yeni kart açmak yerine kartı arşivden çıkarın."
+                  : "Fiziki envanterde bu ürün kodu zaten kullanılıyor.");
             } else {
               const plan = new StockPlan(new Map([[c.id, newBalance(c.id, clock(), newId())]]), clock(), newId);
               if (c.quantity > 0) plan.receipt(c.id, c.quantity, parseMoney(c.totalCost), {type: "form"}, "create:" + c.id, {kind: "opening", note: "Kart açılışı"});

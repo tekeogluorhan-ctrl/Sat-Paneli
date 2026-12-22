@@ -81,6 +81,7 @@ export const needs = {
     sell: write("dogrudan-satis"), "cancel-sale": write("siparisler"), "return-stock": write("siparisler"),
     "add-product": write("urunler"), "add-stock": write("urunler"), "count-stock": write("urunler"), "revalue-stock": write("urunler"),
     "resolve-stock": write("urunler"), "set-replacement": write("urunler"), "set-lead-time": write("urunler"), "set-price": write("urunler"),
+    "delete-product": write("urunler"), "archive-product": write("urunler"),
     "match-market": write("urunler"), "import-stock": write("urunler"), "set-tolerance": write("urunler"), "reset-tolerance": write("urunler"),
   } as Record<string, Need>,
   stockSync: {read: view("urunler", "kanallar"), run: write("urunler")},
