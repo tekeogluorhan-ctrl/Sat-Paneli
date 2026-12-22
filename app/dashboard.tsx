@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, ShoppingBag, Boxes, PackagePlus, Calculator, ChartNoAxesCombined, Cable, PanelLeft, ChevronRight, Menu, CalendarDays, Plus, Store, FlaskConical, Percent, CircleAlert, CircleCheck, Info, X, Banknote, Search, ShieldCheck, Wallet } from "lucide-react";
 import { type Connected, type Order, type Product, type SalesChannel, names, dateTime, since, storeKey } from "@/lib/commerce/model";
 import type { StockFilter } from "@/lib/commerce/inventory";
-import { applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
+import { activeProducts, applySharedStock, type DirectCommand, type DirectPanel } from "@/lib/commerce/direct-sale";
 import { reloadPanelStock } from "@/lib/commerce/cancel-sync-flow";
 import { carriedRequest, demoData, demoMode, exampleCatalog as exampleMarketCatalog, exampleScenarioData, exampleWorkspace } from "@/lib/commerce/demo";
 import { productTabFromHash, siteName, viewFromLocation, type ProductTab } from "@/lib/site-name";
@@ -24,6 +24,7 @@ import Payables from "./payables";
 import { OrderPeriodControls, OrderPeriodNotice } from "./order-period-ui";
 import { useOrderHistory } from "./order-history";
 import { defaultOrderPeriod, orderYears, periodOrders, resolveOrderPeriod, type OrderPeriod } from "@/lib/commerce/order-period";
+import { CardInUseError } from "./product-archive";
 import { MovementsDialog, StockChangedError, StockLinksContext, type StockLinks } from "./stock-ledger-ui";
 import Purchases, { type PurchaseTarget } from "./purchases";
 import { Channels, type ConnectionAction, type ConnectOptions } from "./channel-settings";
@@ -146,11 +147,18 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     if(fromOverview)setOrderPeriod({kind:"days",days:period===14?14:7});go("siparisler");}
   function navGo(v:View){setReportTarget(null);if(v==="siparisler")goOrders();else {if(v==="urunler"){setStockFilter("all");setInventoryFocus(undefined);setCoverageOpen({filter:undefined,nonce:0});}go(v);}}
   const stocked=useMemo(()=>applySharedStock(connected,direct.storeStock),[connected,direct.storeStock]);
+  // #145: arşivdeki kart yeni iş listelerine (fiyat, stok planı, tedarik, piyasa) girmez; geçmiş ve raporlar bütün kartları kullanır.
+  const activeCards=useMemo(()=>activeProducts(direct.products),[direct.products]);
+  // Envanter tablosunda arşivdeki kart yalnız elde stoğu veya aynı SKU'lu ilanı varken görünür ("Arşivde" etiketiyle).
+  const inventoryCards=useMemo(()=>{
+    const listed=new Set(stocked.flatMap(r=>r.products.map(p=>p.sku)));
+    return direct.products.filter(p=>p.archivedAt==null||p.quantity>0||p.shortage>0||listed.has(p.sku));
+  },[direct.products,stocked]);
   const data=useMemo(()=>demo?demoData(now):{
     orders:[...stocked.flatMap(r=>r.orders),...direct.orders],
-    products:[...stocked.flatMap(r=>r.products),...direct.products],
+    products:[...stocked.flatMap(r=>r.products),...activeCards],
     partial:stocked.some(r=>r.partial),
-  },[demo,stocked,direct.orders,direct.products,now]);
+  },[demo,stocked,direct.orders,activeCards,now]);
   // Örnek ilanlar ve fiziki kartlar yalnızca bellekte; kayıt, sayım, maliyet veya stok senkronu akışlarına verilmez.
   const example=useMemo(()=>exampleWorkspace(now),[now]);
   const exampleCatalog=example.listings;
@@ -218,7 +226,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     !signedIn?{status:"unavailable",message:"Stok yeterliliği için oturum açın."}:
     coverageHistory.status==="error"?{status:"error",message:coverageHistory.message}:
     coverageHistory.status!=="ready"?{status:"loading"}:
-    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:direct.products,stores:stocked,windows:coverageHistory.windows,now,partial:coverageHistory.partial})};
+    {status:"ready",coverage:stockCoverage({rows:coverageHistory.report.rows,cards:activeCards,stores:stocked,windows:coverageHistory.windows,now,partial:coverageHistory.partial})};
   const lowStock=coverage.status==="ready"?coverage.coverage.counts.out+coverage.coverage.counts.critical:null;
   // Bugün yapılacaklar kuralları (#72) ve Panel kurulumu (#73): Genel bakışta vade ve giderler salt okunur okunur; nakit
   // tahmini için geçmiş vade kadar geriden ayrıca okunur. Okunamayan kaynak null'dur: kuralı gösterilmez, kurulum adımı "Okunamadı".
@@ -422,6 +430,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
         if(res.status===409){
           if(reply.panel)applyDirect(reply.panel);else await reloadStock();
           // Stok önizlemesi değişti (#112): pencere güncel bakiyeyle yeniden onay ister.
+          if(reply.blockers)throw new CardInUseError(reply.error??"Bu kart silinemez.",reply.blockers);
           if(reply.current)throw new StockChangedError(reply.error??"Stok değişti.",reply.current);
         }
         throw new Error(reply.error??"Kayıt doğrulanamadı. Aynı formu tekrar gönderin.");
@@ -513,17 +522,17 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
     {page==="urunler"&&signedIn&&!directProblem&&<ProductTabs tab={productTab}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="envanter"&&<PhysicalInventory products={direct.products} connections={stocked} save={saveDirect} saveSupply={saveSupply} importStock={importStock} refresh={refreshDirect}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="stok-plani"&&<StockCoverageSection key={coverageOpen.nonce} filter={coverageOpen.filter} source={coverage} onSupply={saveSupply}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={direct.products} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="tedarik"&&<ReplacementSection cards={activeCards} catalog={stocked.flatMap(c=>c.products)} records={scenario}/>}
     {page==="urunler"&&signedIn&&!directProblem&&productTab==="urun-yapisi"&&<ProductStructure onCardsChanged={refreshDirect}/>}
-    {page==="urunler"&&signedIn&&!directProblem&&productTab==="satis-fiyatlari"&&<SalePrices cards={direct.products} listings={stocked.flatMap(c=>c.products)} market={client.market} save={savePrice}/>}
+    {page==="urunler"&&signedIn&&!directProblem&&productTab==="satis-fiyatlari"&&<SalePrices cards={activeCards} listings={stocked.flatMap(c=>c.products)} market={client.market} save={savePrice}/>}
     {/* Gerçek görünüme geçişte (key) açık detay, arama ve filtre durumu sıfırlanır. */}
-    {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory storeFocus={inventoryFocus} onClearStoreFocus={()=>setInventoryFocus(undefined)} key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={direct.products} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
+    {page==="urunler"&&!loadFailed&&(productTab==="envanter"||!signedIn||!!directProblem)&&<Inventory storeFocus={inventoryFocus} onClearStoreFocus={()=>setInventoryFocus(undefined)} key={demo?"ornek":"gercek"} connections={stocked} example={demo?[...example.listings,...example.physical]:[]} direct={inventoryCards} demo={demo} filter={stockFilter} setFilter={setStockFilter} busy={busy}
       onSync={({channel,label,revision})=>void change({action:"sync",channel,label,revision})} onAnalyze={p=>{setAnalysisRequest({product:p,example:demo});go("karlilik");}}
       onMarket={p=>{setMarketRequest(p);go("piyasa");}} scenario={scenario} now={now}/>}
     {/* Mağaza bağlantısı veya aktarımı gerektirmez. */}
     {/* Örnekten gerçek görünüme geçişte (key) örnek seçim, sonuç ve senaryo alanı sıfırlanır; örnek istek taşınmaz. */}
     {page==="piyasa"&&<MarketAnalysis key={demo?"ornek":"gercek"} example={demo} signedIn={signedIn} signInUrl={marketSignInUrl} client={client.market}
-      catalog={demo?marketExamples:data.products} physical={demo?example.physical:direct.products}
+      catalog={demo?marketExamples:data.products} physical={demo?example.physical:activeCards}
       request={carriedRequest(marketRequest,demo)} clearRequest={clearMarketRequest}
       saveReplacement={signedIn&&!demo?async(card,cost)=>{await saveDirect({action:"set-replacement",id:card.id,revision:card.revision,replacementCost:cost});}:undefined}/>}
     {page==="karlilik"&&<ProfitTab connections={connected} signedIn={signedIn} signInUrl={profitSignInUrl} liveCatalog={demo?[]:data.products} sampleCatalog={exampleCatalog} request={analysisRequest} clearRequest={clearAnalysisRequest}/>}

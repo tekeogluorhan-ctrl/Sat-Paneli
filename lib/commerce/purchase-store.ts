@@ -22,6 +22,8 @@ import {
 } from "./purchase";
 import { readSchema, suggestionFromRead, type ReadSuggestion } from "./purchase-read";
 import { resolveDue, type DueBasis } from "./payables";
+import { archivedCard } from "./product-archive";
+import { activeCards } from "./product-archive-store";
 import { parseMoney } from "./stock-ledger";
 import { newBalance, StockConflict, StockPlan, type StockBalance } from "./stock-plan";
 import { commitStock, ensureBalances, guardedBatch, ledgerPreviewStatements, parseLedgerPreview, readBalances, readBalancesPreview, statement, StockReplay, testPause, type Statement } from "./stock-store";
@@ -183,7 +185,7 @@ export async function searchProducts(owner: string, raw: string, offset = 0): Pr
       (${sku}=${q} OR (p.barcode<>'' AND p.barcode=${text})) AS exact, ps.unit AS unit, COALESCE(ps.content,0) AS content
     FROM direct_products AS p LEFT JOIN stock_balances AS b ON b.owner=p.owner AND b.product_id=p.id
       LEFT JOIN product_skus AS ps ON ps.owner=p.owner AND ps.product_id=p.id
-    WHERE p.owner=${owner} AND ${sql.join(conditions, sql` AND `)}
+    WHERE p.owner=${owner} AND p.archived_at IS NULL AND ${sql.join(conditions, sql` AND `)}
     ORDER BY CASE WHEN ${sku}=${q} OR (p.barcode<>'' AND p.barcode=${text}) THEN 0
       WHEN ${sku} LIKE ${prefix} ESCAPE '\\' OR (p.barcode<>'' AND p.barcode LIKE ${barcodePrefix} ESCAPE '\\') THEN 1 ELSE 2 END,
       ${name}, p.variant, p.sku LIMIT ${searchPage + 1} OFFSET ${start}`), ...ledgerPreviewStatements(owner)]);
@@ -266,12 +268,16 @@ export async function saveDraft(owner: string, d: PurchaseDraftInput): Promise<s
         payable_total=${payable},due_basis=${due.dueBasis},due_days=${due.dueDays},due_date=${due.dueDate},
         updated_at=${now} WHERE owner=${owner} AND id=${d.id} AND revision=${d.revision}`);
   try {
-    await guardedBatch([condition], [write, statement(sql`DELETE FROM purchase_lines WHERE owner=${owner} AND invoice_id=${d.id}`),
+    // #145: seçilen kart kayıt sırasında silindiyse taslak yazılmaz (kart silme, taslakta seçili kartı reddeder).
+    const chosen = [...new Set(d.lines.flatMap(l => l.match && "product" in l.match ? [l.match.product] : []))];
+    const cards = sql`(SELECT COUNT(*) FROM direct_products WHERE owner=${owner} AND id IN (SELECT value FROM json_each(${JSON.stringify(chosen)})))=${chosen.length}`;
+    await guardedBatch([condition, cards], [write, statement(sql`DELETE FROM purchase_lines WHERE owner=${owner} AND invoice_id=${d.id}`),
       ...d.lines.map((l, i) => insertLine(owner, d.id, l, i))]);
   } catch (e) {
     if (e instanceof StockConflict) {
       const current = await statement(sql`SELECT status FROM purchase_invoices WHERE owner=${owner} AND id=${d.id}`).first<{status: string}>();
       if (current?.status === "posted") throw new PanelError("Bu fatura stoğa dahil edildi; tutarlar doğrudan değiştirilemez.", 409);
+      await checkReferences(owner, d);
       throw new PanelError(changedMessage, 409);
     }
     throw e;
@@ -369,12 +375,12 @@ export async function suggestMatches(owner: string, supplierId: string | null, l
     let match: LineMatch = null, candidates: SearchItem[] = [];
     const code = l.docCode.trim();
     if (code) {
-      const {results} = await statement(sql`SELECT id FROM direct_products WHERE owner=${owner} AND (barcode=${code} OR sku=${code}) LIMIT 2`).all<{id: string}>();
+      const {results} = await statement(sql`SELECT id FROM direct_products WHERE owner=${owner} AND archived_at IS NULL AND (barcode=${code} OR sku=${code}) LIMIT 2`).all<{id: string}>();
       if (results.length === 1) match = {product: results[0].id};
     }
     if (!match && supplierId) {
       const prior = await statement(sql`SELECT m.product_id AS id FROM supplier_product_matches AS m JOIN direct_products AS p ON p.owner=m.owner AND p.id=m.product_id
-        WHERE m.owner=${owner} AND m.supplier_id=${supplierId} AND m.doc_key=${docKey(l)}`).first<{id: string}>();
+        WHERE m.owner=${owner} AND p.archived_at IS NULL AND m.supplier_id=${supplierId} AND m.doc_key=${docKey(l)}`).first<{id: string}>();
       if (prior) match = {product: prior.id};
     }
     const review = [...l.review];
@@ -486,6 +492,16 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
     items.splice(items.indexOf(item), 1);
     problems.push({line: null, text: item.name + ": " + ledgerPending});
   }
+  // #145: arşivdeki kart yeni alışa girmez; kullanıcı kartı arşivden çıkarır veya başka ürün seçer.
+  if (purchase.status === "draft") {
+    const chosen = purchase.lines.flatMap(l => l.match && "product" in l.match ? [l.match.product] : []);
+    const {results} = await statement(sql`SELECT id, name FROM direct_products WHERE owner=${owner} AND archived_at IS NOT NULL
+      AND id IN (SELECT value FROM json_each(${JSON.stringify(chosen)}))`).all<{id: string; name: string}>();
+    for (const l of purchase.lines) {
+      const held = results.find(r => l.match && "product" in l.match && l.match.product === r.id);
+      if (held) problems.push({line: l.id, text: archivedCard(held.name)});
+    }
+  }
   // Yeni kart SKU/barkod çakışması: mevcut ürün gösterilir.
   if (purchase.status === "draft") for (const l of purchase.lines) if (l.match && "new" in l.match) {
     const n = l.match.new;
@@ -569,6 +585,7 @@ export async function postPurchase(owner: string, id: string, revision: string, 
   // Yazma içinde de kullanıcının onayladığı revizyonlar zorunlu (bağlanan satırların kartları dahil); tutmazsa bütün batch geri alınır.
   for (const item of check.items) if (!item.isNew)
     conditions.push(sql`EXISTS (SELECT 1 FROM stock_balances WHERE owner=${owner} AND product_id=${item.productId} AND revision=${stock[item.productId]})`);
+  conditions.push(activeCards(owner, p.lines.flatMap(l => l.match && "product" in l.match ? [l.match.product] : [])));
   for (const l of p.lines) {
     const match = l.match as Exclude<LineMatch, null>;
     const pid = "new" in match ? match.new.id : match.product;

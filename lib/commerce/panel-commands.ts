@@ -37,6 +37,9 @@ export const directCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("revalue-stock"),id:uuid,revision:uuid,value:stockMoney,note:stockNote}).strict(),
   z.object({action:z.literal("return-stock"),allocation:z.string().min(10).max(1200),requestId:uuid,units:directUnits,sellable:z.boolean(),note:stockNote}).strict(),
   z.object({action:z.literal("resolve-stock"),id:uuid,revision:uuid,openingValue:stockMoney.nullable(),note:stockNote}).strict(),
+  // Kart silme ve arşivleme (#145).
+  z.object({action:z.literal("delete-product"),id:uuid,revision:uuid}).strict(),
+  z.object({action:z.literal("archive-product"),id:uuid,revision:uuid,archived:z.boolean()}).strict(),
   z.object({action:z.literal("set-replacement"),id:uuid,revision:uuid,replacementCost:directAmount.nullable()}).strict(),
   // Tedarik süresi (#71): 1–180 gün veya temizleme.
   z.object({action:z.literal("set-lead-time"),id:uuid,revision:uuid,leadDays:z.number().int().min(1).max(180).nullable()}).strict(),

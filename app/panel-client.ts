@@ -39,7 +39,9 @@ export type ChannelCommand = {action: "connect"; channel: Channel; values: Crede
 /** `repeated`: satış iptali (#106) aynı içerikle daha önce kaydedilmişti; durum değişmedi. */
 /** `current` (#112): stok önizlemesi değiştiyse güncel bakiye (409). */
 export type DirectReply = {panel?: DirectPanel; saleId?: string; revision?: string; syncFrom?: number; imported?: ImportResult[]; repeated?: boolean; error?: string;
-  current?: StockPreviewData};
+  current?: StockPreviewData;
+  /** Silinemeyen kartın nedenleri (#145). */
+  blockers?: string[]};
 export type MovementsReply = {items?: StockMovement[]; next?: number | null; error?: string};
 export type SimulationResult = SimulationReply & {error?: string};
 export type ManagementReply = {entries?: ReportEntry[]; entry?: ReportEntry; amount?: number; commissions?: CommissionResult[];

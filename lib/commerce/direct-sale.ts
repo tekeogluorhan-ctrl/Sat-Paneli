@@ -30,6 +30,8 @@ export type DirectProduct = Product & {
    * Envanter okumasıyla aynı sorguda gelir: miktar ve birimi birbirinden ayrı yüklenmez, satır başına istek yoktur.
    */
   pack?:StockPack|null;
+  /** Arşivlendiği an (#145); boşsa aktif. Arşivdeki kart geçmişte kalır, yeni alış ve satış seçimine gelmez. */
+  archivedAt?:number|null;
   /**
    * #127: salt okunur okumada stok defteri durumu. `opening`: defter bakiyesi henüz açılmadı; adet ve değer açılış formülüyle
    * yazmadan hesaplandı. `pending`: eski sürüm kayıtları deftere aktarılmadı; adet ve değer doğrulanmayı bekliyor (gösterilmez).
@@ -72,6 +74,10 @@ export type DirectCommand =
   | {action:"return-stock"; allocation:string; requestId:string; units:number; sellable:boolean; note:string}
   /** Kronolojik maliyet düzeltmesi (#112): geç gelen/bekleyen tahsisler; `openingValue` maliyetsiz açılışın belgeli değeri. */
   | {action:"resolve-stock"; id:string; revision:string; openingValue:string|null; note:string}
+  /** Hiç kullanılmamış kartı kalıcı siler (#145); koşullar sunucuda silme anında doğrulanır. */
+  | {action:"delete-product"; id:string; revision:string}
+  /** Kartı arşivler veya arşivden çıkarır (#145); stok, geçmiş ve mağaza ilanı değişmez. */
+  | {action:"archive-product"; id:string; revision:string; archived:boolean}
   | {action:"set-replacement"; id:string; revision:string; replacementCost:number|null}
   | {action:"set-lead-time"; id:string; revision:string; leadDays:number|null}
   /** Satış fiyatım (#98): KDV dahil TRY kuruş; yeni fiziki doğrudan satışta varsayılan birim fiyat. */
@@ -102,6 +108,8 @@ export type StoreStock = {quantity:number|null; linked:boolean; pending?:boolean
 export type DirectPanel = {products:DirectProduct[]; orders:Shipment[]; deductions:Record<string,number>; storeStock:Record<string,StoreStock>;
   /** Stok defteri (#112): satış tahsisleri, dönüş/kayıp, stok kaybı toplamı ve kesim anları. */
   stock?:StockSummary};
+/** Arşivde olmayan kartlar (#145): yeni alış/satış seçimi, fiyat ve stok planı listeleri bunlarla kurulur. */
+export const activeProducts = <T extends {archivedAt?:number|null}>(products:T[]):T[] => products.filter(p=>p.archivedAt==null);
 export const emptyDirectPanel:DirectPanel = {products:[],orders:[],deductions:{},storeStock:{}};
 export const stockSourceName = (source:StockSource) =>
   source.channel==="manual"?"Fiziki envanter":salesNames[source.channel]+" · "+source.account;

@@ -7,6 +7,7 @@ import { addDirectProduct, addDirectStock, cancelDirectSale, countPhysicalStock,
   stockSimulation } from "@/lib/commerce/direct-store";
 import { moneyText } from "@/lib/commerce/stock-ledger";
 import { readProductMovements } from "@/lib/commerce/stock-store";
+import { archiveProduct, CardInUse, deleteProduct } from "@/lib/commerce/product-archive-store";
 import { stockMoney } from "@/lib/commerce/panel-commands";
 import type { ImportResult } from "@/lib/commerce/stock-import";
 import { directCommand } from "@/lib/commerce/panel-commands";
@@ -122,6 +123,12 @@ export async function POST(request:Request) {
     // Tolerans (#102): yalnız gözden geçirme aralığı; fiyat, stok ve senkron değişmez.
     else if(input.action==="set-tolerance")revision=await setPriceTolerance(owner,input.id,input.revision,input.lowerBp,input.upperBp);
     else if(input.action==="reset-tolerance")revision=await resetPriceTolerance(owner,input.id,input.revision);
+    // Kart silme ve arşivleme (#145): stok ve mağaza ilanı değişmez, eşitleme tetiklenmez.
+    else if(input.action==="delete-product"){await deleteProduct(owner,input.id,input.revision);return json({panel:await panelOf()});}
+    else if(input.action==="archive-product"){
+      revision=await archiveProduct(owner,input.id,input.revision,input.archived);
+      return json({panel:await panelOf(),revision});
+    }
     else await addDirectProduct(owner,input);
     // Maliyet, tedarik ve satış fiyatı güncellemesi adet ve mağaza stokunu değiştirmez; stok senkronu tetiklenmez.
     // Excel sayımı (#100) yalnız en az bir satır yazıldıysa bağlı ilanları mevcut SKU eşitleme akışına alır.
@@ -131,6 +138,7 @@ export async function POST(request:Request) {
   }catch(e){
     // İptal çakışmasında (#106) güncel iptal panelle birlikte döner.
     // Stok önizlemesi değiştiyse (#112) güncel bakiye ve panel döner; istemci yeniden onay ister.
+    if(e instanceof CardInUse)return json({error:e.message,blockers:e.blockers,panel:await panelOf().catch(()=>undefined)},409);
     if(e instanceof StockChanged)return json({error:e.message,current:e.current,panel:await panelOf().catch(()=>undefined)},409);
     if(e instanceof PanelError&&input.action==="cancel-sale"&&e.status===409)
       return json({error:e.message,panel:await panelOf().catch(()=>undefined)},409);

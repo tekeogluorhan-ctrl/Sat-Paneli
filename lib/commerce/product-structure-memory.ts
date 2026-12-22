@@ -37,6 +37,8 @@ export function createMemoryStructure(d: StructureDeps) {
       const k = state?.skus.find(x => x.productId === productId);
       return k ? {unit: k.unit, content: k.content} : null;
     },
+    /** #145: silinen kartın sınıflandırması da kalkar (kart sınıflandırılmamışsa etkisiz). */
+    forget: (productId: string) => { if (state) state = {...state, skus: state.skus.filter(k => k.productId !== productId)}; },
     pick: async (query: PickQuery): Promise<Reply<PickReply>> => {
       const input = pickQuery.safeParse(JSON.parse(JSON.stringify(query)));
       if (!input.success) return {ok: false, status: 400, body: {error: "Seçim isteği geçersiz."}};

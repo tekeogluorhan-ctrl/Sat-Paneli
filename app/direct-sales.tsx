@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Banknote, Boxes, ChevronDown, CircleCheck, FileSpreadsheet, FolderTree, PackagePlus, Plus, Store, Trash2 } from "lucide-react";
 import {
-  directStock, maxDirectLines, maxDirectStock, packContentText, stockSourceName, stockUnit,
+  activeProducts, directStock, maxDirectLines, maxDirectStock, packContentText, stockSourceName, stockUnit,
   type DirectCommand, type DirectPanel, type DirectProduct, type DirectSaleLineInput,
 } from "@/lib/commerce/direct-sale";
 import { amountText, countText, dateTime, type Connected, type Order, type Product } from "@/lib/commerce/model";
@@ -11,6 +11,7 @@ import { istanbulDate, minor } from "@/lib/commerce/management";
 import { inputMinor, maxUnits, money, parseMinor, percent } from "@/lib/commerce/profit";
 import { Dialog } from "./panel-ui";
 import { usePanelClient, type PurchaseClient } from "./panel-client";
+import { CardRemovalDialog, type RemovalMode } from "./product-archive";
 import { ProductPicker, type Picked } from "./product-picker";
 import { productTabHash } from "./product-tabs";
 import { SupplyDialog, type SaveSupply } from "./supply-dialog";
@@ -39,7 +40,8 @@ function SaleForm({panel,today,sell,viewReceipt,canRetrySync}:{
   const [saving,setSaving]=useState(false),[error,setError]=useState("");
   const [receipt,setReceipt]=useState<{order:Order;syncFrom:number}>();
   const requestId=useRef<string>(null), lock=useRef(false), nextKey=useRef(1);
-  const catalog=panel.products;
+  // Arşivdeki kart (#145) yeni satışta seçilemez; sunucu da reddeder.
+  const catalog=activeProducts(panel.products);
   const byId=new Map(catalog.map(p=>[p.id,p]));
   // Doğrulanmayı bekleyen kartın adedi gösterilmez (#127); satılabilir yalnız güncel fiziki adedi olan kart.
   const available=catalog.filter(p=>p.ledger!=="pending"&&p.quantity>0);
@@ -219,7 +221,13 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
   const [choosing,setChoosing]=useState(false),[creating,setCreating]=useState(false);
   const [receiptPack,setReceiptPack]=useState<{unit:string;content:number;path:string}|null>(null);
   const [query,setQuery]=useState(""),[page,setPage]=useState(1);
-  const matches=products.filter(product=>match(product,query));
+  // #145: arşivdeki kartlar ayrı görünümde; silme ve arşivleme "Diğer" menüsünden.
+  const [archiveView,setArchiveView]=useState(false),[removal,setRemoval]=useState<{id:string;mode:RemovalMode}|null>(null),[notice,setNotice]=useState("");
+  const active=activeProducts(products),archivedCount=products.length-active.length;
+  const showArchive=archiveView&&archivedCount>0;
+  const listed=showArchive?products.filter(p=>p.archivedAt!=null):active;
+  const removing=removal?products.find(p=>p.id===removal.id):undefined;
+  const matches=listed.filter(product=>match(product,query));
   const size=6, current=Math.min(page,Math.max(1,Math.ceil(matches.length/size)));
   const listings=new Map<string,number>();
   for(const {products:catalog} of connections)for(const item of catalog) {
@@ -236,9 +244,14 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
       </div>
     </div>
     <p className="direct-help">Mağaza SKU’sunu fiziki envanterde kullanın. Doğrudan satışlar ve mağaza siparişleri bu adedi düşürür.</p>
-    {products.length>=5&&<SearchBox q={query} setQ={value=>{setQuery(value);setPage(1);}} placeholder="Fiziki envanterde ara"/>}
+    {notice&&<div className="notice success" role="status"><CircleCheck size={17} aria-hidden="true"/>{notice}</div>}
+    {archivedCount>0&&<div className="segmented direct-archive-view" role="group" aria-label="Kart görünümü">
+      <button type="button" data-on={!showArchive} aria-pressed={!showArchive} onClick={()=>{setArchiveView(false);setPage(1);}}>Aktif ({countText(active.length)})</button>
+      <button type="button" data-on={showArchive} aria-pressed={showArchive} onClick={()=>{setArchiveView(true);setPage(1);}}>Arşiv ({countText(archivedCount)})</button>
+    </div>}
+    {listed.length>=5&&<SearchBox q={query} setQ={value=>{setQuery(value);setPage(1);}} placeholder="Fiziki envanterde ara"/>}
     {matches.length?<ul className="direct-stock-list">{matches.slice((current-1)*size,current*size).map(product=><li key={product.id}>
-      <div><strong>{product.name}</strong><small>{product.sku} · {amountText(product.price,product.currency,true)}</small>
+      <div><strong>{product.name}</strong>{product.archivedAt!=null&&<span className="status-tag">Arşivde</span>}<small>{product.sku} · {amountText(product.price,product.currency,true)}</small>
         <small>{countText(listings.get(product.sku)??0)} bağlı ilan</small>
         {product.shortage>0&&<small className="negative-amount">{countText(product.shortage)} {stockUnit(product)} stok açığı</small>}
         {product.countedAt===null&&<small>Mağaza düşümü için fiziki sayımı kaydedin.</small>}
@@ -250,8 +263,8 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
       </div>
       <div className="direct-stock-actions"><b>{product.ledger==="pending"?"Doğrulanmayı bekliyor":countText(product.quantity)+" "+stockUnit(product)}</b>
         {packContentText(product)&&<small>{packContentText(product)}</small>}
-        <button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
-          onClick={()=>setStockDialog({product,kind:"receipt"})}>Stok ekle</button>
+        {product.archivedAt==null&&<button className="text-btn" type="button" aria-label={product.name+" için stok ekle"}
+          onClick={()=>setStockDialog({product,kind:"receipt"})}>Stok ekle</button>}
         {/* #86: seyrek işler "Diğer" menüsünde; menü bir düğmeye basınca kapanır. */}
         <details className="direct-more" onClick={e=>{if((e.target as HTMLElement).closest("button"))(e.currentTarget as HTMLDetailsElement).open=false;}}>
           <summary aria-label={product.name+" için diğer işlemler"}>Diğer <ChevronDown size={14} aria-hidden="true"/></summary>
@@ -268,6 +281,10 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
               onClick={()=>setStockDialog({product,kind:"resolve"})}>Kronolojik düzeltme</button>
             <button className="text-btn" type="button" aria-label={product.name+" için tedarik bilgisini düzenle"}
               onClick={()=>setReplacing(product)}>Tedarik bilgisi</button>
+            <button className="text-btn" type="button" aria-label={product.name+(product.archivedAt!=null?" kartını arşivden çıkar":" kartını arşivle")}
+              onClick={()=>{setNotice("");setRemoval({id:product.id,mode:product.archivedAt!=null?"restore":"archive"});}}>{product.archivedAt!=null?"Arşivden çıkar":"Arşivle"}</button>
+            <button className="text-btn direct-delete" type="button" aria-label={product.name+" kartını sil"}
+              onClick={()=>{setNotice("");setRemoval({id:product.id,mode:"delete"});}}>Sil</button>
           </div>
         </details>
       </div>
@@ -276,11 +293,12 @@ export function PhysicalInventory({products,connections,save,saveSupply,importSt
     {creating&&<NewCardChoice close={()=>setCreating(false)} simple={()=>{setCreating(false);setEditing({counting:false});}}/>}
     {editing&&<StockDialog product={editing.product} counting={editing.counting} close={()=>setEditing(null)} save={save}/>}
     {stockDialog?.kind==="receipt"&&<StockReceiptDialog product={stockDialog.product} close={()=>{setStockDialog(null);setReceiptPack(null);}} save={save} pack={receiptPack ?? undefined}/>}
-    {choosing&&purchaseClient&&<ChooseStockProduct purchases={purchaseClient} products={products} refresh={refresh} close={()=>setChoosing(false)}
+    {choosing&&purchaseClient&&<ChooseStockProduct purchases={purchaseClient} products={active} refresh={refresh} close={()=>setChoosing(false)}
       onChoose={(product,pack)=>{setChoosing(false);setReceiptPack(pack);setStockDialog({product,kind:"receipt"});}}/>}
     {stockDialog?.kind==="revalue"&&<RevalueDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
     {stockDialog?.kind==="movements"&&<MovementsDialog product={stockDialog.product} close={()=>setStockDialog(null)}/>}
     {stockDialog?.kind==="resolve"&&<ResolveDialog product={stockDialog.product} close={()=>setStockDialog(null)} save={save}/>}
+    {removing&&<CardRemovalDialog product={removing} mode={removal!.mode} listings={listings.get(removing.sku)??0} close={()=>setRemoval(null)} save={save} done={setNotice}/>}
     {replacing&&<SupplyDialog item={replacing} close={()=>setReplacing(null)} save={saveSupply}/>}
     {importing&&<StockImportDialog cards={products} close={()=>setImporting(false)} importStock={importStock}/>}
   </section>;
