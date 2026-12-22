@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { authorize, forbidden, ledgerRead } from "@/app/access";
-import { needs, permits } from "@/lib/commerce/access";
+import { allows, needs, permits } from "@/lib/commerce/access";
 import { purchaseCommand } from "@/lib/commerce/panel-commands";
 import { PanelError } from "@/lib/commerce/provider-http";
 import { purchasePlatforms, type PurchasePlatform } from "@/lib/commerce/purchase";
@@ -78,7 +78,8 @@ export async function POST(request: Request) {
     if (raw.length > limit) return json({error: "Fatura formu çok büyük."}, 413);
     input = purchaseCommand.parse(JSON.parse(raw));
   } catch { return json({error: "Fatura bilgileri geçersiz. Tarih, tutar, adet ve kodları kontrol edin."}, 400); }
-  const owner = auth.access.owner;
+  // #148: faturayla ödeme mevcut cari ödeme yetkisini ister.
+  const owner = auth.access.owner, canPay = allows(auth.access, "cari", "write");
   try {
     if (input.action === "save-supplier") return json({supplier: await saveSupplier(owner, input.id, input.name, input.taxNo), suppliers: await readSuppliers(owner)});
     if (input.action === "delete-draft") { await deleteDraft(owner, input.id, input.revision); return json({deleted: input.id}); }
@@ -92,10 +93,10 @@ export async function POST(request: Request) {
       return json({purchase: await readPurchase(owner, input.id), terms: await readTermChanges(owner, input.id)});
     }
     if (input.action === "save-draft") {
-      await saveDraft(owner, input.draft);
+      await saveDraft(owner, input.draft, canPay);
       return json({purchase: await readPurchase(owner, input.draft.id)});
     }
-    const {repeated} = await postPurchase(owner, input.id, input.revision, input.stock, input.acknowledge);
+    const {repeated} = await postPurchase(owner, input.id, input.revision, input.stock, input.acknowledge, {actor: auth.access.actor.email, canPay});
     // Mağaza stok eşitlemesi yerel onaydan sonra mevcut akışla tetiklenir.
     if (!repeated) triggerStockSync(owner);
     return json({check: await checkPurchase(owner, input.id), repeated});

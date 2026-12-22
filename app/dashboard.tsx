@@ -516,7 +516,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       signInUrl={directSignInUrl} sell={sellDirect} canRetrySync={allows(access,"urunler","write")} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
     {page==="cari"&&(signedIn?<Payables canWrite={allows(access,"cari","write")}/>
       :<section className="panel record-panel"><p className="empty">Cari hesapları görmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
-    {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>
+    {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases canPay={allows(access,"cari","write")} key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>
       :<section className="panel record-panel purchase-panel"><p className="empty">Satın alma kaydetmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {/* #86: Ürünler ve stok üç sekme — Envanter · Stok planı · Tedarik maliyeti; oturum yoksa yalnız envanter. */}
     {page==="urunler"&&signedIn&&!directProblem&&<ProductTabs tab={productTab}/>}

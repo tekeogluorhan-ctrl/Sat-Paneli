@@ -14,7 +14,7 @@ import {
   diffFieldNames, type PurchaseLineInput, type PurchasePlatform, type ReadDiff, type ReadLine, type PurchaseSource, type PurchaseSummary, type ReadReply, type SearchItem, type Supplier,
 } from "@/lib/commerce/purchase";
 import { kurusText, parseKurus, useStockLinks } from "./stock-ledger-ui";
-import { dueDraftOf, dueInputOf, dueText, editDue, emptyDue, supplierDue, type DueDraft } from "@/lib/commerce/payables";
+import { dueDraftOf, dueInputOf, dueText, editDue, emptyDue, methodNames, paymentMethods, supplierDue, type DueDraft, type PaymentMethod } from "@/lib/commerce/payables";
 import { DueFields } from "./due-fields";
 import { usePanelClient, type PurchaseClient, type PurchaseReply, type Reply, type TermChangeView } from "./panel-client";
 import { pathText, ProductPicker } from "./product-picker";
@@ -34,12 +34,15 @@ type LineState = PurchaseLineInput & {unitsText: string; totalText: string;
 const emptyLine = (): LineState => ({id: crypto.randomUUID(), docName: "", docCode: "", docUnit: "ADET", units: null, total: null, match: null, link: null,
   review: [], unitsText: "", totalText: "", product: null});
 /** `payableText` ve `due` (#137): KDV dahil ödenecek toplam ve vade girişi (son düzenlenen alan kaynak). */
-type Head = Omit<PurchaseDraftInput, "lines" | "revision" | "id" | "payableTotal" | "dueBasis" | "dueDays" | "dueDate"> & {stockTotalText: string;
+type Head = Omit<PurchaseDraftInput, "lines" | "revision" | "id" | "payableTotal" | "dueBasis" | "dueDays" | "dueDate" | "payment"> & {stockTotalText: string;
+  /** Faturayla birlikte ödeme (#148): tutar metni, yöntem ve tarih. */
+  payText: string; payMethod: PaymentMethod | ""; payOn: string;
   payableText: string; due: DueDraft;
   /** #142 inceleme: `due` satıcı varsayılanından mı geldi (true) yoksa elle mi girildi / kayıtlı mı (false). */
   dueAuto: boolean};
 const emptyHead = (): Head => ({source: "offline", platform: null, supplierId: null, invoiceNo: "", invoiceDate: null, purchaseDate: today(),
-  deliveredDate: today(), currency: "TRY", stockTotal: null, stockTotalText: "", waybillNo: null, waybillDate: null, review: [], payableText: "", due: emptyDue, dueAuto: false});
+  deliveredDate: today(), currency: "TRY", stockTotal: null, stockTotalText: "", waybillNo: null, waybillDate: null, review: [], payableText: "", due: emptyDue, dueAuto: false,
+  payText: "", payMethod: "", payOn: ""});
 
 type Conflict = {field: HeaderFlag | "lines"; label: string; value: string; supplierId?: string};
 /** Okunan satırlar düzenlenebilir satırlara: eşleşen kartın gerçek adı, SKU'su ve varyantı; faturadaki ad ayrıca korunur. */
@@ -50,13 +53,16 @@ const linesFromRead = (r: ReadReply): LineState[] => r.lines.map(l => ({...empty
   units: l.units, total: l.total, review: l.review, match: l.match, unitsText: l.units === null ? "" : String(l.units), totalText: textOfKurus(l.total),
   candidates: l.candidates, product: l.product}));
 
+const paymentText = (amount: string | null, method: PaymentMethod | null, currency: string) =>
+  (amount ? minorText(BigInt(amount), currency) : "Tutarsız") + " " + (method ? methodNames[method] : "yöntemsiz");
+
 async function must(reply: Promise<Reply<PurchaseReply>>): Promise<PurchaseReply> {
   const r = await reply;
   if (!r.ok) throw Object.assign(new Error(r.body.error || "İşlem tamamlanamadı."), {status: r.status, body: r.body});
   return r.body;
 }
 
-export default function Purchases({target, onStockChanged}: {target: PurchaseTarget; onStockChanged?: () => void}) {
+export default function Purchases({target, canPay, onStockChanged}: {target: PurchaseTarget; canPay: boolean; onStockChanged?: () => void}) {
   const client = usePanelClient().purchases;
   const [tab, setTab] = useState<PurchaseTab>(target.tab);
   const [editing, setEditing] = useState<{id: string | null; nonce: number}>({id: target.invoice ?? null, nonce: 0});
@@ -69,7 +75,7 @@ export default function Purchases({target, onStockChanged}: {target: PurchaseTar
         <button key={id} role="tab" type="button" aria-selected={tab === id} data-on={tab === id} onClick={() => { if (id === "yeni" && tab !== "yeni") open(null); else setTab(id); }}>{label}</button>)}
     </div>
     {!client.persistent && <p className="notice purchase-note" role="note"><Info size={16} aria-hidden="true"/> Örnek çalışma alanı: satın alma kayıtları ve belgeler yalnız bu sekmede tutulur, PDF okuma kapalıdır.</p>}
-    {tab === "yeni" && <PurchaseEditor key={editing.nonce} client={client} id={editing.id} onPosted={() => setTab("faturalar")} onStockChanged={onStockChanged}
+    {tab === "yeni" && <PurchaseEditor key={editing.nonce} client={client} canPay={canPay} id={editing.id} onPosted={() => setTab("faturalar")} onStockChanged={onStockChanged}
       onOpenHistory={pid => { setHistoryProduct(pid); setTab("gecmis"); }}/>}
     {tab === "faturalar" && <InvoiceList client={client} onOpen={id => open(id)}/>}
     {tab === "gecmis" && <HistoryView client={client} product={historyProduct} clearProduct={() => setHistoryProduct(undefined)} onOpen={id => open(id)}/>}
@@ -167,7 +173,7 @@ function NewProductForm({initial, onSave, onCancel}: {initial: Partial<NewProduc
 }
 
 // ── Fatura düzenleyici ─────────────────────────────────────────────────────────────────────────────────────────
-function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {client: PurchaseClient; id: string | null; onPosted: () => void;
+function PurchaseEditor({client, canPay, id, onPosted, onOpenHistory, onStockChanged}: {client: PurchaseClient; canPay: boolean; id: string | null; onPosted: () => void;
   onOpenHistory: (product: string) => void; onStockChanged?: () => void}) {
   const [invoiceId] = useState(() => id ?? crypto.randomUUID());
   const [revision, setRevision] = useState<string | null>(null);
@@ -211,7 +217,8 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     revRef.current = p.revision; setRevision(p.revision); setStatus(p.status); setDocs({file: p.file, waybill: p.waybill});
     setHead({source: p.source, platform: p.platform, supplierId: p.supplierId, invoiceNo: p.invoiceNo, invoiceDate: p.invoiceDate, purchaseDate: p.purchaseDate,
       deliveredDate: p.deliveredDate, currency: p.currency, stockTotal: p.stockTotal, stockTotalText: textOfKurus(p.stockTotal), waybillNo: p.waybillNo,
-      waybillDate: p.waybillDate, review: p.review, payableText: textOfKurus(p.payableTotal ?? null), due: dueDraftOf(p), dueAuto: false});
+      waybillDate: p.waybillDate, review: p.review, payableText: textOfKurus(p.payableTotal ?? null), due: dueDraftOf(p), dueAuto: false,
+      payText: textOfKurus(p.payment?.amount ?? null), payMethod: p.payment?.method ?? "", payOn: p.payment?.paidOn ?? ""});
     setLines(p.lines.map(l => ({...l, unitsText: l.units === null ? "" : String(l.units), totalText: textOfKurus(l.total)})));
     dirty.current = false;
   }, []);
@@ -235,7 +242,8 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
 
   const draft = (h: Head, ls: LineState[]): PurchaseDraftInput => {
     const due = dueInputOf(h.due).input;
-    return {...omit(h, "stockTotalText", "payableText", "due", "dueAuto"), id: invoiceId, revision: revRef.current, stockTotal: parseKurus(h.stockTotalText),
+    return {...omit(h, "stockTotalText", "payableText", "due", "dueAuto", "payText", "payMethod", "payOn"), id: invoiceId, revision: revRef.current, stockTotal: parseKurus(h.stockTotalText),
+      payment: h.payText.trim() || h.payMethod ? {amount: parseKurus(h.payText), method: h.payMethod || null, paidOn: h.payOn || null} : null,
       payableTotal: parseKurus(h.payableText), dueBasis: due.basis, dueDays: due.days, dueDate: due.date, lines: ls.map(l => ({
       // Sunucunun döndürdüğü görünüm alanları (ürün, hareket) kayıt isteğine girmez.
       ...omit(l as LineState & {movementId?: string | null}, "unitsText", "totalText", "product", "candidates", "movementId"), units: /^\d{1,10}$/.test(l.unitsText.trim()) && Number(l.unitsText) > 0 ? Number(l.unitsText) : null,
@@ -249,6 +257,7 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     if (lineProblem) { setError((lineProblem.docName || "Satır") + ": adedi tam sayı, tutarı 1.500,00 biçiminde girin."); return null; }
     if (head0.stockTotalText.trim() && parseKurus(head0.stockTotalText) === null) { setError("Stok matrahını 1.500,00 biçiminde girin."); return null; }
     if (head0.payableText.trim() && parseKurus(head0.payableText) === null) { setError("Ödenecek toplamı 12.000,00 biçiminde girin."); return null; }
+    if (head0.payText.trim() && parseKurus(head0.payText) === null) { setError("Ödeme tutarını 3.000,00 biçiminde girin."); return null; }
     const dueError = dueInputOf(head0.due).error;
     if (dueError) { setError(dueError); return null; }
     setBusy("save");
@@ -378,12 +387,13 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
     if (!check || !revRef.current) return;
     if (blocked) { setError("Ürün değiştiriliyor veya satış birimi bilinmiyor; önizlemeyi yenileyin."); return; }
     setBusy("post"); setError("");
+    const paid = check.purchase.payment;
     try {
       // Kullanıcının gördüğü önizlemenin bakiye revizyonları: arada stok değiştiyse sunucu 409 ve güncel önizleme döner.
       const stock = Object.fromEntries(check.items.filter(i => !i.isNew && i.revision).map(i => [i.productId, i.revision!]));
       const r = await must(client.save({action: "post", id: invoiceId, revision: revRef.current, stock, acknowledge: ack}));
       setCheck(r.check ?? null); setStatus("posted");
-      setMessage(r.repeated ? "Bu fatura zaten stoğa dahil edilmişti; ikinci giriş yazılmadı." : "Fatura stoğa dahil edildi. Mağaza stokları eşitleniyor.");
+      setMessage(r.repeated ? "Bu fatura zaten stoğa dahil edilmişti; ikinci giriş yazılmadı." : "Fatura stoğa dahil edildi." + (paid ? " " + paymentText(paid.amount, paid.method, head.currency) + " ödeme cari ekstreye işlendi." : "") + " Mağaza stokları eşitleniyor.");
       if (r.check?.purchase) apply(r.check.purchase);
       // Kart, stok ve ortalama paneldeki diğer ekranlarda güncellenir (Ürünler ve stok, Doğrudan satış).
       onStockChanged?.();
@@ -480,6 +490,18 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
           <label className="field">İrsaliye no (isteğe bağlı)<input value={head.waybillNo ?? ""} maxLength={60} onChange={e => change(h => ({...h, waybillNo: e.target.value || null}))}/></label>
           <label className="field">İrsaliye tarihi<input type="date" value={head.waybillDate ?? ""} onChange={e => change(h => ({...h, waybillDate: e.target.value || null}))}/></label>
         </div>
+        {!posted && (canPay ? <div className="new-supplier purchase-payment" role="group" aria-labelledby="purchase-payment-title">
+          <h3 id="purchase-payment-title" className="purchase-subtitle">Faturayla birlikte ödeme (isteğe bağlı)</h3>
+          <label className="field">Ödenen tutar ({head.currency || "TRY"})<input inputMode="decimal" placeholder="3.000,00" value={head.payText}
+            onChange={e => { const v = e.target.value; change(h => ({...h, payText: v, payOn: h.payOn || today()})); }}/></label>
+          <label className="field">Ödeme yöntemi<select value={head.payMethod} onChange={e => { const v = e.target.value as PaymentMethod | ""; change(h => ({...h, payMethod: v, payOn: h.payOn || today()})); }}>
+            <option value="">Seçin</option>{paymentMethods.map(m => <option key={m} value={m}>{methodNames[m]}</option>)}</select></label>
+          <label className="field">Ödeme tarihi<input type="date" max={today()} value={head.payOn} onChange={e => { const v = e.target.value; change(h => ({...h, payOn: v})); }}/></label>
+          <p className="field-help">Boş bırakırsanız yalnız fatura işlenir. Ödeme, fatura stoğa dahil edilince cariye kaydedilir; taslak ödeme oluşturmaz.</p>
+        </div> : (head.payText || head.payMethod) && <div className="new-supplier purchase-payment" role="group" aria-label="Faturayla birlikte ödeme">
+          <p>Bu taslakta {paymentText(parseKurus(head.payText), head.payMethod || null, head.currency)} ödeme bilgisi var. Onay için Cari İşlemler düzenleme yetkisi gerekir.</p>
+          <button className="btn subtle" type="button" onClick={() => change(h => ({...h, payText: "", payMethod: "", payOn: ""}))}>Ödeme bilgisini kaldır</button>
+        </div>)}
         {newSupplier && <div className="new-supplier" role="group" aria-label="Yeni satıcı">
           <label className="field">Satıcı adı<input value={newSupplier.name} onChange={e => setNewSupplier({...newSupplier, name: e.target.value})} maxLength={160}/></label>
           <label className="field">Vergi no (varsa)<input value={newSupplier.taxNo} inputMode="numeric" onChange={e => setNewSupplier({...newSupplier, taxNo: e.target.value.replace(/\D/g, "")})} maxLength={11}/></label>
@@ -564,6 +586,8 @@ function PurchaseEditor({client, id, onPosted, onOpenHistory, onStockChanged}: {
         onLink={(lineId, movement) => { changeLine(lineId, x => ({...x, link: movement})); setMessage("Satır elle girişe bağlandı. Taslağı kaydedip yeniden kontrol edin."); }}/>}
       {error && <p className="inline-error" role="alert">{error}</p>}
       {message && <p className="notice success" role="status"><CircleCheck size={16} aria-hidden="true"/>{message}</p>}
+      {!posted && check?.purchase.payment && !check.problems.length && <p className="field-help" data-payment-preview>Onaylayınca {paymentText(check.purchase.payment.amount,
+        check.purchase.payment.method, head.currency)} ödeme bu faturaya bağlı olarak cariye kaydedilir.</p>}
       {!posted && <div className="purchase-actions">
         {revision && <button className="btn subtle" type="button" disabled={!!busy} onClick={() => void remove()}>Taslağı sil</button>}
         <button className="btn subtle" type="button" disabled={!!busy} onClick={() => void save()}>{busy === "save" ? "Kaydediliyor…" : "Taslağı kaydet"}</button>

@@ -18,7 +18,8 @@
   background: var(--warning-bg); border-radius: var(--rounded-sm); padding: var(--space-1) var(--space-2); width: fit-content; --focus-ring: var(--primary); }
 .new-supplier, .new-product, .read-preview { border: 1px solid var(--line); background: var(--surface-sunken); border-radius: var(--rounded-md); padding: var(--space-3) var(--space-4); }
 .new-supplier { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 var(--space-4); align-items: end; }
-.new-supplier .dialog-actions { grid-column: 1 / -1; }
+.new-supplier .dialog-actions, .purchase-payment > h3, .purchase-payment > p { grid-column: 1 / -1; }
+.purchase-payment { margin-bottom: var(--space-3); }
 .read-preview p { margin: var(--space-1) 0; font-size: .875rem; color: var(--ink-2); }
 .purchase-docs { display: flex; gap: var(--space-4); flex-wrap: wrap; align-items: end; }
 .doc-slot { display: grid; gap: var(--space-1); min-width: 200px; }

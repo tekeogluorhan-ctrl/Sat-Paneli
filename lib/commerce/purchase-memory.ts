@@ -13,7 +13,7 @@ import { archivedCard } from "./product-archive";
 import { parseMoney } from "./stock-ledger";
 import { istanbulDate } from "./management";
 import {
-  allocationProblem, newReturn, paidByInvoice, resolveDue, returnInputProblem, returnProblem, settledByInvoice, supplierAccounts, validDate, type ReturnInput, type ReturnRecord,
+  allocationProblem, invoicePaymentProblem, newReturn, paidByInvoice, resolveDue, returnInputProblem, returnProblem, settledByInvoice, supplierAccounts, validDate, type ReturnInput, type ReturnRecord,
   type AllocationRecord, type PayableSource, type PaymentInput, type PaymentRecord, type SupplierCard,
 } from "./payables";
 import { newBalance, StockPlan, type StockBalance, type StockMovement } from "./stock-plan";
@@ -77,6 +77,8 @@ export function createMemoryPurchases(d: MemoryDeps) {
     // İşlenmiş fatura yeniden önizlenmez: stok etkisi faturanın yazdığı hareketlerden.
     const items = p.status === "posted" ? posted(p) : purchasePreview(p.lines, balances);
     const problems = p.status === "posted" ? [] : purchaseProblems(p, {hasFile: !!p.file});
+    const paymentProblem = p.status === "draft" ? invoicePaymentProblem(p.payment, p.payableTotal, today()) : null;
+    if (paymentProblem) problems.push({line: null, text: paymentProblem});
     if (p.status === "draft") for (const l of p.lines) if (l.match && "product" in l.match) {
       const held = card(l.match.product);
       if (held?.archived) problems.push({line: l.id, text: archivedCard(held.name)});
@@ -128,7 +130,7 @@ export function createMemoryPurchases(d: MemoryDeps) {
       // #137: sunucudaki gibi vade fatura tarihinden yeniden türetilir.
       const {due, error} = resolveDue(draft.invoiceDate, {basis: draft.dueBasis ?? null, days: draft.dueDays ?? null, date: draft.dueDate ?? null});
       if (error) return fail(422, error);
-      const {lines} = draft, head = {...omit(draft, "lines", "revision"), payableTotal: draft.payableTotal ?? null, ...due};
+      const {lines} = draft, head = {...omit(draft, "lines", "revision"), payableTotal: draft.payableTotal ?? null, payment: draft.payment ?? null, ...due};
       invoices.set(draft.id, {...head, revision: crypto.randomUUID(), status: "draft", supplierName: null, file: prior?.file ?? null, waybill: prior?.waybill ?? null,
         fileUrl: prior?.fileUrl, waybillUrl: prior?.waybillUrl, createdAt: prior?.createdAt ?? now, updatedAt: now, postedAt: null, read: null,
         lines: lines.map(l => ({...l, product: null, movementId: null}))});
@@ -165,7 +167,13 @@ export function createMemoryPurchases(d: MemoryDeps) {
       }
       try { d.commit(plan, [...fresh.values()], received); }
       catch (e) { return fail(409, e instanceof Error ? e.message : "Stok bu arada değişti.", {check: check(p.id)}); }
-      Object.assign(p, {status: "posted", revision: crypto.randomUUID(), postedAt: now, updatedAt: now,
+      // #148: stok işlendikten sonra, faturayla aynı adımda tek ödeme; kimlik fatura kimliğidir.
+      if (p.payment) {
+        payments.push({id: p.id, supplierId: p.supplierId!, currency: p.currency, amount: p.payment.amount!, method: p.payment.method!, paidOn: p.payment.paidOn!,
+          note: "Faturayla birlikte", reference: "", reverses: null, createdAt: now, actor: "Örnek kullanıcı", hash: "invoice-payment"});
+        allocations.push({paymentId: p.id, invoiceId: p.id, amount: p.payment.amount!});
+      }
+      Object.assign(p, {status: "posted", payment: null, revision: crypto.randomUUID(), postedAt: now, updatedAt: now,
         lines: p.lines.map(l => ({...l, movementId: moves.get(l.id) ?? null}))});
       for (const l of p.lines) if (p.supplierId) matches.set(p.supplierId + "|" + docKey(l), l.match && "new" in l.match ? l.match.new.id : (l.match as {product: string}).product);
       return ok({check: check(p.id), repeated: false});

@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Miniflare, Response } from "miniflare";
+import { textInvoicePdf } from "./pdf-fixtures.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -139,6 +140,51 @@ try {
     await pg.screenshot({path: path.join(shots, "cari-" + width + ".png"), fullPage: true});
     const small = await page.locator(".cari-actions .btn").evaluateAll(b => b.every(x => x.getBoundingClientRect().height >= 44));
     log(small && await s.overflow() <= 0 && s.errs.length === 0, tag + "#147 taşma ve hata yok, düğmeler ≥ 44 px " + JSON.stringify({o: await s.overflow(), e: s.errs.slice(0, 2)}));
+    // ══ #148 Satın alma'da faturayla birlikte ödeme ═══════════════════════════════════════════════
+    const card = uuid(), draft = uuid(), day = "2026-12-01";
+    await s.post("direct-sales", {action: "add-product", id: card, sku: "OD-1", name: "Ödemeli ürün", barcode: "", quantity: 0, price: 1000, totalCost: null});
+    const saved = await s.post("purchases", {action: "save-draft", draft: {id: draft, revision: null, source: "offline", platform: null, supplierId: supplier, invoiceNo: "F-148", invoiceDate: day,
+      purchaseDate: day, deliveredDate: day, currency: "TRY", stockTotal: "800000", waybillNo: null, waybillDate: null, review: [], payableTotal: "1000000",
+      lines: [{id: uuid(), docName: "Kalem", docCode: "", docUnit: "ADET", units: 10, total: "800000", match: {product: card}, link: null, review: []}]}});
+    await pg.goto(url.href + "#satin-alma");
+    await pg.reload();
+    const openDraft = async p => { await p.getByRole("tab", {name: "Faturalar"}).click(); await p.locator(".purchase-table").getByRole("button", {name: "F-148"}).click(); };
+    await openDraft(pg);
+    const pp = pg.locator(".purchase-panel"), pay = pp.getByRole("group", {name: "Faturayla birlikte ödeme (isteğe bağlı)"});
+    await pp.locator(".doc-slot input[type=file]").first().setInputFiles({name: "f148.pdf", mimeType: "application/pdf", buffer: textInvoicePdf([["Fatura F-148"]])});
+    await pp.getByText("f148.pdf").waitFor();
+    await pay.getByRole("textbox", {name: /Ödenen tutar/}).fill("3.000,00");
+    await pp.getByRole("button", {name: "Kontrol et"}).click();
+    await pp.getByText("Faturayla ödeme: yöntemi seçin.").first().waitFor();
+    await pay.getByRole("combobox", {name: "Ödeme yöntemi"}).selectOption("transfer");
+    await pp.getByRole("button", {name: "Kontrol et"}).click();
+    await pp.locator("[data-payment-preview]").waitFor();
+    const preview = squash(await pp.locator("[data-payment-preview]").textContent());
+    const beforePost = (await db.prepare("SELECT COUNT(*) AS n FROM supplier_payments WHERE owner=? AND id=?").bind(user, draft).first()).n;
+    await pg.screenshot({path: path.join(shots, "faturayla-odeme-" + width + ".png"), fullPage: true});
+    log(saved.status === 200 && /₺3\.000,00 Havale\/EFT/.test(preview) && beforePost === 0, tag + "#148 yöntem zorunlu; onay öncesi ödeme yok " + preview);
+    // Cari yetkisi olmayan üye: ödeme alanı yok, uyarı ve kaldırma düğmesi var.
+    await db.prepare("INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at) VALUES (?,?,?,?,'active',?,?,?,?,?,?,?)")
+      .bind(user, uuid(), user + "-alici@example.test", user + "-alici", JSON.stringify({"satin-alma": "write"}), uuid(), now, user, now, user, now).run();
+    const m = await open(user + "-alici", width, "#satin-alma");
+    await openDraft(m.pg);
+    const blockedPay = m.pg.getByRole("group", {name: "Faturayla birlikte ödeme"});
+    await blockedPay.getByRole("button", {name: "Ödeme bilgisini kaldır"}).waitFor();
+    log(await blockedPay.locator("input,select").count() === 0 && /yetkisi gerekir/.test(await blockedPay.textContent()) && await m.overflow() <= 0 && m.errs.length === 0,
+      tag + "#148 cari yetkisi olmayan üye ödeme giremez");
+    await m.ctx.close();
+    await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
+    await pp.getByText(/ödeme cari ekstreye işlendi/).waitFor();
+    log(await s.overflow() <= 0 && await pay.count() === 0, tag + "#148 kesinleşti; taşma yok");
+    await pg.goto(url.href + "#cari");
+    await page.locator(".cari-row", {hasText: "Örnek Cari Ltd."}).click();
+    await box.getByRole("tab", {name: "Ekstre"}).click();
+    const pair = (await rows()).filter(r => /F-148/.test(r[2])).map(r => r.slice(1, 6));
+    log(JSON.stringify(pair) === JSON.stringify([["Alış faturası", "F-148", "—", "—", "₺10.000,00"], ["Ödeme", "F-148 · Faturayla birlikte", "Havale/EFT", "₺3.000,00", "—"]]),
+      tag + "#148 ekstrede iki ayrı hareket: fatura Alacak, bağlı ödeme Borç " + JSON.stringify(pair));
+    await box.getByRole("tab", {name: "Cari kart ve ödemeler"}).click();
+    const inv = squash(await box.locator(".cari-invoices li", {hasText: "F-148"}).textContent());
+    log(/Kısmi ödendi/.test(inv) && /Açık ₺7\.000,00/.test(inv) && s.errs.length === 0, tag + "#148 kısmi ödeme açığı düşürür " + inv);
     await s.ctx.close();
   }
 } catch (e) { log(false, "beklenmeyen hata: " + (e?.stack ?? e)); } finally {

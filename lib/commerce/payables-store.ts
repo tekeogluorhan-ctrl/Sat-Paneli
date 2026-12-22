@@ -233,6 +233,19 @@ export async function reverseReturn(owner: string, actor: string, id: string, en
   return writeReturn(owner, hash, record, own);
 }
 
+/**
+ * Faturayla birlikte ödeme (#148): kesinleştirme batch'ine eklenen koşul ve ödeme + dağıtım satırları. Kimlik fatura kimliğidir;
+ * bir faturadan en çok bir ödeme doğar ve batch geri alınırsa ödeme de kalmaz.
+ */
+export async function invoicePaymentWrites(owner: string, actor: string, invoice: {id: string; supplierId: string; currency: string},
+  p: {amount: string; method: string; paidOn: string}, now: number) {
+  const hash = await hashOf(["invoice-payment", invoice.id, invoice.supplierId, invoice.currency, p.amount, p.method, p.paidOn]);
+  return {condition: sql`NOT EXISTS (SELECT 1 FROM supplier_payments WHERE owner=${owner} AND id=${invoice.id})`, writes: [
+    statement(sql`INSERT INTO supplier_payments (owner,id,request_hash,supplier_id,currency,amount,method,paid_on,note,reference,reverses,created_at,actor)
+      VALUES (${owner},${invoice.id},${hash},${invoice.supplierId},${invoice.currency},${p.amount},${p.method},${p.paidOn},'Faturayla birlikte','',NULL,${now},${actor})`),
+    statement(sql`INSERT INTO payment_allocations (owner,payment_id,invoice_id,amount) VALUES (${owner},${invoice.id},${invoice.id},${p.amount})`)]};
+}
+
 export type TermsInput = {id: string; revision: string; payableTotal: string | null; dueBasis: DueBasis | null; dueDays: number | null;
   dueDate: string | null; reason: string};
 /**

@@ -1590,3 +1590,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Ekstre:** Tarih, İşlem, Belge/Açıklama, Ödeme yöntemi, Borç, Alacak, Bakiye. Tarih filtresi önceki bakiyeyi devreder, para birimleri ayrıdır.
 - **Şema:** `0029_tedarikci_iadeleri.sql` yalnız yeni tablo ekler. Eski ödeme ve faturalar değişmez.
 - **Testler:** `tests/cari-statement.test.ts`, `tests/cari-api.mjs` (0029 uyumluluğu, tekrar, yarış, yetki), `tests/cari-e2e.mjs` (360/390/1280); panel ve demo ekran testleri yeni düğmelerle.
+
+## 2026-12-22 · #148 Satın alma'da faturayla birlikte ödeme
+
+- **Giriş:** Fatura formunda isteğe bağlı ödenen tutar, yöntem ve tarih. Boşsa yalnız fatura işlenir. Taslak ödeme oluşturmaz.
+- **Kesinleşme:** Fatura Alacak, bağlı ödeme Borç olarak iki ayrı ekstre hareketi. Aynı batch'te yazılır; başarısız onayda ödeme kalmaz, tekrarlanan istek ikinci ödeme yazmaz.
+- **Yetki:** Ödeme için mevcut Cari İşlemler yazma yetkisi gerekir.
+- **Şema:** `0030_faturayla_odeme.sql` boş olabilen `payment_draft` sütunu ekler; eski taslaklar ödemesiz okunur.
+- **Testler:** `tests/purchase-payment-api.mjs`, `tests/cari-e2e.mjs` (#148, 360/390/1280), demo ekran testinde yeni adım, `tests/cari-statement.test.ts`.

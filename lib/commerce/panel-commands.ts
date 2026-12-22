@@ -175,7 +175,9 @@ export const purchaseDraft=z.object({id:uuid,revision:uuid.nullable(),source:z.e
   lines:z.array(purchaseLine).max(maxPurchaseLines).refine(lines=>new Set(lines.map(l=>l.id)).size===lines.length),
   // #137: ödenecek toplam (KDV dahil) ve vade; sunucu vadeyi fatura tarihinden yeniden türetir (çelişkisiz kayıt).
   payableTotal:stockMoney.nullable().optional(),dueBasis:z.enum(["days","date"]).nullable().optional(),
-  dueDays:z.number().int().min(0).max(maxDueDays).nullable().optional(),dueDate:isoDate.nullable().optional()}).strict()
+  dueDays:z.number().int().min(0).max(maxDueDays).nullable().optional(),dueDate:isoDate.nullable().optional(),
+  // #148: faturayla birlikte ödeme; eksik alan taslakta kalabilir, kesinleştirme tamamını ister.
+  payment:z.object({amount:stockMoney.nullable(),method:z.enum(paymentMethods).nullable(),paidOn:isoDate.nullable()}).strict().nullable().optional()}).strict()
   .refine(p=>(p.source==="online")===(p.platform!==null),{message:"İnternet alımında platform seçilir; dışarıdan alımda platform yoktur."});
 export const purchaseCommand=z.discriminatedUnion("action",[
   z.object({action:z.literal("save-draft"),draft:purchaseDraft}).strict(),

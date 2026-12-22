@@ -767,3 +767,10 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Çift düşüm:** `returnProblem` işlemden sonraki hâli denetler: mal iadesi fatura toplamını, faturaya bağlı para iadesi o faturanın ödemesini, ödemeye bağlı para iadesi ödemenin avansını, bütün para iadeleri tedarikçideki alacağı aşamaz. Sunucu okuduğu kayıtların değişmediğini yazmayla aynı D1 batch'inde doğrular.
 - **Açık tutar:** ödenecek toplam − bağlı ödemeler − mal iadeleri + para iadeleri. Ödeme dağıtımı ve toplam düzeltmesi aynı tutarı kullanır.
 - **Ekstre:** `supplierStatements` (`lib/commerce/payables.ts`), ekran `app/cari-statement.tsx`. Fatura ve para iadesi Alacak; ödeme ve mal iadesi Borç; ters kayıt karşı sütunda kendi tarihinde. Aynı günde sıra: fatura, ödeme, mal iadesi, para iadesi, ters kayıtlar, sonra kayıt anı. Para birimleri ayrı tablodur; başlangıç tarihi önceki bakiyeyi devreder. Kapanış = açık borç − alacak.
+
+## Faturayla birlikte ödeme (#148)
+
+- Taslakta `purchase_invoices.payment_draft` (JSON: tutar, yöntem, tarih; `drizzle/0030_faturayla_odeme.sql`) yalnız niyettir. Kesinleşince silinir; tek kaynak cari ödemedir.
+- `postPurchase` ödeme ve dağıtım satırlarını stok ve fatura durumuyla aynı D1 batch'inde yazar (`invoicePaymentWrites`). Ödeme kimliği fatura kimliğidir: bir fatura en çok bir ödeme doğurur, batch geri alınırsa ödeme kalmaz.
+- Kural `invoicePaymentProblem`: tutar, yöntem ve tarih birlikte; tutar ödenecek toplamı aşamaz. Fazlası Cari İşlemler'de avans olarak girilir.
+- Ödeme girmek veya değiştirmek ve ödemeli taslağı kesinleştirmek Satın alma yanında Cari İşlemler yazma yetkisi ister (403). Yetkisi olmayan üye ödeme bilgisini kaldırıp faturayı işleyebilir.
