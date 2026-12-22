@@ -10,7 +10,7 @@ import { maxLowerBp, maxMoney, maxUnits, maxUpperBp } from "./profit";
 import { pickSteps } from "./product-picker";
 import { fieldKinds, levels, maxClassifyRows, maxContent as maxClassifyContent } from "./product-structure";
 import { headerFlags, lineFlags, maxPurchaseLines, purchasePlatforms, purchaseSources } from "./purchase";
-import { maxAllocations, maxDueDays, paymentMethods } from "./payables";
+import { maxAllocations, maxDueDays, paymentMethods, returnKinds } from "./payables";
 
 // ── Mağaza bağlantıları (`/api/channels`) ─────────────────────────────────────────────────────────────────────
 export const channelCommand = z.object({action:z.enum(["connect","sync","disconnect"]),channel:z.enum(channelIds),values:z.unknown().optional(),
@@ -201,6 +201,13 @@ export const payableCommand=z.discriminatedUnion("action",[
     paidOn:isoDate,note:cariText(300),reference:cariText(120),
     allocations:z.array(z.object({invoiceId:uuid,amount:stockMoney}).strict()).max(maxAllocations)}).strict(),
   z.object({action:z.literal("reverse"),id:uuid,payment:uuid,reason:z.string().trim().min(3).max(300).refine(noControls)}).strict(),
+  // #147: yeni cari (Satın alma ile aynı satıcı kaydı), tedarikçi iadesi ve iadenin ters kaydı.
+  z.object({action:z.literal("add-supplier"),id:uuid,name:z.string().trim().min(1).max(160).refine(noControls),taxNo:z.string().trim().regex(/^\d{10,11}$/).nullable(),
+    phone:cariText(40).nullable(),email:z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).nullable(),note:cariText(1000),
+    dueDays:z.number().int().min(0).max(maxDueDays).nullable()}).strict(),
+  z.object({action:z.literal("return"),id:uuid,supplierId:uuid,kind:z.enum(returnKinds),currency:z.string().regex(/^[A-Z]{3}$/),amount:stockMoney,
+    method:z.enum(paymentMethods).nullable(),returnedOn:isoDate,note:cariText(300),reference:cariText(120),invoiceId:uuid.nullable(),paymentId:uuid.nullable()}).strict(),
+  z.object({action:z.literal("reverse-return"),id:uuid,entry:uuid,reason:z.string().trim().min(3).max(300).refine(noControls)}).strict(),
 ]);
 export type PayableCommand = z.input<typeof payableCommand>;
 export const purchaseFileQuery=z.object({id:uuid,kind:z.enum(["invoice","waybill"]),revision:uuid,name:z.string().max(255).optional()}).strict();

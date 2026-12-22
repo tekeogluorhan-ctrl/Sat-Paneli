@@ -760,3 +760,11 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 
 - `app/sale-product-field.tsx` her satış satırının tek aramalı alanıdır. Sıralama `lib/commerce/sale-search.ts` (tam SKU/barkod → SKU/barkod başı → ad, SKU, barkod). Arama panelde yüklü fiziki kartlarda yapılır, ağ isteği yoktur.
 - Yalnız aktif, doğrulanmış ve stoğu olan, başka satırda seçilmemiş kartlar listelenir. Tam SKU/barkod seçilemiyorsa nedeni yazılır. Enter işaretli ürünü seçer (tam eşleşme kendiliğinden işaretlidir), satışı liste kapalıyken de göndermez; metin değişince o satırın seçimi kalkar.
+
+## Cari iade ve ekstre (#147)
+
+- **Yeni cari:** `add-supplier` Satın alma'daki `suppliers` tablosuna yazar; aynı ad ikinci kart açmaz (409). Yetki Cari İşlemler yazma.
+- **İade:** `supplier_returns` (`drizzle/0029_tedarikci_iadeleri.sql`). `goods` mal iadesidir, borçtan düşer, yöntemi yoktur. `refund` tedarikçinin gönderdiği paradır, yöntemi zorunludur. Faturaya veya (para iadesinde) ödemeye bağlanabilir. Kayıt silinmez, tek ters kayıtla düzeltilir. Stok hareketi yazmaz.
+- **Çift düşüm:** `returnProblem` işlemden sonraki hâli denetler: mal iadesi fatura toplamını, faturaya bağlı para iadesi o faturanın ödemesini, ödemeye bağlı para iadesi ödemenin avansını, bütün para iadeleri tedarikçideki alacağı aşamaz. Sunucu okuduğu kayıtların değişmediğini yazmayla aynı D1 batch'inde doğrular.
+- **Açık tutar:** ödenecek toplam − bağlı ödemeler − mal iadeleri + para iadeleri. Ödeme dağıtımı ve toplam düzeltmesi aynı tutarı kullanır.
+- **Ekstre:** `supplierStatements` (`lib/commerce/payables.ts`), ekran `app/cari-statement.tsx`. Fatura ve para iadesi Alacak; ödeme ve mal iadesi Borç; ters kayıt karşı sütunda kendi tarihinde. Aynı günde sıra: fatura, ödeme, mal iadesi, para iadesi, ters kayıtlar, sonra kayıt anı. Para birimleri ayrı tablodur; başlangıç tarihi önceki bakiyeyi devreder. Kapanış = açık borç − alacak.

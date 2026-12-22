@@ -578,6 +578,34 @@ export const supplierPayments = sqliteTable("supplier_payments", {
   index("supplier_payments_supplier").on(t.owner,t.supplierId,t.paidOn),
 ]);
 
+/**
+ * Tedarikçi iadeleri (#147). `goods`: mal iadesi, borçtan düşer (yöntem istenmez); `refund`: tedarikçinin gerçekten geri ödediği
+ * para (yöntem zorunlu). İkisi ayrı harekettir. Fatura veya ödeme bağı isteğe bağlıdır. Kayıt silinmez; hata tek ters kayıtla
+ * (`reverses`) düzeltilir. Stok hareketi üretmez.
+ */
+export const supplierReturns = sqliteTable("supplier_returns", {
+  owner:text("owner").notNull(),
+  id:text("id").notNull(),
+  requestHash:text("request_hash").notNull(),
+  supplierId:text("supplier_id").notNull(),
+  kind:text("kind",{enum:["goods","refund"]}).notNull(),
+  currency:text("currency").notNull(),
+  amount:text("amount").notNull(),
+  method:text("method",{enum:["card","cash","transfer"]}),
+  returnedOn:text("returned_on").notNull(),
+  note:text("note").notNull().default(""),
+  reference:text("reference").notNull().default(""),
+  invoiceId:text("invoice_id"),
+  paymentId:text("payment_id"),
+  reverses:text("reverses"),
+  createdAt:integer("created_at").notNull(),
+  actor:text("actor").notNull(),
+}, t=>[
+  primaryKey({columns:[t.owner,t.id]}),
+  uniqueIndex("supplier_returns_reverses").on(t.owner,t.reverses).where(sql`reverses IS NOT NULL`),
+  index("supplier_returns_supplier").on(t.owner,t.supplierId,t.returnedOn),
+]);
+
 /** Ödemenin faturaya dağıtımı (#137): tam veya kısmi; dağıtılmayan kısım avanstır. */
 export const paymentAllocations = sqliteTable("payment_allocations", {
   owner:text("owner").notNull(),

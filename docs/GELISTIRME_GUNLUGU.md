@@ -1592,3 +1592,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - **5016483569 [P1]:** Doğrudan Satış'ın ürün alanındaki Enter satış formunu hiçbir durumda göndermez; ürün seçili ve liste kapalıyken de. Açık listede işaretli öneri varsa yalnız onu seçer. Satış "Kaydet ve stoktan düş" ile kaydedilir.
 - **Testler:** `cards-e2e` 360/390/1280 (dolu, geçerli form: seçimden sonra, Escape'ten sonra ve işaretsiz açık listede Enter → satış POST'u 0, satış kaydı ve stok hareketi yok) ve demo ekran testi.
+
+## 2026-12-22 · #147 Cari İşlemler: yeni cari, iade ve ekstre
+
+- **İşlemler:** Yeni cari, Ödeme gir ve İade gir sayfanın başında. Yeni cari Satın alma'daki satıcı kaydıdır; cari seçilmeden Ödeme gir veya İade gir önce cariyi sorar.
+- **İade:** Mal iadesi (borçtan düşer, yöntemsiz) ve para iadesi (yöntemli) ayrı harekettir. Para iadesi tedarikçideki alacağa dayanmak zorundadır; aynı tutar iki kez düşmez. Düzeltme ters kayıtla. İade stok adedini değiştirmez.
+- **Ekstre:** Tarih, İşlem, Belge/Açıklama, Ödeme yöntemi, Borç, Alacak, Bakiye. Tarih filtresi önceki bakiyeyi devreder, para birimleri ayrıdır.
+- **Şema:** `0029_tedarikci_iadeleri.sql` yalnız yeni tablo ekler. Eski ödeme ve faturalar değişmez.
+- **Testler:** `tests/cari-statement.test.ts`, `tests/cari-api.mjs` (0029 uyumluluğu, tekrar, yarış, yetki), `tests/cari-e2e.mjs` (360/390/1280); panel ve demo ekran testleri yeni düğmelerle.
