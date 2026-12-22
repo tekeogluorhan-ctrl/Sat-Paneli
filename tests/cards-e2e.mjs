@@ -126,7 +126,8 @@ try {
     await line(1).getByRole("spinbutton", {name: "Adet"}).fill("2");
     await line(1).getByLabel(/Birim satış/).fill("120");
     // İnceleme 5016483569: dolu ve geçerli formda ürün alanındaki Enter satışı göndermez.
-    const valid = [];
+    const stock = async () => JSON.stringify((await w.read("direct-sales")).panel.products.map(p => [p.sku, p.quantity]).sort());
+    const valid = [], stockBefore = await stock();
     const list = () => field(1).getAttribute("aria-expanded"), states = [];
     const enter = async () => { states.push(await list()); valid.push(await sale.locator(".direct-panel form").evaluate(f => f.checkValidity())); await field(1).press("Enter"); await sale.waitForTimeout(300); };
     // Seçimden hemen sonra: liste kapalı, odak alanda.
@@ -143,7 +144,7 @@ try {
     await field(1).press("Escape");
     const idle = (await w.read("direct-sales")).panel, moves = (await w.read("direct-sales?movements=" + cup)).items;
     log(valid.every(Boolean) && marked.startsWith(repicked.split(" · ")[0]) && JSON.stringify(states) === '["true","false","false","true"]'
-      && w.writes.length === 0 && idle.orders.length === 0 && idle.products.find(p => p.id === cup).quantity === 10 && !moves.some(m => m.kind === "sale")
+      && w.writes.length === 0 && idle.orders.length === 0 && await stock() === stockBefore && !moves.some(m => m.kind === "sale")
       && await sale.locator(".direct-success").count() === 0 && await sale.locator(".direct-panel .inline-error").count() === 0,
       tag + "#146 dolu formda seçimden ve Escape'ten sonra Enter satış isteği veya stok hareketi oluşturmaz " + JSON.stringify({valid, states, marked, repicked, writes: w.writes, moves: moves.length}));
     await field(1).fill("8690000000011"); await opts(1).first().waitFor(); await field(1).press("Enter");
