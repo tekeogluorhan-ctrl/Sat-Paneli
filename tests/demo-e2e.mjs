@@ -316,8 +316,13 @@ async function run(label, options) {
   await units.fill("2");
   await page.getByRole("textbox", {name: /Birim satış/}).fill("465");
   await page.getByRole("textbox", {name: /KDV oranı/}).fill("20");
+  // #146 inceleme 5016483569: dolu formda ürün alanındaki Enter (Escape sonrası, liste kapalı) satışı göndermez.
+  const receipt = page.locator(".direct-success"), field146 = page.locator(".direct-line").first().getByRole("combobox", {name: "Ürün"});
+  await field146.focus(); await field146.press("Escape"); await field146.press("Enter");
+  await page.waitForTimeout(500);
+  log(await field146.getAttribute("aria-expanded") === "false" && await receipt.count() === 0 && await units.inputValue() === "2",
+    tag + "#146 dolu formda Escape ve Enter satış oluşturmaz");
   await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
-  const receipt = page.locator(".direct-success");
   await receipt.waitFor();
   const saleNo = (await text(receipt)).match(/DS-[0-9A-F]+/)?.[0] ?? "";
   log(!!saleNo && /kaydedildi\. Fiziki stoktan düşüldü\./.test(await text(receipt)), tag + "2 adet satış " + saleNo + " kaydedildi");

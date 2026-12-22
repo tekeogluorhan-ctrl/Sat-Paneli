@@ -32,8 +32,8 @@ export function SaleProductField({product, choices, blocked, onPick, onClear}: {
   function key(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown") { e.preventDefault(); if (!open) setOpen(true); else if (items.length) move(Math.min(items.length - 1, current + 1)); }
     else if (e.key === "ArrowUp" && open) { e.preventDefault(); if (items.length) move(Math.max(0, current - 1)); }
-    else if (e.key === "Enter" && (open || !product)) {
-      // Arama alanındaki Enter satışı göndermez; yalnız işaretli ürünü seçer.
+    else if (e.key === "Enter") {
+      // Ürün alanındaki Enter satış formunu hiçbir durumda (liste kapalıyken de) göndermez; yalnız açık listedeki işaretli ürünü seçer.
       e.preventDefault();
       if (open && current >= 0 && items[current]) pick(items[current]);
     } else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); setActive(-1); }

@@ -753,12 +753,13 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Kural:** `lib/commerce/product-archive.ts` (`CardUse` → `deleteBlockers`), sunucu ve demo ortak. Silme yalnız kullanılmamış kart içindir: fiziki stok 0; stok hareketi, doğrudan satış, mağaza siparişi, alış faturası/taslağı ve aynı SKU'lu mağaza ilanı yok. Sistemin bakiyesiz karta yazdığı 0 adetlik açılış (`source_type='migration'`) hareket sayılmaz.
 - **Yazma:** `POST /api/direct-sales` `delete-product` ve `archive-product` (`id`, `revision`; yetki Ürünler ve stok yazma). Silme koşulları `guardedBatch` ile silmeyle aynı D1 batch'inde yeniden denetlenir; tutmazsa 409 ve `blockers`. Kartın sınıflandırması, fiyat toleransı, piyasa kontrolü ve satıcı eşleşmesi kartla birlikte silinir.
 - **Arşiv:** `direct_products.archived_at` (`drizzle/0028_kart_arsivi.sql`). Arşivdeki kart ürün aramasında, ürün seçicide, satış formunda, stok planı, fiyat ve piyasa listelerinde yoktur; sunucu yeni satışı, stok girişini ve alış kesinleştirmesini reddeder (yazma koşulu `activeCards`). Mağaza siparişleri stoktan düşmeye, mevcut mağaza eşitlemesi çalışmaya devam eder; iade, iptal, sayım ve değer düzeltmesi açıktır. Raporlar ve geçmiş bütün kartları okur.
+- **Alış taslağı:** Arşivdeki karta yeni taslak bağı kaydedilmez (422). Kartın etkinliği taslağı yazan D1 batch'inde, eski satırlar silinmeden denetlenir (`newArchivedLinks`). Aynı satırda arşivden önce kayıtlı bağ kalabilir: taslak okunur, öteki alanları kaydedilir, kartı değiştirilir; arşivli kartla kesinleşmez.
 - Stok bakiyesine ve mağaza ilanına yazılmaz, stok eşitlemesi tetiklenmez.
 
 ## Doğrudan satışta ürün alanı (#146)
 
 - `app/sale-product-field.tsx` her satış satırının tek aramalı alanıdır. Sıralama `lib/commerce/sale-search.ts` (tam SKU/barkod → SKU/barkod başı → ad, SKU, barkod). Arama panelde yüklü fiziki kartlarda yapılır, ağ isteği yoktur.
-- Yalnız aktif, doğrulanmış ve stoğu olan, başka satırda seçilmemiş kartlar listelenir. Tam SKU/barkod seçilemiyorsa nedeni yazılır. Enter işaretli ürünü seçer (tam eşleşme kendiliğinden işaretlidir), satışı göndermez; metin değişince o satırın seçimi kalkar.
+- Yalnız aktif, doğrulanmış ve stoğu olan, başka satırda seçilmemiş kartlar listelenir. Tam SKU/barkod seçilemiyorsa nedeni yazılır. Enter işaretli ürünü seçer (tam eşleşme kendiliğinden işaretlidir), satışı liste kapalıyken de göndermez; metin değişince o satırın seçimi kalkar.
 
 ## Cari iade ve ekstre (#147)
 

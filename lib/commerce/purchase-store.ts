@@ -212,7 +212,17 @@ export async function saveSupplier(owner: string, id: string, name: string, taxN
   return saved;
 }
 
-/** Satırların gösterdiği kartlar, bağlanan hareketler ve satıcı sahibe ait olmalı; yeni kart kimliği boş olmalı. */
+/**
+ * #145: taslağın yeni kurduğu bağlardan arşivdeki karta giden. Aynı satırda aynı kartla önceden kaydedilmiş bağ yeni sayılmaz:
+ * arşivden önceki taslağın öteki alanları düzenlenebilir. Eski satırlar silinmeden önce değerlendirilmelidir.
+ */
+const newArchivedLinks = (owner: string, d: PurchaseDraftInput) => sql`FROM json_each(${JSON.stringify(
+  d.lines.flatMap(l => l.match && "product" in l.match ? [{line: l.id, product: l.match.product}] : []))}) AS j
+  JOIN direct_products AS p ON p.owner=${owner} AND p.id=json_extract(j.value,'$.product') AND p.archived_at IS NOT NULL
+  WHERE NOT EXISTS (SELECT 1 FROM purchase_lines AS l WHERE l.owner=${owner} AND l.invoice_id=${d.id}
+    AND l.id=json_extract(j.value,'$.line') AND l.product_id=p.id)`;
+
+/** Satırların gösterdiği kartlar, bağlanan hareketler ve satıcı sahibe ait olmalı; yeni kart kimliği boş, yeni seçilen kart aktif olmalı. */
 async function checkReferences(owner: string, d: PurchaseDraftInput) {
   const products = [...new Set(d.lines.flatMap(l => l.match && "product" in l.match ? [l.match.product] : []))];
   const fresh = d.lines.flatMap(l => l.match && "new" in l.match ? [l.match.new.id] : []);
@@ -227,6 +237,8 @@ async function checkReferences(owner: string, d: PurchaseDraftInput) {
     for (const r of results) known.add(r.id);
   }
   if (products.some(p => !known.has(p))) throw new PanelError("Seçilen ürün bulunamadı. Ürünü yeniden arayın.", 404);
+  const archived = await statement(sql`SELECT p.name AS name ${newArchivedLinks(owner, d)} ORDER BY p.name LIMIT 1`).first<{name: string}>();
+  if (archived) throw new PanelError(archivedCard(archived.name), 422);
   if (fresh.some(p => known.has(p))) throw new PanelError("Yeni ürün kimliği kullanılıyor. Satırı yeniden açın.", 409);
   if (d.supplierId && !await statement(sql`SELECT 1 FROM suppliers WHERE owner=${owner} AND id=${d.supplierId}`).first())
     throw new PanelError("Satıcı bulunamadı.", 404);
@@ -280,7 +292,10 @@ export async function saveDraft(owner: string, d: PurchaseDraftInput, canPay = f
     // #145: seçilen kart kayıt sırasında silindiyse taslak yazılmaz (kart silme, taslakta seçili kartı reddeder).
     const chosen = [...new Set(d.lines.flatMap(l => l.match && "product" in l.match ? [l.match.product] : []))];
     const cards = sql`(SELECT COUNT(*) FROM direct_products WHERE owner=${owner} AND id IN (SELECT value FROM json_each(${JSON.stringify(chosen)})))=${chosen.length}`;
-    await guardedBatch([condition, cards], [write, statement(sql`DELETE FROM purchase_lines WHERE owner=${owner} AND invoice_id=${d.id}`),
+    // Kart seçildikten sonra arşivlendiyse yeni bağ da yazılmaz; koşul bu batch'te, eski satırlar silinmeden denetlenir.
+    const active = sql`NOT EXISTS (SELECT 1 ${newArchivedLinks(owner, d)})`;
+    await testPause("purchase_draft");
+    await guardedBatch([condition, cards, active], [write, statement(sql`DELETE FROM purchase_lines WHERE owner=${owner} AND invoice_id=${d.id}`),
       ...d.lines.map((l, i) => insertLine(owner, d.id, l, i))]);
   } catch (e) {
     if (e instanceof StockConflict) {
