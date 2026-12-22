@@ -344,7 +344,8 @@ async function run(label, options) {
   const coverage = page.locator("#stok-yeterliligi");
   log(await coverage.count() === 0 && await page.locator("#yerine-koyma").count() === 0, tag + "Envanter sekmesinde stok planı ve tedarik maliyeti yok");
   await productTab("Stok planı", "#urunler/stok-plani");
-  await coverage.locator("tbody tr").first().waitFor();
+  // Satış sonrası demo eşitlemesi mağaza aktarımını yeniler; panel yeni aktarımı 30 sn’lik yenilemede okur ve plan o zaman açılır.
+  await coverage.locator("tbody tr").first().waitFor({timeout: 45_000});
   const coverageLine = await text(coverage.locator(".insight-coverage"));
   log(/Pencere: 30 gün/.test(coverageLine) && /Atıl stok sermayesi: ₺[\d.,]+,\d\d/.test(coverageLine),
     tag + "Stok yeterliliği: kullanılan pencere ve atıl stok sermayesi yazar " + coverageLine);
@@ -463,14 +464,14 @@ async function run(label, options) {
     tag + "Bugün yapılacaklar: " + JSON.stringify(shownRules) + "; sipariş 2 ürün " + tl(reorderTotal) + ", atıl " + idleCount + " ürün " + idleCapital);
   await ruleItem("Sipariş verilecek ürün").click();
   await h1("urunler").waitFor();
-  await coverage.locator("tbody tr").first().waitFor();
+  await coverage.locator("tbody tr").first().waitFor({timeout: 45_000});
   log(await coverageChips.getByRole("button", {name: /^Sipariş ver/}).getAttribute("aria-pressed") === "true" && await coverage.locator("tbody tr").count() === 2
     && await page.evaluate(() => location.hash) === "#urunler/stok-plani",
     tag + "Sipariş verilecek ürün → Stok planı · Sipariş ver süzgeci (2 ürün)");
   await open("ozet");
   await ruleItem("Atıl stok").click();
   await h1("urunler").waitFor();
-  await coverage.locator("tbody tr").first().waitFor();
+  await coverage.locator("tbody tr").first().waitFor({timeout: 45_000});
   log(await coverageChips.getByRole("button", {name: /^Atıl/}).getAttribute("aria-pressed") === "true" && await coverage.locator("tbody tr").count() === idleCount,
     tag + "Atıl stok → Stok yeterliliği · Atıl süzgeci (" + idleCount + " ürün)");
   await open("ozet");
@@ -485,7 +486,7 @@ async function run(label, options) {
     tag + "Yüksek iadeli ürün (" + highRule + ") → İadeler · Yüksek iade süzgeci, son 30 gün");
   // #84: kurulumun tedarik adımı atıl ürünleri saymaz; sayı satan stoklu ürünlerden fazla olamaz.
   await productTab("Stok planı", "#urunler/stok-plani");
-  await coverage.locator("tbody tr").first().waitFor();
+  await coverage.locator("tbody tr").first().waitFor({timeout: 45_000});
   await coverageChips.getByRole("button", {name: /^Tümü/}).click();
   const sellingCount = (await coverage.locator("tbody tr").evaluateAll(rows => rows.map(r => r.dataset.state))).filter(st => st !== "idle" && st !== "out").length;
   // Panel kurulumu (#73, #85): dört kalıcı adım; varsayılan tek satır "Kurulum %N · Sıradaki: …"; yüzde = tamam / hesaplanabilen.
