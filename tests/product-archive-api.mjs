@@ -151,8 +151,8 @@ try{
   const report=async ()=>JSON.stringify((await call(owner,"management?view=cockpit")).result);
   const reportBefore=[JSON.stringify((await direct(owner)).result.panel.orders),await report()];
   assert.equal((await purchases(owner,"?search=ARSIV-1")).result.items.length,1);
-  const inv2=uuid(), old=invoice(inv2,"A-2",item);
-  const d2=await draft(inv2,"A-2",item,old);
+  const inv2=uuid(), before2=invoice(inv2,"A-2",item);
+  const d2=await draft(inv2,"A-2",item,before2);
   r=await archive(item);
   assert.deepEqual([r.status,typeof r.result.revision],[200,"string"]);
   const archivedCard=await card(item);
@@ -175,14 +175,14 @@ try{
   const check2=(await purchases(owner,"?check="+inv2)).result.check;
   assert.ok(check2.problems.some(p=>/Arşivlenecek kart arşivde/.test(p.text)),JSON.stringify(check2.problems));
   assert.equal((await post(inv2,{revision:kept.revision,check:check2},item)).status,422,"arşivdeki kartla alış kesinleşmez");
-  r=await saveDraft(inv2,{...old,waybillNo:"IRS-1"},kept.revision);
+  r=await saveDraft(inv2,{...before2,waybillNo:"IRS-1"},kept.revision);
   assert.equal(r.status,200,"eski bağ dururken öteki alan kaydedilir: "+JSON.stringify(r.result));
   kept=r.result.purchase;
-  r=await saveDraft(inv2,{...old,lines:[{...old.lines[0],id:uuid()}]},kept.revision);
+  r=await saveDraft(inv2,{...before2,lines:[{...before2.lines[0],id:uuid()}]},kept.revision);
   assert.deepEqual([r.status,/arşivde/.test(r.result.error)],[422,true],"yeni satırda aynı arşivli kart yeni bağdır");
-  r=await saveDraft(inv2,{...old,lines:[{...old.lines[0],match:{product:other2}}]},kept.revision);
+  r=await saveDraft(inv2,{...before2,lines:[{...before2.lines[0],match:{product:other2}}]},kept.revision);
   assert.deepEqual([r.status,r.result.purchase?.lines[0].match.product],[200,other2],"kart değiştirilir");
-  r=await saveDraft(inv2,old,r.result.purchase.revision);
+  r=await saveDraft(inv2,before2,r.result.purchase.revision);
   assert.deepEqual([r.status,(await purchases(owner,"?id="+inv2)).result.purchase.lines[0].match.product],[422,other2],"değiştirilen satır arşivli karta dönemez");
   // Yarış: ön denetim aktif kartı gördü, yazmadan önce başka oturum arşivledi. Koşul yazmayla aynı batch'te: taslak yazılmaz.
   const lateDraft=uuid(), storedLate=[await drafts(),await lines()];
