@@ -233,7 +233,7 @@ try {
     await pick("İkinci Tedarik"); await show(); await item(twin).waitFor();
     await g.pg.waitForTimeout(1800);
     log(late === 1 && await acc.locator("[data-invoice]").count() === 1 && await pdfOf(twin) === "%PDF-1.4 " + two + "F-1", tag + "#138 geç yanıt seçili cariyi değiştirmez; aynı numaralı fatura kendi PDF'iyle");
-    const low = width < 700 ? await acc.locator(".cari-history button,.cari-history a,.cari-history input,.cari-history select").evaluateAll(l => l.filter(x => x.getBoundingClientRect().height < 40).map(x => x.textContent)) : [];
+    const low = width < 700 ? await acc.locator(".cari-history button,.cari-history a,.cari-history input,.cari-history select").evaluateAll(l => l.filter(x => x.getBoundingClientRect().height < 44).map(x => x.textContent)) : [];
     log(low.length === 0 && await g.overflow() <= 0 && g.errs.length === 0 && g.writes.length === 0, tag + "#138 taşma, hata ve yazma isteği yok; dokunma alanı " + JSON.stringify({low, o: await g.overflow(), e: g.errs.slice(0, 2)}));
     await item(twin).getByRole("button", {name: "F-1 faturasını aç"}).click();
     const seller = g.pg.locator("#purchase-supplier"), number = g.pg.getByRole("textbox", {name: /^Fatura no/});

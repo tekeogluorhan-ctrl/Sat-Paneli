@@ -92,6 +92,7 @@
 .cari-history-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); }
 .cari-history-title > div { display: grid; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
 .cari-history-title > .cari-history-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.cari-history-title .text-btn { padding-inline: 0; }
 .cari-history small { color: var(--muted); font-size: .8125rem; }
 .cari-history-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 .cari-history-cols h4 { margin: 0 0 var(--space-1); font-size: .8125rem; color: var(--muted); }
@@ -100,5 +101,6 @@
 .cari-history-parts b { flex: none; max-width: 50%; text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .cari-history-cols { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-  .cari-history .text-btn, .cari-history .doc-link { min-height: 44px; min-width: 44px; align-items: center; }
+  .cari-history :is(.text-btn, .doc-link) { min-height: 44px; min-width: 44px; align-items: center; }
+  .cari-history :is(.btn, input, select) { min-height: 44px; }
 }
