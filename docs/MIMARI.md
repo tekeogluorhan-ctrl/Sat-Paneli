@@ -759,4 +759,4 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 ## Doğrudan satışta ürün alanı (#146)
 
 - `app/sale-product-field.tsx` her satış satırının tek aramalı alanıdır. Sıralama `lib/commerce/sale-search.ts` (tam SKU/barkod → SKU/barkod başı → ad, SKU, barkod). Arama panelde yüklü fiziki kartlarda yapılır, ağ isteği yoktur.
-- Yalnız aktif, doğrulanmış ve stoğu olan, başka satırda seçilmemiş kartlar listelenir. Tam SKU/barkod seçilemiyorsa nedeni yazılır. Enter işaretli ürünü seçer (tam eşleşme kendiliğinden işaretlidir), satışı göndermez; metin değişince o satırın seçimi kalkar.
+- Yalnız aktif, doğrulanmış ve stoğu olan, başka satırda seçilmemiş kartlar listelenir. Tam SKU/barkod seçilemiyorsa nedeni yazılır. Enter işaretli ürünü seçer (tam eşleşme kendiliğinden işaretlidir), satışı liste kapalıyken de göndermez; metin değişince o satırın seçimi kalkar.

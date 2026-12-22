@@ -125,6 +125,30 @@ try {
     log(await field(1).inputValue() === "Seramik kupa · KUPA" && await line(1).getByLabel(/Birim satış/).inputValue() !== "" && w.writes.length === 0, tag + "#146 barkod ve Enter doğrudan satıra yerleşir; istek yok");
     await line(1).getByRole("spinbutton", {name: "Adet"}).fill("2");
     await line(1).getByLabel(/Birim satış/).fill("120");
+    // İnceleme 5016483569: dolu ve geçerli formda ürün alanındaki Enter satışı göndermez.
+    const valid = [];
+    const list = () => field(1).getAttribute("aria-expanded"), states = [];
+    const enter = async () => { states.push(await list()); valid.push(await sale.locator(".direct-panel form").evaluate(f => f.checkValidity())); await field(1).press("Enter"); await sale.waitForTimeout(300); };
+    // Seçimden hemen sonra: liste kapalı, odak alanda.
+    await field(1).press("ArrowDown"); await field(1).press("ArrowDown");
+    const marked = squash(await line(1).locator('[role="option"][aria-selected="true"]').innerText());
+    await enter();
+    const repicked = await field(1).inputValue();
+    await line(1).getByRole("spinbutton", {name: "Adet"}).fill("2");
+    await line(1).getByLabel(/Birim satış/).fill("120");
+    await field(1).focus(); await field(1).press("ArrowDown"); await field(1).press("Enter"); await enter();
+    // Escape sonrası: liste kapalı, ürün seçili. Sonra açık ama işaretsiz liste.
+    await field(1).press("ArrowDown"); await field(1).press("Escape"); await enter();
+    await field(1).press("ArrowDown"); await enter();
+    await field(1).press("Escape");
+    const idle = (await w.read("direct-sales")).panel, moves = (await w.read("direct-sales?movements=" + cup)).items;
+    log(valid.every(Boolean) && marked.startsWith(repicked.split(" · ")[0]) && JSON.stringify(states) === '["true","false","false","true"]'
+      && w.writes.length === 0 && idle.orders.length === 0 && idle.products.find(p => p.id === cup).quantity === 10 && !moves.some(m => m.kind === "sale")
+      && await sale.locator(".direct-success").count() === 0 && await sale.locator(".direct-panel .inline-error").count() === 0,
+      tag + "#146 dolu formda seçimden ve Escape'ten sonra Enter satış isteği veya stok hareketi oluşturmaz " + JSON.stringify({valid, states, marked, repicked, writes: w.writes, moves: moves.length}));
+    await field(1).fill("8690000000011"); await opts(1).first().waitFor(); await field(1).press("Enter");
+    await line(1).getByRole("spinbutton", {name: "Adet"}).fill("2");
+    await line(1).getByLabel(/Birim satış/).fill("120");
     await sale.getByRole("button", {name: "Ürün satırı ekle"}).click();
     await field(2).fill("KUPA");
     await line(2).getByText("Seramik kupa başka satırda seçili.").waitFor();

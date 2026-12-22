@@ -1587,3 +1587,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - **5016484061 [P2]:** Arşivdeki karta yeni alış taslağı bağı kaydedilmez (canlı ve demo). Etkinlik taslağın yazıldığı D1 batch'inde denetlenir; seçimle kayıt arasında başka oturum kartı arşivlerse taslak yazılmaz. Arşivden önceki taslak okunur, öteki alanları kaydedilir ve kartı değiştirilir; aynı satırda kayıtlı eski bağ yeni bağ sayılmaz.
 - **Testler:** `product-archive-api` (yeni taslak reddi, araya giren arşiv, eski taslağın okunması/kaydı/kart değişimi, başka satıra taşıma reddi) ve `product-archive.test.ts` (aynı kurallar demoda).
+
+## 2026-12-22 · #146 inceleme turu (PR #150, inceleme 6459105035)
+
+- **5016483569 [P1]:** Doğrudan Satış'ın ürün alanındaki Enter satış formunu hiçbir durumda göndermez; ürün seçili ve liste kapalıyken de. Açık listede işaretli öneri varsa yalnız onu seçer. Satış "Kaydet ve stoktan düş" ile kaydedilir.
+- **Testler:** `cards-e2e` 360/390/1280 (dolu, geçerli form: seçimden sonra, Escape'ten sonra ve işaretsiz açık listede Enter → satış POST'u 0, satış kaydı ve stok hareketi yok) ve demo ekran testi.
