@@ -1582,3 +1582,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Satır bağımsızlığı:** Arama metni ve seçim satırın kendisindedir; diğer satırların ürünü, adedi ve fiyatı değişmez. Başka satırda seçili, stoksuz veya arşivdeki kart yazılırsa nedeni söylenir.
 - **Değişmeyen:** Satış kaydı, fiziki stok düşümü ve bağlı mağaza eşitlemesi. Şema değişikliği yok.
 - **Testler:** `tests/sale-search.test.ts`, `tests/cards-e2e.mjs` (360/390 dokunma, 1280 klavye; iki satır, barkod + Enter, isteksiz seçim, tek stok düşümü); panel ve demo ekran testlerinin satış adımları yeni alanı kullanır.
+
+## 2026-12-22 · #145 inceleme turu (PR #149, inceleme 6459105697)
+
+- **5016484061 [P2]:** Arşivdeki karta yeni alış taslağı bağı kaydedilmez (canlı ve demo). Etkinlik taslağın yazıldığı D1 batch'inde denetlenir; seçimle kayıt arasında başka oturum kartı arşivlerse taslak yazılmaz. Arşivden önceki taslak okunur, öteki alanları kaydedilir ve kartı değiştirilir; aynı satırda kayıtlı eski bağ yeni bağ sayılmaz.
+- **Testler:** `product-archive-api` (yeni taslak reddi, araya giren arşiv, eski taslağın okunması/kaydı/kart değişimi, başka satıra taşıma reddi) ve `product-archive.test.ts` (aynı kurallar demoda).
