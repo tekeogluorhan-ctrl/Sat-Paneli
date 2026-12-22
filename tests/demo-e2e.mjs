@@ -2035,6 +2035,35 @@ async function run(label, options) {
     log(await page.locator("#purchase-supplier option", {hasText: "Demo Yeni Cari"}).count() === 1, tag + "#147 yeni cari Satın alma'da seçilebilir");
     await page.locator("#purchase-supplier").selectOption({label: "Örnek Tedarik"});
     log(await page.getByRole("spinbutton", {name: "Vade günü"}).inputValue() === "45", tag + "#137 yeni faturada satıcının varsayılan vadesi (45 gün) önerilir");
+    // #148: faturayla birlikte ödeme; onayda tek ödeme, taslakta yok. Ekstrede fatura Alacak, ödeme Borç.
+    await pp.getByRole("textbox", {name: /^Fatura no/}).fill("A-148");
+    await pp.getByLabel(/^Fatura tarihi/).fill("2026-12-02");
+    await pp.getByRole("textbox", {name: /Faturadaki stok ürünleri matrahı/}).fill("800,00");
+    await pp.getByRole("textbox", {name: /Ödenecek toplam/}).fill("960,00");
+    await pp.getByRole("textbox", {name: /Ödenen tutar/}).fill("960,00");
+    await pp.getByRole("combobox", {name: "Ödeme yöntemi"}).selectOption("card");
+    await pp.getByRole("button", {name: "Satır ekle"}).click();
+    const line148 = pp.locator(".purchase-line").first();
+    await line148.getByRole("textbox", {name: "Faturadaki ürün adı"}).fill("Saklama kabı");
+    await line148.getByRole("combobox").fill("SSK-750");
+    await line148.getByRole("option").first().waitFor();
+    await line148.getByRole("combobox").press("ArrowDown");
+    await line148.getByRole("combobox").press("Enter");
+    await line148.getByRole("textbox", {name: "Gelen adet"}).fill("8");
+    await line148.getByRole("textbox", {name: /Toplam matrah/}).fill("800,00");
+    await pp.locator(".doc-slot input[type=file]").first().setInputFiles({name: "fatura-a148.pdf", mimeType: "application/pdf", buffer: textInvoicePdf([["Fatura A-148"]])});
+    await pp.getByText("fatura-a148.pdf").waitFor();
+    await pp.getByRole("button", {name: "Kontrol et"}).click();
+    await pp.locator("[data-payment-preview]").waitFor();
+    await pp.getByRole("button", {name: "Onayla ve stoğa dahil et"}).click();
+    await pp.getByText(/ödeme cari ekstreye işlendi/).waitFor();
+    await open("cari");
+    await row.click();
+    const closed148 = await text(accountBox.locator(".cari-invoices li").filter({hasText: "A-148"}));
+    await accountBox.getByRole("tab", {name: "Ekstre"}).click();
+    const pair148 = (await accountBox.locator(".cari-statement tbody tr").allTextContents()).map(squash).filter(r => /A-148/.test(r));
+    log(/Kapandı/.test(closed148) && pair148.length === 2 && pair148.some(r => /Alış faturası/.test(r)) && pair148.some(r => /Ödeme/.test(r) && /Kart/.test(r) && /₺960,00/.test(r)),
+      tag + "#148 demo: tam ödeme faturayı kapatır, ekstrede iki hareket " + JSON.stringify({closed148, pair148}));
     const net137 = requests.slice(before137).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
     log(await overflow() <= 0 && errors.length === 0 && net137.length === 0, tag + "#137 taşma, hata ve ağ isteği yok " + JSON.stringify({o: await overflow(), e: errors.slice(0, 2), n: net137.slice(0, 2)}));
   }

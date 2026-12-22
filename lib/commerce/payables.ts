@@ -201,6 +201,22 @@ export function allocationProblem(input: Pick<PaymentInput, "supplierId" | "curr
   return null;
 }
 
+/** Satın alma'da faturayla birlikte girilen ödeme (#148). Taslakta yalnız niyettir; ödeme kaydı kesinleştirmeyle oluşur. */
+export type InvoicePayment = {amount: string | null; method: PaymentMethod | null; paidOn: string | null};
+export const noPayRight = "Faturayla ödeme kaydetmek için Cari İşlemler düzenleme yetkisi gerekir. Ödeme bilgisini kaldırın veya yetkili kullanıcıdan onay isteyin.";
+/** Kesinleştirme engeli; ödeme bilgisi yoksa null. Ödeme faturanın ödenecek toplamını aşamaz. */
+export function invoicePaymentProblem(p: InvoicePayment | null | undefined, payable: string | null | undefined, today: string): string | null {
+  if (!p) return null;
+  if (!p.amount || big(p.amount) <= zero) return "Faturayla ödeme: tutarı girin veya ödeme bilgisini temizleyin.";
+  if (!p.method) return "Faturayla ödeme: yöntemi seçin.";
+  if (!validDate(p.paidOn) || p.paidOn > today) return "Faturayla ödeme: tarih bugün veya daha önce olmalı.";
+  if (!payable) return "Faturayla ödeme: önce ödenecek toplamı (KDV dahil) girin.";
+  if (big(p.amount) > big(payable)) return "Faturayla ödeme: tutar ödenecek toplamı aşamaz. Fazlasını Cari İşlemler'de avans olarak girin.";
+  return null;
+}
+export const samePayment = (a: InvoicePayment | null | undefined, b: InvoicePayment | null | undefined) =>
+  a && b ? a.amount === b.amount && a.method === b.method && a.paidOn === b.paidOn : !a && !b;
+
 export type ReturnInput = {id: string; supplierId: string; kind: ReturnKind; currency: string; amount: string; method: PaymentMethod | null; returnedOn: string;
   note: string; reference: string; invoiceId: string | null; paymentId: string | null};
 

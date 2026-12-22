@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  balanceSide, returnInputProblem, returnProblem, supplierAccounts, supplierStatements,
+  balanceSide, invoicePaymentProblem, returnInputProblem, returnProblem, supplierAccounts, supplierStatements,
   type AllocationRecord, type PayableSource, type PaymentRecord, type ReturnInput, type ReturnRecord, type SupplierCard,
 } from "../lib/commerce/payables";
 
@@ -101,4 +101,16 @@ test("ekstre kapanışı her durumda açık borç − alacak toplamına eşittir
     const t = acc.totals.find(x => x.currency === s.currency)!;
     assert.equal(s.closing, (BigInt(t.open) - BigInt(t.advance)).toString(), s.currency);
   }
+});
+
+test("faturayla ödeme (#148): boş geçerli; tutar, yöntem, tarih ve toplam denetimi", () => {
+  const p = {amount: "300000", method: "transfer" as const, paidOn: "2026-12-22"}, day = "2026-12-22";
+  assert.equal(invoicePaymentProblem(null, null, day), null);
+  assert.equal(invoicePaymentProblem(p, "1000000", day), null);
+  assert.equal(invoicePaymentProblem(p, "300000", day), null, "tam ödeme");
+  assert.match(invoicePaymentProblem({...p, amount: "0"}, "1000000", day)!, /tutarı girin/);
+  assert.match(invoicePaymentProblem({...p, method: null}, "1000000", day)!, /yöntemi seçin/);
+  assert.match(invoicePaymentProblem({...p, paidOn: "2026-12-23"}, "1000000", day)!, /bugün veya daha önce/);
+  assert.match(invoicePaymentProblem(p, null, day)!, /önce ödenecek toplam/);
+  assert.match(invoicePaymentProblem(p, "299999", day)!, /aşamaz/);
 });

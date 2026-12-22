@@ -1,0 +1,1 @@
+ALTER TABLE `purchase_invoices` ADD `payment_draft` text;

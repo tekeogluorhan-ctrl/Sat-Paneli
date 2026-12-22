@@ -211,6 +211,13 @@
       "when": 1797938355161,
       "tag": "0029_tedarikci_iadeleri",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1797938871065,
+      "tag": "0030_faturayla_odeme",
+      "breakpoints": true
     }
   ]
 }

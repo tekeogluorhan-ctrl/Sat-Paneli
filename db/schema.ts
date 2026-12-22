@@ -499,6 +499,8 @@ export const purchaseInvoices = sqliteTable("purchase_invoices", {
   dueBasis:text("due_basis",{enum:["days","date"]}),
   dueDays:integer("due_days"),
   dueDate:text("due_date"),
+  /** Faturayla birlikte girilen ödeme (#148, JSON). Yalnız taslakta durur; kesinleşince cari ödemeye dönüşür ve silinir. */
+  paymentDraft:text("payment_draft"),
   createdAt:integer("created_at").notNull(),
   updatedAt:integer("updated_at").notNull(),
   postedAt:integer("posted_at"),

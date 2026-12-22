@@ -9,7 +9,7 @@
 import { averageCost, emptyPool, moneyText, parseMoney, type CostState, type Pool } from "./stock-ledger";
 import { applyReceipt } from "./stock-ledger";
 
-import type { DueBasis } from "./payables";
+import type { DueBasis, InvoicePayment } from "./payables";
 
 export const purchaseSources = ["online", "offline"] as const;
 export type PurchaseSource = typeof purchaseSources[number];
@@ -48,6 +48,8 @@ export type PurchaseDraftInput = {
   lines: PurchaseLineInput[];
   /** Cari (#137): KDV dahil ödenecek toplam (kuruş metni) ve vade (`resolveDue`). Eski istemcide yoksa "girilmedi". */
   payableTotal?: string | null; dueBasis?: DueBasis | null; dueDays?: number | null; dueDate?: string | null;
+  /** Faturayla birlikte ödeme (#148); boşsa yalnız fatura işlenir. */
+  payment?: InvoicePayment | null;
 };
 export type PurchaseDoc = {name: string; size: number} | null;
 /** Satır görünümü: eşlenen kartın güncel adı/SKU'su ve (onaydan sonra) stok hareketi. */

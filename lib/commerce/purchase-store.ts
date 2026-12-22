@@ -21,7 +21,9 @@ import {
   type SearchItem, type Supplier,
 } from "./purchase";
 import { readSchema, suggestionFromRead, type ReadSuggestion } from "./purchase-read";
-import { resolveDue, type DueBasis } from "./payables";
+import { istanbulDate } from "./management";
+import { invoicePaymentProblem, noPayRight, resolveDue, samePayment, type DueBasis, type InvoicePayment } from "./payables";
+import { invoicePaymentWrites } from "./payables-store";
 import { archivedCard } from "./product-archive";
 import { activeCards } from "./product-archive-store";
 import { parseMoney } from "./stock-ledger";
@@ -49,7 +51,7 @@ type InvoiceRow = {
   currency: string; stockTotal: string | null; waybillNo: string | null; waybillDate: string | null; fileName: string | null; fileSize: number | null;
   fileSha: string | null; waybillName: string | null; waybillSize: number | null; review: string; readSha: string | null; readAt: number | null;
   createdAt: number; updatedAt: number; postedAt: number | null;
-  payableTotal: string | null; dueBasis: DueBasis | null; dueDays: number | null; dueDate: string | null;
+  payableTotal: string | null; dueBasis: DueBasis | null; dueDays: number | null; dueDate: string | null; paymentDraft: string | null;
 };
 type LineRow = {
   id: string; docName: string; docCode: string; docUnit: string; units: number | null; total: string | null; productId: string | null;
@@ -61,7 +63,7 @@ const invoiceColumns = sql`i.id, i.revision, i.status, i.source, i.platform, i.s
   i.currency, i.stock_total AS stockTotal, i.waybill_no AS waybillNo, i.waybill_date AS waybillDate, i.file_name AS fileName,
   i.file_size AS fileSize, i.file_sha AS fileSha, i.waybill_name AS waybillName, i.waybill_size AS waybillSize, i.review,
   i.read_sha AS readSha, i.read_at AS readAt, i.created_at AS createdAt, i.updated_at AS updatedAt, i.posted_at AS postedAt,
-  i.payable_total AS payableTotal, i.due_basis AS dueBasis, i.due_days AS dueDays, i.due_date AS dueDate`;
+  i.payable_total AS payableTotal, i.due_basis AS dueBasis, i.due_days AS dueDays, i.due_date AS dueDate, i.payment_draft AS paymentDraft`;
 
 const lineOf = (r: LineRow): PurchaseLine => ({
   id: r.id, docName: r.docName, docCode: r.docCode, docUnit: r.docUnit, units: r.units, total: r.total,
@@ -79,6 +81,7 @@ const purchaseOf = (r: InvoiceRow, lines: LineRow[]): Purchase => ({
   createdAt: r.createdAt, updatedAt: r.updatedAt, postedAt: r.postedAt,
   read: r.readAt === null ? null : {at: r.readAt, stale: r.readSha !== r.fileSha},
   payableTotal: r.payableTotal, dueBasis: r.dueBasis, dueDays: r.dueDays, dueDate: r.dueDate,
+  payment: r.paymentDraft ? JSON.parse(r.paymentDraft) as InvoicePayment : null,
   lines: lines.map(lineOf),
 });
 
@@ -255,9 +258,15 @@ const insertLine = (owner: string, invoiceId: string, l: PurchaseDraftInput["lin
 
 /**
  * Taslağı kaydeder (stok etkisi yok). Yeni taslakta `revision` null; mevcut taslakta son revizyon. Stoğa dahil edilmiş fatura
- * değiştirilemez. Satırlar bütünüyle yeniden yazılır (aynı batch).
+ * değiştirilemez. Satırlar bütünüyle yeniden yazılır (aynı batch). `canPay` (#148): Cari yazma yetkisi; yoksa ödeme bilgisi yalnız
+ * olduğu gibi kalabilir veya kaldırılabilir.
  */
-export async function saveDraft(owner: string, d: PurchaseDraftInput): Promise<string> {
+export async function saveDraft(owner: string, d: PurchaseDraftInput, canPay = false): Promise<string> {
+  const payment = d.payment ?? null;
+  if (payment && !canPay) {
+    const held = await statement(sql`SELECT payment_draft AS p FROM purchase_invoices WHERE owner=${owner} AND id=${d.id}`).first<{p: string | null}>();
+    if (!samePayment(held?.p ? JSON.parse(held.p) as InvoicePayment : null, payment)) throw new PanelError(noPayRight, 403);
+  }
   await checkReferences(owner, d);
   // #137: vade son düzenlenen alandan ve fatura tarihinden yeniden türetilir; gün ile tarih çelişkili kaydedilmez.
   const {due, error} = resolveDue(d.invoiceDate, {basis: d.dueBasis ?? null, days: d.dueDays ?? null, date: d.dueDate ?? null});
@@ -270,14 +279,14 @@ export async function saveDraft(owner: string, d: PurchaseDraftInput): Promise<s
     : sql`EXISTS (SELECT 1 FROM purchase_invoices WHERE owner=${owner} AND id=${d.id} AND revision=${d.revision} AND status='draft')`;
   const write = d.revision === null
     ? statement(sql`INSERT INTO purchase_invoices (owner,id,revision,status,source,platform,supplier_id,invoice_no,invoice_key,invoice_date,purchase_date,
-        delivered_date,currency,stock_total,waybill_no,waybill_date,review,created_at,updated_at,payable_total,due_basis,due_days,due_date)
+        delivered_date,currency,stock_total,waybill_no,waybill_date,review,created_at,updated_at,payable_total,due_basis,due_days,due_date,payment_draft)
       VALUES (${owner},${d.id},${next},'draft',${d.source},${head.platform},${head.supplier},${head.no},${head.key},${d.invoiceDate},${d.purchaseDate},
         ${d.deliveredDate},${d.currency},${d.stockTotal},${d.waybillNo},${d.waybillDate},${JSON.stringify(d.review)},${now},${now},
-        ${payable},${due.dueBasis},${due.dueDays},${due.dueDate})`)
+        ${payable},${due.dueBasis},${due.dueDays},${due.dueDate},${payment && JSON.stringify(payment)})`)
     : statement(sql`UPDATE purchase_invoices SET revision=${next},source=${d.source},platform=${head.platform},supplier_id=${head.supplier},
         invoice_no=${head.no},invoice_key=${head.key},invoice_date=${d.invoiceDate},purchase_date=${d.purchaseDate},delivered_date=${d.deliveredDate},
         currency=${d.currency},stock_total=${d.stockTotal},waybill_no=${d.waybillNo},waybill_date=${d.waybillDate},review=${JSON.stringify(d.review)},
-        payable_total=${payable},due_basis=${due.dueBasis},due_days=${due.dueDays},due_date=${due.dueDate},
+        payable_total=${payable},due_basis=${due.dueBasis},due_days=${due.dueDays},due_date=${due.dueDate},payment_draft=${payment && JSON.stringify(payment)},
         updated_at=${now} WHERE owner=${owner} AND id=${d.id} AND revision=${d.revision}`);
   try {
     // #145: seçilen kart kayıt sırasında silindiyse taslak yazılmaz (kart silme, taslakta seçili kartı reddeder).
@@ -503,6 +512,8 @@ export async function checkPurchase(owner: string, id: string): Promise<Purchase
   const items = purchase.status === "posted" ? postedPreview(purchase.lines, own, await previousMovements(owner, own))
     : purchasePreview(purchase.lines, balances);
   const problems = purchase.status === "posted" ? [] : purchaseProblems(purchase, {hasFile: !!purchase.file});
+  const paymentProblem = purchase.status === "draft" ? invoicePaymentProblem(purchase.payment, purchase.payableTotal, istanbulDate(Date.now())) : null;
+  if (paymentProblem) problems.push({line: null, text: paymentProblem});
   if (preview && purchase.status === "draft") for (const item of [...items]) if (preview.pending.has(item.productId)) {
     items.splice(items.indexOf(item), 1);
     problems.push({line: null, text: item.name + ": " + ledgerPending});
@@ -568,11 +579,13 @@ const newCardStatement = (owner: string, n: NewProduct, units: number, now: numb
  * Onayla ve stoğa dahil et. Dönen `repeated`: fatura zaten stoğa dahil edilmişti (çift tıklama, ağ sonrası tekrar veya başka
  * oturumun eşzamanlı onayı); ikinci giriş yazılmadı.
  */
-export async function postPurchase(owner: string, id: string, revision: string, stock: Record<string, string>, acknowledge: boolean): Promise<{repeated: boolean}> {
+export async function postPurchase(owner: string, id: string, revision: string, stock: Record<string, string>, acknowledge: boolean,
+  by: {actor: string; canPay: boolean}): Promise<{repeated: boolean}> {
   const check = await checkPurchase(owner, id);
   const p = check.purchase;
   if (p.status === "posted") return {repeated: true};
   if (p.revision !== revision) throw new PurchaseBlocked(check, changedMessage);
+  if (p.payment && !by.canPay) throw new PurchaseBlocked(check, noPayRight, 403);
   if (check.duplicate) throw new PurchaseBlocked(check, "Bu satıcının aynı numaralı faturası daha önce stoğa dahil edildi.");
   if (check.problems.length) throw new PurchaseBlocked(check, "Fatura kontrolden geçmedi: " + check.problems[0].text, 422);
   for (const item of check.items) if (!item.isNew && stock[item.productId] !== item.revision)
@@ -623,7 +636,14 @@ export async function postPurchase(owner: string, id: string, revision: string, 
   for (const [pid, units] of received) if (!fresh.has(pid))
     after.push(statement(sql`UPDATE direct_products SET received_units=received_units+${units} WHERE owner=${owner} AND id=${pid}`));
   const nextRevision = crypto.randomUUID();
-  after.push(statement(sql`UPDATE purchase_invoices SET status='posted', revision=${nextRevision}, posted_at=${now}, updated_at=${now}
+  // #148: ödeme faturayla aynı batch'te; kesinleştirme geri alınırsa ödeme de yazılmaz. Alanlar `check.problems` ile doğrulandı.
+  if (p.payment) {
+    const {condition, writes} = await invoicePaymentWrites(owner, by.actor, {id, supplierId: p.supplierId!, currency: p.currency},
+      {amount: p.payment.amount!, method: p.payment.method!, paidOn: p.payment.paidOn!}, now);
+    conditions.push(condition);
+    after.push(...writes);
+  }
+  after.push(statement(sql`UPDATE purchase_invoices SET status='posted', payment_draft=NULL, revision=${nextRevision}, posted_at=${now}, updated_at=${now}
     WHERE owner=${owner} AND id=${id} AND revision=${revision}`));
   for (const l of p.lines) {
     const match = l.match as Exclude<LineMatch, null>, pid = "new" in match ? match.new.id : match.product;
