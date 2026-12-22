@@ -2070,10 +2070,13 @@ async function run(label, options) {
     await past.nth(1).waitFor();
     const a114 = await text(past.filter({hasText: "A-114"}));
     await accountBox.getByRole("textbox", {name: "Ürün veya SKU"}).fill("SSK-750");
-    await accountBox.getByText("1 fatura", {exact: true}).waitFor();
+    // Aynı SKU iki faturada: her belge ayrı kalır; fatura no ile daralır.
+    await accountBox.getByText(/^2 fatura/).waitFor();
+    await accountBox.getByRole("textbox", {name: "Fatura no"}).fill("a-148");
+    await accountBox.getByText(/^1 fatura/).waitFor();
     const a148 = (await past.allInnerTexts()).map(squash);
     log(/Ödenecek ₺12\.000,00/.test(a114) && /Kart ₺5\.000,00/.test(a114) && /Havale\/EFT ₺7\.000,00/.test(a114) && a148.length === 1 && /A-148/.test(a148[0]) && /8 adet/.test(a148[0]) && /Kart ₺960,00/.test(a148[0]),
-      tag + "#138 demo: faturada ürünler ve bağlı ödemeler, SKU filtresi " + JSON.stringify({a114, a148}));
+      tag + "#138 demo: faturada ürünler ve bağlı ödemeler, SKU ve fatura no filtresi " + JSON.stringify({a114, a148}));
     await page.screenshot({path: path.join(shotDir, label + "-138-cari-gecmis.png"), fullPage: true});
     const net137 = requests.slice(before137).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));
     log(await overflow() <= 0 && errors.length === 0 && net137.length === 0, tag + "#137 taşma, hata ve ağ isteği yok " + JSON.stringify({o: await overflow(), e: errors.slice(0, 2), n: net137.slice(0, 2)}));

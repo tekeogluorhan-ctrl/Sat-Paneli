@@ -102,5 +102,5 @@
 @media (max-width: 640px) {
   .cari-history-cols { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .cari-history :is(.text-btn, .doc-link) { min-height: 44px; min-width: 44px; align-items: center; }
-  .cari-history :is(.btn, input, select) { min-height: 44px; }
+  .cari-history .btn, .cari-history .field :is(input, select) { min-height: 44px; }
 }
