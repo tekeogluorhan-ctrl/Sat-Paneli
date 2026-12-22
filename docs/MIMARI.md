@@ -783,4 +783,5 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - **Uç:** `GET /api/payables?history=<satıcı>` (`from`, `to`, `product`, `invoice`, `method`, `state`, `offset`; `all=1` CSV için bütün sonuç). Filtre ve 20 faturalık sayfalama sunucudadır, tanınmayan filtre 400 alır. Tarih filtresi ekstreyle aynı fatura gününü, avansta ödeme gününü kullanır; avans ürün, fatura ve durum filtresinden etkilenmez.
 - **Yetki:** Cari İşlemler görüntüleme. Fatura ayrıntısı ve PDF ayrıca Satın alma görüntüleme ister; yetki yoksa bağlantı çıkmaz ve sunucu `hasFile` alanını kapalı döner.
 - **CSV:** Fatura, Ürün, Ödeme ve Avans ayrı satırlardır; fatura tutarı yalnız Fatura satırındadır, sütun toplamı katlanmaz.
-- Yanıt cari kimliğini taşır; cari değişince istek iptal edilir, geç gelen yanıt kullanılmaz. Şema değişikliği yoktur.
+- **Tek sorgu:** Liste, sayfalama ve CSV aynı cari + filtre sorgusuna bağlıdır. Sorgu değişince önceki sonuç ve eylemleri kalkar, bekleyen liste, sayfa ve CSV istekleri iptal edilir; geç gelen yanıt kullanılmaz, eski CSV indirilmez. Yeni sorgu hata verirse yalnız hata görünür.
+- Şema değişikliği yoktur.

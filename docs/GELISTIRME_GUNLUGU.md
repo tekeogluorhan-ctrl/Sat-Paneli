@@ -1616,3 +1616,4 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Filtre ve CSV:** Tarih, ürün/SKU, fatura no, ödeme yöntemi, durum; sunucuda uygulanır. CSV filtrelenmiş bütün sonucu indirir, fatura tutarı tek satırdadır.
 - **Yetki:** Fatura ayrıntısı ve PDF yalnız Satın alma yetkisi olana açılır.
 - **Testler:** `tests/supplier-history.test.ts`, `tests/cari-gecmis-api.mjs`, `tests/cari-e2e.mjs` (#138, 360/390/1280), demo ekran testinde yeni adım.
+- **İnceleme düzeltmesi (5017316339):** Liste, sayfalama ve CSV tek cari + filtre sorgusuna bağlandı. Yeni filtre yüklenirken veya hata verince eski satırlar ve eylemler kalkar; CSV beklerken cari veya filtre değişirse dosya inmez. Geciktirilmiş liste, sayfa ve CSV yanıtları ekran testinde.
