@@ -40,7 +40,7 @@
 }
 .direct-line .field { margin: 0; }
 .direct-line-top { display: flex; align-items: end; gap: 8px; margin-bottom: 10px; }
-.direct-line-top .field { flex: 1; min-width: 0; }
+.direct-line-top .field, .direct-line-top .sale-product { flex: 1; min-width: 0; }
 .direct-line-fields { display: grid; grid-template-columns: minmax(58px, .6fr) repeat(3, minmax(0, 1fr)); gap: 8px; }
 .direct-help { font-size: .86rem; color: var(--muted); margin: 6px 0; }
 .direct-tax-help { margin: 12px 0; }
@@ -183,3 +183,10 @@
 .direct-stock .direct-delete { color: var(--danger); }
 .direct-archive-view { margin: var(--space-2) 0; }
 .card-blockers ul { margin: var(--space-2) 0; padding-left: var(--space-5); }
+
+/* #146: satış satırının aramalı ürün alanı; dar ekranda ikon düğmesi de 44 px. */
+.sale-product .combo-results { max-height: 320px; }
+@media (max-width: 640px) {
+  .sale-product button.combo-icon { right: 0; width: 44px; height: 44px; }
+  .sale-product .combo-box input { padding-right: var(--space-12); }
+}

@@ -11,6 +11,8 @@ import { istanbulDate, minor } from "@/lib/commerce/management";
 import { inputMinor, maxUnits, money, parseMinor, percent } from "@/lib/commerce/profit";
 import { Dialog } from "./panel-ui";
 import { usePanelClient, type PurchaseClient } from "./panel-client";
+import { SaleProductField } from "./sale-product-field";
+import { exactCard } from "@/lib/commerce/sale-search";
 import { CardRemovalDialog, type RemovalMode } from "./product-archive";
 import { ProductPicker, type Picked } from "./product-picker";
 import { productTabHash } from "./product-tabs";
@@ -36,7 +38,7 @@ const match=(product:Product,query:string)=>[product.name,product.sku,product.ba
 function SaleForm({panel,today,sell,viewReceipt,canRetrySync}:{
   panel:DirectPanel;today:string;sell:Sell;viewReceipt:(order:Order)=>void;canRetrySync:boolean;
 }) {
-  const [date,setDate]=useState(today),[drafts,setDrafts]=useState<Draft[]>([blank(0)]),[query,setQuery]=useState("");
+  const [date,setDate]=useState(today),[drafts,setDrafts]=useState<Draft[]>([blank(0)]);
   const [saving,setSaving]=useState(false),[error,setError]=useState("");
   const [receipt,setReceipt]=useState<{order:Order;syncFrom:number}>();
   const requestId=useRef<string>(null), lock=useRef(false), nextKey=useRef(1);
@@ -54,6 +56,13 @@ function SaleForm({panel,today,sell,viewReceipt,canRetrySync}:{
   function pickProduct(row:Draft,id:string) {
     const product=byId.get(id), price=minor(product?.price??null);
     update(row.key,{productId:id,units:"1",price:price===null?"":inputMinor(price)});
+  }
+  /** #146: tam SKU/barkod yazıldı ama kart bu satırda seçilemiyorsa nedeni. */
+  function blockedReason(query:string,taken:Set<string>) {
+    const p=panel.products.find(p=>exactCard(p,query));
+    if(!p)return null;
+    return p.archivedAt!=null?p.name+" arşivde.":taken.has(p.id)?p.name+" başka satırda seçili."
+      :p.ledger==="pending"?p.name+" doğrulanmayı bekliyor.":p.quantity<1?p.name+" için fiziki stok yok.":null;
   }
   async function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,7 +89,7 @@ function SaleForm({panel,today,sell,viewReceipt,canRetrySync}:{
       const saved=await sell({action:"sell",id:requestId.current,source:directStock,date,currency,lines});
       if(!saved)throw new Error("Satış kaydını doğrulamak için aynı formu tekrar gönderin.");
       requestId.current=null;
-      setDrafts([blank(nextKey.current++)]);setQuery("");setReceipt(saved);setDate(today);
+      setDrafts([blank(nextKey.current++)]);setReceipt(saved);setDate(today);
     }catch(e){setError(e instanceof Error?e.message:"Satış kaydedilemedi.");}
     finally{lock.current=false;setSaving(false);}
   }
@@ -101,21 +110,16 @@ function SaleForm({panel,today,sell,viewReceipt,canRetrySync}:{
           <Boxes size={23} aria-hidden="true"/><strong>Satılabilir ürün yok</strong>
           <p>Fiziki envantere ürün veya stok ekleyin.</p>
         </div>:<>
-          {catalog.length>8&&<SearchBox q={query} setQ={setQuery} placeholder="Ürün adı, SKU veya barkod ara"/>}
           <div className="direct-line-list">
             {drafts.map((row,index)=>{
               const product=byId.get(row.productId);
               const unit=product?stockUnit(product):"adet";
-              const choices=available.filter(p=>p.id===row.productId||match(p,query)&&
-                !drafts.some(other=>other.key!==row.key&&other.productId===p.id));
-              if(product&&!choices.some(p=>p.id===product.id))choices.unshift(product);
+              const taken=new Set(drafts.filter(other=>other.key!==row.key).map(other=>other.productId));
+              const choices=available.filter(p=>!taken.has(p.id));
               return <div key={row.key} className="direct-line" role="group" aria-label={"Satış satırı "+(index+1)}>
                 <div className="direct-line-top">
-                  <label className="field">Ürün<select value={row.productId} required onChange={e=>pickProduct(row,e.target.value)}>
-                    <option value="">Ürün seçin</option>{choices.map(p=><option key={p.id} value={p.id}>
-                      {p.name}{p.sku?" · "+p.sku:""} · {countText(p.quantity)} {stockUnit(p)}
-                    </option>)}
-                  </select></label>
+                  <SaleProductField product={product} choices={choices} onPick={id=>pickProduct(row,id)} onClear={()=>update(row.key,{productId:""})}
+                    blocked={query=>blockedReason(query,taken)}/>
                   {drafts.length>1&&<button className="icon-btn" type="button" aria-label={(index+1)+". satırı kaldır"}
                     onClick={()=>setDrafts(rows=>rows.filter(item=>item.key!==row.key))}><Trash2 size={17}/></button>}
                 </div>

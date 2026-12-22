@@ -1575,3 +1575,10 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Karar:** Arşivlemek için stok sıfır olması istenmez; bağlı ilanın eşitlemesi sürer (pencere söyler). Aynı SKU veya kombinasyonla yeni kart açılırken arşivdeki kart söylenir.
 - **Testler:** `tests/product-archive.test.ts` (kural + demo), `tests/product-archive-api.mjs` (0028 öncesi kart, her bağlantı türünde ret, araya giren stok girişi, arşiv, yetki ve çalışma alanı), yeni `tests/cards-e2e.mjs` (360/390/1280; `test:panel-e2e` içinde), demo ekran testi.
 - **Demo ekran testi:** `main`'de de düşen Stok planı adımı düzeltildi: satış sonrası demo eşitlemesi mağaza aktarımını yeniler, panel yeni aktarımı 30 sn'lik yenilemede okur; test artık 45 sn bekler (ürün davranışı değişmedi; bu arada "Satış geçmişi okunuyor…" görünür).
+
+## 2026-12-22 · #146 Doğrudan Satış'ta aramalı ürün seçimi
+
+- **Alan:** Ayrı arama kutusu ve açılır liste kalktı; her satırda tek aramalı alan var. Ad, SKU veya barkodla aranır, tam SKU/barkod üsttedir. Barkod okuyucunun Enter'ı tam eşleşmeyi seçer, satışı göndermez.
+- **Satır bağımsızlığı:** Arama metni ve seçim satırın kendisindedir; diğer satırların ürünü, adedi ve fiyatı değişmez. Başka satırda seçili, stoksuz veya arşivdeki kart yazılırsa nedeni söylenir.
+- **Değişmeyen:** Satış kaydı, fiziki stok düşümü ve bağlı mağaza eşitlemesi. Şema değişikliği yok.
+- **Testler:** `tests/sale-search.test.ts`, `tests/cards-e2e.mjs` (360/390 dokunma, 1280 klavye; iki satır, barkod + Enter, isteksiz seçim, tek stok düşümü); panel ve demo ekran testlerinin satış adımları yeni alanı kullanır.
