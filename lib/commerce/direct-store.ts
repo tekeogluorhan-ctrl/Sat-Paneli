@@ -196,7 +196,8 @@ export async function addDirectStock(owner:string,id:string,revision:string,requ
   const balances=await readBalances(owner,[id]);
   const b=balances.get(id);
   if(!b)throw new PanelError("Fiziki ürün bulunamadı.",404);
-  if(b.revision!==revision)throw new StockChanged(previewOf(b));
+  // Aynı isteğin eşzamanlı eşi ilk okumadan sonra yazmış olabilir: revizyon onun yüzünden değiştiyse yanıt başarıdır.
+  if(b.revision!==revision){if(await prior())return;throw new StockChanged(previewOf(b));}
   if(b.units+units>maxDirectStock)throw new PanelError("Fiziki stok üst sınırı aşılıyor.",422);
   const plan=new StockPlan(balances,Date.now(),()=>crypto.randomUUID(),hash);
   plan.receipt(id,units,parseMoney(totalCost),{type:"form"},opKey);
@@ -204,7 +205,7 @@ export async function addDirectStock(owner:string,id:string,revision:string,requ
     await commitStock(owner,plan,{conditions:[activeCards(owner,[id])],receivedDelta:new Map([[id,units]]),after:[nativeStatement(sql`UPDATE direct_products SET received_units=received_units+${units}
       WHERE owner=${owner} AND id=${id}`)]});
   }catch(e){
-    if(e instanceof StockReplay&&await prior())return;
+    if((e instanceof StockReplay||e instanceof StockConflict)&&await prior())return;
     if(e instanceof StockConflict){await requireActive(owner,[id]);throw new StockChanged(await currentPreview(owner,id));}
     throw e;
   }
