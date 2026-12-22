@@ -18,6 +18,7 @@ import {
 import { PanelError } from "./provider-http";
 import { fold } from "./purchase";
 import { StockConflict } from "./stock-plan";
+import { supplierHistory, type InvoiceDetail, type InvoiceProduct, type SupplierHistoryFilter } from "./supplier-history";
 import { guardedBatch, statement, testPause } from "./stock-store";
 
 type InvoiceRow = Omit<PayableSource, "payable"> & {payable: string | null};
@@ -60,6 +61,29 @@ const unchanged = (owner: string, supplier: string, s: ReturnType<typeof ofSuppl
 export async function readPayables(owner: string, today: string): Promise<SupplierAccount[]> {
   const all = await readAll(owner);
   return supplierAccounts(all.cards, all.invoices, all.payments, all.allocations, today, all.returns);
+}
+
+/**
+ * Bir carinin alış ve ödeme geçmişi (#138): hesap ekstreyle aynı kayıtlardan, ürün satırları işlenmiş faturalardan. Filtre ve
+ * sayfalama burada uygulanır. `files`: kullanıcı fatura PDF'ini açabilir (Satın alma görüntüleme yetkisi).
+ */
+export async function readSupplierHistory(owner: string, supplierId: string, filter: SupplierHistoryFilter, offset: number | null, today: string, files: boolean) {
+  const all = await readAll(owner), card = all.cards.find(c => c.id === supplierId);
+  if (!card) throw new PanelError("Satıcı bulunamadı.", 404);
+  const own = ofSupplier(all, supplierId);
+  const [account] = supplierAccounts([card], own.invoices, own.payments, own.allocations, today, own.returns);
+  const [details, products] = await getD1().batch([
+    statement(sql`SELECT id, purchase_date AS purchaseDate, platform, source, file_key IS NOT NULL AS hasFile
+      FROM purchase_invoices WHERE owner=${owner} AND supplier_id=${supplierId} AND status='posted'`),
+    statement(sql`SELECT l.invoice_id AS invoiceId, l.id, COALESCE(p.name,l.doc_name) AS name, COALESCE(p.sku,'') AS sku, l.doc_name AS docName, COALESCE(l.units,0) AS units,
+        ps.unit AS unit, COALESCE(ps.content,0) AS content
+      FROM purchase_lines AS l JOIN purchase_invoices AS i ON i.owner=l.owner AND i.id=l.invoice_id
+        LEFT JOIN direct_products AS p ON p.owner=l.owner AND p.id=l.product_id
+        LEFT JOIN product_skus AS ps ON ps.owner=l.owner AND ps.product_id=l.product_id
+      WHERE l.owner=${owner} AND i.supplier_id=${supplierId} AND i.status='posted' ORDER BY l.invoice_id, l.position`),
+  ]);
+  return supplierHistory(account, (details.results as (Omit<InvoiceDetail, "hasFile"> & {hasFile: number})[]).map(d => ({...d, hasFile: files && !!d.hasFile})),
+    products.results as InvoiceProduct[], filter, offset);
 }
 
 /** Cari kart: iletişim, not ve varsayılan vade günü. Ad ve vergi no Satın alma'daki satıcı kaydıdır. */

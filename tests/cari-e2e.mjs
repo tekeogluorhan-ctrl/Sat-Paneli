@@ -186,6 +186,107 @@ try {
     const inv = squash(await box.locator(".cari-invoices li", {hasText: "F-148"}).textContent());
     log(/Kısmi ödendi/.test(inv) && /Açık ₺7\.000,00/.test(inv) && s.errs.length === 0, tag + "#148 kısmi ödeme açığı düşürür " + inv);
     await s.ctx.close();
+    // ══ #138 Alış ve ödeme geçmişi ══════════════════════════════════════════════════════════════════════
+    const keeper = "gecmis-" + width, [one, two, three] = [uuid(), uuid(), uuid()], knife = uuid(), ruler = uuid(), bucket = await mf.getR2Bucket("BUCKET");
+    const run = (sql, ...v) => db.prepare(sql).bind(...v).run();
+    for (const [id, name] of [[one, "Birinci Tedarik"], [two, "İkinci Tedarik"]]) await run("INSERT INTO suppliers (owner,id,name,name_key,created_at) VALUES (?,?,?,?,?)", keeper, id, name, name.toLowerCase(), now);
+    for (const [id, sku, name] of [[knife, "MB-18", "Maket bıçağı"], [ruler, "CTV-30", "Çelik cetvel"]])
+      await run("INSERT INTO direct_products (owner,id,revision,sku,name,barcode,received_units,counted_at,sale_minor,cost_minor) VALUES (?,?,?,?,?,'',0,?,1,1)", keeper, id, uuid(), sku, name, now);
+    const bill = async (sup, no, date, total, lines) => { const id = uuid(), key = "purchases/qa/" + id, body = "%PDF-1.4 " + sup + no; await bucket.put(key, body);
+      await run(`INSERT INTO purchase_invoices (owner,id,revision,status,source,supplier_id,invoice_no,invoice_key,invoice_date,purchase_date,currency,stock_total,review,created_at,updated_at,posted_at,payable_total,due_days,due_date,
+        file_key,file_name,file_size,file_sha) VALUES (?,?,?,'posted','offline',?,?,?,?,?,'TRY','1','[]',?,?,?,?,10,'2026-11-11',?,'f.pdf',?,'x')`, keeper, id, uuid(), sup, no, no, date, date, now, now, now, total, key, body.length);
+      for (const [n, [p, units]] of lines.entries()) await run("INSERT INTO purchase_lines (owner,invoice_id,id,position,doc_name,doc_code,doc_unit,units,total_minor,product_id,review) VALUES (?,?,?,?,'Kalem','','ADET',?,'1',?,'[]')", keeper, id, uuid(), n, units, p);
+      return id; };
+    const paid = async (sup, amount, method, day, parts) => { const id = uuid();
+      await run("INSERT INTO supplier_payments (owner,id,request_hash,supplier_id,currency,amount,method,paid_on,note,reference,created_at,actor) VALUES (?,?,'h',?,'TRY',?,?,?,'','',?,'qa')", keeper, id, sup, amount, method, day, now);
+      for (const [inv, part] of parts) await run("INSERT INTO payment_allocations (owner,payment_id,invoice_id,amount) VALUES (?,?,?,?)", keeper, id, inv, part); };
+    const big = await bill(one, "F-1", "2026-11-01", "1000000", [[knife, 10], [ruler, 3]]), same = await bill(one, "F-2", "2026-12-02", "200000", [[knife, 4]]), twin = await bill(two, "F-1", "2026-11-01", "90000", [[knife, 7]]);
+    await paid(one, "300000", "transfer", "2026-11-05", [[big, "300000"]]); await paid(one, "250000", "card", "2026-11-20", [[big, "200000"]]);
+    await run("INSERT INTO suppliers (owner,id,name,name_key,created_at) VALUES (?,?,?,?,?)", keeper, three, "Üçüncü Tedarik", "üçüncü tedarik", now);
+    for (let n = 1; n <= 22; n++) await bill(three, "S-" + n, "2026-10-" + String(n).padStart(2, "0"), "10000", [[n === 5 ? ruler : knife, 1]]);
+    const g = await open(keeper, width, "#cari"), acc = g.pg.locator(".cari-account"), item = id => acc.locator(`[data-invoice="${id}"]`), pick = name => g.pg.locator(".cari-row", {hasText: name}).click();
+    const show = () => acc.getByRole("tab", {name: "Alış ve ödeme geçmişi"}).click(), full = async l => squash(await l.innerText());
+    await pick("Birinci Tedarik"); await show(); await item(big).waitFor();
+    const tabs = (await acc.getByRole("tab").allInnerTexts()).join("|"), b = await full(item(big)), sums = await full(acc.locator(".cari-totals"));
+    log(tabs === "Cari kart ve ödemeler|Alış ve ödeme geçmişi|Ekstre" && /Maket bıçağı MB-18 10 adet Çelik cetvel CTV-30 3 adet/.test(b) && /05\.11\.2026 · Havale\/EFT ₺3\.000,00 20\.11\.2026 · Kart ₺2\.000,00/.test(b)
+      && /Ödenecek ₺10\.000,00 Ödenen ₺5\.000,00 Kalan ₺5\.000,00/.test(b) && /Vadesi geçti/.test(b) && /₺12\.000,00.*₺5\.000,00.*₺7\.000,00/.test(sums), tag + "#138 fatura başına ürünler, iki kısmi ödeme ve tekil toplam " + JSON.stringify({tabs, b, sums}));
+    log(/20\.11\.2026 · Kart ₺500,00/.test(await full(acc.locator(".cari-advances"))), tag + "#138 faturaya dağıtılmamış avans ayrı");
+    const pdfOf = async id => g.pg.evaluate(async u => (await fetch(u)).text(), await item(id).getByRole("link", {name: /PDF$/}).getAttribute("href"));
+    log(await pdfOf(big) === "%PDF-1.4 " + one + "F-1", tag + "#138 doğru PDF");
+    await g.pg.screenshot({path: path.join(shots, "gecmis-" + width + ".png"), fullPage: true});
+    // Filtre ve CSV
+    await acc.getByRole("textbox", {name: "Ürün veya SKU"}).fill("ctv-30");
+    await item(same).waitFor({state: "detached"});
+    const part = await full(item(big)), waiting = g.pg.waitForEvent("download");
+    await acc.getByRole("button", {name: "CSV indir"}).click();
+    const csv = (await readFile(await (await waiting).path(), "utf8")).split("\r\n").slice(1).map(r => r.split(";").map(c => c.replace(/^"|"$/g, "")));
+    log(/Faturada 1 ürün daha var/.test(part) && /Ödenecek ₺10\.000,00/.test(part) && csv.map(r => r[0]).join() === "Fatura,Ürün,Ödeme,Ödeme,Avans" && csv.filter(r => r[9]).length === 1 && csv[0][9] === "10000,00" && csv[1][15] === "CTV-30",
+      tag + "#138 SKU filtresi ve aynı kümenin CSV'si; tutar tek satırda " + JSON.stringify(csv.map(r => r.filter(Boolean).join(" "))));
+    await acc.getByRole("button", {name: "Filtreleri temizle"}).click();
+    await acc.getByRole("combobox", {name: "Durum"}).selectOption("unpaid"); await item(same).waitFor();
+    const open1 = await item(big).count() === 0 ? 1 : 0;
+    await acc.getByRole("combobox", {name: "Durum"}).selectOption(""); await acc.getByRole("combobox", {name: "Ödeme yöntemi"}).selectOption("card"); await item(big).waitFor(); await item(same).waitFor({state: "detached"});
+    log(open1 === 1, tag + "#138 durum ve ödeme yöntemi filtresi");
+    // Liste, sayfalama ve CSV aynı sorguya bağlı (inceleme 5017316339): yanıtlar kapıda bekletilir.
+    await pick("Üçüncü Tedarik"); await show(); await acc.getByText(/^22 fatura/).waitFor();
+    const cards = acc.locator("[data-invoice]"), csvBtn = acc.getByRole("button", {name: "CSV indir"}), older = acc.getByRole("button", {name: "Daha eski faturalar"}), sku = acc.getByRole("textbox", {name: "Ürün veya SKU"});
+    const isHistory = u => u.searchParams.has("history"), files = [];
+    g.pg.on("download", d => files.push(d));
+    // `match` isteğini yakalar; `open` gerçek yanıtı gönderir (istek iptal edildiyse sessizce biter).
+    const gate = async match => { let open, seen; const opened = new Promise(r => { open = r; }), arrived = new Promise(r => { seen = r; });
+      const handler = async r => { if (!match(new URL(r.request().url()).searchParams)) return r.fallback(); seen(); await opened; await r.continue().catch(() => {}); };
+      await g.ctx.route(isHistory, handler);
+      return {arrived, open: async () => { open(); await g.pg.waitForTimeout(700); await g.ctx.unroute(isHistory, handler); }}; };
+    const idle = async () => [await cards.count(), await csvBtn.count(), await older.count()].join();
+    const start = [await cards.count(), await csvBtn.isEnabled(), await older.isEnabled()].join();
+    let hold = await gate(q => q.get("product") === "ctv-30");
+    await sku.fill("ctv-30");
+    const typed = await idle(); await hold.arrived; const pending = await idle(); await hold.open();
+    log(start === "20,true,true" && typed === "0,0,0" && pending === "0,0,0" && await cards.count() === 1, tag + "#138 yeni filtre yüklenirken eski liste, CSV ve sayfalama yok " + JSON.stringify({start, typed, pending}));
+    const broken = r => r.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({error: "Deneme hatası"})});
+    await g.ctx.route(isHistory, broken); await sku.fill("mb-18");
+    await acc.getByRole("alert").getByText("Deneme hatası").waitFor();
+    const failed = await idle(); await g.ctx.unroute(isHistory, broken);
+    await sku.fill(""); await older.waitFor();
+    log(failed === "0,0,0" && await acc.getByRole("alert").count() === 0, tag + "#138 yeni filtre hata verince eski liste, CSV ve sayfalama yok " + failed);
+    hold = await gate(q => q.has("offset"));
+    await older.click(); await hold.arrived; await sku.fill("ctv-30"); await acc.getByText(/^1 fatura/).waitFor(); await hold.open();
+    const afterPage = await cards.count();
+    await sku.fill(""); await older.click(); await cards.nth(21).waitFor();
+    log(afterPage === 1 && await cards.count() === 22 && await older.count() === 0, tag + "#138 beklerken filtre değişirse eski sayfa eklenmez; sayfalama sürer");
+    hold = await gate(q => q.has("all"));
+    await csvBtn.click(); await hold.arrived; const locked = await csvBtn.isDisabled();
+    await sku.fill("ctv-30"); await acc.getByText(/^1 fatura/).waitFor(); await hold.open();
+    const none = files.length, ready = await csvBtn.isEnabled(), next = g.pg.waitForEvent("download");
+    await csvBtn.click();
+    const same1 = (await readFile(await (await next).path(), "utf8")).split("\r\n").filter(r => /^"?Fatura"?;/.test(r)).length;
+    log(locked && none === 0 && ready && same1 === await cards.count(), tag + "#138 CSV beklerken filtre değişirse eski dosya inmez; yeni CSV tabloyla aynı " + JSON.stringify({locked, none, ready, same1}));
+    files.length = 0; hold = await gate(q => q.has("all"));
+    await csvBtn.click(); await hold.arrived; await pick("Birinci Tedarik"); await show(); await item(big).waitFor(); await hold.open();
+    log(files.length === 0 && await csvBtn.isEnabled(), tag + "#138 CSV beklerken cari değişirse eski dosya inmez");
+    await sku.fill("mb-18"); await item(big).waitFor();
+    // Önceki carinin geç gelen yanıtı seçili cariyi değiştirmez.
+    let late = 0;
+    await g.ctx.route(u => u.searchParams.get("history") === one, async r => { late++; await new Promise(x => setTimeout(x, 1500)); await r.continue().catch(() => {}); });
+    const asked = g.pg.waitForRequest(r => r.url().includes("history=" + one));
+    await acc.getByRole("button", {name: "Filtreleri temizle"}).click(); await asked;
+    await pick("İkinci Tedarik"); await show(); await item(twin).waitFor();
+    await g.pg.waitForTimeout(1800);
+    log(late === 1 && await acc.locator("[data-invoice]").count() === 1 && await pdfOf(twin) === "%PDF-1.4 " + two + "F-1", tag + "#138 geç yanıt seçili cariyi değiştirmez; aynı numaralı fatura kendi PDF'iyle");
+    const low = width < 700 ? await acc.locator(".cari-history button,.cari-history a,.cari-history input,.cari-history select").evaluateAll(l => l.filter(x => x.getBoundingClientRect().height < 44).map(x => x.textContent)) : [];
+    log(low.length === 0 && await g.overflow() <= 0 && g.errs.length === 0 && g.writes.length === 0, tag + "#138 taşma, hata ve yazma isteği yok; dokunma alanı " + JSON.stringify({low, o: await g.overflow(), e: g.errs.slice(0, 2)}));
+    await item(twin).getByRole("button", {name: "F-1 faturasını aç"}).click();
+    const seller = g.pg.locator("#purchase-supplier"), number = g.pg.getByRole("textbox", {name: /^Fatura no/});
+    await seller.waitFor();
+    log(await seller.inputValue() === two && await number.inputValue() === "F-1", tag + "#138 fatura mevcut Satın alma ayrıntısında açılır");
+    // Satın alma yetkisi olmayan üye: geçmiş görünür, fatura ve PDF açılmaz.
+    await run("INSERT INTO workspace_members (owner,id,email,user_id,status,permissions,revision,created_at,created_by,updated_at,updated_by,activated_at) VALUES (?,?,?,?,'active',?,?,?,?,?,?,?)",
+      keeper, uuid(), keeper + "-okur@example.test", keeper + "-okur", JSON.stringify({cari: "view"}), uuid(), now, keeper, now, keeper, now);
+    const v = await open(keeper + "-okur", width, "#cari");
+    await v.pg.locator(".cari-row", {hasText: "Birinci Tedarik"}).click(); await v.pg.getByRole("tab", {name: "Alış ve ödeme geçmişi"}).click();
+    const seen = v.pg.locator(".cari-history-list > li"); await seen.nth(1).waitFor();
+    log(await seen.locator("a,button").count() === 0 && v.errs.length === 0, tag + "#138 Satın alma yetkisi olmayan üyede fatura ve PDF bağlantısı yok");
+    await v.ctx.close(); await g.ctx.close();
   }
 } catch (e) { log(false, "beklenmeyen hata: " + (e?.stack ?? e)); } finally {
   await browser?.close();

@@ -514,7 +514,7 @@ export default function Dashboard({client,connect,initial,initialError,initialDi
       store={orderStore} setStore={setOrderStore} request={orderRequest} connections={connected} remote={!!client.orderDetail} cancelSale={saveDirectPanel} afterSync={reloadVerifiedStock} storeStock={direct.storeStock}/>}
     {page==="dogrudan-satis"&&<DirectSales panel={direct} now={now} signedIn={signedIn}
       signInUrl={directSignInUrl} sell={sellDirect} canRetrySync={allows(access,"urunler","write")} viewReceipt={setDetail} openInventory={()=>navGo("urunler")}/>}
-    {page==="cari"&&(signedIn?<Payables canWrite={allows(access,"cari","write")}/>
+    {page==="cari"&&(signedIn?<Payables canWrite={allows(access,"cari","write")} canOpenInvoice={allows(access,"satin-alma")}/>
       :<section className="panel record-panel"><p className="empty">Cari hesapları görmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}
     {page==="satin-alma"&&(signedIn&&!directProblem?<Purchases canPay={allows(access,"cari","write")} key={purchaseTarget.nonce} target={purchaseTarget} onStockChanged={()=>void reloadStock()}/>
       :<section className="panel record-panel purchase-panel"><p className="empty">Satın alma kaydetmek için <a className="doc-link" href={directSignInUrl}>oturum açın</a>.</p></section>)}

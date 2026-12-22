@@ -22,6 +22,7 @@ import type { PickQuery, PickReply } from "@/lib/commerce/product-picker";
 import type { ListingCommand, ListingReply } from "@/lib/commerce/listing-title";
 import type { HistoryRow, Purchase, PurchaseCheck, PurchaseSummary, ReadReply, SearchItem, Supplier } from "@/lib/commerce/purchase";
 import type { SupplierAccount } from "@/lib/commerce/payables";
+import type { SupplierHistory } from "@/lib/commerce/supplier-history";
 import type { PayableCommand } from "@/lib/commerce/panel-commands";
 import type { ProfitRecord } from "@/lib/commerce/profit";
 import type { SampleRef } from "@/lib/commerce/settlement";
@@ -96,10 +97,12 @@ export type PurchaseClient = {
 };
 
 /** Cari İşlemler (#137). Üretim: `/api/payables`; statik demo: Satın alma belleğiyle ortak örnek kayıtlar. */
-export type PayablesReply = {accounts?: SupplierAccount[]; today?: string; repeated?: boolean; error?: string};
+export type PayablesReply = {accounts?: SupplierAccount[]; today?: string; history?: SupplierHistory; repeated?: boolean; error?: string};
 export type PayablesClient = {
   persistent: boolean;
   read: () => Promise<Reply<PayablesReply>>;
+  /** Bir carinin alış ve ödeme geçmişi (#138); filtre ve sayfalama sunucudadır. */
+  history: (supplierId: string, query: Record<string, string>, signal?: AbortSignal) => Promise<Reply<PayablesReply>>;
   save: (command: PayableCommand) => Promise<Reply<PayablesReply>>;
 };
 
