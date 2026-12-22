@@ -34,6 +34,11 @@ const productionId = JSON.parse(readFileSync(path.join(root, ".openai/hosting.js
 const approvedDemoId = JSON.parse(readFileSync(path.join(root, "demo/site.json"), "utf8")).projectId || "";
 const results = [];
 const log = (ok, message) => results.push((ok ? "PASS " : "FAIL ") + message);
+// Örnek veri bugünün tarihine göre kurulur; bazı günlerde (ör. 20.12.2026'dan sonra) Stok planında öneri veya atıl kart kalmaz ve
+// denetim ürün hatası olmadan düşer. Tarayıcı ve test saati sabit güne kaydırılır: 04.12.2026 15.00 (Türkiye), birim testlerle aynı.
+const clockShift = Date.UTC(2026, 11, 4, 12, 0) - Date.now();
+const RealDate = Date;
+globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + clockShift); } static now() { return RealDate.now() + clockShift; } };
 const shotDir = process.env.DEMO_E2E_SHOTS || mkdtempSync(path.join(tmpdir(), "demo-e2e-shots-"));
 
 // #100: Excel'den stok yükleme için küçük .xlsx (sıkıştırmasız ZIP, satır içi metin; SKU ve barkod metin hücresi).
@@ -215,6 +220,8 @@ async function run(label, options) {
   page.on("request", r => requests.push({method: r.method(), url: r.url()}));
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  await page.addInitScript(shift => { const Real = Date;
+    globalThis.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + shift); } static now() { return Real.now() + shift; } }; }, clockShift);
   await page.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + e.blockedURI)); });
   const consoleCsp = [];
   page.on("console", m => { if (/Content Security Policy/i.test(m.text())) consoleCsp.push(m.text()); });
