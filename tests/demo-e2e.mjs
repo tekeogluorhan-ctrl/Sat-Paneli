@@ -1737,7 +1737,7 @@ async function run(label, options) {
     tag + "#100 onayla satış fiyatı " + matched + "; eşit fiyatta eylem kapalı");
   log(await overflow() <= 0, tag + "#100 Satış fiyatları taşma yok");
   await open("dogrudan-satis");
-  await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
+  await pickSaleProduct(page.locator(".direct-line").first(), "EV-207");
   log(await page.getByRole("textbox", {name: /Birim satış/}).inputValue() === matched, tag + "#100 yeni fiziki doğrudan satışta varsayılan fiyat " + matched);
   await page.reload();
   await page.goto(origin + "/#urunler");
