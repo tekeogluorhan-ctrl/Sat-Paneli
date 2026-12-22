@@ -1608,3 +1608,11 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Yetki:** Ödeme için mevcut Cari İşlemler yazma yetkisi gerekir.
 - **Şema:** `0030_faturayla_odeme.sql` boş olabilen `payment_draft` sütunu ekler; eski taslaklar ödemesiz okunur.
 - **Testler:** `tests/purchase-payment-api.mjs`, `tests/cari-e2e.mjs` (#148, 360/390/1280), demo ekran testinde yeni adım, `tests/cari-statement.test.ts`.
+
+## 2026-12-22 · #138 Cari seçimine göre alış ve ödeme geçmişi
+
+- **Ekran:** Cari İşlemler'de ikinci alt sekme. Seçili carinin faturaları; her faturada ürün/SKU, miktar, vade, ödenecek, ödenen, kalan ve bağlı ödemeler (tarih, yöntem, ayrılan tutar). Faturaya dağıtılmamış avans ayrı.
+- **Veri:** Ekstreyle aynı cari hesaptan türer; ikinci ekstre veya ayrı hesap yok. Şema değişikliği yok.
+- **Filtre ve CSV:** Tarih, ürün/SKU, fatura no, ödeme yöntemi, durum; sunucuda uygulanır. CSV filtrelenmiş bütün sonucu indirir, fatura tutarı tek satırdadır.
+- **Yetki:** Fatura ayrıntısı ve PDF yalnız Satın alma yetkisi olana açılır.
+- **Testler:** `tests/supplier-history.test.ts`, `tests/cari-gecmis-api.mjs`, `tests/cari-e2e.mjs` (#138, 360/390/1280), demo ekran testinde yeni adım.

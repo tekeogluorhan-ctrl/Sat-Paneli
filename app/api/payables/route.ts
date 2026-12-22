@@ -1,22 +1,34 @@
 import type { z } from "zod";
 import { authorize } from "@/app/access";
-import { needs } from "@/lib/commerce/access";
+import { allows, needs } from "@/lib/commerce/access";
 import { istanbulDate } from "@/lib/commerce/management";
 import { payableCommand } from "@/lib/commerce/panel-commands";
-import { addSupplier, readPayables, recordPayment, recordReturn, reversePayment, reverseReturn, saveCard } from "@/lib/commerce/payables-store";
+import { addSupplier, readPayables, recordPayment, recordReturn, readSupplierHistory, reversePayment, reverseReturn, saveCard } from "@/lib/commerce/payables-store";
 import { PanelError } from "@/lib/commerce/provider-http";
+import { isUuid } from "@/lib/commerce/purchase-store";
+import { parseHistoryFilter } from "@/lib/commerce/supplier-history";
 
 // Cari İşlemler (#137): her çağrıda doğrulanmış çalışma alanına sınırlı. Yanıtlar özel ve önbelleksizdir.
 export const dynamic = "force-dynamic";
 const json = (body: unknown, status = 200) => Response.json(body, {status, headers: {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}});
 const fail = (e: unknown, fallback: string) => e instanceof PanelError ? json({error: e.message}, e.status) : json({error: fallback}, 503);
 
-/** GET: satıcı cari hesapları (kart, para birimi başına toplamlar, faturalar, ödeme geçmişi) ve bugünün tarihi. */
-export async function GET() {
+/**
+ * GET: satıcı cari hesapları (kart, para birimi başına toplamlar, faturalar, ödeme geçmişi) ve bugünün tarihi.
+ * `?history=<satıcı>` (#138): o satıcının alış ve ödeme geçmişi; `from`, `to`, `product`, `invoice`, `method`, `state`, `offset` veya
+ * bütün sonuç için `all=1` (CSV).
+ */
+export async function GET(request: Request) {
   const auth = await authorize(needs.payables.read);
   if (auth.kind === "anon") return json({error: "Cari hesapları görmek için oturum açın."}, 401);
   if (auth.kind === "denied") return auth.response;
-  const today = istanbulDate(Date.now());
+  const today = istanbulDate(Date.now()), query = new URL(request.url).searchParams, supplier = query.get("history");
+  if (supplier !== null) {
+    const filter = parseHistoryFilter(key => query.get(key)), offset = Number(query.get("offset") ?? 0);
+    if (!isUuid(supplier) || !filter || !Number.isSafeInteger(offset) || offset < 0) return json({error: "Geçmiş filtresi geçersiz."}, 400);
+    try { return json({history: await readSupplierHistory(auth.access.owner, supplier, filter, query.get("all") === "1" ? null : offset, today, allows(auth.access, "satin-alma"))}); }
+    catch (e) { return fail(e, "Alış ve ödeme geçmişi yüklenemedi."); }
+  }
   try { return json({accounts: await readPayables(auth.access.owner, today), today}); }
   catch (e) { return fail(e, "Cari hesaplar yüklenemedi."); }
 }

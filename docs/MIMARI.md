@@ -775,3 +775,12 @@ Tutarlar sabit iki ondalık ölçekle tam sayı olarak tutulur. Satış sıfırs
 - `postPurchase` ödeme ve dağıtım satırlarını stok ve fatura durumuyla aynı D1 batch'inde yazar (`invoicePaymentWrites`). Ödeme kimliği fatura kimliğidir: bir fatura en çok bir ödeme doğurur, batch geri alınırsa ödeme kalmaz.
 - Kural `invoicePaymentProblem`: tutar, yöntem ve tarih birlikte; tutar ödenecek toplamı aşamaz. Fazlası Cari İşlemler'de avans olarak girilir.
 - Ödeme girmek veya değiştirmek ve ödemeli taslağı kesinleştirmek Satın alma yanında Cari İşlemler yazma yetkisi ister (403). Yetkisi olmayan üye ödeme bilgisini kaldırıp faturayı işleyebilir.
+
+## Cari alış ve ödeme geçmişi (#138)
+
+- Cari İşlemler → cari → **Alış ve ödeme geçmişi** (`app/cari-history.tsx`). Birim faturadır; ürün satırları ve faturaya ayrılan ödemeler altında durur. Ödenecek, ödenen ve kalan fatura başına bir kez gösterilir.
+- **Tek kaynak:** `supplierHistory` (`lib/commerce/supplier-history.ts`) tutarları ve durumu ekstrenin de kullandığı `supplierAccounts` hesabından alır. Kümülatif bakiye, borç ve alacak yalnız Ekstre'dedir. Ters kayıtlı ödeme listelenmez ve ödenen tutara girmez; faturaya dağıtılmamış avans ayrı listededir.
+- **Uç:** `GET /api/payables?history=<satıcı>` (`from`, `to`, `product`, `invoice`, `method`, `state`, `offset`; `all=1` CSV için bütün sonuç). Filtre ve 20 faturalık sayfalama sunucudadır, tanınmayan filtre 400 alır. Tarih filtresi ekstreyle aynı fatura gününü, avansta ödeme gününü kullanır; avans ürün, fatura ve durum filtresinden etkilenmez.
+- **Yetki:** Cari İşlemler görüntüleme. Fatura ayrıntısı ve PDF ayrıca Satın alma görüntüleme ister; yetki yoksa bağlantı çıkmaz ve sunucu `hasFile` alanını kapalı döner.
+- **CSV:** Fatura, Ürün, Ödeme ve Avans ayrı satırlardır; fatura tutarı yalnız Fatura satırındadır, sütun toplamı katlanmaz.
+- Yanıt cari kimliğini taşır; cari değişince istek iptal edilir, geç gelen yanıt kullanılmaz. Şema değişikliği yoktur.

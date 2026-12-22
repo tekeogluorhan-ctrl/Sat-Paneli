@@ -507,7 +507,7 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     stores: () => s.stores.filter(c => c.channel === "shopify").map(c => c.label),
     card: async id => { const r = await structure.read(); return r.body.structure ? cardContext(r.body.structure, id) : null; }});
   // Cari İşlemler (#137): Satın alma belleğindeki satıcı ve işlenmiş faturalarla; üretimdeki komut doğrulamasıyla.
-  const payables: PayablesClient = {persistent: false, read: purchaseMemory.payables.read, save: async command => {
+  const payables: PayablesClient = {persistent: false, read: purchaseMemory.payables.read, history: purchaseMemory.payables.history, save: async command => {
     const input = payableCommand.safeParse(json(command));
     if (!input.success) return reply({error: "Cari bilgileri geçersiz. Tarih, tutar, yöntem ve e-postayı kontrol edin."}, 400);
     return purchaseMemory.payables.save(input.data);

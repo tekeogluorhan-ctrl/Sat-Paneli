@@ -2,7 +2,7 @@
 /**
  * Cari İşlemler (#137). Satın alma'daki satıcılar cari listede görünür; satıcı seçilince "Cari kart ve ödemeler" alt sekmesinde
  * kart (iletişim, not, varsayılan vade günü), para birimi başına açık borç / vadesi geçen / avans, faturalar, ödeme ve iade
- * geçmişi; "Ekstre" sekmesinde borç/alacak dökümü (#147) bulunur. Yeni cari, Ödeme gir ve İade gir sayfa başındadır. Borç işlenmiş faturanın ödenecek toplamından (KDV dahil) gelir; stok adedi ve maliyeti değişmez.
+ * geçmişi; "Alış ve ödeme geçmişi" sekmesinde fatura başına ürünler ve ödemeler (#138); "Ekstre" sekmesinde borç/alacak dökümü (#147) bulunur. Yeni cari, Ödeme gir ve İade gir sayfa başındadır. Borç işlenmiş faturanın ödenecek toplamından (KDV dahil) gelir; stok adedi ve maliyeti değişmez.
  * Hesap sunucuda tekrar uygulanır; burada aynı saf kurallarla (`payables.ts`) yalnız önizleme yapılır. Ağ adresi bilmez.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,6 +16,7 @@ import {
 import { parseKurus, useStockLinks } from "./stock-ledger-ui";
 import { usePanelClient, type PayablesReply } from "./panel-client";
 import { ReturnForm, SupplierForm, useFirstField, type SendPayable } from "./cari-forms";
+import { CariHistory } from "./cari-history";
 import { CariStatement } from "./cari-statement";
 
 const money = (v: string | null, currency: string) => v === null ? "—" : minorText(BigInt(v), currency);
@@ -25,7 +26,7 @@ const stateTone = {missing: "warning", unpaid: "danger", partial: "warning", clo
 /** Açık form: yeni cari, ödeme veya iade. */
 type Mode = "supplier" | "pay" | "return" | null;
 
-export default function Payables({canWrite}: {canWrite: boolean}) {
+export default function Payables({canWrite, canOpenInvoice}: {canWrite: boolean; canOpenInvoice: boolean}) {
   const client = usePanelClient().payables;
   const [reply, setReply] = useState<PayablesReply | null>(null), [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null), [mode, setMode] = useState<Mode>(null), [added, setAdded] = useState("");
@@ -82,23 +83,23 @@ export default function Payables({canWrite}: {canWrite: boolean}) {
               {t.advance !== "0" && <> · avans ve iade alacağı {money(t.advance, t.currency)}</>}{t.missing > 0 && <> · {t.missing} faturada toplam eksik</>}</small>)}</span>
           </button></li>)}</ul>}
     </section>
-    {current && <Account key={current.supplier.id} account={current} today={reply.today ?? ""} canWrite={canWrite} send={send}
+    {current && <Account key={current.supplier.id} account={current} today={reply.today ?? ""} canWrite={canWrite} canOpenInvoice={canOpenInvoice} send={send}
       mode={canWrite ? mode : null} onClose={() => setMode(null)}/>}
   </div>;
 }
 
-function Account({account, today, canWrite, send, mode, onClose}: {account: SupplierAccount; today: string; canWrite: boolean; send: SendPayable;
+function Account({account, today, canWrite, canOpenInvoice, send, mode, onClose}: {account: SupplierAccount; today: string; canWrite: boolean; canOpenInvoice: boolean; send: SendPayable;
   mode: Mode; onClose: () => void}) {
-  const {supplier} = account, [tab, setTab] = useState<"card" | "statement">("card");
+  const {supplier} = account, [tab, setTab] = useState<"card" | "history" | "statement">("card");
   const links = useStockLinks();
   return <section className="panel record-panel cari-panel cari-account" aria-labelledby="cari-account-title">
     <div className="section-heading"><h2 id="cari-account-title">{supplier.name}</h2></div>
     {mode === "pay" && <PaymentForm account={account} today={today} send={send} onClose={onClose}/>}
     {mode === "return" && <ReturnForm account={account} today={today} send={send} onClose={onClose}/>}
     <div className="segmented cari-tabs" role="tablist" aria-label="Cari görünümleri">
-      {([["card", "Cari kart ve ödemeler"], ["statement", "Ekstre"]] as const).map(([id, name]) =>
+      {([["card", "Cari kart ve ödemeler"], ["history", "Alış ve ödeme geçmişi"], ["statement", "Ekstre"]] as const).map(([id, name]) =>
         <button key={id} role="tab" type="button" aria-selected={tab === id} data-on={tab === id} onClick={() => setTab(id)}>{name}</button>)}</div>
-    {tab === "statement" ? <CariStatement account={account}/> : <div className="cari-body" role="tabpanel" aria-label="Cari kart ve ödemeler">
+    {tab === "statement" ? <CariStatement account={account}/> : tab === "history" ? <CariHistory account={account} canOpenInvoice={canOpenInvoice}/> : <div className="cari-body" role="tabpanel" aria-label="Cari kart ve ödemeler">
       <CardForm account={account} canWrite={canWrite} send={send}/>
       <div className="cari-totals" aria-label="Para birimi toplamları">{account.totals.length === 0 ? <p className="empty">Bu satıcıya ait işlenmiş fatura veya ödeme yok.</p>
         : account.totals.map(t => <dl key={t.currency} className="cari-total" data-currency={t.currency}>

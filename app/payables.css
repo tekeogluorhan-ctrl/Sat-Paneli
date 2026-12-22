@@ -83,3 +83,22 @@
     width: auto; border: 0; padding: 0 var(--space-2); font-size: .875rem; text-align: right; }
   .cari-statement .table-wrap td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 500; flex: none; }
 }
+/* Alış ve ödeme geçmişi (#138) */
+.cari-tabs { max-width: 100%; flex-wrap: wrap; }
+.cari-history-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.cari-history-head p { margin: 0; }
+.cari-history-list, .cari-history-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); min-width: 0; }
+.cari-history-list > li { display: grid; gap: var(--space-3); min-width: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--rounded-md); font-size: .875rem; }
+.cari-history-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); }
+.cari-history-title > div { display: grid; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.cari-history-title > .cari-history-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.cari-history small { color: var(--muted); font-size: .8125rem; }
+.cari-history-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.cari-history-cols h4 { margin: 0 0 var(--space-1); font-size: .8125rem; color: var(--muted); }
+.cari-history-parts li { display: flex; justify-content: space-between; gap: var(--space-3); min-width: 0; font-size: .875rem; }
+.cari-history-parts span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.cari-history-parts b { flex: none; max-width: 50%; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .cari-history-cols { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .cari-history .text-btn, .cari-history .doc-link { min-height: 44px; min-width: 44px; align-items: center; }
+}

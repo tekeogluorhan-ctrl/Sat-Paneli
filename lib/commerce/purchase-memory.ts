@@ -16,6 +16,7 @@ import {
   allocationProblem, invoicePaymentProblem, newReturn, paidByInvoice, resolveDue, returnInputProblem, returnProblem, settledByInvoice, supplierAccounts, validDate, type ReturnInput, type ReturnRecord,
   type AllocationRecord, type PayableSource, type PaymentInput, type PaymentRecord, type SupplierCard,
 } from "./payables";
+import { parseHistoryFilter, supplierHistory } from "./supplier-history";
 import { newBalance, StockPlan, type StockBalance, type StockMovement } from "./stock-plan";
 
 type Reply<T> = {ok: boolean; status: number; body: T};
@@ -356,6 +357,17 @@ export function createMemoryPurchases(d: MemoryDeps) {
     payables: {
       persistent: false,
       read: async () => ok({accounts: accounts(), today: today()}),
+      /** #138: sunucudaki gibi filtre ve sayfalama; ürün satırları işlenmiş faturalardan. */
+      history: async (supplierId: string, q: Record<string, string>): Promise<Reply<Body>> => {
+        const filter = parseHistoryFilter(key => q[key]), account = accounts().find(a => a.supplier.id === supplierId);
+        if (!filter) return fail(400, "Geçmiş filtresi geçersiz.");
+        if (!account) return fail(404, "Satıcı bulunamadı.");
+        const own = [...invoices.values()].filter(p => p.status === "posted" && p.supplierId === supplierId).map(withProducts);
+        return ok({history: supplierHistory(account, own.map(p => ({id: p.id, purchaseDate: p.purchaseDate, platform: p.platform, source: p.source, hasFile: !!p.file})),
+          own.flatMap(p => p.lines.map(l => { const c = l.product ? card(l.product.id) : undefined;
+            return {invoiceId: p.id, id: l.id, name: c?.name ?? l.product?.name ?? l.docName, sku: c?.sku ?? l.product?.sku ?? "", docName: l.docName, units: l.units ?? 0,
+              unit: c?.unit ?? null, content: c?.content ?? 0}; })), filter, q.all === "1" ? null : Number(q.offset ?? 0))});
+      },
       save: async (command: unknown) => savePayable(JSON.parse(JSON.stringify(command)) as {action: string}),
     },
     fileUrl: (id: string, kind: "invoice" | "waybill") => (kind === "invoice" ? invoices.get(id)?.fileUrl : invoices.get(id)?.waybillUrl) ?? null,
