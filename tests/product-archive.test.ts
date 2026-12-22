@@ -73,3 +73,25 @@ test("demo: arşivlenen kart yeni alış ve satışa girmez; stok, satış geçm
   assert.equal(await found(), 1);
   assert.equal((await sell(c, card.id, 21)).ok, true);
 });
+
+test("demo: arşivdeki karta yeni alış taslağı bağı kurulmaz; arşivden önceki taslak okunur ve kartı değiştirilir (inceleme 5016484061)", async () => {
+  const c = open(), today = istanbulDate(start), card = await cardOf(c, "EV-405"), spare = await cardOf(c, "EV-207");
+  const supplier = (await c.purchases!.save({action: "save-supplier", id: uuid(30), name: "Örnek Tedarik", taxNo: null})).body.supplier!;
+  const line = (id: number, product: string) => ({id: uuid(id), docName: "Kalem", docCode: "", docUnit: "ADET", units: 2, total: "100000", match: {product}, link: null, review: []});
+  const save = (id: number, revision: string | null, lines: ReturnType<typeof line>[], waybillNo: string | null = null) => c.purchases!.save({action: "save-draft", draft: {
+    id: uuid(id), revision, source: "offline", platform: null, supplierId: supplier.id, invoiceNo: "F-" + id, invoiceDate: today, purchaseDate: today, deliveredDate: today,
+    currency: "TRY", stockTotal: "100000", waybillNo, waybillDate: null, review: [], payableTotal: null, dueBasis: null, dueDays: null, dueDate: null, lines}});
+  const old = await save(31, null, [line(41, card.id)]);
+  assert.equal(old.ok, true, JSON.stringify(old.body));
+  assert.equal((await c.direct.save({action: "archive-product", id: card.id, revision: card.revision, archived: true})).ok, true);
+  const refused = await save(32, null, [line(42, card.id)]);
+  assert.deepEqual([refused.status, /arşivde/.test(refused.body.error!)], [422, true]);
+  assert.deepEqual((await c.purchases!.list({})).body.invoices!.map(i => i.id), [uuid(31)], "reddedilen taslak yazılmadı");
+  assert.deepEqual((await c.purchases!.get(uuid(31))).body.purchase!.lines[0].match, {product: card.id}, "eski taslak okunur");
+  const kept = await save(31, old.body.purchase!.revision, [line(41, card.id)], "IRS-1");
+  assert.equal(kept.ok, true, "eski bağ dururken öteki alan kaydedilir");
+  assert.equal((await save(31, kept.body.purchase!.revision, [line(43, card.id)])).status, 422, "yeni satırda aynı kart yeni bağdır");
+  const changed = await save(31, kept.body.purchase!.revision, [line(41, spare.id)]);
+  assert.deepEqual([changed.ok, changed.body.purchase!.lines[0].match], [true, {product: spare.id}], "kart değiştirilir");
+  assert.equal((await save(31, changed.body.purchase!.revision, [line(41, card.id)])).status, 422, "arşivli karta dönülemez");
+});
