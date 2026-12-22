@@ -1575,3 +1575,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Karar:** Arşivlemek için stok sıfır olması istenmez; bağlı ilanın eşitlemesi sürer (pencere söyler). Aynı SKU veya kombinasyonla yeni kart açılırken arşivdeki kart söylenir.
 - **Testler:** `tests/product-archive.test.ts` (kural + demo), `tests/product-archive-api.mjs` (0028 öncesi kart, her bağlantı türünde ret, araya giren stok girişi, arşiv, yetki ve çalışma alanı), yeni `tests/cards-e2e.mjs` (360/390/1280; `test:panel-e2e` içinde), demo ekran testi.
 - **Demo ekran testi:** `main`'de de düşen Stok planı adımı düzeltildi: satış sonrası demo eşitlemesi mağaza aktarımını yeniler, panel yeni aktarımı 30 sn'lik yenilemede okur; test artık 45 sn bekler (ürün davranışı değişmedi; bu arada "Satış geçmişi okunuyor…" görünür).
+
+## 2026-12-22 · #145 inceleme turu (PR #149, inceleme 6459105697)
+
+- **5016484061 [P2]:** Arşivdeki karta yeni alış taslağı bağı kaydedilmez (canlı ve demo). Etkinlik taslağın yazıldığı D1 batch'inde denetlenir; seçimle kayıt arasında başka oturum kartı arşivlerse taslak yazılmaz. Arşivden önceki taslak okunur, öteki alanları kaydedilir ve kartı değiştirilir; aynı satırda kayıtlı eski bağ yeni bağ sayılmaz.
+- **Testler:** `product-archive-api` (yeni taslak reddi, araya giren arşiv, eski taslağın okunması/kaydı/kart değişimi, başka satıra taşıma reddi) ve `product-archive.test.ts` (aynı kurallar demoda).

@@ -121,6 +121,11 @@ export function createMemoryPurchases(d: MemoryDeps) {
       if (draft.revision === null ? !!prior : !prior || prior.revision !== draft.revision) return fail(409, "Bu fatura başka bir oturumda değişti. Güncel taslağı açıp yeniden kaydedin.");
       if (prior?.status === "posted") return fail(409, "Bu fatura stoğa dahil edildi; tutarlar doğrudan değiştirilemez.");
       for (const l of draft.lines) if (l.match && "product" in l.match && !card(l.match.product)) return fail(404, "Seçilen ürün bulunamadı. Ürünü yeniden arayın.");
+      // #145: arşivdeki karta yeni bağ kurulmaz; aynı satırda önceden kayıtlı bağ kalabilir.
+      for (const l of draft.lines) if (l.match && "product" in l.match) {
+        const {product} = l.match, held = card(product), old = prior?.lines.find(x => x.id === l.id)?.match;
+        if (held?.archived && !(old && "product" in old && old.product === product)) return fail(422, archivedCard(held.name));
+      }
       // #137: sunucudaki gibi vade fatura tarihinden yeniden türetilir.
       const {due, error} = resolveDue(draft.invoiceDate, {basis: draft.dueBasis ?? null, days: draft.dueDays ?? null, date: draft.dueDate ?? null});
       if (error) return fail(422, error);

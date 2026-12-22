@@ -111,8 +111,8 @@ try{
     currency:"TRY",stockTotal:"50000",waybillNo:null,waybillDate:null,review:[],payableTotal:"60000",dueBasis:null,dueDays:null,dueDate:null,
     lines:[{id:uuid(),docName:"Kalem",docCode:"",docUnit:"ADET",units:10,total:"50000",match:{product},link:null,review:[]}]});
   const pdf=textInvoicePdf([["ORNEK TEDARIK","Fatura No: A1","Tarih: "+today]]);
-  const draft=async (id,no,product)=>{
-    const saved=await purchases(owner,"",{action:"save-draft",draft:invoice(id,no,product)});
+  const draft=async (id,no,product,body=invoice(id,no,product))=>{
+    const saved=await purchases(owner,"",{action:"save-draft",draft:body});
     assert.equal(saved.status,200,JSON.stringify(saved.result));
     const res=await mf.dispatchFetch(origin+"/api/purchases/file?"+new URLSearchParams({id,kind:"invoice",revision:saved.result.purchase.revision,name:"F.pdf"}),{method:"POST",
       headers:{...headersFor(owner),Origin:origin,"Content-Type":"application/pdf"},body:pdf});
@@ -141,6 +141,7 @@ try{
 
   // ── 3. Arşiv: yeni alış/satış seçimi yok, geçmiş aynen; stok ve mağaza kaydına yazım yok ───────────────────────────
   const item=await add("ARSIV-1","Arşivlenecek kart",10);
+  const other2=await add("ARSIV-2","Yerine seçilen kart"), late=await add("ARSIV-3","Geç arşivlenen kart");
   assert.equal((await sell(item,2)).status,200);
   await shop(owner,"4102",{products:[listing("ARSIV-1")]});
   const world=async ()=>JSON.stringify([await db.prepare("SELECT product_id,units,value_minor,revision FROM stock_balances WHERE owner=? ORDER BY product_id").bind(owner).all().then(x=>x.results),
@@ -150,6 +151,8 @@ try{
   const report=async ()=>JSON.stringify((await call(owner,"management?view=cockpit")).result);
   const reportBefore=[JSON.stringify((await direct(owner)).result.panel.orders),await report()];
   assert.equal((await purchases(owner,"?search=ARSIV-1")).result.items.length,1);
+  const inv2=uuid(), old=invoice(inv2,"A-2",item);
+  const d2=await draft(inv2,"A-2",item,old);
   r=await archive(item);
   assert.deepEqual([r.status,typeof r.result.revision],[200,"string"]);
   const archivedCard=await card(item);
@@ -159,9 +162,40 @@ try{
   r=await sell(item,1);
   assert.deepEqual([r.status,/arşivde/.test(r.result.error)],[422,true],"yeni satış reddi");
   assert.equal((await direct(owner,{action:"add-stock",id:item,revision:archivedCard.stock.revision,requestId:uuid(),units:1,totalCost:"100"})).status,422,"yeni stok girişi reddi");
-  const inv2=uuid(), d2=await draft(inv2,"A-2",item);
-  assert.ok(d2.check.problems.some(p=>/Arşivlenecek kart arşivde/.test(p.text)),JSON.stringify(d2.check.problems));
-  assert.equal((await post(inv2,d2,item)).status,422,"arşivdeki kartla alış kesinleşmez");
+  // İnceleme 5016484061: arşivdeki karta yeni taslak bağı kurulmaz.
+  const saveDraft=(id,body,revision=null)=>purchases(owner,"",{action:"save-draft",draft:{...body,id,revision}});
+  const drafts=()=>n("purchase_invoices WHERE owner=?",owner), lines=()=>n("purchase_lines WHERE owner=?",owner);
+  const stored=[await drafts(),await lines()], fresh=uuid();
+  r=await saveDraft(fresh,invoice(fresh,"A-3",item));
+  assert.deepEqual([r.status,/Arşivlenecek kart arşivde/.test(r.result.error)],[422,true],"yeni taslakta arşivli kart reddi");
+  assert.deepEqual([await drafts(),await lines()],stored,"reddedilen taslak yazılmadı");
+  // Arşivden önceki taslak: okunur, öteki alanları kaydedilir, kesinleşmez; bağ başka satıra taşınamaz; kart değiştirilebilir.
+  let kept=(await purchases(owner,"?id="+inv2)).result.purchase;
+  assert.equal(kept.lines[0].match.product,item,"eski taslak bağıyla okunur");
+  const check2=(await purchases(owner,"?check="+inv2)).result.check;
+  assert.ok(check2.problems.some(p=>/Arşivlenecek kart arşivde/.test(p.text)),JSON.stringify(check2.problems));
+  assert.equal((await post(inv2,{revision:kept.revision,check:check2},item)).status,422,"arşivdeki kartla alış kesinleşmez");
+  r=await saveDraft(inv2,{...old,waybillNo:"IRS-1"},kept.revision);
+  assert.equal(r.status,200,"eski bağ dururken öteki alan kaydedilir: "+JSON.stringify(r.result));
+  kept=r.result.purchase;
+  r=await saveDraft(inv2,{...old,lines:[{...old.lines[0],id:uuid()}]},kept.revision);
+  assert.deepEqual([r.status,/arşivde/.test(r.result.error)],[422,true],"yeni satırda aynı arşivli kart yeni bağdır");
+  r=await saveDraft(inv2,{...old,lines:[{...old.lines[0],match:{product:other2}}]},kept.revision);
+  assert.deepEqual([r.status,r.result.purchase?.lines[0].match.product],[200,other2],"kart değiştirilir");
+  r=await saveDraft(inv2,old,r.result.purchase.revision);
+  assert.deepEqual([r.status,(await purchases(owner,"?id="+inv2)).result.purchase.lines[0].match.product],[422,other2],"değiştirilen satır arşivli karta dönemez");
+  // Yarış: ön denetim aktif kartı gördü, yazmadan önce başka oturum arşivledi. Koşul yazmayla aynı batch'te: taslak yazılmaz.
+  const lateDraft=uuid(), storedLate=[await drafts(),await lines()];
+  await db.prepare("INSERT OR REPLACE INTO qa_pause (point,state) VALUES ('purchase_draft','armed')").run();
+  const saving=saveDraft(lateDraft,invoice(lateDraft,"A-4",late));
+  held=false;
+  for(let i=0;i<500&&!held;i++){held=(await db.prepare("SELECT state FROM qa_pause WHERE point='purchase_draft'").first()).state==="held";if(!held)await new Promise(x=>setTimeout(x,10));}
+  assert.ok(held,"taslak kaydı ön denetimden sonra bekledi");
+  assert.equal((await archive(late)).status,200);
+  await db.prepare("UPDATE qa_pause SET state='released' WHERE point='purchase_draft'").run();
+  r=await saving;
+  assert.deepEqual([r.status,/Geç arşivlenen kart arşivde/.test(r.result.error)],[422,true],"araya giren arşiv: "+JSON.stringify(r.result));
+  assert.deepEqual([await drafts(),await lines()],storedLate,"araya giren arşivde taslak yazılmadı");
   assert.equal(await world(),before,"reddedilen işlemler stok yazmadı");
   // Geçmiş: satış, hareketler, fatura ve rapor girdisi.
   const panel=(await direct(owner)).result.panel;
