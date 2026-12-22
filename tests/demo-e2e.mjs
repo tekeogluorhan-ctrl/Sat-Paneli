@@ -1978,7 +1978,7 @@ async function run(label, options) {
     await accountBox.getByRole("spinbutton", {name: "Varsayılan vade günü"}).fill("45");
     await accountBox.getByRole("button", {name: "Kartı kaydet"}).click();
     await accountBox.getByText("Cari kart kaydedildi.").waitFor();
-    await accountBox.getByRole("button", {name: "Ödeme kaydet"}).click();
+    await page.getByRole("button", {name: "Ödeme gir"}).click();
     const form = accountBox.locator(".cari-payment");
     await form.getByRole("textbox", {name: "Tutar"}).fill("5.000,00");
     await form.getByRole("combobox", {name: "Yöntem"}).selectOption("card");
@@ -1998,10 +1998,36 @@ async function run(label, options) {
       tag + "#137 kartla 5.000 → Kısmi ödendi (7.000 açık); havale ile 7.000 → Kapandı " + JSON.stringify({partial, filled, payments}));
     log(squash(await accountBox.locator("[data-currency=TRY] [data-open]").textContent()) === "₺0,00", tag + "#137 satıcı toplamı güncellendi (açık ₺0,00)");
     await page.screenshot({path: path.join(shotDir, label + "-137-cari.png"), fullPage: true});
+    // #147: mal iadesi ve para iadesi ayrı hareket; ekstre kümülatif bakiye. Yeni cari Satın alma'da seçilir. Demo da aynı kurallarla.
+    await page.getByRole("button", {name: "İade gir"}).click();
+    const back = accountBox.locator(".cari-return");
+    await back.getByRole("textbox", {name: "Tutar"}).fill("1.000,00");
+    await back.getByRole("combobox", {name: /İlgili kayıt/}).selectOption({index: 1});
+    await back.getByRole("button", {name: "İadeyi kaydet"}).click();
+    await back.getByText(/mal iadesi kaydedildi/).waitFor();
+    await back.getByRole("combobox", {name: "İade türü"}).selectOption("refund");
+    await back.getByRole("textbox", {name: "Tutar"}).fill("1.000,00");
+    await back.getByRole("combobox", {name: "Yöntem"}).selectOption("cash");
+    await back.getByRole("button", {name: "İadeyi kaydet"}).click();
+    await back.getByText(/para iadesi kaydedildi/).waitFor();
+    await back.getByRole("textbox", {name: "Tutar"}).fill("1.000,00");
+    await back.getByRole("combobox", {name: "Yöntem"}).selectOption("cash");
+    await back.getByRole("button", {name: "İadeyi kaydet"}).click();
+    const twice = await text(back.getByRole("alert"));
+    await back.getByRole("button", {name: "Vazgeç"}).click();
+    await accountBox.getByRole("tab", {name: "Ekstre"}).click();
+    const ledger = (await accountBox.locator(".cari-statement tbody tr").allTextContents()).map(squash);
+    log(/alacağınızı aşıyor/.test(twice) && ledger.length === 5 && ledger.some(r => /Mal iadesi/.test(r) && /₺1\.000,00/.test(r)) && ledger.some(r => /Para iadesi/.test(r) && /Nakit/.test(r))
+      && /Kapalı/.test(await text(accountBox.locator(".cari-statement tfoot"))), tag + "#147 demo: mal + para iadesi ayrı satır, ikinci para iadesi reddi, kapanış Kapalı " + JSON.stringify({twice, ledger}));
+    await page.getByRole("button", {name: "Yeni cari"}).click();
+    await page.locator(".cari-new").getByRole("textbox", {name: "Ad / unvan"}).fill("Demo Yeni Cari");
+    await page.locator(".cari-new").getByRole("button", {name: "Cariyi kaydet"}).click();
+    await page.getByText("Demo Yeni Cari carisi eklendi.").waitFor();
     // Varsayılan vade sonraki faturaya önerilir.
     await open("satin-alma");
     await page.getByRole("tab", {name: "Yeni satın alma"}).click();
     await page.locator("#purchase-supplier option", {hasText: "Örnek Tedarik"}).waitFor({state: "attached"});
+    log(await page.locator("#purchase-supplier option", {hasText: "Demo Yeni Cari"}).count() === 1, tag + "#147 yeni cari Satın alma'da seçilebilir");
     await page.locator("#purchase-supplier").selectOption({label: "Örnek Tedarik"});
     log(await page.getByRole("spinbutton", {name: "Vade günü"}).inputValue() === "45", tag + "#137 yeni faturada satıcının varsayılan vadesi (45 gün) önerilir");
     const net137 = requests.slice(before137).filter(r => !/\.(js|css|svg|png|ico|woff2?)$|\/$|\/index\.html$/.test(new URL(r.url).pathname) && !r.url.startsWith("blob:") && !r.url.startsWith("data:"));

@@ -3,7 +3,7 @@ import { authorize } from "@/app/access";
 import { needs } from "@/lib/commerce/access";
 import { istanbulDate } from "@/lib/commerce/management";
 import { payableCommand } from "@/lib/commerce/panel-commands";
-import { readPayables, recordPayment, reversePayment, saveCard } from "@/lib/commerce/payables-store";
+import { addSupplier, readPayables, recordPayment, recordReturn, reversePayment, reverseReturn, saveCard } from "@/lib/commerce/payables-store";
 import { PanelError } from "@/lib/commerce/provider-http";
 
 // Cari İşlemler (#137): her çağrıda doğrulanmış çalışma alanına sınırlı. Yanıtlar özel ve önbelleksizdir.
@@ -40,6 +40,9 @@ export async function POST(request: Request) {
     let repeated: boolean | undefined;
     if (input.action === "save-card") await saveCard(owner, input);
     else if (input.action === "pay") repeated = (await recordPayment(owner, actor.email, input, today)).repeated;
+    else if (input.action === "add-supplier") repeated = (await addSupplier(owner, input)).repeated;
+    else if (input.action === "return") repeated = (await recordReturn(owner, actor.email, input, today)).repeated;
+    else if (input.action === "reverse-return") repeated = (await reverseReturn(owner, actor.email, input.id, input.entry, input.reason, today)).repeated;
     else repeated = (await reversePayment(owner, actor.email, input.id, input.payment, input.reason, today)).repeated;
     return json({accounts: await readPayables(owner, today), today, repeated});
   } catch (e) { return fail(e, "Cari kayıt yapılamadı. Biraz sonra yeniden deneyin."); }

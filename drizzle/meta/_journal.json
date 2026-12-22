@@ -204,6 +204,13 @@
       "when": 1797936839177,
       "tag": "0028_kart_arsivi",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797938355161,
+      "tag": "0029_tedarikci_iadeleri",
+      "breakpoints": true
     }
   ]
 }

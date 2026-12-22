@@ -1907,7 +1907,7 @@ try {
     const box = pg.locator(".cari-account"), row = box.locator(".cari-invoices li", {hasText: "F-137"});
     await row.waitFor();
     const unpaid = squash(await row.textContent());
-    await box.getByRole("button", {name: "Ödeme kaydet"}).click();
+    await pg.getByRole("button", {name: "Ödeme gir"}).click();
     const form = box.locator(".cari-payment");
     await form.getByRole("textbox", {name: "Tutar"}).fill("5.000,00");
     await form.getByRole("combobox", {name: "Yöntem"}).selectOption("card");
@@ -1934,7 +1934,7 @@ try {
     await ro.pg.locator(".cari-row", {hasText: "Cari Tedarik"}).click();
     const rbox = ro.pg.locator(".cari-account");
     await rbox.locator(".cari-invoices li", {hasText: "F-137"}).getByText("Kapandı").waitFor();
-    const roState = {pay: await rbox.getByRole("button", {name: "Ödeme kaydet"}).count(), other: await rbox.getByRole("button", {name: /Ters kayıt|Kartı kaydet/}).count(),
+    const roState = {pay: await ro.pg.getByRole("button", {name: /Yeni cari|Ödeme gir|İade gir/}).count(), other: await rbox.getByRole("button", {name: /Ters kayıt|Kartı kaydet/}).count(),
       disabled: await rbox.locator(".cari-card").evaluate(f => f.disabled), history: await rbox.locator(".cari-payments li").count(),
       notice: await ro.pg.locator(".access-readonly").count(), overflow: await ro.pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
       errs: ro.errs.slice(0, 2)};

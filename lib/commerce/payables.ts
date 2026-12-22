@@ -19,6 +19,7 @@ export type DueBasis = "days" | "date";
 export type DueInput = {basis: DueBasis | null; days: number | null; date: string | null};
 export type Due = {dueBasis: DueBasis | null; dueDays: number | null; dueDate: string | null};
 
+const istanbulDay = (at: number) => new Date(at + 3 * 3_600_000).toISOString().slice(0, 10);
 const datePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
 const dayMs = 86_400_000;
 /** Geçerli takvim tarihi mi (`2026-02-30` geçersiz). */
@@ -66,6 +67,14 @@ export function dueText(due: Pick<Due, "dueDays" | "dueDate">): string {
   return [days, date].filter(Boolean).join(" · ");
 }
 
+export const returnKinds = ["goods", "refund"] as const;
+/** `goods`: mal iadesi (borçtan düşer, Borç); `refund`: tedarikçinin fiilen geri ödediği para (Alacak). */
+export type ReturnKind = typeof returnKinds[number];
+export const returnNames: Record<ReturnKind, string> = {goods: "Mal iadesi", refund: "Para iadesi"};
+/** Tedarikçi iadesi (#147). `method` yalnız para iadesinde; `invoiceId`/`paymentId` isteğe bağlı bağ (en çok biri). */
+export type ReturnRecord = {id: string; supplierId: string; kind: ReturnKind; currency: string; amount: string; method: PaymentMethod | null; returnedOn: string;
+  note: string; reference: string; invoiceId: string | null; paymentId: string | null; reverses: string | null; createdAt: number; actor: string};
+
 /** Satıcı kartı: Satın alma'daki satıcı kimliği; iletişim, not ve varsayılan vade günü cari kartta düzenlenir. */
 export type SupplierCard = {id: string; name: string; taxNo: string | null; phone: string | null; email: string | null; note: string;
   dueDays: number | null; revision: string | null};
@@ -78,17 +87,20 @@ export type AllocationRecord = {paymentId: string; invoiceId: string; amount: st
 
 export type InvoiceState = "missing" | "unpaid" | "partial" | "closed";
 export const invoiceStateNames: Record<InvoiceState, string> = {missing: "Fatura toplamı eksik", unpaid: "Ödenmedi", partial: "Kısmi ödendi", closed: "Kapandı"};
-export type PayableInvoice = PayableSource & {paid: string; open: string | null; overdue: string; state: InvoiceState};
+/** `paid`: bağlanan ödemeler; `returned`/`refunded`: faturaya bağlı mal ve para iadeleri (#147). */
+export type PayableInvoice = PayableSource & {paid: string; returned: string; refunded: string; open: string | null; overdue: string; state: InvoiceState};
 export type PaymentView = PaymentRecord & {allocations: {invoiceId: string; invoiceNo: string; amount: string}[]; advance: string;
   /** Bu ödemeyi düzelten ters kayıt (varsa); ters kaydın kendisinde `reverses`. */
   reversedBy: string | null};
+export type ReturnView = ReturnRecord & {invoiceNo: string | null; paymentOn: string | null; reversedBy: string | null};
+/** `advance`: tedarikçideki alacağımız (avans, faturayı aşan veya bağsız mal iadesi; alınan para iadesi düşülmüş). */
 export type CurrencyTotal = {currency: string; payable: string; paid: string; open: string; overdue: string; advance: string; missing: number};
-export type SupplierAccount = {supplier: SupplierCard; totals: CurrencyTotal[]; invoices: PayableInvoice[]; payments: PaymentView[]};
+export type SupplierAccount = {supplier: SupplierCard; totals: CurrencyTotal[]; invoices: PayableInvoice[]; payments: PaymentView[]; returns: ReturnView[]};
 
 const big = (v: string | null | undefined) => BigInt(v ?? "0");
 const text = (v: bigint) => v.toString();
 /** Ters kayıtla düzeltilmiş ödemeler (ve ters kayıtlar) bakiyeye girmez. */
-export const voidPayments = (payments: Pick<PaymentRecord, "id" | "reverses">[]) => {
+export const voidPayments = (payments: {id: string; reverses: string | null}[]) => {
   const out = new Set<string>();
   for (const p of payments) if (p.reverses) { out.add(p.id); out.add(p.reverses); }
   return out;
@@ -101,39 +113,63 @@ export function paidByInvoice(payments: Pick<PaymentRecord, "id" | "reverses">[]
   return out;
 }
 
+const zero = BigInt(0);
+const sumOf = <T,>(rows: T[], f: (row: T) => string | null) => rows.reduce((n, r) => n + big(f(r)), zero);
+/** Ters kaydı olmayan (etkin) iadeler. */
+export const activeReturns = (returns: ReturnRecord[]) => { const voided = voidPayments(returns); return returns.filter(r => !voided.has(r.id)); };
+/** Faturayı kapatan net tutar (fatura → kuruş): bağlı ödemeler + mal iadeleri − para iadeleri. */
+export function settledByInvoice(payments: Pick<PaymentRecord, "id" | "reverses">[], allocations: AllocationRecord[], returns: ReturnRecord[]): Map<string, bigint> {
+  const out = paidByInvoice(payments, allocations);
+  for (const r of activeReturns(returns)) if (r.invoiceId)
+    out.set(r.invoiceId, (out.get(r.invoiceId) ?? zero) + (r.kind === "goods" ? big(r.amount) : -big(r.amount)));
+  return out;
+}
+
 /** Faturanın ödeme durumu bakiyeden türer; vadesi geçen yalnız açık tutar için (vade günü bugünden önceyse). */
-export function invoiceState(source: PayableSource, paid: bigint, today: string): PayableInvoice {
-  if (source.payable === null) return {...source, paid: text(paid), open: null, overdue: "0", state: "missing"};
-  const open = big(source.payable) - paid;
-  const state: InvoiceState = open <= BigInt(0) ? "closed" : paid > BigInt(0) ? "partial" : "unpaid";
+export function invoiceState(source: PayableSource, paid: bigint, today: string, returned = zero, refunded = zero): PayableInvoice {
+  const parts = {paid: text(paid), returned: text(returned), refunded: text(refunded)}, settled = paid + returned - refunded;
+  if (source.payable === null) return {...source, ...parts, open: null, overdue: "0", state: "missing"};
+  const open = big(source.payable) - settled;
+  const state: InvoiceState = open <= BigInt(0) ? "closed" : settled > BigInt(0) ? "partial" : "unpaid";
   const overdue = open > BigInt(0) && source.dueDate !== null && source.dueDate < today ? open : BigInt(0);
-  return {...source, paid: text(paid), open: text(open > BigInt(0) ? open : BigInt(0)), overdue: text(overdue), state};
+  return {...source, ...parts, open: text(open > BigInt(0) ? open : BigInt(0)), overdue: text(overdue), state};
 }
 
 /** Satıcı cari hesapları: kart, para birimi başına toplamlar, faturalar ve ödeme geçmişi (en yeni önce). */
 export function supplierAccounts(cards: SupplierCard[], invoices: PayableSource[], payments: PaymentRecord[], allocations: AllocationRecord[],
-  today: string): SupplierAccount[] {
+  today: string, returns: ReturnRecord[] = []): SupplierAccount[] {
   const paid = paidByInvoice(payments, allocations), voided = voidPayments(payments);
   const reversedBy = new Map(payments.filter(p => p.reverses).map(p => [p.reverses!, p.id]));
   const invoiceNo = new Map(invoices.map(i => [i.id, i.invoiceNo]));
+  const live = activeReturns(returns), returnReversed = new Map(returns.filter(r => r.reverses).map(r => [r.reverses!, r.id]));
+  const linked = (id: string, kind: ReturnKind) => sumOf(live.filter(r => r.invoiceId === id && r.kind === kind), r => r.amount);
   return cards.map(supplier => {
-    const own = invoices.filter(i => i.supplierId === supplier.id).map(i => invoiceState(i, paid.get(i.id) ?? BigInt(0), today))
+    const own = invoices.filter(i => i.supplierId === supplier.id)
+      .map(i => invoiceState(i, paid.get(i.id) ?? BigInt(0), today, linked(i.id, "goods"), linked(i.id, "refund")))
       .sort((a, b) => (b.invoiceDate ?? "").localeCompare(a.invoiceDate ?? "") || (b.postedAt ?? 0) - (a.postedAt ?? 0));
     const views: PaymentView[] = payments.filter(p => p.supplierId === supplier.id).map(p => {
       const mine = allocations.filter(a => a.paymentId === p.id);
-      const used = mine.reduce((n, a) => n + big(a.amount), BigInt(0));
+      // Ödemeye bağlı para iadesi o ödemenin avansından düşer.
+      const used = sumOf(mine, a => a.amount) + sumOf(live.filter(r => r.kind === "refund" && r.paymentId === p.id), r => r.amount);
       return {...p, allocations: mine.map(a => ({invoiceId: a.invoiceId, invoiceNo: invoiceNo.get(a.invoiceId) ?? "", amount: a.amount})),
         advance: p.reverses ? "0" : text(big(p.amount) - used), reversedBy: reversedBy.get(p.id) ?? null};
     }).sort((a, b) => b.paidOn.localeCompare(a.paidOn) || b.createdAt - a.createdAt);
-    const currencies = [...new Set([...own.map(i => i.currency), ...views.map(p => p.currency)])].sort();
+    const mine: ReturnView[] = returns.filter(r => r.supplierId === supplier.id).map(r => ({...r, invoiceNo: r.invoiceId ? invoiceNo.get(r.invoiceId) ?? "" : null,
+      paymentOn: payments.find(p => p.id === r.paymentId)?.paidOn ?? null, reversedBy: returnReversed.get(r.id) ?? null}))
+      .sort((a, b) => b.returnedOn.localeCompare(a.returnedOn) || b.createdAt - a.createdAt);
+    const currencies = [...new Set([...own.map(i => i.currency), ...views.map(p => p.currency), ...mine.map(r => r.currency)])].sort();
     const totals = currencies.map((currency): CurrencyTotal => {
       const inv = own.filter(i => i.currency === currency), known = inv.filter(i => i.state !== "missing");
       const sum = (f: (i: PayableInvoice) => bigint) => text(known.reduce((n, i) => n + f(i), BigInt(0)));
-      const advance = views.filter(p => p.currency === currency && !voided.has(p.id)).reduce((n, p) => n + big(p.advance), BigInt(0));
+      const free = live.filter(r => r.supplierId === supplier.id && r.currency === currency && !r.invoiceId && !r.paymentId);
+      const advance = views.filter(p => p.currency === currency && !voided.has(p.id)).reduce((n, p) => n + big(p.advance), BigInt(0))
+        // Faturayı aşan kapama (ör. ödenmiş faturaya mal iadesi) ve bağsız iadeler tedarikçideki alacağımızdır.
+        + known.reduce((n, i) => { const over = big(i.paid) + big(i.returned) - big(i.refunded) - big(i.payable); return over > zero ? n + over : n; }, zero)
+        + sumOf(free.filter(r => r.kind === "goods"), r => r.amount) - sumOf(free.filter(r => r.kind === "refund"), r => r.amount);
       return {currency, payable: sum(i => big(i.payable)), paid: sum(i => big(i.paid)), open: sum(i => big(i.open)), overdue: sum(i => big(i.overdue)),
         advance: text(advance), missing: inv.length - known.length};
     });
-    return {supplier, totals, invoices: own, payments: views};
+    return {supplier, totals, invoices: own, payments: views, returns: mine};
   });
 }
 
@@ -163,6 +199,102 @@ export function allocationProblem(input: Pick<PaymentInput, "supplierId" | "curr
   }
   if (total > amount) return "Dağıtım toplamı ödeme tutarını aşamaz.";
   return null;
+}
+
+export type ReturnInput = {id: string; supplierId: string; kind: ReturnKind; currency: string; amount: string; method: PaymentMethod | null; returnedOn: string;
+  note: string; reference: string; invoiceId: string | null; paymentId: string | null};
+
+const money = (v: bigint) => { const s = v.toString().padStart(3, "0"); return s.slice(0, -2).replace(/\B(?=(\d{3})+$)/g, ".") + "," + s.slice(-2); };
+/**
+ * Tek satıcının kayıtları tutarlı mı (#147). İade, ters kayıt veya toplam düzeltmesinden **sonraki** hâl denetlenir:
+ * - faturaya bağlı mal iadesi fatura toplamını, para iadesi o faturaya bağlanmış ödemeyi aşamaz;
+ * - ödemeye bağlı para iadesi ödemenin faturaya dağıtılmamış kısmını aşamaz;
+ * - para iadesi tedarikçideki alacağımızı aşamaz. Böylece aynı tutar bakiyeyi iki kez azaltmaz.
+ */
+export function returnProblem(invoices: PayableSource[], payments: PaymentRecord[], allocations: AllocationRecord[], returns: ReturnRecord[]): string | null {
+  const supplierId = invoices[0]?.supplierId ?? payments[0]?.supplierId ?? returns[0]?.supplierId;
+  if (!supplierId) return null;
+  const [acc] = supplierAccounts([{id: supplierId} as SupplierCard], invoices, payments, allocations, "", returns);
+  for (const i of acc.invoices) {
+    const no = i.invoiceNo || "Fatura";
+    if (i.payable === null) { if (i.returned !== "0" || i.refunded !== "0") return no + ": fatura toplamı eksik; önce ödenecek toplamı girin."; continue; }
+    if (big(i.returned) > big(i.payable)) return no + ": mal iadeleri fatura toplamını aşamaz (" + money(big(i.payable)) + ").";
+    if (big(i.refunded) > big(i.paid)) return no + ": para iadesi faturaya bağlı ödemeyi aşamaz (" + money(big(i.paid)) + ").";
+  }
+  for (const p of acc.payments) if (big(p.advance) < zero)
+    return "Para iadesi ödemenin faturaya dağıtılmamış kısmını aşıyor. Ödeme faturaya dağıtıldıysa iadeyi o faturaya bağlayın.";
+  for (const t of acc.totals) if (big(t.advance) < zero)
+    return "Para iadesi tedarikçideki alacağınızı aşıyor. Mal iadesi varsa önce onu kaydedin veya para iadesini ilgili faturaya bağlayın.";
+  return null;
+}
+/** Yeni iadenin alan ve bağ denetimi; tutarlılık `returnProblem` ile. */
+export function returnInputProblem(input: ReturnInput, invoices: PayableSource[], payments: PaymentRecord[], today: string): string | null {
+  if (big(input.amount) <= zero) return "İade tutarı sıfırdan büyük olmalı.";
+  if (!validDate(input.returnedOn) || input.returnedOn > today) return "İade tarihi bugün veya daha önce olmalı.";
+  if (input.kind === "refund" && !input.method) return "Para iadesinin yöntemini seçin.";
+  if (input.kind === "goods" && input.method) return "Mal iadesinde ödeme yöntemi olmaz; tedarikçi para gönderdiyse ayrıca para iadesi girin.";
+  if (input.invoiceId && input.paymentId) return "İadeyi faturaya veya ödemeye bağlayın; ikisine birden bağlanmaz.";
+  if (input.kind === "goods" && input.paymentId) return "Mal iadesi faturaya bağlanır.";
+  const link = input.invoiceId ? invoices.find(i => i.id === input.invoiceId) : input.paymentId ? payments.find(p => p.id === input.paymentId && !p.reverses) : null;
+  if (link === undefined || (link && link.supplierId !== input.supplierId)) return "İade yalnız aynı carinin kaydına bağlanabilir.";
+  if (link && link.currency !== input.currency) return "İade yalnız aynı para birimindeki kayda bağlanabilir.";
+  if (input.paymentId && voidPayments(payments).has(input.paymentId)) return "Ters kayıtla düzeltilmiş ödemeye iade bağlanamaz.";
+  return null;
+}
+export const newReturn = (input: ReturnInput, createdAt: number, actor: string): ReturnRecord => ({...input, reverses: null, createdAt, actor});
+
+// ── Cari ekstre (#147) ───────────────────────────────────────────────────────────────────────────────────────
+export type BalanceSide = "Borç" | "Alacak" | "Kapalı";
+/** İşaretli bakiye (alacak − borç): artı "Alacak" (tedarikçiye borcumuz), eksi "Borç" (tedarikçideki alacağımız). */
+export const balanceSide = (balance: string): BalanceSide => { const v = big(balance); return v > zero ? "Alacak" : v < zero ? "Borç" : "Kapalı"; };
+export type StatementRow = {id: string; kind: "invoice" | "payment" | ReturnKind; reversal: boolean; date: string; label: string; document: string;
+  method: PaymentMethod | null; debit: string | null; credit: string | null; balance: string; invoiceId: string | null};
+export type Statement = {currency: string; opening: string; rows: StatementRow[]; debit: string; credit: string; closing: string};
+const kindOrder = {invoice: 0, payment: 1, goods: 2, refund: 3} as const;
+const shortDate = (d: string) => d.split("-").reverse().join(".");
+
+/**
+ * Tedarikçi hesabı ekstresi, para birimi başına ayrı. Alış faturası Alacak; ödeme ve mal iadesi Borç; fiilî para iadesi
+ * Alacak. Ters kayıt kendi tarihinde karşı sütuna yazılır. Sıra: tarih → fatura, ödeme, mal iadesi, para iadesi → ters kayıt
+ * sonra → kayıt anı → kimlik. `from` verilince önceki hareketler `opening` olarak devreder. Fatura toplamı eksikse satır
+ * görünür, bakiyeye girmez.
+ */
+export function supplierStatements(account: SupplierAccount, range: {from?: string | null; to?: string | null} = {}): Statement[] {
+  type Entry = Omit<StatementRow, "balance"> & {currency: string; at: number; amount: bigint; side: "debit" | "credit"};
+  const entries: Entry[] = [];
+  const add = (e: Omit<Entry, "debit" | "credit">) => entries.push({...e, debit: e.side === "debit" && e.amount > zero ? text(e.amount) : null,
+    credit: e.side === "credit" && e.amount > zero ? text(e.amount) : null});
+  for (const i of account.invoices) add({id: i.id, kind: "invoice", reversal: false, label: "Alış faturası", currency: i.currency, method: null, at: i.postedAt ?? 0, invoiceId: i.id,
+    date: i.invoiceDate ?? (i.postedAt ? istanbulDay(i.postedAt) : ""), amount: big(i.payable), side: "credit",
+    document: (i.invoiceNo || "Numarasız fatura") + (i.payable === null ? " · fatura toplamı eksik" : "")});
+  for (const p of account.payments) {
+    const original = p.reverses ? account.payments.find(x => x.id === p.reverses) : null;
+    add({id: p.id, kind: "payment", reversal: !!p.reverses, label: p.reverses ? "Ödeme ters kaydı" : "Ödeme", currency: p.currency, method: p.method, at: p.createdAt,
+      date: p.paidOn, amount: big(p.amount), side: p.reverses ? "credit" : "debit", invoiceId: p.allocations.length === 1 ? p.allocations[0].invoiceId : null,
+      document: (original ? [shortDate(original.paidOn) + " tarihli ödeme", p.note]
+        : [p.allocations.map(a => a.invoiceNo || "Numarasız fatura").join(", "), p.note, p.reference && "Dekont " + p.reference]).filter(Boolean).join(" · ")});
+  }
+  for (const r of account.returns) {
+    const original = r.reverses ? account.returns.find(x => x.id === r.reverses) : null;
+    add({id: r.id, kind: r.kind, reversal: !!r.reverses, label: returnNames[r.kind] + (r.reverses ? " ters kaydı" : ""), currency: r.currency, method: r.method, at: r.createdAt,
+      date: r.returnedOn, amount: big(r.amount), side: (r.kind === "goods") === !r.reverses ? "debit" : "credit", invoiceId: r.invoiceId,
+      document: (original ? [shortDate(original.returnedOn) + " tarihli kayıt", r.note]
+        : [r.invoiceId && (r.invoiceNo || "Numarasız fatura"), r.paymentOn && shortDate(r.paymentOn) + " tarihli ödeme", r.note, r.reference && "Belge " + r.reference]).filter(Boolean).join(" · ")});
+  }
+  entries.sort((a, b) => a.date.localeCompare(b.date) || Number(a.reversal) - Number(b.reversal) || kindOrder[a.kind] - kindOrder[b.kind] || a.at - b.at || a.id.localeCompare(b.id));
+  return [...new Set(entries.map(e => e.currency))].sort().map(currency => {
+    let balance = zero, opening = zero, debit = zero, credit = zero;
+    const rows: StatementRow[] = [];
+    for (const {currency: own, at, amount, side, ...row} of entries) {
+      void at;
+      if (own !== currency || (range.to && row.date > range.to)) continue;
+      balance += side === "credit" ? amount : -amount;
+      if (range.from && row.date < range.from) { opening = balance; continue; }
+      if (side === "credit") credit += amount; else debit += amount;
+      rows.push({...row, balance: text(balance)});
+    }
+    return {currency, opening: text(opening), rows, debit: text(debit), credit: text(credit), closing: text(balance)};
+  });
 }
 
 /**
