@@ -2135,6 +2135,27 @@ async function run(label, options) {
     tag + "#123 demo: aynı oturumda Stok ekle 30 PAK / 4.200 / 140, son alış 150 " + JSON.stringify(b123.rows));
   await page.getByPlaceholder("Fiziki envanterde ara").fill("");
   log(await overflow() <= 0 && errors.length === 0, tag + "#123 demo: taşma ve hata yok " + JSON.stringify(errors.slice(0, 3)));
+  // #145 demo: stoklu ve ilanlı kartın silinmesi nedenle reddedilir; aynı pencereden arşivlenir, arşivden çıkarılır.
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("EV-405");
+  const row145 = page.locator(".direct-stock-list li").filter({hasText: "EV-405"}), dialog145 = page.locator("dialog.card-removal-dialog");
+  await row145.locator("summary").click();
+  await row145.getByRole("button", {name: /kartını sil$/}).click();
+  await dialog145.getByRole("button", {name: "Kalıcı sil"}).click();
+  await dialog145.getByText("Bu kart silinemez.").waitFor();
+  const why145 = (await dialog145.locator("li").allInnerTexts()).map(squash);
+  await dialog145.getByRole("button", {name: "Arşivle"}).click();
+  await dialog145.waitFor({state: "detached"});
+  const hidden145 = await row145.count();
+  await page.locator(".direct-stock").getByRole("button", {name: /^Arşiv \(/}).click();
+  await page.locator(".direct-stock-list li").filter({hasText: "EV-405"}).waitFor();
+  await row145.locator("summary").click();
+  await row145.getByRole("button", {name: /arşivden çıkar$/}).click();
+  await dialog145.getByRole("button", {name: "Arşivden çıkar"}).click();
+  await dialog145.waitFor({state: "detached"});
+  await row145.waitFor();
+  log(why145.some(x => /Fiziki stok/.test(x)) && why145.some(x => /Mağaza ilanına bağlı/.test(x)) && hidden145 === 0 && await overflow() <= 0 && errors.length === 0,
+    tag + "#145 demo: silme nedenle reddedilir, kart arşivlenir ve arşivden çıkar " + JSON.stringify(why145));
+  await page.getByPlaceholder("Fiziki envanterde ara").fill("");
   // #125 Fiziki envanter: "Yeni ürün kartı aç" (Basit ürün / Kategorili-paketli ürün) ve "Mevcut ürüne stok gir" ayrı; #123'te 30 PAK
   // girilen kart satış biriminde (30 PAK), paket içeriği ayrı (5 ADT/PAK); sınıflandırılmamış kart adet.
   const head125 = page.locator(".direct-stock-heading");
