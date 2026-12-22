@@ -97,6 +97,85 @@ try {
     log((await s.read("direct-sales")).panel.products.find(p => p.id === used).archivedAt === null, tag + "#145 arşivden çıkan kart yeniden aktif");
     log(!s.writes.some(w => /stock-sync|channels/.test(w)) && await s.overflow() <= 0 && s.errs.length === 0, tag + "#145 mağaza eşitleme isteği, taşma ve hata yok " + JSON.stringify(s.errs.slice(0, 2)));
     await s.ctx.close();
+
+    // ══ #146 Doğrudan satışta aramalı ürün alanı ═════════════════════════════════════════════════════════════════
+    const seller = "satis-" + width, touch = width < 700;
+    const cup = await product(seller, "KUPA", "Seramik kupa", 10, "8690000000011"), big = await product(seller, "KUPA-XL", "Büyük İnce Kupa", 5, "8690000000028");
+    await product(seller, "KUTU", "Kutu KUPA uyumlu", 4); await product(seller, "BITTI", "Stoğu biten ürün", 0, "8690000000035");
+    const hidden = await product(seller, "GIZLI", "Arşivli kupa", 3);
+    await db.prepare("UPDATE direct_products SET archived_at=? WHERE id=?").bind(now, hidden).run();
+    const w = await open(seller, width, "#dogrudan-satis"), sale = w.pg;
+    const line = n => sale.getByRole("group", {name: "Satış satırı " + n}), field = n => line(n).getByRole("combobox", {name: "Ürün"}), opts = n => line(n).getByRole("option");
+    const texts = async n => (await opts(n).allInnerTexts()).map(squash);
+    await field(1).waitFor();
+    log(await sale.locator(".direct-panel select").count() === 0 && await sale.locator(".direct-panel .search-box").count() === 0, tag + "#146 ayrı arama kutusu ve açılır liste yok");
+    w.writes.length = 0;
+    await field(1).fill("kupa");
+    const found = await texts(1);
+    log(/^Seramik kupa Tam eşleşme/.test(found[0]) && found.length === 3 && !found.some(t => /Arşivli|biten/.test(t)), tag + "#146 tam SKU üstte; arşivdeki ve stoksuz kart yok " + JSON.stringify(found));
+    await sale.screenshot({path: path.join(shots, "satis-arama-" + width + ".png")});
+    await field(1).fill("BUYUK ince");
+    log((await texts(1)).length === 1, tag + "#146 ad araması Türkçe harf katlamasıyla " + JSON.stringify(await texts(1)));
+    await field(1).fill("8690000000035");
+    await line(1).getByText("Stoğu biten ürün için fiziki stok yok.").waitFor();
+    // Barkod + Enter: tam eşleşme seçilir, satış gönderilmez.
+    await field(1).fill("8690000000011");
+    await opts(1).first().waitFor();
+    await field(1).press("Enter");
+    log(await field(1).inputValue() === "Seramik kupa · KUPA" && await line(1).getByLabel(/Birim satış/).inputValue() !== "" && w.writes.length === 0, tag + "#146 barkod ve Enter doğrudan satıra yerleşir; istek yok");
+    await line(1).getByRole("spinbutton", {name: "Adet"}).fill("2");
+    await line(1).getByLabel(/Birim satış/).fill("120");
+    // İnceleme 5016483569: dolu ve geçerli formda ürün alanındaki Enter satışı göndermez.
+    const saleStock = async () => JSON.stringify((await w.read("direct-sales")).panel.products.map(p => [p.sku, p.quantity]).sort());
+    const valid = [], stockBefore = await saleStock();
+    const list = () => field(1).getAttribute("aria-expanded"), states = [];
+    const enter = async () => { states.push(await list()); valid.push(await sale.locator(".direct-panel form").evaluate(f => f.checkValidity())); await field(1).press("Enter"); await sale.waitForTimeout(300); };
+    // Seçimden hemen sonra: liste kapalı, odak alanda.
+    await field(1).press("ArrowDown"); await field(1).press("ArrowDown");
+    const marked = squash(await line(1).locator('[role="option"][aria-selected="true"]').innerText());
+    await enter();
+    const repicked = await field(1).inputValue();
+    await line(1).getByRole("spinbutton", {name: "Adet"}).fill("2");
+    await line(1).getByLabel(/Birim satış/).fill("120");
+    await field(1).focus(); await field(1).press("ArrowDown"); await field(1).press("Enter"); await enter();
+    // Escape sonrası: liste kapalı, ürün seçili. Sonra açık ama işaretsiz liste.
+    await field(1).press("ArrowDown"); await field(1).press("Escape"); await enter();
+    await field(1).press("ArrowDown"); await enter();
+    await field(1).press("Escape");
+    const idle = (await w.read("direct-sales")).panel, moves = (await w.read("direct-sales?movements=" + cup)).items;
+    log(valid.every(Boolean) && marked.startsWith(repicked.split(" · ")[0]) && JSON.stringify(states) === '["true","false","false","true"]'
+      && w.writes.length === 0 && idle.orders.length === 0 && await saleStock() === stockBefore && !moves.some(m => m.kind === "sale")
+      && await sale.locator(".direct-success").count() === 0 && await sale.locator(".direct-panel .inline-error").count() === 0,
+      tag + "#146 dolu formda seçimden ve Escape'ten sonra Enter satış isteği veya stok hareketi oluşturmaz " + JSON.stringify({valid, states, marked, repicked, writes: w.writes, moves: moves.length}));
+    await field(1).fill("8690000000011"); await opts(1).first().waitFor(); await field(1).press("Enter");
+    await line(1).getByRole("spinbutton", {name: "Adet"}).fill("2");
+    await line(1).getByLabel(/Birim satış/).fill("120");
+    await sale.getByRole("button", {name: "Ürün satırı ekle"}).click();
+    await field(2).fill("KUPA");
+    await line(2).getByText("Seramik kupa başka satırda seçili.").waitFor();
+    if (touch) await opts(2).filter({hasText: "KUPA-XL"}).tap();
+    else { await field(2).press("ArrowDown"); await field(2).press("Enter"); }
+    const picked2 = await field(2).inputValue();
+    log(picked2 === "Büyük İnce Kupa · KUPA-XL" && await field(1).inputValue() === "Seramik kupa · KUPA" && await line(1).getByRole("spinbutton", {name: "Adet"}).inputValue() === "2"
+      && await line(1).getByLabel(/Birim satış/).inputValue() === "120", tag + "#146 ikinci satır " + (touch ? "dokunma" : "klavye") + " ile seçilir; birinci satır değişmez " + JSON.stringify(picked2));
+    await field(2).press("Escape");
+    // Yazılan metin seçim değildir: ürünsüz satır kaydedilmez.
+    await field(2).fill("olmayan ürün");
+    await line(2).getByText("Eşleşen satılabilir ürün yok").waitFor();
+    await field(2).press("Enter");
+    await sale.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+    await sale.getByText("Ürün ve satış tarihini seçin.").waitFor();
+    const mid = (await w.read("direct-sales")).panel;
+    log(w.writes.length === 0 && mid.orders.length === 0 && mid.products.find(p => p.id === cup).quantity === 10, tag + "#146 arama ve seçim satış veya stok hareketi oluşturmaz");
+    await field(2).fill("KUPA-XL");
+    await opts(2).first().click();
+    const clearBox = await line(2).getByRole("button", {name: "Ürün seçimini temizle"}).boundingBox();
+    await sale.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
+    await sale.locator(".direct-success").waitFor();
+    const done = (await w.read("direct-sales")).panel, left = id => done.products.find(p => p.id === id).quantity;
+    log(done.orders.length === 1 && left(cup) === 8 && left(big) === 4 && w.writes.filter(x => /direct-sales/.test(x)).length === 1, tag + "#146 kesinleşen satış stoktan bir kez düşer (10→8, 5→4)");
+    log((!touch || clearBox.height >= 44) && await w.overflow() <= 0 && w.errs.length === 0, tag + "#146 dokunma alanı, taşma ve hata denetimi " + JSON.stringify({h: clearBox.height, errs: w.errs.slice(0, 2)}));
+    await w.ctx.close();
   }
   log(outbound.length === 0, "dış istek yok " + JSON.stringify(outbound.slice(0, 3)));
 } catch (e) { log(false, "beklenmeyen hata: " + (e?.stack ?? e)); } finally {

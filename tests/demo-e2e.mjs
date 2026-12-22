@@ -34,6 +34,8 @@ const productionId = JSON.parse(readFileSync(path.join(root, ".openai/hosting.js
 const approvedDemoId = JSON.parse(readFileSync(path.join(root, "demo/site.json"), "utf8")).projectId || "";
 const results = [];
 const log = (ok, message) => results.push((ok ? "PASS " : "FAIL ") + message);
+/** #146: satış satırında aramalı ürün seçimi. */
+const pickSaleProduct = async (line, sku) => { await line.getByRole("combobox", {name: "Ürün"}).fill(sku); await line.getByRole("option").filter({hasText: sku}).first().click(); };
 const shotDir = process.env.DEMO_E2E_SHOTS || mkdtempSync(path.join(tmpdir(), "demo-e2e-shots-"));
 
 // #100: Excel'den stok yükleme için küçük .xlsx (sıkıştırmasız ZIP, satır içi metin; SKU ve barkod metin hücresi).
@@ -301,12 +303,12 @@ async function run(label, options) {
   await open("dogrudan-satis");
   // #136: yeni satışta stok kaynağı sabit "Fiziki envanter"; mağaza ilanı seçilemez, ürünler fiziki katalogdan gelir.
   const source136 = page.locator(".direct-source-value");
-  const options136 = (await page.locator(".direct-line select").first().locator("option").allTextContents()).map(squash);
+  await page.locator(".direct-line").first().getByRole("combobox", {name: "Ürün"}).click();
+  const options136 = (await page.locator(".direct-line").first().getByRole("option").allInnerTexts()).map(squash);
   log(await page.getByRole("combobox", {name: "Stok kaynağı"}).count() === 0 && squash(await source136.textContent()) === "Fiziki envanter"
-    && options136.some(o => /EV-405 · 34 adet$/.test(o)) && !options136.some(o => /Örnek mağaza|Trendyol/.test(o)),
+    && options136.some(o => /EV-405 · .*34 adet$/.test(o)) && !options136.some(o => /Örnek mağaza|Trendyol/.test(o)),
     tag + "#136 stok kaynağı sabit Fiziki envanter; ürünler fiziki katalogdan " + JSON.stringify(options136.slice(0, 3)));
-  const productSelect = page.locator(".direct-line select").first();
-  await productSelect.selectOption(await productSelect.locator("option", {hasText: "EV-405"}).first().getAttribute("value"));
+  await pickSaleProduct(page.locator(".direct-line").first(), "EV-405");
   const units = page.getByRole("spinbutton", {name: "Adet"});
   await units.fill("35");
   await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
@@ -314,8 +316,13 @@ async function run(label, options) {
   await units.fill("2");
   await page.getByRole("textbox", {name: /Birim satış/}).fill("465");
   await page.getByRole("textbox", {name: /KDV oranı/}).fill("20");
+  // #146 inceleme 5016483569: dolu formda ürün alanındaki Enter (Escape sonrası, liste kapalı) satışı göndermez.
+  const receipt = page.locator(".direct-success"), field146 = page.locator(".direct-line").first().getByRole("combobox", {name: "Ürün"});
+  await field146.focus(); await field146.press("Escape"); await field146.press("Enter");
+  await page.waitForTimeout(500);
+  log(await field146.getAttribute("aria-expanded") === "false" && await receipt.count() === 0 && await units.inputValue() === "2",
+    tag + "#146 dolu formda Escape ve Enter satış oluşturmaz");
   await page.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
-  const receipt = page.locator(".direct-success");
   await receipt.waitFor();
   const saleNo = (await text(receipt)).match(/DS-[0-9A-F]+/)?.[0] ?? "";
   log(!!saleNo && /kaydedildi\. Fiziki stoktan düşüldü\./.test(await text(receipt)), tag + "2 adet satış " + saleNo + " kaydedildi");
@@ -1660,8 +1667,7 @@ async function run(label, options) {
   log(/799,90 biçiminde/.test(await text(cupRow.locator(".price-error"))), tag + "geçersiz fiyat reddedilir");
   log(await overflow() <= 0, tag + "Satış fiyatları taşma yok");
   await open("dogrudan-satis");
-  const priceSelect = page.locator(".direct-line select").first();
-  await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
+  await pickSaleProduct(page.locator(".direct-line").first(), "EV-207");
   const defaultPrice = await page.getByRole("textbox", {name: /Birim satış/}).inputValue();
   log(/^779,90?$/.test(defaultPrice), tag + "yeni fiziki doğrudan satışta varsayılan birim fiyat ₺779,90 (" + defaultPrice + ")");
   log(errors.length === 0, tag + "Satış fiyatları akışında hata yok " + JSON.stringify(errors.slice(0, 3)));
@@ -1736,7 +1742,7 @@ async function run(label, options) {
     tag + "#100 onayla satış fiyatı " + matched + "; eşit fiyatta eylem kapalı");
   log(await overflow() <= 0, tag + "#100 Satış fiyatları taşma yok");
   await open("dogrudan-satis");
-  await priceSelect.selectOption(await priceSelect.locator("option", {hasText: "EV-207"}).first().getAttribute("value"));
+  await pickSaleProduct(page.locator(".direct-line").first(), "EV-207");
   log(await page.getByRole("textbox", {name: /Birim satış/}).inputValue() === matched, tag + "#100 yeni fiziki doğrudan satışta varsayılan fiyat " + matched);
   await page.reload();
   await page.goto(origin + "/#urunler");
@@ -1820,8 +1826,7 @@ async function run(label, options) {
   // Elden satış: maliyet stoktan ayrılır (formda birim maliyet alanı yok); 4 adet × ₺224,50 = ₺898,00.
   await open("dogrudan-satis");
   log(await page.getByRole("textbox", {name: "Birim maliyet"}).count() === 0, tag + "#112 satış formunda birim maliyet alanı yok");
-  const sel112 = page.locator(".direct-line select").first();
-  await sel112.selectOption(await sel112.locator("option", {hasText: "EV-405"}).first().getAttribute("value"));
+  await pickSaleProduct(page.locator(".direct-line").first(), "EV-405");
   await page.getByRole("spinbutton", {name: "Adet"}).fill("4");
   await page.getByRole("textbox", {name: /Birim satış/}).fill("465");
   await page.getByRole("textbox", {name: /KDV oranı/}).fill("20");
@@ -2214,7 +2219,7 @@ async function run(label, options) {
   // #136: PAK kartında satış miktarı kartın satış birimidir (2 PAK, 10 ADT değil).
   await open("dogrudan-satis");
   const line136 = page.getByRole("group", {name: "Satış satırı 1"});
-  await line136.getByLabel("Ürün").selectOption(await line136.locator("option", {hasText: "0105-0001-18-PAK5"}).first().getAttribute("value"));
+  await pickSaleProduct(line136, "0105-0001-18-PAK5");
   const pakUnits = line136.getByRole("spinbutton", {name: "Miktar (PAK)"});
   log(await pakUnits.count() === 1 && /Fiziki stok 30 PAK · paket içeriği 5 ADT\/PAK/.test(squash(await line136.textContent())),
     tag + "#136 PAK kartında miktar PAK cinsinden, paket içeriği ayrı");

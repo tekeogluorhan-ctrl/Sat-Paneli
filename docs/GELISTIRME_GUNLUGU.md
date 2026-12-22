@@ -1576,7 +1576,19 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Testler:** `tests/product-archive.test.ts` (kural + demo), `tests/product-archive-api.mjs` (0028 öncesi kart, her bağlantı türünde ret, araya giren stok girişi, arşiv, yetki ve çalışma alanı), yeni `tests/cards-e2e.mjs` (360/390/1280; `test:panel-e2e` içinde), demo ekran testi.
 - **Demo ekran testi:** `main`'de de düşen Stok planı adımı düzeltildi: satış sonrası demo eşitlemesi mağaza aktarımını yeniler, panel yeni aktarımı 30 sn'lik yenilemede okur; test artık 45 sn bekler (ürün davranışı değişmedi; bu arada "Satış geçmişi okunuyor…" görünür).
 
+## 2026-12-22 · #146 Doğrudan Satış'ta aramalı ürün seçimi
+
+- **Alan:** Ayrı arama kutusu ve açılır liste kalktı; her satırda tek aramalı alan var. Ad, SKU veya barkodla aranır, tam SKU/barkod üsttedir. Barkod okuyucunun Enter'ı tam eşleşmeyi seçer, satışı göndermez.
+- **Satır bağımsızlığı:** Arama metni ve seçim satırın kendisindedir; diğer satırların ürünü, adedi ve fiyatı değişmez. Başka satırda seçili, stoksuz veya arşivdeki kart yazılırsa nedeni söylenir.
+- **Değişmeyen:** Satış kaydı, fiziki stok düşümü ve bağlı mağaza eşitlemesi. Şema değişikliği yok.
+- **Testler:** `tests/sale-search.test.ts`, `tests/cards-e2e.mjs` (360/390 dokunma, 1280 klavye; iki satır, barkod + Enter, isteksiz seçim, tek stok düşümü); panel ve demo ekran testlerinin satış adımları yeni alanı kullanır.
+
 ## 2026-12-22 · #145 inceleme turu (PR #149, inceleme 6459105697)
 
 - **5016484061 [P2]:** Arşivdeki karta yeni alış taslağı bağı kaydedilmez (canlı ve demo). Etkinlik taslağın yazıldığı D1 batch'inde denetlenir; seçimle kayıt arasında başka oturum kartı arşivlerse taslak yazılmaz. Arşivden önceki taslak okunur, öteki alanları kaydedilir ve kartı değiştirilir; aynı satırda kayıtlı eski bağ yeni bağ sayılmaz.
 - **Testler:** `product-archive-api` (yeni taslak reddi, araya giren arşiv, eski taslağın okunması/kaydı/kart değişimi, başka satıra taşıma reddi) ve `product-archive.test.ts` (aynı kurallar demoda).
+
+## 2026-12-22 · #146 inceleme turu (PR #150, inceleme 6459105035)
+
+- **5016483569 [P1]:** Doğrudan Satış'ın ürün alanındaki Enter satış formunu hiçbir durumda göndermez; ürün seçili ve liste kapalıyken de. Açık listede işaretli öneri varsa yalnız onu seçer. Satış "Kaydet ve stoktan düş" ile kaydedilir.
+- **Testler:** `cards-e2e` 360/390/1280 (dolu, geçerli form: seçimden sonra, Escape'ten sonra ve işaretsiz açık listede Enter → satış POST'u 0, satış kaydı ve stok hareketi yok) ve demo ekran testi.

@@ -70,6 +70,8 @@ const mf = new Miniflare({
   },
   d1Databases: ["DB"], r2Buckets: ["BUCKET"], cf: false, port: 0,
 });
+/** #146: satış satırında aramalı ürün seçimi. */
+const pickSaleProduct = async (line, sku) => { await line.getByRole("combobox", {name: "Ürün"}).fill(sku); await line.getByRole("option").filter({hasText: sku}).first().click(); };
 const results = [];
 const log = (ok, message) => { results.push(ok); console.log((ok ? "PASS " : "FAIL ") + message); };
 const squash = s => (s ?? "").replace(/\s+/g, " ").trim();
@@ -337,7 +339,7 @@ try {
     const afterStale = await row.locator("input").inputValue();
     await page.evaluate(() => { location.hash = "dogrudan-satis"; });
     const saleLine = page.getByRole("group", {name: "Satış satırı 1"});
-    await saleLine.getByLabel("Ürün").selectOption({value: cardId});
+    await pickSaleProduct(saleLine, "EV-207");
     const saleDefault = await saleLine.getByLabel(/Birim satış/).inputValue();
     log(stalePrice === 799.9 && savedMinor === 95000 && afterStale === "950,00" && /^950(,00?)?$/.test(saleDefault),
       tag + `#98 geciken ₺799,90 stok okuması kaydedilen ₺950,00'ı geri almaz (D1 ${savedMinor}, fiyat sekmesi ${afterStale}, yeni satış ${saleDefault})`);
@@ -2039,17 +2041,19 @@ try {
     const sell = async (pg, units) => {
       const line = pg.getByRole("group", {name: "Satış satırı 1"});
       await line.waitFor();
-      await line.getByLabel("Ürün").selectOption({value: card});
+      await pickSaleProduct(line, sku);
       await line.getByRole("spinbutton", {name: "Adet"}).fill(String(units));
       await pg.getByRole("button", {name: "Kaydet ve stoktan düş"}).click();
       await pg.locator(".direct-success").waitFor();
     };
     // Sahip: 10 → 8.
     const o = await open(user);
-    await o.pg.getByRole("group", {name: "Satış satırı 1"}).getByLabel("Ürün").locator("option", {hasText: sku}).waitFor({state: "attached"});
-    const opts = (await o.pg.getByRole("group", {name: "Satış satırı 1"}).getByLabel("Ürün").locator("option").allTextContents()).map(squash);
+    const line1 = o.pg.getByRole("group", {name: "Satış satırı 1"});
+    await line1.getByRole("combobox", {name: "Ürün"}).click();
+    await line1.getByRole("option").filter({hasText: sku}).waitFor();
+    const opts = (await line1.getByRole("option").allInnerTexts()).map(squash);
     log(await o.pg.getByRole("combobox", {name: "Stok kaynağı"}).count() === 0 && squash(await o.pg.locator(".direct-source-value").textContent()) === "Fiziki envanter"
-      && opts.includes("Ürün 136 · " + sku + " · 10 adet") && !opts.some(x => /BAGSIZ|A136|B136/.test(x)),
+      && opts.includes("Ürün 136 " + sku + " · 10 adet") && !opts.some(x => /BAGSIZ|A136|B136/.test(x)),
       tag + "#136 stok kaynağı sabit Fiziki envanter; seçenekler fiziki katalog " + JSON.stringify(opts));
     await sell(o.pg, 2);
     const read = pg => pg.evaluate(async () => (await (await fetch("/api/direct-sales")).json()).panel);
