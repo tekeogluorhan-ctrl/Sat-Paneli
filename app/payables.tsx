@@ -99,7 +99,7 @@ function Account({account, today, canWrite, canOpenInvoice, send, mode, onClose}
     <div className="segmented cari-tabs" role="tablist" aria-label="Cari görünümleri">
       {([["card", "Cari kart ve ödemeler"], ["history", "Alış ve ödeme geçmişi"], ["statement", "Ekstre"]] as const).map(([id, name]) =>
         <button key={id} role="tab" type="button" aria-selected={tab === id} data-on={tab === id} onClick={() => setTab(id)}>{name}</button>)}</div>
-    {tab === "statement" ? <CariStatement account={account}/> : tab === "history" ? <CariHistory account={account} canOpenInvoice={canOpenInvoice}/> : <div className="cari-body" role="tabpanel" aria-label="Cari kart ve ödemeler">
+    {tab === "statement" ? <CariStatement account={account} canOpenInvoice={canOpenInvoice}/> : tab === "history" ? <CariHistory account={account} canOpenInvoice={canOpenInvoice}/> : <div className="cari-body" role="tabpanel" aria-label="Cari kart ve ödemeler">
       <CardForm account={account} canWrite={canWrite} send={send}/>
       <div className="cari-totals" aria-label="Para birimi toplamları">{account.totals.length === 0 ? <p className="empty">Bu satıcıya ait işlenmiş fatura veya ödeme yok.</p>
         : account.totals.map(t => <dl key={t.currency} className="cari-total" data-currency={t.currency}>

@@ -263,7 +263,7 @@ export const newReturn = (input: ReturnInput, createdAt: number, actor: string):
 export type BalanceSide = "Borç" | "Alacak" | "Kapalı";
 /** İşaretli bakiye (alacak − borç): artı "Alacak" (tedarikçiye borcumuz), eksi "Borç" (tedarikçideki alacağımız). */
 export const balanceSide = (balance: string): BalanceSide => { const v = big(balance); return v > zero ? "Alacak" : v < zero ? "Borç" : "Kapalı"; };
-export type StatementRow = {id: string; kind: "invoice" | "payment" | ReturnKind; reversal: boolean; date: string; label: string; document: string;
+export type StatementRow = {id: string; kind: "invoice" | "payment" | ReturnKind; reversal: boolean; date: string; label: string; reference: string; description: string;
   method: PaymentMethod | null; debit: string | null; credit: string | null; balance: string; invoiceId: string | null};
 export type Statement = {currency: string; opening: string; rows: StatementRow[]; debit: string; credit: string; closing: string};
 const kindOrder = {invoice: 0, payment: 1, goods: 2, refund: 3} as const;
@@ -282,20 +282,21 @@ export function supplierStatements(account: SupplierAccount, range: {from?: stri
     credit: e.side === "credit" && e.amount > zero ? text(e.amount) : null});
   for (const i of account.invoices) add({id: i.id, kind: "invoice", reversal: false, label: "Alış faturası", currency: i.currency, method: null, at: i.postedAt ?? 0, invoiceId: i.id,
     date: i.invoiceDate ?? (i.postedAt ? istanbulDay(i.postedAt) : ""), amount: big(i.payable), side: "credit",
-    document: (i.invoiceNo || "Numarasız fatura") + (i.payable === null ? " · fatura toplamı eksik" : "")});
+    reference: i.invoiceNo || "Numarasız fatura", description: i.payable === null ? "Fatura toplamı eksik" : "Satın alma kaydı"});
   for (const p of account.payments) {
     const original = p.reverses ? account.payments.find(x => x.id === p.reverses) : null;
     add({id: p.id, kind: "payment", reversal: !!p.reverses, label: p.reverses ? "Ödeme ters kaydı" : "Ödeme", currency: p.currency, method: p.method, at: p.createdAt,
       date: p.paidOn, amount: big(p.amount), side: p.reverses ? "credit" : "debit", invoiceId: p.allocations.length === 1 ? p.allocations[0].invoiceId : null,
-      document: (original ? [shortDate(original.paidOn) + " tarihli ödeme", p.note]
-        : [p.allocations.map(a => a.invoiceNo || "Numarasız fatura").join(", "), p.note, p.reference && "Dekont " + p.reference]).filter(Boolean).join(" · ")});
+      reference: (original ?? p).allocations.map(a => a.invoiceNo || "Numarasız fatura").join(", ") || p.reference,
+      description: [original && shortDate(original.paidOn) + " tarihli ödeme", p.note, p.reference && "Dekont " + p.reference].filter(Boolean).join(" · ")});
   }
   for (const r of account.returns) {
     const original = r.reverses ? account.returns.find(x => x.id === r.reverses) : null;
     add({id: r.id, kind: r.kind, reversal: !!r.reverses, label: returnNames[r.kind] + (r.reverses ? " ters kaydı" : ""), currency: r.currency, method: r.method, at: r.createdAt,
       date: r.returnedOn, amount: big(r.amount), side: (r.kind === "goods") === !r.reverses ? "debit" : "credit", invoiceId: r.invoiceId,
-      document: (original ? [shortDate(original.returnedOn) + " tarihli kayıt", r.note]
-        : [r.invoiceId && (r.invoiceNo || "Numarasız fatura"), r.paymentOn && shortDate(r.paymentOn) + " tarihli ödeme", r.note, r.reference && "Belge " + r.reference]).filter(Boolean).join(" · ")});
+      reference: r.invoiceId ? r.invoiceNo || "Numarasız fatura" : r.reference,
+      description: [original && shortDate(original.returnedOn) + " tarihli kayıt", r.paymentOn && shortDate(r.paymentOn) + " tarihli ödeme",
+        r.note || (r.kind === "goods" && r.invoiceId ? "Faturaya bağlı iade" : ""), r.reference && "Belge " + r.reference].filter(Boolean).join(" · ")});
   }
   entries.sort((a, b) => a.date.localeCompare(b.date) || Number(a.reversal) - Number(b.reversal) || kindOrder[a.kind] - kindOrder[b.kind] || a.at - b.at || a.id.localeCompare(b.id));
   return [...new Set(entries.map(e => e.currency))].sort().map(currency => {

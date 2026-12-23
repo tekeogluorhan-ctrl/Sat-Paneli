@@ -18,9 +18,10 @@ const alloc = (paymentId: string, invoiceId: string, amount: string) => ({paymen
 
 test("kabul örneği: 10.000 alış faturası Alacak, 3.000 havale Borç, kalan 7.000 Alacak", () => {
   const [s] = supplierStatements(account([inv("F-1", "1000000")], [pay("P", "300000")], [alloc("P", "F-1", "300000")]));
-  assert.deepEqual(s.rows.map(r => [r.label, r.document, r.method, r.debit, r.credit, r.balance, balanceSide(r.balance)]), [
+  assert.deepEqual(s.rows.map(r => [r.label, r.reference, r.method, r.debit, r.credit, r.balance, balanceSide(r.balance)]), [
     ["Alış faturası", "F-1", null, null, "1000000", "1000000", "Alacak"],
     ["Ödeme", "F-1", "transfer", "300000", null, "700000", "Alacak"]]);
+  assert.deepEqual(s.rows.map(r => [r.reference, r.description, r.invoiceId]), [["F-1", "Satın alma kaydı", "F-1"], ["F-1", "", "F-1"]]);
   assert.deepEqual([s.debit, s.credit, s.closing], ["300000", "1000000", "700000"]);
 });
 
@@ -86,7 +87,7 @@ test("ekstre: aynı tarih sırası girişten bağımsız, tarih filtresi önceki
   assert.equal(try1.opening, "700000", "önceki bakiye");
   assert.deepEqual(try1.rows.map(r => r.balance), ["720000", "770000", "770000", "760000", "755000", "765000"]);
   assert.deepEqual([try1.debit, try1.credit, try1.closing], ["15000", "80000", "765000"]);
-  assert.match(try1.rows[2].document, /toplamı eksik/);
+  assert.match(try1.rows[2].description, /toplamı eksik/);
   assert.deepEqual([usd.currency, usd.opening, usd.rows.length, usd.closing], ["USD", "7000", 0, "7000"]);
 });
 
