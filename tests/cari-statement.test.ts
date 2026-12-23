@@ -18,10 +18,10 @@ const alloc = (paymentId: string, invoiceId: string, amount: string) => ({paymen
 
 test("kabul örneği: 10.000 alış faturası Alacak, 3.000 havale Borç, kalan 7.000 Alacak", () => {
   const [s] = supplierStatements(account([inv("F-1", "1000000")], [pay("P", "300000")], [alloc("P", "F-1", "300000")]));
-  assert.deepEqual(s.rows.map(r => [r.label, r.reference, r.method, r.debit, r.credit, r.balance, balanceSide(r.balance)]), [
+  assert.deepEqual(s.rows.map(r => [r.label, r.invoiceIds[0], r.method, r.debit, r.credit, r.balance, balanceSide(r.balance)]), [
     ["Alış faturası", "F-1", null, null, "1000000", "1000000", "Alacak"],
     ["Ödeme", "F-1", "transfer", "300000", null, "700000", "Alacak"]]);
-  assert.deepEqual(s.rows.map(r => [r.reference, r.description, r.invoiceId]), [["F-1", "Satın alma kaydı", "F-1"], ["F-1", "", "F-1"]]);
+  assert.deepEqual(s.rows.map(r => [r.reference, r.description, r.invoiceIds]), [["", "Satın alma kaydı", ["F-1"]], ["", "", ["F-1"]]]);
   assert.deepEqual([s.debit, s.credit, s.closing], ["300000", "1000000", "700000"]);
 });
 
@@ -114,4 +114,13 @@ test("faturayla ödeme (#148): boş geçerli; tutar, yöntem, tarih ve toplam de
   assert.match(invoicePaymentProblem({...p, paidOn: "2026-12-23"}, "1000000", day)!, /bugün veya daha önce/);
   assert.match(invoicePaymentProblem(p, null, day)!, /önce ödenecek toplam/);
   assert.match(invoicePaymentProblem(p, "299999", day)!, /aşamaz/);
+});
+
+
+test("ekstre: iki faturaya dağıtılan ödeme ve ters kaydı, dekont ve fatura bağlarını ayrı tutar", () => {
+  const invoices = [inv("F-1", "20000"), inv("F-2", "10000")];
+  const payments = [pay("P", "30000", {reference: "DEK-1"}), pay("PX", "30000", {reverses: "P"})];
+  const [s] = supplierStatements(account(invoices, payments, [alloc("P", "F-1", "20000"), alloc("P", "F-2", "10000")]));
+  const [paid, reversed] = s.rows.filter(r => r.kind === "payment");
+  assert.deepEqual([paid.reference, paid.invoiceIds, reversed.invoiceIds, s.closing], ["DEK-1", ["F-1", "F-2"], ["F-1", "F-2"], "30000"]);
 });

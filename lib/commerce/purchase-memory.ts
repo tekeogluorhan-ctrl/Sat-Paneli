@@ -56,7 +56,7 @@ export function createMemoryPurchases(d: MemoryDeps, seed?: MemoryPurchaseSeed) 
   const today = () => istanbulDate(d.now());
   const sources = (): PayableSource[] => [...invoices.values()].filter(p => p.status === "posted" && p.supplierId).map(p => ({id: p.id,
     supplierId: p.supplierId!, invoiceNo: p.invoiceNo, invoiceDate: p.invoiceDate, currency: p.currency, payable: p.payableTotal ?? null,
-    dueDays: p.dueDays ?? null, dueDate: p.dueDate ?? null, postedAt: p.postedAt, revision: p.revision}));
+    dueDays: p.dueDays ?? null, dueDate: p.dueDate ?? null, postedAt: p.postedAt, revision: p.revision, hasFile: !!p.file}));
   const accounts = () => supplierAccounts(suppliers, sources(), payments.map(p => omit(p, "hash")), allocations, today(), returns.map(r => omit(r, "hash")));
   /** Tek satıcının kayıtları (#147): `returnProblem` bu küme üzerinde. */
   const ofSupplier = (id: string) => ({invoices: sources().filter(i => i.supplierId === id), payments: payments.filter(p => p.supplierId === id),

@@ -1627,3 +1627,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - Ekstrede cari, dönem ve para birimi başlığı, Belge / Referans ve Açıklama sütunları, devir ve dönem toplamı bulunur. Borç, Alacak ve yürüyen bakiye mevcut hesapla gösterilir.
 - Satın alma görüntüleme yetkisi olan kullanıcı fatura referansından işlenmiş faturayı ve varsa PDF'yi açabilir. Küçük ekranda açıklamalar açılır, tutarlar etiketli kalır. Şema değişikliği yok.
+
+## 2026-12-23 · #158 Ekstrede Fatura No ve PDF
+
+- Fatura numaraları ayrı sütunda yer alır. Bağlı ödemeler ve iadeler fatura bağını korur. Belge / Referans alanı dekont ve belge referansını taşır.
+- Satın alma görüntüleme yetkisi ve belge varsa numara mevcut PDF'yi yeni sekmede açar. Yetkisiz veya belgesiz satırda numara metin olarak kalır. Bakiye ve veri şeması değişmez.

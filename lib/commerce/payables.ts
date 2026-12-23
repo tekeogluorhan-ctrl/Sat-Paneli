@@ -80,7 +80,7 @@ export type SupplierCard = {id: string; name: string; taxNo: string | null; phon
   dueDays: number | null; revision: string | null};
 /** Cariye giren fatura (işlenmiş). `payable`: KDV dahil ödenecek toplam (kuruş metni); bilinmiyorsa null. */
 export type PayableSource = {id: string; supplierId: string; invoiceNo: string; invoiceDate: string | null; currency: string;
-  payable: string | null; dueDays: number | null; dueDate: string | null; postedAt: number | null; revision: string};
+  payable: string | null; dueDays: number | null; dueDate: string | null; postedAt: number | null; revision: string; hasFile?: boolean};
 export type PaymentRecord = {id: string; supplierId: string; currency: string; amount: string; method: PaymentMethod; paidOn: string;
   note: string; reference: string; reverses: string | null; createdAt: number; actor: string};
 export type AllocationRecord = {paymentId: string; invoiceId: string; amount: string};
@@ -264,7 +264,7 @@ export type BalanceSide = "Borç" | "Alacak" | "Kapalı";
 /** İşaretli bakiye (alacak − borç): artı "Alacak" (tedarikçiye borcumuz), eksi "Borç" (tedarikçideki alacağımız). */
 export const balanceSide = (balance: string): BalanceSide => { const v = big(balance); return v > zero ? "Alacak" : v < zero ? "Borç" : "Kapalı"; };
 export type StatementRow = {id: string; kind: "invoice" | "payment" | ReturnKind; reversal: boolean; date: string; label: string; reference: string; description: string;
-  method: PaymentMethod | null; debit: string | null; credit: string | null; balance: string; invoiceId: string | null};
+  method: PaymentMethod | null; debit: string | null; credit: string | null; balance: string; invoiceIds: string[]};
 export type Statement = {currency: string; opening: string; rows: StatementRow[]; debit: string; credit: string; closing: string};
 const kindOrder = {invoice: 0, payment: 1, goods: 2, refund: 3} as const;
 const shortDate = (d: string) => d.split("-").reverse().join(".");
@@ -280,21 +280,21 @@ export function supplierStatements(account: SupplierAccount, range: {from?: stri
   const entries: Entry[] = [];
   const add = (e: Omit<Entry, "debit" | "credit">) => entries.push({...e, debit: e.side === "debit" && e.amount > zero ? text(e.amount) : null,
     credit: e.side === "credit" && e.amount > zero ? text(e.amount) : null});
-  for (const i of account.invoices) add({id: i.id, kind: "invoice", reversal: false, label: "Alış faturası", currency: i.currency, method: null, at: i.postedAt ?? 0, invoiceId: i.id,
+  for (const i of account.invoices) add({id: i.id, kind: "invoice", reversal: false, label: "Alış faturası", currency: i.currency, method: null, at: i.postedAt ?? 0, invoiceIds: [i.id],
     date: i.invoiceDate ?? (i.postedAt ? istanbulDay(i.postedAt) : ""), amount: big(i.payable), side: "credit",
-    reference: i.invoiceNo || "Numarasız fatura", description: i.payable === null ? "Fatura toplamı eksik" : "Satın alma kaydı"});
+    reference: "", description: i.payable === null ? "Fatura toplamı eksik" : "Satın alma kaydı"});
   for (const p of account.payments) {
     const original = p.reverses ? account.payments.find(x => x.id === p.reverses) : null;
     add({id: p.id, kind: "payment", reversal: !!p.reverses, label: p.reverses ? "Ödeme ters kaydı" : "Ödeme", currency: p.currency, method: p.method, at: p.createdAt,
-      date: p.paidOn, amount: big(p.amount), side: p.reverses ? "credit" : "debit", invoiceId: p.allocations.length === 1 ? p.allocations[0].invoiceId : null,
-      reference: (original ?? p).allocations.map(a => a.invoiceNo || "Numarasız fatura").join(", ") || p.reference,
+      date: p.paidOn, amount: big(p.amount), side: p.reverses ? "credit" : "debit", invoiceIds: (original ?? p).allocations.map(a => a.invoiceId),
+      reference: p.reference,
       description: [original && shortDate(original.paidOn) + " tarihli ödeme", p.note, p.reference && "Dekont " + p.reference].filter(Boolean).join(" · ")});
   }
   for (const r of account.returns) {
     const original = r.reverses ? account.returns.find(x => x.id === r.reverses) : null;
     add({id: r.id, kind: r.kind, reversal: !!r.reverses, label: returnNames[r.kind] + (r.reverses ? " ters kaydı" : ""), currency: r.currency, method: r.method, at: r.createdAt,
-      date: r.returnedOn, amount: big(r.amount), side: (r.kind === "goods") === !r.reverses ? "debit" : "credit", invoiceId: r.invoiceId,
-      reference: r.invoiceId ? r.invoiceNo || "Numarasız fatura" : r.reference,
+      date: r.returnedOn, amount: big(r.amount), side: (r.kind === "goods") === !r.reverses ? "debit" : "credit", invoiceIds: r.invoiceId ? [r.invoiceId] : [],
+      reference: r.reference,
       description: [original && shortDate(original.returnedOn) + " tarihli kayıt", r.paymentOn && shortDate(r.paymentOn) + " tarihli ödeme",
         r.note || (r.kind === "goods" && r.invoiceId ? "Faturaya bağlı iade" : ""), r.reference && "Belge " + r.reference].filter(Boolean).join(" · ")});
   }

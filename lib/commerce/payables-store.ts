@@ -21,13 +21,13 @@ import { StockConflict } from "./stock-plan";
 import { supplierHistory, type InvoiceDetail, type InvoiceProduct, type SupplierHistoryFilter } from "./supplier-history";
 import { guardedBatch, statement, testPause } from "./stock-store";
 
-type InvoiceRow = Omit<PayableSource, "payable"> & {payable: string | null};
+type InvoiceRow = Omit<PayableSource, "hasFile"> & {hasFile: 0 | 1};
 
 async function readAll(owner: string) {
   const [cards, invoices, payments, allocations, returns] = await getD1().batch([
     statement(sql`SELECT id, name, tax_no AS taxNo, phone, email, note, due_days AS dueDays, revision FROM suppliers WHERE owner=${owner} ORDER BY name_key`),
     statement(sql`SELECT id, supplier_id AS supplierId, invoice_no AS invoiceNo, invoice_date AS invoiceDate, currency, payable_total AS payable,
-      due_days AS dueDays, due_date AS dueDate, posted_at AS postedAt, revision
+      due_days AS dueDays, due_date AS dueDate, posted_at AS postedAt, revision, file_key IS NOT NULL AS hasFile
       FROM purchase_invoices WHERE owner=${owner} AND status='posted' AND supplier_id IS NOT NULL`),
     statement(sql`SELECT id, supplier_id AS supplierId, currency, amount, method, paid_on AS paidOn, note, reference, reverses, created_at AS createdAt, actor
       FROM supplier_payments WHERE owner=${owner}`),
@@ -35,7 +35,7 @@ async function readAll(owner: string) {
     statement(sql`SELECT id, supplier_id AS supplierId, kind, currency, amount, method, returned_on AS returnedOn, note, reference, invoice_id AS invoiceId,
       payment_id AS paymentId, reverses, created_at AS createdAt, actor FROM supplier_returns WHERE owner=${owner}`),
   ]);
-  return {cards: cards.results as SupplierCard[], invoices: invoices.results as InvoiceRow[], payments: payments.results as PaymentRecord[],
+  return {cards: cards.results as SupplierCard[], invoices: (invoices.results as InvoiceRow[]).map(i => ({...i, hasFile: !!i.hasFile})), payments: payments.results as PaymentRecord[],
     allocations: allocations.results as AllocationRecord[], returns: returns.results as ReturnRecord[]};
 }
 type Records = Awaited<ReturnType<typeof readAll>>;
@@ -58,9 +58,10 @@ const unchanged = (owner: string, supplier: string, s: ReturnType<typeof ofSuppl
 ];
 
 /** Cari listesi: her satıcının kartı, para birimi başına toplamları, faturaları ve ödemeleri. `today`: İstanbul takvim günü. */
-export async function readPayables(owner: string, today: string): Promise<SupplierAccount[]> {
+export async function readPayables(owner: string, today: string, canOpenInvoice: boolean): Promise<SupplierAccount[]> {
   const all = await readAll(owner);
-  return supplierAccounts(all.cards, all.invoices, all.payments, all.allocations, today, all.returns);
+  const invoices = all.invoices.map(i => ({...i, hasFile: canOpenInvoice && !!i.hasFile}));
+  return supplierAccounts(all.cards, invoices, all.payments, all.allocations, today, all.returns);
 }
 
 /**

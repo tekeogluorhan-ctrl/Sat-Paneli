@@ -88,10 +88,10 @@ try {
     const tl = box.locator(".cari-statement[data-currency=TRY]"), usd = box.locator(".cari-statement[data-currency=USD]");
     const rows = async () => tl.locator("tbody tr[data-kind]").evaluateAll(trs => trs.map(tr => [...tr.cells].map(c => c.textContent.replace(/\s+/g, " ").trim())));
     const head = await tl.locator("thead th").allTextContents(), first = await rows();
-    log(JSON.stringify(methods.slice(1).sort()) === JSON.stringify(["Havale/EFT", "Kart", "Nakit"]) && JSON.stringify(head) === JSON.stringify(["Belge tarihi", "Belge / Referans", "İşlem", "Açıklama", "Borç", "Alacak", "Bakiye"])
-      && JSON.stringify(first[0].slice(1)) === JSON.stringify(["F-147", "Satın alma faturası", first[0][3], "—", "₺10.000,00", "₺10.000,00 Alacak"])
-      && /Satın alma kaydı/.test(first[0][3])
-      && JSON.stringify(first[1].slice(1)) === JSON.stringify(["F-147", "Giden ödeme", "Havale/EFT", "₺3.000,00", "—", "₺7.000,00 Alacak"]),
+    log(JSON.stringify(methods.slice(1).sort()) === JSON.stringify(["Havale/EFT", "Kart", "Nakit"]) && JSON.stringify(head) === JSON.stringify(["Belge tarihi", "Fatura No", "Belge / Referans", "İşlem", "Açıklama", "Borç", "Alacak", "Bakiye"])
+      && JSON.stringify(first[0].slice(1)) === JSON.stringify(["F-147", "—", "Satın alma faturası", first[0][4], "—", "₺10.000,00", "₺10.000,00 Alacak"])
+      && /Satın alma kaydı/.test(first[0][4])
+      && JSON.stringify(first[1].slice(1)) === JSON.stringify(["F-147", "—", "Giden ödeme", "Havale/EFT", "₺3.000,00", "—", "₺7.000,00 Alacak"]),
       tag + "#147 ekstre: 10.000 Alacak, 3.000 havale Borç, kalan 7.000 Alacak " + JSON.stringify(first));
     log(/200,00/.test(await usd.locator("tfoot").textContent()) && !/7\.000/.test(await usd.textContent()), tag + "#147 USD ayrı tablo ve toplam");
     // Mal iadesi (yöntemsiz), para iadesi (yöntemli)
@@ -102,7 +102,7 @@ try {
     await back.getByRole("combobox", {name: /İlgili kayıt/}).selectOption({index: 1});
     await back.getByRole("button", {name: "İadeyi kaydet"}).click();
     await back.getByText(/mal iadesi kaydedildi/).waitFor();
-    log(noMethod === 0 && /₺500,00 Borç/.test((await rows()).at(-1)[6]), tag + "#147 mal iadesi yöntemsiz; fazla iade bakiyeyi Borç yapar " + JSON.stringify((await rows()).at(-1)));
+    log(noMethod === 0 && /₺500,00 Borç/.test((await rows()).at(-1)[7]), tag + "#147 mal iadesi yöntemsiz; fazla iade bakiyeyi Borç yapar " + JSON.stringify((await rows()).at(-1)));
     await back.getByRole("combobox", {name: "İade türü"}).selectOption("refund");
     await back.getByRole("textbox", {name: "Tutar"}).fill("600,00");
     await back.getByRole("button", {name: "İadeyi kaydet"}).click();
@@ -114,7 +114,7 @@ try {
     await back.getByRole("button", {name: "İadeyi kaydet"}).click();
     await back.getByText(/para iadesi kaydedildi/).waitFor();
     const last = (await rows()).at(-1);
-    log(/yöntemini/.test(needMethod) && /alacağınızı aşıyor/.test(tooMuch) && last[2] === "Para iadesi" && last[3] === "Kart" && last[5] === "₺500,00" && last[6] === "₺0,00 Kapalı",
+    log(/yöntemini/.test(needMethod) && /alacağınızı aşıyor/.test(tooMuch) && last[3] === "Para iadesi" && last[4] === "Kart" && last[6] === "₺500,00" && last[7] === "₺0,00 Kapalı",
       tag + "#147 para iadesi: yöntem zorunlu, alacağı aşamaz, hesap Kapalı " + JSON.stringify({needMethod, tooMuch, last}));
     await back.getByRole("button", {name: "Vazgeç"}).click();
     if (width < 700) {
@@ -180,9 +180,13 @@ try {
     await pg.goto(url.href + "#cari");
     await page.locator(".cari-row", {hasText: "Örnek Cari Ltd."}).click();
     await box.getByRole("tab", {name: "Ekstre"}).click();
-    const pair = (await rows()).filter(r => /F-148/.test(r[2])).map(r => r.slice(1, 6));
-    log(JSON.stringify(pair) === JSON.stringify([["Alış faturası", "F-148", "—", "—", "₺10.000,00"], ["Ödeme", "F-148 · Faturayla birlikte", "Havale/EFT", "₺3.000,00", "—"]]),
-      tag + "#148 ekstrede iki ayrı hareket: fatura Alacak, bağlı ödeme Borç " + JSON.stringify(pair));
+    const pair = (await rows()).filter(r => r[1] === "F-148");
+    const file = tl.locator("tr[data-kind=invoice]").getByRole("link", {name: /F-148 fatura PDF/});
+    const href = await file.getAttribute("href");
+    log(pair.length === 2 && pair[0][3] === "Satın alma faturası" && pair[0][6] === "₺10.000,00"
+      && pair[1][3] === "Giden ödeme" && /Havale\/EFT/.test(pair[1][4]) && pair[1][5] === "₺3.000,00"
+      && href?.startsWith("/api/purchases/file?") && await file.getAttribute("target") === "_blank",
+      tag + "#148 ekstrede iki ayrı hareket ve #158 doğrudan PDF " + JSON.stringify(pair));
     await box.getByRole("tab", {name: "Cari kart ve ödemeler"}).click();
     const inv = squash(await box.locator(".cari-invoices li", {hasText: "F-148"}).textContent());
     log(/Kısmi ödendi/.test(inv) && /Açık ₺7\.000,00/.test(inv) && s.errs.length === 0, tag + "#148 kısmi ödeme açığı düşürür " + inv);

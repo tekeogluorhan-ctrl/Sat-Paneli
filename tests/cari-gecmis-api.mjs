@@ -101,6 +101,9 @@ try{
   assert.equal((await history(first,{},"alici")).status,403,"cari yetkisi olmayan üye ödeme ayrıntısını göremez");
   const reader=await history(first,{},"cari-okur");
   assert.deepEqual([reader.status,reader.result.history.count,reader.result.history.invoices.some(i=>i.hasFile),(await pdf("cari-okur",f1)).status],[200,2,false,403],"PDF yalnız Satın alma yetkisiyle");
+  const hasStatementPdf = reply => reply.result.accounts.flatMap(a => a.invoices).find(i => i.id === f1)?.hasFile;
+  assert.equal(hasStatementPdf(await cari(owner)), true, "#158 yetkili ekstrede PDF bilgisi var");
+  assert.equal(hasStatementPdf(await cari("cari-okur")), false, "#158 yetkisiz ekstrede PDF bilgisi kapalı");
   console.log("PASS cari geçmiş: tekil fatura toplamı, iki kısmi ödeme, avans, doğru PDF, filtreler, sayfalama, yetki ve çalışma alanı");
 } finally {
   await mf.dispose();
