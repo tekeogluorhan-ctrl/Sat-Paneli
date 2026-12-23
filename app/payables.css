@@ -72,7 +72,9 @@
 .cari-statement-meta div { min-width: 0; }
 .cari-statement-meta dt { color: var(--muted); font-size: .8125rem; }
 .cari-statement-meta dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.cari-statement-invoices { display: grid; gap: var(--space-1); min-width: 0; }
 .cari-statement .cari-statement-reference { padding-inline: 0; text-align: inherit; overflow-wrap: anywhere; }
+.cari-statement td[data-label="Belge tarihi"] { white-space: nowrap; }
 .cari-statement-description details { display: none; }
 .cari-statement tr[data-opening] td { background: var(--primary-tint); }
 .cari-statement .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

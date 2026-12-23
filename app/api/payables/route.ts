@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     try { return json({history: await readSupplierHistory(auth.access.owner, supplier, filter, query.get("all") === "1" ? null : offset, today, allows(auth.access, "satin-alma"))}); }
     catch (e) { return fail(e, "Alış ve ödeme geçmişi yüklenemedi."); }
   }
-  try { return json({accounts: await readPayables(auth.access.owner, today), today}); }
+  try { return json({accounts: await readPayables(auth.access.owner, today, allows(auth.access, "satin-alma")), today}); }
   catch (e) { return fail(e, "Cari hesaplar yüklenemedi."); }
 }
 
@@ -56,6 +56,6 @@ export async function POST(request: Request) {
     else if (input.action === "return") repeated = (await recordReturn(owner, actor.email, input, today)).repeated;
     else if (input.action === "reverse-return") repeated = (await reverseReturn(owner, actor.email, input.id, input.entry, input.reason, today)).repeated;
     else repeated = (await reversePayment(owner, actor.email, input.id, input.payment, input.reason, today)).repeated;
-    return json({accounts: await readPayables(owner, today), today, repeated});
+    return json({accounts: await readPayables(owner, today, allows(auth.access, "satin-alma")), today, repeated});
   } catch (e) { return fail(e, "Cari kayıt yapılamadı. Biraz sonra yeniden deneyin."); }
 }

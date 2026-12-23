@@ -2102,14 +2102,16 @@ async function run(label, options) {
       && await statement.getByText("Dönem toplamı", {exact: true}).isVisible()
       && await atlas.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth), tag + "#156 ekstre başı, sonu ve genişlik");
     const invoiceRow = statement.locator("tr[data-kind=invoice]");
-    const invoiceLink = invoiceRow.getByRole("button", {name: "DEMO-ATLAS-02 faturasını aç"});
+    const invoiceLink = invoiceRow.getByRole("link", {name: /DEMO-ATLAS-02 fatura PDF/});
     if (mobile) {
       await invoiceRow.locator("summary").click();
       log(await invoiceRow.locator("details[open]").getByText("Satın alma kaydı", {exact:true}).isVisible(), tag + "#156 telefonda açıklama açılıyor");
     }
-    await invoiceLink.click();
-    await atlas.getByRole("link", {name: "DEMO-ATLAS-02.pdf", exact: true}).waitFor();
-    await atlas.goto(origin + "/#cari");
+    const pdfUrl = await invoiceLink.getAttribute("href");
+    const pdf = await atlas.evaluate(async url => { const r = await fetch(url); return [r.headers.get("content-type"), await r.text()]; }, pdfUrl);
+    log(await invoiceRow.locator('[data-label="Fatura No"]').innerText() === "DEMO-ATLAS-02"
+      && await invoiceLink.getAttribute("target") === "_blank" && pdf[0] === "application/pdf" && pdf[1].includes("DEMO-ATLAS-02"),
+      tag + "#158 fatura numarası ayrı sütunda ve doğrudan doğru PDF'e bağlı");
   }
   await atlas.close();
 
