@@ -86,11 +86,12 @@ try {
     await payment.getByRole("button", {name: "Vazgeç"}).click();
     await box.getByRole("tab", {name: "Ekstre"}).click();
     const tl = box.locator(".cari-statement[data-currency=TRY]"), usd = box.locator(".cari-statement[data-currency=USD]");
-    const rows = async () => tl.locator("tbody tr").evaluateAll(trs => trs.map(tr => [...tr.cells].map(c => c.textContent.replace(/\s+/g, " ").trim())));
+    const rows = async () => tl.locator("tbody tr[data-kind]").evaluateAll(trs => trs.map(tr => [...tr.cells].map(c => c.textContent.replace(/\s+/g, " ").trim())));
     const head = await tl.locator("thead th").allTextContents(), first = await rows();
-    log(JSON.stringify(methods.slice(1).sort()) === JSON.stringify(["Havale/EFT", "Kart", "Nakit"]) && JSON.stringify(head) === JSON.stringify(["Tarih", "İşlem", "Belge/Açıklama", "Ödeme yöntemi", "Borç", "Alacak", "Bakiye"])
-      && JSON.stringify(first[0].slice(1)) === JSON.stringify(["Alış faturası", "F-147", "—", "—", "₺10.000,00", "₺10.000,00 Alacak"])
-      && JSON.stringify(first[1].slice(1)) === JSON.stringify(["Ödeme", "F-147", "Havale/EFT", "₺3.000,00", "—", "₺7.000,00 Alacak"]),
+    log(JSON.stringify(methods.slice(1).sort()) === JSON.stringify(["Havale/EFT", "Kart", "Nakit"]) && JSON.stringify(head) === JSON.stringify(["Belge tarihi", "Belge / Referans", "İşlem", "Açıklama", "Borç", "Alacak", "Bakiye"])
+      && JSON.stringify(first[0].slice(1)) === JSON.stringify(["F-147", "Satın alma faturası", first[0][3], "—", "₺10.000,00", "₺10.000,00 Alacak"])
+      && /Satın alma kaydı/.test(first[0][3])
+      && JSON.stringify(first[1].slice(1)) === JSON.stringify(["F-147", "Giden ödeme", "Havale/EFT", "₺3.000,00", "—", "₺7.000,00 Alacak"]),
       tag + "#147 ekstre: 10.000 Alacak, 3.000 havale Borç, kalan 7.000 Alacak " + JSON.stringify(first));
     log(/200,00/.test(await usd.locator("tfoot").textContent()) && !/7\.000/.test(await usd.textContent()), tag + "#147 USD ayrı tablo ve toplam");
     // Mal iadesi (yöntemsiz), para iadesi (yöntemli)
@@ -113,7 +114,7 @@ try {
     await back.getByRole("button", {name: "İadeyi kaydet"}).click();
     await back.getByText(/para iadesi kaydedildi/).waitFor();
     const last = (await rows()).at(-1);
-    log(/yöntemini/.test(needMethod) && /alacağınızı aşıyor/.test(tooMuch) && last[1] === "Para iadesi" && last[3] === "Kart" && last[5] === "₺500,00" && last[6] === "₺0,00 Kapalı",
+    log(/yöntemini/.test(needMethod) && /alacağınızı aşıyor/.test(tooMuch) && last[2] === "Para iadesi" && last[3] === "Kart" && last[5] === "₺500,00" && last[6] === "₺0,00 Kapalı",
       tag + "#147 para iadesi: yöntem zorunlu, alacağı aşamaz, hesap Kapalı " + JSON.stringify({needMethod, tooMuch, last}));
     await back.getByRole("button", {name: "Vazgeç"}).click();
     if (width < 700) {
@@ -124,7 +125,7 @@ try {
     // Tarih filtresi: önceki bakiye devreder.
     await box.getByLabel("Başlangıç").fill("2026-12-02");
     const opening = squash(await tl.locator("tr[data-opening]").textContent());
-    log(/Önceki bakiye/.test(opening) && /₺10\.000,00 Alacak/.test(opening) && (await rows()).length === 4 && /₺0,00 Kapalı/.test(squash(await tl.locator("tfoot").textContent())),
+    log(/Devir bakiyesi/.test(opening) && /₺10\.000,00 Alacak/.test(opening) && (await rows()).length === 4 && /₺0,00 Kapalı/.test(squash(await tl.locator("tfoot").textContent())),
       tag + "#147 tarih filtresi önceki bakiyeyi devreder " + opening);
     await box.getByLabel("Bitiş").fill("2026-12-01");
     log(/sonra olamaz/.test(await box.getByRole("alert").textContent()), tag + "#147 ters tarih aralığı uyarısı");

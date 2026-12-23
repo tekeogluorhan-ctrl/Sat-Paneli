@@ -2021,7 +2021,7 @@ async function run(label, options) {
     const twice = await text(back.getByRole("alert"));
     await back.getByRole("button", {name: "Vazgeç"}).click();
     await accountBox.getByRole("tab", {name: "Ekstre"}).click();
-    const ledger = (await accountBox.locator(".cari-statement tbody tr").allTextContents()).map(squash);
+    const ledger = (await accountBox.locator(".cari-statement tbody tr[data-kind]").allTextContents()).map(squash);
     log(/alacağınızı aşıyor/.test(twice) && ledger.length === 5 && ledger.some(r => /Mal iadesi/.test(r) && /₺1\.000,00/.test(r)) && ledger.some(r => /Para iadesi/.test(r) && /Nakit/.test(r))
       && /Kapalı/.test(await text(accountBox.locator(".cari-statement tfoot"))), tag + "#147 demo: mal + para iadesi ayrı satır, ikinci para iadesi reddi, kapanış Kapalı " + JSON.stringify({twice, ledger}));
     await page.getByRole("button", {name: "Yeni cari"}).click();
@@ -2062,7 +2062,7 @@ async function run(label, options) {
     const closed148 = await text(accountBox.locator(".cari-invoices li").filter({hasText: "A-148"}));
     await accountBox.getByRole("tab", {name: "Ekstre"}).click();
     const pair148 = (await accountBox.locator(".cari-statement tbody tr").allTextContents()).map(squash).filter(r => /A-148/.test(r));
-    log(/Kapandı/.test(closed148) && pair148.length === 2 && pair148.some(r => /Alış faturası/.test(r)) && pair148.some(r => /Ödeme/.test(r) && /Kart/.test(r) && /₺960,00/.test(r)),
+    log(/Kapandı/.test(closed148) && pair148.length === 2 && pair148.some(r => /Satın alma faturası/.test(r)) && pair148.some(r => /Giden ödeme/.test(r) && /Kart/.test(r) && /₺960,00/.test(r)),
       tag + "#148 demo: tam ödeme faturayı kapatır, ekstrede iki hareket " + JSON.stringify({closed148, pair148}));
     // #138: aynı kayıtlardan fatura başına ürün ve ödemeler; filtre demoda da uygulanır.
     await accountBox.getByRole("tab", {name: "Alış ve ödeme geçmişi"}).click();
@@ -2098,6 +2098,18 @@ async function run(label, options) {
     const statement = atlas.getByRole("tabpanel", {name: "Ekstre"});
     await statement.getByRole("row", {name: /Mal iadesi.*₺30,00.*₺120,00/}).waitFor();
     log(await statement.getByRole("row").filter({hasText: "DEMO-ATLAS-02"}).count() === 4, tag + "#154 ekstrede fatura, iki ödeme ve iade");
+    log(await statement.getByText("Devir bakiyesi", {exact: true}).isVisible()
+      && await statement.getByText("Dönem toplamı", {exact: true}).isVisible()
+      && await atlas.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth), tag + "#156 ekstre başı, sonu ve genişlik");
+    const invoiceRow = statement.locator("tr[data-kind=invoice]");
+    const invoiceLink = invoiceRow.getByRole("button", {name: "DEMO-ATLAS-02 faturasını aç"});
+    if (mobile) {
+      await invoiceRow.locator("summary").click();
+      log(await invoiceRow.locator("details[open]").getByText("Satın alma kaydı", {exact:true}).isVisible(), tag + "#156 telefonda açıklama açılıyor");
+    }
+    await invoiceLink.click();
+    await atlas.getByRole("link", {name: "DEMO-ATLAS-02.pdf", exact: true}).waitFor();
+    await atlas.goto(origin + "/#cari");
   }
   await atlas.close();
 

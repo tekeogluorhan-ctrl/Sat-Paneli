@@ -1622,3 +1622,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 
 - Statik demo her açılışta ve yenilemede Demo Atlas Tedarik carisini, örnek PDF'li `DEMO-ATLAS-02` alış faturasını, nakit ve kart ödemelerini ve mal iadesini kurar. Kalan 120 TL'dir. Tarihler demo açılışına göre hesaplanır, vade 15 gündür.
 - Fatura mevcut EV-118 açılış bakiyesinin bir bölümünü açıklar. Cari geçmişi, ekstre ve CSV aynı bellek kayıtlarından türetilir. Üretim verisi ve şema değişmez.
+
+## 2026-12-23 · #156 Cari Ekstre tablosu
+
+- Ekstrede cari, dönem ve para birimi başlığı, Belge / Referans ve Açıklama sütunları, devir ve dönem toplamı bulunur. Borç, Alacak ve yürüyen bakiye mevcut hesapla gösterilir.
+- Satın alma görüntüleme yetkisi olan kullanıcı fatura referansından işlenmiş faturayı ve varsa PDF'yi açabilir. Küçük ekranda açıklamalar açılır, tutarlar etiketli kalır. Şema değişikliği yok.
