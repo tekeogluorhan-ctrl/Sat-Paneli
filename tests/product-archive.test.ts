@@ -86,7 +86,7 @@ test("demo: arşivdeki karta yeni alış taslağı bağı kurulmaz; arşivden ö
   assert.equal((await c.direct.save({action: "archive-product", id: card.id, revision: card.revision, archived: true})).ok, true);
   const refused = await save(32, null, [line(42, card.id)]);
   assert.deepEqual([refused.status, /arşivde/.test(refused.body.error!)], [422, true]);
-  assert.deepEqual((await c.purchases!.list({})).body.invoices!.map(i => i.id), [uuid(31)], "reddedilen taslak yazılmadı");
+  assert.deepEqual((await c.purchases!.list({status: "draft"})).body.invoices!.map(i => i.id), [uuid(31)], "reddedilen taslak yazılmadı");
   assert.deepEqual((await c.purchases!.get(uuid(31))).body.purchase!.lines[0].match, {product: card.id}, "eski taslak okunur");
   const kept = await save(31, old.body.purchase!.revision, [line(41, card.id)], "IRS-1");
   assert.equal(kept.ok, true, "eski bağ dururken öteki alan kaydedilir");

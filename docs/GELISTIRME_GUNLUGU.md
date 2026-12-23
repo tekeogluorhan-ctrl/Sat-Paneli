@@ -1617,3 +1617,8 @@ Hepsini Claude yazdı, ChatGPT Sites'ta yayımlandı.
 - **Yetki:** Fatura ayrıntısı ve PDF yalnız Satın alma yetkisi olana açılır.
 - **Testler:** `tests/supplier-history.test.ts`, `tests/cari-gecmis-api.mjs`, `tests/cari-e2e.mjs` (#138, 360/390/1280), demo ekran testinde yeni adım.
 - **İnceleme düzeltmesi (5017316339):** Liste, sayfalama ve CSV tek cari + filtre sorgusuna bağlandı. Yeni filtre yüklenirken veya hata verince eski satırlar ve eylemler kalkar; CSV beklerken cari veya filtre değişirse dosya inmez. Geciktirilmiş liste, sayfa ve CSV yanıtları ekran testinde.
+
+## 2026-12-23 · #154 Demo Atlas Tedarik başlangıç örneği
+
+- Statik demo her açılışta ve yenilemede Demo Atlas Tedarik carisini, örnek PDF'li `DEMO-ATLAS-02` alış faturasını, nakit ve kart ödemelerini ve mal iadesini kurar. Kalan 120 TL'dir. Tarihler demo açılışına göre hesaplanır, vade 15 gündür.
+- Fatura mevcut EV-118 açılış bakiyesinin bir bölümünü açıklar. Cari geçmişi, ekstre ve CSV aynı bellek kayıtlarından türetilir. Üretim verisi ve şema değişmez.
