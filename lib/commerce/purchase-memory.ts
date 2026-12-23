@@ -16,6 +16,7 @@ import {
   allocationProblem, invoicePaymentProblem, newReturn, paidByInvoice, resolveDue, returnInputProblem, returnProblem, settledByInvoice, supplierAccounts, validDate, type ReturnInput, type ReturnRecord,
   type AllocationRecord, type PayableSource, type PaymentInput, type PaymentRecord, type SupplierCard,
 } from "./payables";
+import type { PayableCommand } from "./panel-commands";
 import { parseHistoryFilter, supplierHistory } from "./supplier-history";
 import { newBalance, StockPlan, type StockBalance, type StockMovement } from "./stock-plan";
 
@@ -38,7 +39,14 @@ const clone = <T>(v: T): T => structuredClone(v);
 const ok = <T extends Body>(body: T, status = 200): Reply<T> => ({ok: status < 300, status, body: clone(body)});
 const fail = (status: number, error: string, extra: Body = {}): Reply<Body> => ({ok: false, status, body: {error, ...clone(extra)}});
 
-export function createMemoryPurchases(d: MemoryDeps) {
+export type MemoryPurchaseSeed = {
+  supplier: Extract<PayableCommand, {action: "add-supplier"}>;
+  draft: PurchaseDraftInput;
+  file: {name: string; bytes: Uint8Array<ArrayBuffer>};
+  followUps: Extract<PayableCommand, {action: "pay" | "return"}>[];
+};
+
+export function createMemoryPurchases(d: MemoryDeps, seed?: MemoryPurchaseSeed) {
   const suppliers: SupplierCard[] = [];
   // Cari (#137): ödemeler, dağıtımlar ve işlenmiş fatura vade/toplam düzeltme kayıtları (sunucudaki tabloların bellek karşılığı).
   const payments: (PaymentRecord & {hash: string})[] = [];
@@ -320,6 +328,22 @@ export function createMemoryPurchases(d: MemoryDeps) {
   };
   const strip = (p: Purchase & {fileUrl?: string; waybillUrl?: string}): Purchase => omit(withProducts(p) as typeof p, "fileUrl", "waybillUrl");
 
+  if (seed) {
+    const requireOk = (result: Reply<Body>) => {
+      if (!result.ok) throw new Error(result.body.error ?? "Demo alış faturası kurulamadı.");
+    };
+    const invalidPdf = pdfFileProblem(seed.file.bytes);
+    if (invalidPdf) throw new Error(invalidPdf);
+    requireOk(savePayable(seed.supplier));
+    requireOk(save({action: "save-draft", draft: seed.draft}));
+    const invoice = invoices.get(seed.draft.id)!;
+    invoice.file = {name: seed.file.name, size: seed.file.bytes.byteLength};
+    const stock = Object.fromEntries(check(invoice.id).items.map(row => [row.productId, row.revision]));
+    requireOk(save({action: "post", id: invoice.id, revision: invoice.revision, stock, acknowledge: false}));
+    for (const command of seed.followUps) requireOk(savePayable(command));
+  }
+
+
   return {
     persistent: false,
     list: async (q: Record<string, string>) => {
@@ -370,7 +394,14 @@ export function createMemoryPurchases(d: MemoryDeps) {
       },
       save: async (command: unknown) => savePayable(JSON.parse(JSON.stringify(command)) as {action: string}),
     },
-    fileUrl: (id: string, kind: "invoice" | "waybill") => (kind === "invoice" ? invoices.get(id)?.fileUrl : invoices.get(id)?.waybillUrl) ?? null,
+    fileUrl: (id: string, kind: "invoice" | "waybill") => {
+      const invoice = invoices.get(id);
+      if (!invoice) return null;
+      if (kind === "waybill") return invoice.waybillUrl ?? null;
+      if (seed?.draft.id === id && !invoice.fileUrl)
+        invoice.fileUrl = URL.createObjectURL(new Blob([seed.file.bytes], {type: "application/pdf"}));
+      return invoice.fileUrl ?? null;
+    },
     /** #145: kartın kesinleşmiş ve taslak fatura satırları (silme denetimi). */
     cardUse: (id: string) => {
       const lines = (status: Purchase["status"]) => [...invoices.values()].filter(p => p.status === status).flatMap(p => p.lines)

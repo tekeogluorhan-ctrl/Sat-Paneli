@@ -2082,6 +2082,25 @@ async function run(label, options) {
     log(await overflow() <= 0 && errors.length === 0 && net137.length === 0, tag + "#137 taşma, hata ve ağ isteği yok " + JSON.stringify({o: await overflow(), e: errors.slice(0, 2), n: net137.slice(0, 2)}));
   }
 
+  // #154: Yeni ve yenilenmiş demo oturumunda işlenmiş cari ve fatura örneği.
+  const atlas = await context.newPage();
+  for (let refresh = 0; refresh < 2; refresh++) {
+    if (refresh) await atlas.reload();
+    else await atlas.goto(origin + "/#cari");
+    await atlas.getByRole("button", {name: /Demo Atlas Tedarik Açık/}).click();
+    await atlas.getByRole("tab", {name: "Alış ve ödeme geçmişi", exact: true}).click();
+    const history = atlas.getByRole("tabpanel", {name: "Alış ve ödeme geçmişi"});
+    await history.getByRole("button", {name: "DEMO-ATLAS-02 faturasını aç"}).waitFor();
+    const content = await history.innerText();
+    log(["₺360,00", "₺210,00", "₺120,00", "EV-118", "3 adet", "15 gün", "Nakit", "Kart"].every(value => content.includes(value)),
+      tag + `#154 ${refresh ? "yenileme" : "ilk açılış"}: fatura, vade, ürün, ödeme ve bakiye`);
+    await atlas.getByRole("tab", {name: "Ekstre", exact: true}).click();
+    const statement = atlas.getByRole("tabpanel", {name: "Ekstre"});
+    await statement.getByRole("row", {name: /Mal iadesi.*₺30,00.*₺120,00/}).waitFor();
+    log(await statement.getByRole("row").filter({hasText: "DEMO-ATLAS-02"}).count() === 4, tag + "#154 ekstrede fatura, iki ödeme ve iade");
+  }
+  await atlas.close();
+
   // #118 Ürün Yapısı Bakımı: örnek ağaç (Nalburiye şablonu + iki model), yazdıkça önizlenen standart ad, önizleme/onay ile
   // bellek içi stoksuz kart; ağ isteği ve üretim verisi yok.
   await page.goto(origin + "/#urunler/urun-yapisi");

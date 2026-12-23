@@ -2,6 +2,7 @@
 // yanıtlar üretim uçlarının JSON gövdeleriyle aynı biçimdedir. Ağ isteği, kimlik bilgisi veya kalıcı kayıt yoktur:
 // durum yalnızca bu sayfa açıkken bellekte tutulur, sayfa yenilenince başlangıç örnekleri geri gelir.
 // Doğrulamalar (`lib/commerce/panel-commands.ts`), stok, komisyon, sipariş kârı ve rapor hesapları üretimle ortaktır.
+import { atlasMatrah, atlasPurchase, atlasSku, atlasUnits } from "./sample-cari";
 import type { PanelClient, PayablesClient, PurchaseClient, Reply, SimulationResult } from "@/app/panel-client";
 import type { ScenarioData } from "@/app/stock-scenario";
 import {
@@ -277,9 +278,13 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
   // Stok defteri (#112, üretimdeki stock_balances / stock_movements): bellek içi; aynı StockPlan kurallarıyla yazılır.
   const ledger = {balances: new Map<string, StockBalance>(), movements: [] as StockMovement[]};
   for (const p of s.physical) {
-    const units = legacyUnits(p), known = units === 0 || (units > 0 && p.unitCost !== null);
+    const count = legacyUnits(p), atlas = p.sku === atlasSku;
+    // Örnek fatura, mevcut açılış bakiyesinin bir bölümünü açıklar; ilk ekranın adet ve değeri korunur.
+    const units = count - (atlas ? atlasUnits : 0);
+    const value = p.unitCost === null ? null : BigInt(count) * BigInt(p.unitCost) - (atlas ? BigInt(atlasMatrah) : BigInt(0));
+    if (atlas) p.received -= atlasUnits;
     const plan = new StockPlan(new Map([[p.id, newBalance(p.id, start, newId())]]), start, newId);
-    if (units > 0) plan.receipt(p.id, units, known ? BigInt(units) * BigInt(p.unitCost!) : null, {type: "migration"}, "opening:" + p.id,
+    if (units > 0) plan.receipt(p.id, units, value, {type: "migration"}, "opening:" + p.id,
       {kind: "opening", note: JSON.stringify({sample: 1, receivedUnits: p.received, unitCost: p.unitCost})});
     commitPlan(plan, true);
   }
@@ -466,6 +471,18 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
     ? (t.account === "" ? s.sales.filter(sale => sale.id === t.order).map(sale => ({channel: "manual" as const, id: sale.id})) : [])
     : (s.stores.find(c => c.channel === t.channel && c.label === t.account)?.orders ?? [])
       .filter(o => orderRef({...o, channel: t.channel}) === t.order).map(o => ({channel: t.channel, id: o.id, shipments: o.shipments}))});
+  // Ürün yapısı (#118): bellek içi; Nalburiye şablonu ve iki örnek model hazır, SKU yok. Yeni SKU stoksuz demo kartı açar.
+  const structure = createMemoryStructure({now: clock, newId, seed: c => sampleStructure(c).s,
+    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", revision: p.revision,
+      ...(p.archivedAt ? {archived: true} : {})})),
+    addCard: card => {
+      if (s.physical.some(p => p.id === card.id || p.sku === card.sku)) throw new DemoError(409, "SKU kodu veya kart başka bir kayıtta kullanılıyor.");
+      s.physical.push({id: card.id, sku: card.sku, name: card.name, barcode: card.barcode, variant: card.variant, price: 0, unitCost: null, received: 0,
+        countedAt: clock(), revision: card.revision});
+      // #123: üretimdeki ensureBalances gibi yeni karta boş stok bakiyesi; aynı oturumdaki Stok ekle bu revizyonla kaydeder.
+      ledger.balances.set(card.id, newBalance(card.id, clock(), newId()));
+    },
+    renameCard: (id, name, variant) => { const p = s.physical.find(x => x.id === id); if (p) Object.assign(p, {name, variant, revision: newId()}); }});
   // Satın alma (#114): bellek içi; aynı StockPlan ve kontrol kurallarıyla. Yeni kartlar onayda açılır.
   const purchaseMemory = createMemoryPurchases({now: clock, newId,
     cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", units: balance(p), archived: !!p.archivedAt,
@@ -484,24 +501,12 @@ export function createDemoBackend(start: number, clock: () => number = () => Dat
       for (const c of cards) s.physical.push({id: c.id, sku: c.sku, name: c.name, barcode: c.barcode, variant: c.variant, price: 0, unitCost: null,
         received: received.get(c.id) ?? 0, countedAt: clock(), revision: newId()});
       for (const [id, units] of received) if (!fresh.has(id)) { const p = s.physical.find(x => x.id === id); if (p) p.received += units; }
-    }});
+    }}, atlasPurchase(start, seedId, s.physical.find(p => p.sku === atlasSku)!));
   const purchases: PurchaseClient = {...purchaseMemory, save: async command => {
     const input = purchaseCommand.safeParse(json(command));
     if (!input.success) return reply({error: "Fatura bilgileri geçersiz. Tarih, tutar, adet ve kodları kontrol edin."}, 400);
     return purchaseMemory.save(input.data);
   }};
-  // Ürün yapısı (#118): bellek içi; Nalburiye şablonu ve iki örnek model hazır, SKU yok. Yeni SKU stoksuz demo kartı açar.
-  const structure = createMemoryStructure({now: clock, newId, seed: c => sampleStructure(c).s,
-    cards: () => s.physical.map(p => ({id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, variant: p.variant ?? "", revision: p.revision,
-      ...(p.archivedAt ? {archived: true} : {})})),
-    addCard: card => {
-      if (s.physical.some(p => p.id === card.id || p.sku === card.sku)) throw new DemoError(409, "SKU kodu veya kart başka bir kayıtta kullanılıyor.");
-      s.physical.push({id: card.id, sku: card.sku, name: card.name, barcode: card.barcode, variant: card.variant, price: 0, unitCost: null, received: 0,
-        countedAt: clock(), revision: card.revision});
-      // #123: üretimdeki ensureBalances gibi yeni karta boş stok bakiyesi; aynı oturumdaki Stok ekle bu revizyonla kaydeder.
-      ledger.balances.set(card.id, newBalance(card.id, clock(), newId()));
-    },
-    renameCard: (id, name, variant) => { const p = s.physical.find(x => x.id === id); if (p) Object.assign(p, {name, variant, revision: newId()}); }});
   // Shopify ilan başlığı (#120): örnek Shopify mağazası bellekte; aynı önizleme ve onay kuralı, ağ isteği yok.
   const listing = createMemoryListing({newId, seed: sampleShopProducts,
     stores: () => s.stores.filter(c => c.channel === "shopify").map(c => c.label),

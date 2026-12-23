@@ -11,6 +11,8 @@ import { findRecord, priceMinor, rebuyScenario, stockScenario, storeScenarioSumm
 import { cockpitSummary, panelReportInput, salesLineRange, salesLineReport } from "../lib/commerce/sales-lines";
 import type { DirectPanel } from "../lib/commerce/direct-sale";
 import { saleSyncNames, stockEventSyncView } from "../lib/commerce/cancel-sync";
+import { supplierStatements } from "../lib/commerce/payables";
+import { historyCsv } from "../lib/commerce/supplier-history";
 import type { StockSyncStatus } from "../lib/commerce/stock-sync-model";
 
 const start = Date.UTC(2026, 11, 4, 12, 0); // 15:00 Türkiye
@@ -387,4 +389,33 @@ test("#141 inceleme: makbuz teyidi yalnız satışın bağlı ilanlarını ve on
   assert.deepEqual(sync.status.stores.map(s => s.channel).sort(), ["hepsiburada", "trendyol"], "başka mağazanın sonucu yok");
   assert.ok(Object.values(sync.storeStock).every(x => x.linked && x.quantity === card.quantity - 2));
   assert.equal((await backend.client.direct.saleSync!(uuid(999))).status, 404);
+});
+
+
+test("#154 Demo Atlas her yeni oturumda örnek fatura, PDF, ekstre ve CSV ile görünür", async () => {
+  for (const openedAt of [start, start + 32 * day]) {
+    const demo = createDemoBackend(openedAt, () => openedAt);
+    const {accounts} = (await demo.client.payables!.read()).body;
+    const atlas = accounts!.find(a => a.supplier.name === "Demo Atlas Tedarik")!;
+    const invoice = atlas.invoices[0];
+    assert.deepEqual([atlas.invoices.length, atlas.supplier.dueDays, invoice.invoiceNo, invoice.dueDays, invoice.open],
+      [1, 15, "DEMO-ATLAS-02", 15, "12000"]);
+    assert.deepEqual(supplierStatements(atlas)[0].rows.map(row => [row.kind, row.method, row.balance]), [
+      ["invoice", null, "36000"], ["payment", "cash", "24000"], ["payment", "card", "15000"], ["goods", null, "12000"],
+    ]);
+    const {history} = (await demo.client.payables!.history(atlas.supplier.id, {product: "EV-118", method: "card"})).body;
+    assert.deepEqual(history!.invoices[0].products.map(product => [product.sku, product.units]), [["EV-118", 3]]);
+    assert.deepEqual(historyCsv(atlas.supplier.name, history!)[1].slice(9, 14), ["360,00", "210,00", "30,00", "0,00", "120,00"]);
+    const unfiltered = (await demo.client.payables!.history(atlas.supplier.id, {method: "transfer"})).body.history!;
+    assert.equal(unfiltered.count, 0);
+    const url = demo.client.purchases!.fileUrl!(invoice.id, "invoice")!;
+    try {
+      const document = await fetch(url);
+      assert.equal(document.headers.get("content-type"), "application/pdf");
+      assert.match(await document.text(), /DEMO - GECERSIZ ORNEK FATURA/);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    assert.equal(demo.initial.panel.products.find(product => product.sku === "EV-118")!.quantity, 26);
+  }
 });
